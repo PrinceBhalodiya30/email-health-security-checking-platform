@@ -78,7 +78,7 @@ export async function apiRequest<T>(
   if (
     response.status === 401 &&
     !options.skipAuthRefresh &&
-    !normalizedPath.startsWith('/auth/')
+    normalizedPath !== '/auth/refresh'
   ) {
     const refreshed = await tryRefreshSession();
     if (refreshed) {

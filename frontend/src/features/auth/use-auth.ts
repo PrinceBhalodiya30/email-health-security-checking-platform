@@ -31,7 +31,8 @@ export function useAuthSession() {
     queryKey: ['auth', 'me'],
     queryFn: () => apiRequest<AuthUser>('/auth/me'),
     retry: false,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 }
 
