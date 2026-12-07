@@ -33,6 +33,10 @@ export class IngestDmarcReportDto {
   @IsOptional()
   @IsBoolean()
   isGzip?: boolean;
+
+  @IsOptional()
+  @IsString()
+  filename?: string;
 }
 
 @ApiTags('dmarc')
@@ -41,11 +45,37 @@ export class IngestDmarcReportDto {
 export class DmarcController {
   constructor(private readonly dmarcService: DmarcService) {}
 
+  @Get('setup')
+  @ApiOperation({ summary: 'Get DMARC aggregate reporting address setup' })
+  async getSetup(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+  ) {
+    return this.dmarcService.getSetup(orgId, domainId);
+  }
+
+  @Post('setup/rotate')
+  @RequireOrgRole('OWNER', 'ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rotate DMARC aggregate reporting address token' })
+  async rotateSetup(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.dmarcService.rotateReportingAddress(
+      orgId,
+      domainId,
+      ctx.userId,
+    );
+  }
+
   @Post('ingest')
   @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Ingest a DMARC aggregate XML/gzip report for a verified domain',
+    summary:
+      'Ingest a DMARC aggregate XML/gzip/zip report for a verified domain',
   })
   async ingestReport(
     @Param('orgId', new ParseUUIDPipe()) orgId: string,
@@ -66,6 +96,33 @@ export class DmarcController {
       userId: ctx.userId,
       payload: buffer,
       isGzip: Boolean(dto.isGzip),
+      filenameOrMime: dto.filename,
+    });
+  }
+
+  @Get('reports')
+  @ApiOperation({ summary: 'List ingested DMARC aggregate reports for domain' })
+  async listReports(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.dmarcService.listReports(orgId, domainId, {
+      page: query.page,
+      limit: query.limit,
+    });
+  }
+
+  @Get('sources')
+  @ApiOperation({ summary: 'List classified DMARC sending sources for domain' })
+  async listSources(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.dmarcService.listSources(orgId, domainId, {
+      page: query.page,
+      limit: query.limit,
     });
   }
 

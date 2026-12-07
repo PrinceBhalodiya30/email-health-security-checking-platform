@@ -1,3 +1,4 @@
+import { Optional } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
@@ -9,12 +10,18 @@ import {
 } from '../../infrastructure/queue/queue.constants';
 import {
   MonitoringScanTickPayload,
+  RecoverStaleRunsPayload,
   RunMonitoringDomainPayload,
+  VerificationRecheckPayload,
 } from '../../infrastructure/queue/queue.types';
+import { DomainVerificationMaintenanceService } from '../../modules/domains/application/domain-verification-maintenance.service';
 import { MonitoringService } from '../../modules/monitoring/application/monitoring.service';
 
 type MonitoringQueueData =
-  MonitoringScanTickPayload | RunMonitoringDomainPayload;
+  | MonitoringScanTickPayload
+  | RunMonitoringDomainPayload
+  | VerificationRecheckPayload
+  | RecoverStaleRunsPayload;
 
 @Processor(MONITORING_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
@@ -22,7 +29,11 @@ type MonitoringQueueData =
 export class MonitoringProcessor extends WorkerHost {
   private readonly logger = new Logger(MonitoringProcessor.name);
 
-  constructor(private readonly monitoringService: MonitoringService) {
+  constructor(
+    private readonly monitoringService: MonitoringService,
+    @Optional()
+    private readonly verificationMaintenance?: DomainVerificationMaintenanceService,
+  ) {
     super();
   }
 
@@ -66,6 +77,25 @@ export class MonitoringProcessor extends WorkerHost {
         `Monitoring run domain=${payload.domain} outcome=${res.outcome} correlationId=${payload.correlationId}`,
       );
       return res;
+    }
+
+    if (job.name === MONITORING_JOBS.VERIFICATION_RECHECK) {
+      const payload = job.data as VerificationRecheckPayload;
+      if (!this.verificationMaintenance) {
+        return { outcome: 'skipped_no_maintenance_service' };
+      }
+      const res = await this.verificationMaintenance.recheckVerifiedDomains(
+        payload.batchSize || 25,
+      );
+      return { outcome: 'recheck_complete', queued: res.checked };
+    }
+
+    if (job.name === MONITORING_JOBS.RECOVER_STALE_RUNS) {
+      const payload = job.data as RecoverStaleRunsPayload;
+      const recovered = await this.monitoringService.recoverStaleMonitoringRuns(
+        payload.maxAgeMinutes || 30,
+      );
+      return { outcome: 'recovery_complete', queued: recovered };
     }
 
     throw new UnrecoverableError(`Unknown monitoring job name: ${job.name}`);

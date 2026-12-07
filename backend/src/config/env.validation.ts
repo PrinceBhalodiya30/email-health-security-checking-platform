@@ -271,6 +271,68 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   ADMIN_EMAILS: string = '';
+
+  // PROTECT: Continuous Domain Monitoring & DMARC Ingestion
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  @IsOptional()
+  DOMAIN_VERIFICATION_TTL_HOURS: number = 48;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  @IsOptional()
+  VERIFICATION_FAILURE_THRESHOLD: number = 3;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  @IsOptional()
+  VERIFICATION_GRACE_HOURS: number = 72;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(168)
+  @IsOptional()
+  MONITORING_INTERVAL_HOURS: number = 24;
+
+  @IsString()
+  @IsOptional()
+  DMARC_REPORTING_DOMAIN: string = '';
+
+  @IsString()
+  @IsOptional()
+  DMARC_INBOUND_PROVIDER: string = 'none';
+
+  @IsString()
+  @IsOptional()
+  DMARC_INBOUND_WEBHOOK_SECRET: string = '';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1024)
+  @Max(10485760)
+  @IsOptional()
+  DMARC_MAX_ATTACHMENT_BYTES: number = 524288;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1024)
+  @Max(20971520)
+  @IsOptional()
+  DMARC_MAX_UNCOMPRESSED_BYTES: number = 2097152;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  @IsOptional()
+  ALERT_COOLDOWN_MINUTES: number = 1440;
 }
 
 export function validateEnv(

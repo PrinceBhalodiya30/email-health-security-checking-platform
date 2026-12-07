@@ -117,4 +117,17 @@ export class MonitoringController {
       limit: query.limit,
     });
   }
+
+  @Get('findings')
+  @ApiOperation({ summary: 'Get persisted monitoring findings for domain' })
+  async getFindings(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.monitoringService.getMonitoringFindings(orgId, domainId, {
+      page: query.page,
+      limit: query.limit,
+    });
+  }
 }

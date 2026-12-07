@@ -11,12 +11,23 @@ import { apiRequest } from '@/lib/api/client';
 
 interface AlertItem {
   id: string;
+  domainId?: string | null;
+  category?: string;
   type: string;
   severity: string;
+  lifecycleStatus?: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'DISMISSED';
   title: string;
   body: string;
+  recommendedAction?: string | null;
   status: string;
+  acknowledgedAt?: string | null;
+  resolvedAt?: string | null;
   createdAt: string;
+}
+
+interface AlertDetail extends AlertItem {
+  payload?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 interface NotificationPreferences {
@@ -36,14 +47,81 @@ interface DeliveryLogItem {
   createdAt: string;
 }
 
-function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) {
+function AlertDetailsBox({
+  isLoading,
+  error,
+  detail,
+}: Readonly<{
+  isLoading: boolean;
+  error: unknown;
+  detail: AlertDetail | undefined;
+}>) {
+  if (isLoading) {
+    return (
+      <span className="text-on-surface-muted">Loading alert details...</span>
+    );
+  }
+  if (error) {
+    return (
+      <span className="text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load alert details.'}
+      </span>
+    );
+  }
+  if (!detail) {
+    return null;
+  }
+
+  const techData = detail.payload ?? detail.metadata;
+
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div>
+          <span className="font-semibold text-on-surface-muted">
+            Severity:{' '}
+          </span>
+          <span className="font-mono text-on-surface">{detail.severity}</span>
+        </div>
+        <div>
+          <span className="font-semibold text-on-surface-muted">Type: </span>
+          <span className="font-mono text-on-surface">{detail.type}</span>
+        </div>
+        <div>
+          <span className="font-semibold text-on-surface-muted">Status: </span>
+          <span className="font-mono text-on-surface">
+            {detail.lifecycleStatus ?? detail.status}
+          </span>
+        </div>
+      </div>
+      {techData && Object.keys(techData).length > 0 && (
+        <details className="pt-1">
+          <summary className="cursor-pointer font-medium text-primary hover:underline">
+            Technical details
+          </summary>
+          <pre className="mt-2 overflow-x-auto rounded border border-outline bg-surface p-2.5 font-mono text-on-surface-subtle">
+            {JSON.stringify(techData, null, 2)}
+          </pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function NotificationsContent({
+  activeOrgId,
+}: Readonly<{ activeOrgId: string }>) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'alerts' | 'preferences' | 'logs'>('alerts');
   const [alertStatus, setAlertStatus] = useState('');
+  const [alertSeverity, setAlertSeverity] = useState('');
   const [alertPage, setAlertPage] = useState(1);
   const [logPage, setLogPage] = useState(1);
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [prefsSavedMsg, setPrefsSavedMsg] = useState<string | null>(null);
 
   const alertParams = new URLSearchParams({
     limit: '20',
@@ -52,9 +130,12 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
   if (alertStatus) {
     alertParams.set('status', alertStatus);
   }
+  if (alertSeverity) {
+    alertParams.set('severity', alertSeverity);
+  }
 
   const alertsQuery = useQuery({
-    queryKey: ['alerts', activeOrgId, alertStatus, alertPage],
+    queryKey: ['alerts', activeOrgId, alertStatus, alertSeverity, alertPage],
     queryFn: () =>
       apiRequest<{ items: AlertItem[]; total?: number }>(
         `/organisations/${activeOrgId}/notifications/alerts?${alertParams.toString()}`,
@@ -65,7 +146,7 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
     queryKey: ['alert-detail', activeOrgId, selectedAlertId],
     enabled: Boolean(selectedAlertId),
     queryFn: () =>
-      apiRequest<AlertItem & { metadata?: Record<string, unknown> | null }>(
+      apiRequest<AlertDetail>(
         `/organisations/${activeOrgId}/notifications/alerts/${selectedAlertId}`,
       ),
   });
@@ -86,19 +167,30 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
       ),
   });
 
-  const suppressMutation = useMutation({
-    mutationFn: (alertId: string) =>
+  const alertLifecycleMutation = useMutation({
+    mutationFn: ({
+      alertId,
+      action,
+    }: {
+      alertId: string;
+      action: 'acknowledge' | 'resolve' | 'suppress';
+    }) =>
       apiRequest(
-        `/organisations/${activeOrgId}/notifications/alerts/${alertId}/suppress`,
+        `/organisations/${activeOrgId}/notifications/alerts/${alertId}/${action}`,
         { method: 'POST' },
       ),
     onSuccess: () => {
       setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ['alerts', activeOrgId] });
+      if (selectedAlertId) {
+        void queryClient.invalidateQueries({
+          queryKey: ['alert-detail', activeOrgId, selectedAlertId],
+        });
+      }
     },
     onError: (err: unknown) => {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to suppress alert.',
+        err instanceof Error ? err.message : 'Unable to update alert status.',
       );
     },
   });
@@ -111,11 +203,14 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
       ),
     onSuccess: () => {
       setActionError(null);
+      setPrefsSavedMsg('Notification preferences saved.');
+      setTimeout(() => setPrefsSavedMsg(null), 3000);
       void queryClient.invalidateQueries({
         queryKey: ['notification-prefs', activeOrgId],
       });
     },
     onError: (err: unknown) => {
+      setPrefsSavedMsg(null);
       setActionError(
         err instanceof Error
           ? err.message
@@ -127,6 +222,73 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
   const alerts = alertsQuery.data?.items ?? [];
   const prefs = prefsQuery.data;
   const logs = logsQuery.data?.items ?? [];
+  const activeQueryErr = alertsQuery.error ?? prefsQuery.error ?? logsQuery.error;
+
+  let preferencesBody: React.ReactNode = null;
+  if (prefsQuery.isLoading) {
+    preferencesBody = (
+      <p className="text-[13px] text-on-surface-muted">
+        Loading notification preferences...
+      </p>
+    );
+  } else if (prefs) {
+    const preferenceFields = [
+      ['emailEnabled', 'Email Notifications Enabled'],
+      ['criticalAlerts', 'Critical & High Security Alerts'],
+      ['warningAlerts', 'Warning & Configuration Drift Alerts'],
+      ['dailySummary', 'Daily Monitoring Summary'],
+      ['weeklySummary', 'Weekly Posture Digest'],
+    ] as const;
+
+    preferencesBody = preferenceFields.map(([field, label]) => (
+      <label
+        key={field}
+        className="flex items-center justify-between rounded-lg border border-outline-subtle px-4 py-3 cursor-pointer"
+      >
+        <span className="text-[14px] font-medium text-on-surface">{label}</span>
+        <input
+          type="checkbox"
+          checked={prefs[field]}
+          onChange={(e) =>
+            updatePrefMutation.mutate({ [field]: e.target.checked })
+          }
+          className="h-4 w-4 accent-primary"
+        />
+      </label>
+    ));
+  }
+
+  let logsTableBody: React.ReactNode;
+  if (logsQuery.isLoading) {
+    logsTableBody = (
+      <tr>
+        <td colSpan={3} className="px-5 py-8 text-center text-on-surface-muted">
+          Loading delivery history...
+        </td>
+      </tr>
+    );
+  } else if (logs.length === 0) {
+    logsTableBody = (
+      <tr>
+        <td colSpan={3} className="px-5 py-8 text-center text-on-surface-muted">
+          No email delivery attempts recorded yet.
+        </td>
+      </tr>
+    );
+  } else {
+    logsTableBody = logs.map((l) => (
+      <tr key={l.id}>
+        <td className="px-5 py-3 text-on-surface">
+          {l.subject}
+          {l.error && <p className="text-[11px] text-error">{l.error}</p>}
+        </td>
+        <td className="px-5 py-3 font-mono">{l.status}</td>
+        <td className="px-5 py-3 text-on-surface-muted">
+          {new Date(l.sentAt ?? l.createdAt).toLocaleString()}
+        </td>
+      </tr>
+    ));
+  }
 
   return (
     <div className="space-y-6">
@@ -140,19 +302,14 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
         </p>
       </div>
 
-      {(actionError ||
-        alertsQuery.error ||
-        prefsQuery.error ||
-        logsQuery.error) && (
+      {(actionError || activeQueryErr) && (
         <div
           role="alert"
           className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
         >
           {actionError ??
-            ((alertsQuery.error ?? prefsQuery.error ?? logsQuery.error) instanceof
-            Error
-              ? (alertsQuery.error ?? prefsQuery.error ?? logsQuery.error)
-                  ?.message
+            (activeQueryErr instanceof Error
+              ? activeQueryErr.message
               : 'Unable to load notifications data.')}
         </div>
       )}
@@ -183,20 +340,38 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
       {tab === 'alerts' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <select
-              aria-label="Filter alerts by status"
-              value={alertStatus}
-              onChange={(e) => {
-                setAlertStatus(e.target.value);
-                setAlertPage(1);
-              }}
-              className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
-            >
-              <option value="">All Alert Statuses</option>
-              <option value="PENDING">PENDING</option>
-              <option value="SENT">SENT</option>
-              <option value="SUPPRESSED">SUPPRESSED</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter alerts by status"
+                value={alertStatus}
+                onChange={(e) => {
+                  setAlertStatus(e.target.value);
+                  setAlertPage(1);
+                }}
+                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
+              >
+                <option value="">All Alert Statuses</option>
+                <option value="PENDING">PENDING</option>
+                <option value="SENT">SENT</option>
+                <option value="SUPPRESSED">SUPPRESSED</option>
+              </select>
+
+              <select
+                aria-label="Filter alerts by severity"
+                value={alertSeverity}
+                onChange={(e) => {
+                  setAlertSeverity(e.target.value);
+                  setAlertPage(1);
+                }}
+                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
+              >
+                <option value="">All Severities</option>
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+              </select>
+            </div>
 
             <Pagination
               page={alertPage}
@@ -215,6 +390,7 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
           ) : (
             alerts.map((a) => {
               const isSelected = selectedAlertId === a.id;
+              const lifecycle = a.lifecycleStatus ?? 'OPEN';
               return (
                 <Card key={a.id} className="space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -228,7 +404,8 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
                           }
                         />
                         <span className="font-mono text-[11px] font-semibold text-on-surface-muted">
-                          {a.type} · {a.status}
+                          {a.category ? `${a.category} · ` : ''}
+                          {a.type} · {lifecycle}
                         </span>
                       </div>
                       <h3 className="mt-1.5 text-[15px] font-semibold text-on-surface">
@@ -237,11 +414,16 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
                       <p className="mt-0.5 text-[13px] text-on-surface-subtle">
                         {a.body}
                       </p>
+                      {a.recommendedAction && (
+                        <p className="mt-1 text-[12px] text-on-surface-muted">
+                          <strong>Recommended:</strong> {a.recommendedAction}
+                        </p>
+                      )}
                       <p className="mt-1 text-[11px] text-on-surface-muted">
                         {new Date(a.createdAt).toLocaleString()}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         size="sm"
                         variant="secondary"
@@ -251,76 +433,62 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
                       >
                         {isSelected ? 'Hide Details' : 'Details'}
                       </Button>
-                      {a.status !== 'SUPPRESSED' && (
+                      {lifecycle === 'OPEN' && (
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() => suppressMutation.mutate(a.id)}
+                          disabled={alertLifecycleMutation.isPending}
+                          onClick={() =>
+                            alertLifecycleMutation.mutate({
+                              alertId: a.id,
+                              action: 'acknowledge',
+                            })
+                          }
                         >
                           Acknowledge
                         </Button>
                       )}
+                      {lifecycle !== 'RESOLVED' && lifecycle !== 'DISMISSED' && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={alertLifecycleMutation.isPending}
+                          onClick={() =>
+                            alertLifecycleMutation.mutate({
+                              alertId: a.id,
+                              action: 'resolve',
+                            })
+                          }
+                        >
+                          Resolve
+                        </Button>
+                      )}
+                      {a.status !== 'SUPPRESSED' &&
+                        lifecycle !== 'DISMISSED' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={alertLifecycleMutation.isPending}
+                            onClick={() =>
+                              alertLifecycleMutation.mutate({
+                                alertId: a.id,
+                                action: 'suppress',
+                              })
+                            }
+                          >
+                            Dismiss
+                          </Button>
+                        )}
                     </div>
                   </div>
 
                   {isSelected && (
                     <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[12px]">
-                      {alertDetailQuery.isLoading ? (
-                        <span className="text-on-surface-muted">
-                          Loading alert details...
-                        </span>
-                      ) : alertDetailQuery.error ? (
-                        <span className="text-error">
-                          {alertDetailQuery.error instanceof Error
-                            ? alertDetailQuery.error.message
-                            : 'Unable to load alert details.'}
-                        </span>
-                      ) : alertDetailQuery.data ? (
-                        <div className="space-y-2">
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                            <div>
-                              <span className="font-semibold text-on-surface-muted">
-                                Severity:{' '}
-                              </span>
-                              <span className="font-mono text-on-surface">
-                                {alertDetailQuery.data.severity}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="font-semibold text-on-surface-muted">
-                                Type:{' '}
-                              </span>
-                              <span className="font-mono text-on-surface">
-                                {alertDetailQuery.data.type}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="font-semibold text-on-surface-muted">
-                                Status:{' '}
-                              </span>
-                              <span className="font-mono text-on-surface">
-                                {alertDetailQuery.data.status}
-                              </span>
-                            </div>
-                          </div>
-                          {alertDetailQuery.data.metadata &&
-                            Object.keys(alertDetailQuery.data.metadata).length >
-                              0 && (
-                              <details className="pt-1">
-                                <summary className="cursor-pointer font-medium text-primary hover:underline">
-                                  Technical details
-                                </summary>
-                                <pre className="mt-2 overflow-x-auto rounded border border-outline bg-surface p-2.5 font-mono text-on-surface-subtle">
-                                  {JSON.stringify(
-                                    alertDetailQuery.data.metadata,
-                                    null,
-                                    2,
-                                  )}
-                                </pre>
-                              </details>
-                            )}
-                        </div>
-                      ) : null}
+                      <AlertDetailsBox
+                        isLoading={alertDetailQuery.isLoading}
+                        error={alertDetailQuery.error}
+                        detail={alertDetailQuery.data}
+                      />
                     </div>
                   )}
                 </Card>
@@ -332,41 +500,17 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
 
       {tab === 'preferences' && (
         <Card className="space-y-4">
-          <h2 className="text-[16px] font-semibold text-on-surface">
-            Email Alert Preferences
-          </h2>
-          {prefsQuery.isLoading ? (
-            <p className="text-[13px] text-on-surface-muted">
-              Loading notification preferences...
-            </p>
-          ) : prefs ? (
-            (
-              [
-                ['emailEnabled', 'Email Notifications Enabled'],
-                ['criticalAlerts', 'Critical & High Security Alerts'],
-                ['warningAlerts', 'Warning & Configuration Drift Alerts'],
-                ['dailySummary', 'Daily Monitoring Summary'],
-                ['weeklySummary', 'Weekly Posture Digest'],
-              ] as const
-            ).map(([field, label]) => (
-              <label
-                key={field}
-                className="flex items-center justify-between rounded-lg border border-outline-subtle px-4 py-3 cursor-pointer"
-              >
-                <span className="text-[14px] font-medium text-on-surface">
-                  {label}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={prefs[field]}
-                  onChange={(e) =>
-                    updatePrefMutation.mutate({ [field]: e.target.checked })
-                  }
-                  className="h-4 w-4 accent-primary"
-                />
-              </label>
-            ))
-          ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[16px] font-semibold text-on-surface">
+              Email Alert Preferences
+            </h2>
+            {prefsSavedMsg && (
+              <span className="text-[12px] font-semibold text-pass">
+                {prefsSavedMsg}
+              </span>
+            )}
+          </div>
+          {preferencesBody}
         </Card>
       )}
 
@@ -381,40 +525,7 @@ function NotificationsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">
-              {logsQuery.isLoading ? (
-                <tr>
-                  <td
-                    colSpan={3}
-                    className="px-5 py-8 text-center text-on-surface-muted"
-                  >
-                    Loading delivery history...
-                  </td>
-                </tr>
-              ) : logs.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={3}
-                    className="px-5 py-8 text-center text-on-surface-muted"
-                  >
-                    No email delivery attempts recorded yet.
-                  </td>
-                </tr>
-              ) : (
-                logs.map((l) => (
-                  <tr key={l.id}>
-                    <td className="px-5 py-3 text-on-surface">
-                      {l.subject}
-                      {l.error && (
-                        <p className="text-[11px] text-error">{l.error}</p>
-                      )}
-                    </td>
-                    <td className="px-5 py-3 font-mono">{l.status}</td>
-                    <td className="px-5 py-3 text-on-surface-muted">
-                      {new Date(l.sentAt ?? l.createdAt).toLocaleString()}
-                    </td>
-                  </tr>
-                ))
-              )}
+              {logsTableBody}
             </tbody>
           </table>
           <Pagination

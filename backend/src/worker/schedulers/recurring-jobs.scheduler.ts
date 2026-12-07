@@ -12,7 +12,9 @@ import {
 import {
   CleanupExpiredScansPayload,
   MonitoringScanTickPayload,
+  RecoverStaleRunsPayload,
   RecurringHeartbeatPayload,
+  VerificationRecheckPayload,
 } from '../../infrastructure/queue/queue.types';
 import { RedisService } from '../../infrastructure/redis/redis.service';
 
@@ -22,6 +24,9 @@ export const PUBLIC_SCANS_CLEANUP_SCHEDULER_ID =
   'public-scans-cleanup-scheduler';
 export const MONITORING_SCAN_TICK_SCHEDULER_ID =
   'monitoring-scan-tick-scheduler';
+export const VERIFICATION_RECHECK_SCHEDULER_ID =
+  'verification-recheck-scheduler';
+export const MONITORING_RECOVERY_SCHEDULER_ID = 'monitoring-recovery-scheduler';
 
 /**
  * Worker-only recurring job scheduler.
@@ -100,6 +105,36 @@ export class RecurringJobsScheduler implements OnModuleInit {
         {
           name: MONITORING_JOBS.SCAN_TICK,
           data: monitoringTickPayload,
+        },
+      );
+
+      const recheckPayload: VerificationRecheckPayload = {
+        correlationId: 'scheduled-verification-recheck',
+        idempotencyKey: VERIFICATION_RECHECK_SCHEDULER_ID,
+        requestedAt: new Date().toISOString(),
+        batchSize: 25,
+      };
+      await this.monitoringQueue.upsertJobScheduler(
+        VERIFICATION_RECHECK_SCHEDULER_ID,
+        { every: 6 * 60 * 60 * 1_000 },
+        {
+          name: MONITORING_JOBS.VERIFICATION_RECHECK,
+          data: recheckPayload,
+        },
+      );
+
+      const recoveryPayload: RecoverStaleRunsPayload = {
+        correlationId: 'scheduled-monitoring-recovery',
+        idempotencyKey: MONITORING_RECOVERY_SCHEDULER_ID,
+        requestedAt: new Date().toISOString(),
+        maxAgeMinutes: 30,
+      };
+      await this.monitoringQueue.upsertJobScheduler(
+        MONITORING_RECOVERY_SCHEDULER_ID,
+        { every: 15 * 60 * 1_000 },
+        {
+          name: MONITORING_JOBS.RECOVER_STALE_RUNS,
+          data: recoveryPayload,
         },
       );
     }

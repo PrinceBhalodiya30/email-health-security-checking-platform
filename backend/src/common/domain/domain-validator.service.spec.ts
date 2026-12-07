@@ -15,6 +15,18 @@ describe('DomainValidatorService', () => {
     expect(validator.validateAndNormalize('  Example.COM. ')).toBe(
       'example.com',
     );
+    expect(validator.validateAndNormalize('MAIL.Example.com.')).toBe(
+      'mail.example.com',
+    );
+    expect(validator.validateAndNormalize('shop.example.com')).toBe(
+      'shop.example.com',
+    );
+    expect(validator.validateAndNormalize('domainpulse.aclclouds.online')).toBe(
+      'domainpulse.aclclouds.online',
+    );
+    expect(validator.validateAndNormalize('api.staging.example.com')).toBe(
+      'api.staging.example.com',
+    );
     expect(validator.validateAndNormalize('mail.sub.example.co.uk')).toBe(
       'mail.sub.example.co.uk',
     );

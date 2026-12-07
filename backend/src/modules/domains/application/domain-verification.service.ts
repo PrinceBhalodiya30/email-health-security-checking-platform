@@ -24,19 +24,84 @@ import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checke
 
 export const VERIFICATION_TXT_SUBDOMAIN = '_emailhealth-verify';
 export const VERIFICATION_TXT_PREFIX = 'emailhealth-verify=';
+export const VERIFICATION_TXT_ALT_PREFIX = 'emailhealth-verification=';
+
+/**
+ * Joins split DNS TXT chunks, strips optional outer quotes/whitespace, and
+ * extracts the token from records formatted as `emailhealth-verify=<token>`
+ * (or `emailhealth-verification=<token>`). Bare tokens without the prefix are
+ * ignored.
+ */
+export function extractVerificationTokens(txtRows: string[][]): string[] {
+  return txtRows
+    .map((chunks) =>
+      chunks
+        .join('')
+        .trim()
+        .replace(/^"(.*)"$/, '$1')
+        .trim(),
+    )
+    .map((record) => {
+      const lower = record.toLowerCase();
+      if (lower.startsWith(VERIFICATION_TXT_PREFIX)) {
+        return record.slice(VERIFICATION_TXT_PREFIX.length).trim();
+      }
+      if (lower.startsWith(VERIFICATION_TXT_ALT_PREFIX)) {
+        return record.slice(VERIFICATION_TXT_ALT_PREFIX.length).trim();
+      }
+      return '';
+    })
+    .filter((token) => token.length > 0);
+}
+
+/**
+ * Builds SHA-256 hashes for observed verification TXT records.
+ * Hashes the canonical `emailhealth-verify=<token>` value as well as the
+ * bare `<token>` for backward compatibility with existing challenges.
+ */
+export function buildObservedVerificationHashes(
+  txtRows: string[][],
+): Set<string> {
+  const hashes = new Set<string>();
+  for (const token of extractVerificationTokens(txtRows)) {
+    hashes.add(sha256Hex(`${VERIFICATION_TXT_PREFIX}${token}`));
+    hashes.add(sha256Hex(token));
+  }
+  return hashes;
+}
+
+export type DomainVerificationLifecycleStatus =
+  'PENDING' | 'VERIFIED' | 'EXPIRED' | 'FAILED' | 'TEMPORARILY_UNAVAILABLE';
 
 export interface VerificationChallengeResult {
   verificationId: string;
   domainId: string;
   domain: string;
+  recordType: 'TXT';
   txtName: string;
   txtValue: string;
   expiresAt: string;
 }
 
+export interface VerificationStatusResult {
+  domainId: string;
+  domain: string;
+  verificationStatus: DomainVerificationLifecycleStatus;
+  method: string;
+  txtName: string;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+  failureCount: number;
+  graceUntil: string | null;
+  hasActiveChallenge: boolean;
+  challengeExpiresAt: string | null;
+}
+
 export interface VerifyOwnershipResult {
   verified: boolean;
   status: 'VERIFIED' | 'RECORD_NOT_FOUND' | 'MISMATCH' | 'DNS_ERROR';
+  verificationStatus: DomainVerificationLifecycleStatus;
+  method: 'DNS_TXT';
   txtName: string;
   verifiedAt: string | null;
   message: string;
@@ -85,9 +150,14 @@ export class DomainVerificationService {
       );
     }
 
-    const rawToken = generateOpaqueToken(24);
-    const tokenHash = sha256Hex(rawToken);
-    const expiresAt = new Date(Date.now() + 48 * 3600 * 1000);
+    const ttlHours = this.configService.get<number>(
+      'DOMAIN_VERIFICATION_TTL_HOURS',
+      48,
+    );
+    const rawToken = generateOpaqueToken(32);
+    const txtValue = `${VERIFICATION_TXT_PREFIX}${rawToken}`;
+    const tokenHash = sha256Hex(txtValue);
+    const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000);
 
     const record = await this.prisma.domain_verifications.create({
       data: {
@@ -112,9 +182,100 @@ export class DomainVerificationService {
       verificationId: record.id,
       domainId: domain.id,
       domain: domain.name,
+      recordType: 'TXT',
       txtName: `${VERIFICATION_TXT_SUBDOMAIN}.${domain.name}`,
-      txtValue: `${VERIFICATION_TXT_PREFIX}${rawToken}`,
+      txtValue,
       expiresAt: record.expires_at.toISOString(),
+    };
+  }
+
+  async regenerateChallenge(
+    domainId: string,
+    organisationId: string,
+    userId: string,
+  ): Promise<VerificationChallengeResult> {
+    const now = new Date();
+    await this.prisma.domain_verifications.updateMany({
+      where: {
+        domain_id: domainId,
+        verified_at: null,
+        revoked_at: null,
+      },
+      data: { revoked_at: now },
+    });
+
+    const challenge = await this.issueChallenge(
+      domainId,
+      organisationId,
+      userId,
+    );
+
+    await this.prisma.audit_logs.create({
+      data: {
+        actor_user_id: userId,
+        organisation_id: organisationId,
+        action: 'domain.verification_challenge_regenerated',
+        entity_type: 'domain',
+        entity_id: domainId,
+      },
+    });
+
+    return challenge;
+  }
+
+  async getVerificationStatus(
+    domainId: string,
+    organisationId: string,
+  ): Promise<VerificationStatusResult> {
+    const domain = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        organisation_id: organisationId,
+        deleted_at: null,
+      },
+    });
+    if (!domain) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const now = new Date();
+    const activeChallenge = await this.prisma.domain_verifications.findFirst({
+      where: {
+        domain_id: domain.id,
+        method: 'DNS_TXT',
+        verified_at: null,
+        revoked_at: null,
+        expires_at: { gt: now },
+      },
+      orderBy: { created_at: 'desc' },
+    });
+
+    let verificationStatus: DomainVerificationLifecycleStatus =
+      domain.verification_status ??
+      (domain.verified_at ? 'VERIFIED' : 'PENDING');
+
+    if (!domain.verified_at && !activeChallenge) {
+      const latestChallenge = await this.prisma.domain_verifications.findFirst({
+        where: { domain_id: domain.id, method: 'DNS_TXT', revoked_at: null },
+        orderBy: { created_at: 'desc' },
+      });
+      if (latestChallenge && latestChallenge.expires_at <= now) {
+        verificationStatus = 'EXPIRED';
+      }
+    }
+
+    return {
+      domainId: domain.id,
+      domain: domain.name,
+      verificationStatus,
+      method: domain.verification_method ?? 'DNS_TXT',
+      txtName: `${VERIFICATION_TXT_SUBDOMAIN}.${domain.name}`,
+      verifiedAt: domain.verified_at?.toISOString() ?? null,
+      lastCheckedAt: domain.last_verification_checked_at?.toISOString() ?? null,
+      failureCount: domain.verification_failure_count ?? 0,
+      graceUntil: domain.verification_grace_until?.toISOString() ?? null,
+      hasActiveChallenge: Boolean(activeChallenge),
+      challengeExpiresAt: activeChallenge?.expires_at.toISOString() ?? null,
     };
   }
 
@@ -158,6 +319,7 @@ export class DomainVerificationService {
         domain_id: domain.id,
         method: 'DNS_TXT',
         verified_at: null,
+        revoked_at: null,
         expires_at: { gt: now },
       },
       orderBy: { created_at: 'desc' },
@@ -178,6 +340,8 @@ export class DomainVerificationService {
         return {
           verified: false,
           status: 'RECORD_NOT_FOUND',
+          verificationStatus: 'PENDING',
+          method: 'DNS_TXT',
           txtName,
           verifiedAt: domain.verified_at?.toISOString() ?? null,
           message:
@@ -187,6 +351,8 @@ export class DomainVerificationService {
       return {
         verified: false,
         status: 'DNS_ERROR',
+        verificationStatus: 'TEMPORARILY_UNAVAILABLE',
+        method: 'DNS_TXT',
         txtName,
         verifiedAt: domain.verified_at?.toISOString() ?? null,
         message:
@@ -194,23 +360,21 @@ export class DomainVerificationService {
       };
     }
 
-    const observedTokens = txtRows
-      .map((chunks) => chunks.join('').trim())
-      .filter((s) => s.startsWith(VERIFICATION_TXT_PREFIX))
-      .map((s) => s.slice(VERIFICATION_TXT_PREFIX.length).trim())
-      .filter((t) => t.length > 0);
+    const observedTokens = extractVerificationTokens(txtRows);
 
     if (observedTokens.length === 0) {
       return {
         verified: false,
         status: 'RECORD_NOT_FOUND',
+        verificationStatus: 'PENDING',
+        method: 'DNS_TXT',
         txtName,
         verifiedAt: domain.verified_at?.toISOString() ?? null,
         message: `TXT record exists at ${txtName}, but no ${VERIFICATION_TXT_PREFIX} value was found.`,
       };
     }
 
-    const observedHashes = new Set(observedTokens.map((t) => sha256Hex(t)));
+    const observedHashes = buildObservedVerificationHashes(txtRows);
     const matched = activeChallenges.find((c) =>
       observedHashes.has(c.token_hash),
     );
@@ -219,6 +383,8 @@ export class DomainVerificationService {
       return {
         verified: false,
         status: 'MISMATCH',
+        verificationStatus: 'FAILED',
+        method: 'DNS_TXT',
         txtName,
         verifiedAt: domain.verified_at?.toISOString() ?? null,
         message:
@@ -248,7 +414,14 @@ export class DomainVerificationService {
 
       const updatedDomain = await tx.domains.update({
         where: { id: domain.id },
-        data: { verified_at: domain.verified_at ?? now },
+        data: {
+          verified_at: domain.verified_at ?? now,
+          verification_status: 'VERIFIED',
+          verification_method: 'DNS_TXT',
+          verification_failure_count: 0,
+          verification_grace_until: null,
+          last_verification_checked_at: now,
+        },
       });
 
       await tx.audit_logs.create({
@@ -272,6 +445,8 @@ export class DomainVerificationService {
     return {
       verified: true,
       status: 'VERIFIED',
+      verificationStatus: 'VERIFIED',
+      method: 'DNS_TXT',
       txtName,
       verifiedAt: verifiedAt.toISOString(),
       message: 'Domain ownership verified via live DNS TXT lookup.',

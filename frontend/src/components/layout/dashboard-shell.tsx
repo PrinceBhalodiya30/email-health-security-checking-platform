@@ -7,7 +7,11 @@ import { useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { AuthUser, useAuthSession } from '@/features/auth/use-auth';
+import {
+  AuthUser,
+  resolveActiveOrgId,
+  useAuthSession,
+} from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import {
   clearPendingClaimScan,
@@ -26,16 +30,12 @@ export function DashboardShell({
 }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { data: user, isLoading, isError } = useAuthSession();
+  const { data: user, isLoading, isFetching, isError } = useAuthSession();
   const processedPostAuthRef = useRef(false);
   const [postAuthNotice, setPostAuthNotice] = useState<string | null>(null);
   const [postAuthError, setPostAuthError] = useState<string | null>(null);
 
-  const activeOrgId =
-    user?.activeOrganisationId ??
-    user?.defaultOrganisationId ??
-    user?.memberships?.[0]?.organisationId ??
-    '';
+  const activeOrgId = resolveActiveOrgId(user);
 
   useEffect(() => {
     if (!user || !activeOrgId || processedPostAuthRef.current) {
@@ -112,13 +112,50 @@ export function DashboardShell({
     void runPostAuth();
   }, [user, activeOrgId, queryClient, router]);
 
-  const isAuthenticated = Boolean(!isLoading && !isError && user && activeOrgId);
+  const isAuthenticated = Boolean(
+    !isLoading && !isError && user && activeOrgId,
+  );
 
   useEffect(() => {
-    if (!isLoading && (isError || !user || !activeOrgId)) {
+    if (!isLoading && !isFetching && (isError || !user || !activeOrgId)) {
+      queryClient.removeQueries({ queryKey: ['auth', 'me'] });
       router.replace('/login');
     }
-  }, [isLoading, isError, user, activeOrgId, router]);
+  }, [isLoading, isFetching, isError, user, activeOrgId, queryClient, router]);
+
+  let mainContent: ReactNode;
+  if (isLoading) {
+    mainContent = (
+      <div className="flex items-center justify-center py-24">
+        <Loader2 className="h-7 w-7 animate-spin text-primary" />
+      </div>
+    );
+  } else if (isError || !user || !activeOrgId) {
+    mainContent = (
+      <Card className="mx-auto max-w-md text-center">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary-container text-primary">
+          <Lock className="h-6 w-6" aria-hidden="true" />
+        </span>
+        <h1 className="mt-4 text-[20px] font-bold text-on-surface">
+          Sign in to access your workspace
+        </h1>
+        <p className="mt-2 text-[14px] text-on-surface-subtle">
+          Your organisations, claimed scans, managed domains, and monitoring
+          alerts are protected.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Link href="/login" className={getButtonClassName('primary', 'md')}>
+            Sign In
+          </Link>
+          <Link href="/" className={getButtonClassName('secondary', 'md')}>
+            Public Scanner
+          </Link>
+        </div>
+      </Card>
+    );
+  } else {
+    mainContent = children({ user, activeOrgId });
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
@@ -141,40 +178,7 @@ export function DashboardShell({
             </div>
           )}
 
-          {isLoading ? (
-            <div className="flex items-center justify-center py-24">
-              <Loader2 className="h-7 w-7 animate-spin text-primary" />
-            </div>
-          ) : isError || !user || !activeOrgId ? (
-            <Card className="mx-auto max-w-md text-center">
-              <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary-container text-primary">
-                <Lock className="h-6 w-6" aria-hidden="true" />
-              </span>
-              <h1 className="mt-4 text-[20px] font-bold text-on-surface">
-                Sign in to access your workspace
-              </h1>
-              <p className="mt-2 text-[14px] text-on-surface-subtle">
-                Your organisations, claimed scans, managed domains, and
-                monitoring alerts are protected.
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <Link
-                  href="/login"
-                  className={getButtonClassName('primary', 'md')}
-                >
-                  Sign In
-                </Link>
-                <Link
-                  href="/"
-                  className={getButtonClassName('secondary', 'md')}
-                >
-                  Public Scanner
-                </Link>
-              </div>
-            </Card>
-          ) : (
-            children({ user, activeOrgId })
-          )}
+          {mainContent}
         </div>
       </main>
     </div>

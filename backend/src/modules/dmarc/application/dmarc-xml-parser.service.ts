@@ -1,4 +1,4 @@
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { XMLParser } from 'fast-xml-parser';
 
@@ -18,6 +18,7 @@ export interface ParsedDmarcRecord {
   spfDomain: string | null;
   headerFrom: string | null;
   envelopeFrom: string | null;
+  overrideReasons?: Array<{ type: string; comment: string | null }>;
 }
 
 export interface ParsedDmarcReport {
@@ -46,11 +47,56 @@ export class DmarcXmlParserService {
     isArray: (tagName: string) => tagName === 'record',
   });
 
-  parseBuffer(rawBuffer: Buffer, isGzip: boolean): ParsedDmarcReport {
+  parseAttachment(
+    rawBuffer: Buffer,
+    filenameOrMime: string,
+    maxCompressedBytes = MAX_COMPRESSED_DMARC_BYTES,
+    maxUncompressedBytes = MAX_UNCOMPRESSED_DMARC_BYTES,
+  ): ParsedDmarcReport {
+    const lower = filenameOrMime.toLowerCase();
+    if (lower.endsWith('.zip') || lower.includes('application/zip')) {
+      const xmlBuf = this.extractSingleXmlFromZip(
+        rawBuffer,
+        maxCompressedBytes,
+        maxUncompressedBytes,
+      );
+      return this.parseXmlText(xmlBuf.toString('utf8'));
+    }
+    if (
+      lower.endsWith('.gz') ||
+      lower.includes('gzip') ||
+      lower.endsWith('.xml.gz')
+    ) {
+      return this.parseBuffer(
+        rawBuffer,
+        true,
+        maxCompressedBytes,
+        maxUncompressedBytes,
+      );
+    }
+    if (lower.endsWith('.xml') || lower.includes('xml')) {
+      return this.parseBuffer(
+        rawBuffer,
+        false,
+        maxCompressedBytes,
+        maxUncompressedBytes,
+      );
+    }
+    throw new BadRequestException(
+      `Unsupported DMARC attachment type: ${filenameOrMime}`,
+    );
+  }
+
+  parseBuffer(
+    rawBuffer: Buffer,
+    isGzip: boolean,
+    maxCompressedBytes = MAX_COMPRESSED_DMARC_BYTES,
+    maxUncompressedBytes = MAX_UNCOMPRESSED_DMARC_BYTES,
+  ): ParsedDmarcReport {
     if (rawBuffer.length === 0) {
       throw new BadRequestException('DMARC report payload is empty.');
     }
-    if (rawBuffer.length > MAX_COMPRESSED_DMARC_BYTES) {
+    if (rawBuffer.length > maxCompressedBytes) {
       throw new BadRequestException(
         'DMARC report exceeds maximum allowed upload size.',
       );
@@ -60,7 +106,7 @@ export class DmarcXmlParserService {
     if (isGzip) {
       try {
         const inflated = gunzipSync(rawBuffer, {
-          maxOutputLength: MAX_UNCOMPRESSED_DMARC_BYTES,
+          maxOutputLength: maxUncompressedBytes,
         });
         xmlText = inflated.toString('utf8');
       } catch {
@@ -69,7 +115,7 @@ export class DmarcXmlParserService {
         );
       }
     } else {
-      if (rawBuffer.length > MAX_UNCOMPRESSED_DMARC_BYTES) {
+      if (rawBuffer.length > maxUncompressedBytes) {
         throw new BadRequestException(
           'DMARC XML exceeds maximum allowed size.',
         );
@@ -77,6 +123,84 @@ export class DmarcXmlParserService {
       xmlText = rawBuffer.toString('utf8');
     }
 
+    return this.parseXmlText(xmlText);
+  }
+
+  private extractSingleXmlFromZip(
+    zipBuffer: Buffer,
+    maxCompressedBytes: number,
+    maxUncompressedBytes: number,
+  ): Buffer {
+    if (zipBuffer.length === 0 || zipBuffer.length > maxCompressedBytes) {
+      throw new BadRequestException(
+        'ZIP DMARC attachment is empty or exceeds size limit.',
+      );
+    }
+    // Local file header signature: 0x04034b50
+    if (zipBuffer.length < 30 || zipBuffer.readUInt32LE(0) !== 0x04034b50) {
+      throw new BadRequestException('Invalid ZIP DMARC archive.');
+    }
+    const flags = zipBuffer.readUInt16LE(6);
+    if ((flags & 0x0001) !== 0) {
+      throw new BadRequestException(
+        'Encrypted ZIP archives are not supported.',
+      );
+    }
+    const compressionMethod = zipBuffer.readUInt16LE(8);
+    const compressedSize = zipBuffer.readUInt32LE(18);
+    const uncompressedSize = zipBuffer.readUInt32LE(22);
+    const fileNameLength = zipBuffer.readUInt16LE(26);
+    const extraFieldLength = zipBuffer.readUInt16LE(28);
+    const dataOffset = 30 + fileNameLength + extraFieldLength;
+
+    if (
+      uncompressedSize > maxUncompressedBytes ||
+      dataOffset > zipBuffer.length
+    ) {
+      throw new BadRequestException(
+        'ZIP DMARC entry exceeds maximum uncompressed size limit.',
+      );
+    }
+
+    const entryName = zipBuffer
+      .subarray(30, 30 + fileNameLength)
+      .toString('utf8')
+      .toLowerCase();
+    if (!entryName.endsWith('.xml')) {
+      throw new BadRequestException(
+        'ZIP archive must contain an .xml DMARC report.',
+      );
+    }
+
+    const endOffset =
+      compressedSize > 0
+        ? Math.min(zipBuffer.length, dataOffset + compressedSize)
+        : zipBuffer.length;
+    const compressedData = zipBuffer.subarray(dataOffset, endOffset);
+
+    if (compressionMethod === 0) {
+      if (compressedData.length > maxUncompressedBytes) {
+        throw new BadRequestException('ZIP entry exceeds uncompressed limit.');
+      }
+      return compressedData;
+    }
+    if (compressionMethod === 8) {
+      try {
+        return inflateRawSync(compressedData, {
+          maxOutputLength: maxUncompressedBytes,
+        });
+      } catch {
+        throw new BadRequestException(
+          'Invalid deflate ZIP DMARC entry or decompression bomb detected.',
+        );
+      }
+    }
+    throw new BadRequestException(
+      `Unsupported ZIP compression method: ${compressionMethod}`,
+    );
+  }
+
+  private parseXmlText(xmlText: string): ParsedDmarcReport {
     if (/<!DOCTYPE|<!ENTITY/i.test(xmlText)) {
       throw new BadRequestException(
         'XML DTD declarations and external entities are forbidden.',
@@ -195,6 +319,18 @@ export class DmarcXmlParserService {
     const firstDkim = dkimAuthArr[0];
     const firstSpf = spfAuthArr[0];
 
+    const rawReasons = Array.isArray(policyEval?.reason)
+      ? (policyEval.reason as Array<Record<string, unknown>>)
+      : policyEval?.reason
+        ? [policyEval.reason as Record<string, unknown>]
+        : [];
+    const overrideReasons = rawReasons
+      .map((r) => ({
+        type: this.asNonEmptyString(r.type) ?? 'other',
+        comment: this.asNonEmptyString(r.comment),
+      }))
+      .filter((r) => r.type.length > 0);
+
     return {
       sourceIp,
       count,
@@ -212,6 +348,7 @@ export class DmarcXmlParserService {
       envelopeFrom:
         this.asNonEmptyString(identifiers?.envelope_from)?.toLowerCase() ??
         null,
+      ...(overrideReasons.length > 0 ? { overrideReasons } : {}),
     };
   }
 

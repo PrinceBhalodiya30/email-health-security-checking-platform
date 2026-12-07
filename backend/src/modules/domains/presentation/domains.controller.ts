@@ -116,6 +116,15 @@ export class DomainsController {
     return this.domainsService.removeDomain(domainId, orgId, ctx.userId);
   }
 
+  @Get(':domainId/verification')
+  @ApiOperation({ summary: 'Get domain DNS TXT ownership verification status' })
+  async getVerificationStatus(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+  ) {
+    return this.verificationService.getVerificationStatus(domainId, orgId);
+  }
+
   @Post(':domainId/verify/challenge')
   @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
   @HttpCode(HttpStatus.CREATED)
@@ -128,6 +137,25 @@ export class DomainsController {
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
     return this.verificationService.issueChallenge(domainId, orgId, ctx.userId);
+  }
+
+  @Post(':domainId/verification/regenerate')
+  @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary:
+      'Revoke active challenges and generate a fresh DNS TXT verification token',
+  })
+  async regenerateVerificationChallenge(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.verificationService.regenerateChallenge(
+      domainId,
+      orgId,
+      ctx.userId,
+    );
   }
 
   @Post(':domainId/verify')

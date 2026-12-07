@@ -3,12 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  DomainValidatorService,
-  HOSTED_ADDRESS_ERROR_MESSAGE,
-  InvalidDomainError,
-} from '../../../common/domain/domain-validator.service';
-import { resolveDomainInput } from '../../../common/domain/registrable-domain';
+import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from './domain-verification.service';
 
@@ -27,14 +22,9 @@ export class DomainsService {
     dnsProvider?: string;
     mailProvider?: string;
   }) {
-    const validatedDomain = this.domainValidator.validateAndNormalize(
+    const normalized = this.domainValidator.validateAndNormalize(
       input.rawDomain,
     );
-    const resolution = resolveDomainInput(validatedDomain);
-    if (resolution.isHostedAddress) {
-      throw new InvalidDomainError(HOSTED_ADDRESS_ERROR_MESSAGE);
-    }
-    const normalized = resolution.registrable ?? validatedDomain;
 
     const existing = await this.prisma.domains.findFirst({
       where: {
@@ -46,6 +36,21 @@ export class DomainsService {
     if (existing) {
       throw new ConflictException(
         `Domain ${normalized} is already managed in this organisation.`,
+      );
+    }
+
+    const claimedElsewhere = await this.prisma.domains.findFirst({
+      where: {
+        name: normalized,
+        deleted_at: null,
+        verified_at: { not: null },
+        organisation_id: { not: input.organisationId },
+      },
+      select: { id: true },
+    });
+    if (claimedElsewhere) {
+      throw new ConflictException(
+        `Domain ${normalized} is already verified by another organisation.`,
       );
     }
 
@@ -222,17 +227,22 @@ export class DomainsService {
     organisation_id: string;
     name: string;
     verified_at: Date | null;
+    verification_status?: string;
     dns_provider: string | null;
     mail_provider: string | null;
     current_score: number | null;
     current_grade: string | null;
     created_at: Date;
   }) {
+    const isVerified = row.verified_at !== null;
     return {
       id: row.id,
       organisationId: row.organisation_id,
       name: row.name,
-      isVerified: row.verified_at !== null,
+      status: isVerified ? 'VERIFIED' : 'PENDING_VERIFICATION',
+      verificationStatus:
+        row.verification_status ?? (isVerified ? 'VERIFIED' : 'PENDING'),
+      isVerified,
       verifiedAt: row.verified_at?.toISOString() ?? null,
       dnsProvider: row.dns_provider,
       mailProvider: row.mail_provider,

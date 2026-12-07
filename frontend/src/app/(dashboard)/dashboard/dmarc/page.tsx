@@ -1,12 +1,22 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileUp, Info } from 'lucide-react';
+import { Check, Copy, FileUp, Info, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
+import {
+  DmarcReportListItem,
+  DmarcSendingSourceItem,
+  DmarcSetupResponse,
+  fetchDmarcReports,
+  fetchDmarcSetup,
+  fetchDmarcSources,
+  rotateDmarcSetup,
+} from '@/features/protection/api/protection.api';
 import { apiRequest } from '@/lib/api/client';
 
 interface ManagedDomain {
@@ -32,12 +42,332 @@ interface DmarcSummary {
   limitation: string;
 }
 
-function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) {
+function getSetupStatusLabel(
+  operationalStatus: DmarcSetupResponse['operationalStatus'],
+  reportCount: number,
+): string {
+  if (operationalStatus !== 'OPERATIONAL') {
+    return 'Inbound Not Configured';
+  }
+  return reportCount > 0 ? 'Receiving Reports' : 'Inbound Configured';
+}
+
+function getSourceBadgeStatus(
+  classification: DmarcSendingSourceItem['classification'],
+): string {
+  if (classification === 'SUSPICIOUS_SOURCE') return 'FAIL';
+  if (classification === 'KNOWN_LEGITIMATE') return 'PASS';
+  return 'WARN';
+}
+
+function DmarcSetupCard({
+  setup,
+  reportCount,
+  isRotating,
+  onRotate,
+}: Readonly<{
+  setup: DmarcSetupResponse | undefined;
+  reportCount: number;
+  isRotating: boolean;
+  onRotate: () => void;
+}>) {
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  const copyField = (field: string, value: string) => {
+    void navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 1500);
+  };
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Info className="h-4 w-4 text-primary" aria-hidden="true" />
+          <h2 className="text-[16px] font-semibold text-on-surface">
+            DMARC Aggregate Reporting Setup
+          </h2>
+        </div>
+        {setup && (
+          <div className="flex items-center gap-2">
+            <StatusBadge
+              status={setup.operationalStatus === 'OPERATIONAL' ? 'PASS' : 'WARN'}
+            />
+            <span className="text-[12px] text-on-surface-subtle">
+              {getSetupStatusLabel(setup.operationalStatus, reportCount)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {setup && (
+        <div className="space-y-2.5 text-[13px] text-on-surface-subtle">
+          <p>{setup.statusNote}</p>
+          {setup.ruaValue && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2">
+              <div className="min-w-0">
+                <span className="text-[11px] font-semibold uppercase text-on-surface-muted">
+                  Reporting Address (rua)
+                </span>
+                <p className="font-mono text-[12px] text-on-surface break-all">
+                  {setup.ruaValue}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => copyField('rua', setup.ruaValue ?? '')}
+                >
+                  {copiedField === 'rua' ? (
+                    <Check className="h-3.5 w-3.5 text-pass" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedField === 'rua' ? 'Copied' : 'Copy'}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={isRotating}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        'Rotate DMARC reporting address? You will need to update your _dmarc TXT record with the new address.',
+                      )
+                    ) {
+                      onRotate();
+                    }
+                  }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Rotate</span>
+                </Button>
+              </div>
+            </div>
+          )}
+          {setup.suggestedDmarcRecord && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2">
+              <div className="min-w-0">
+                <span className="text-[11px] font-semibold uppercase text-on-surface-muted">
+                  Suggested _dmarc TXT Record
+                </span>
+                <p className="font-mono text-[12px] text-on-surface break-all">
+                  {setup.suggestedDmarcRecord}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  copyField('record', setup.suggestedDmarcRecord ?? '')
+                }
+              >
+                {copiedField === 'record' ? (
+                  <Check className="h-3.5 w-3.5 text-pass" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copiedField === 'record' ? 'Copied' : 'Copy'}</span>
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function DmarcSourcesCard({
+  sources,
+  summarySources,
+  sourcePage,
+  limit,
+  total,
+  isLoading,
+  onPageChange,
+}: Readonly<{
+  sources: DmarcSendingSourceItem[];
+  summarySources: DmarcSummary['sources']['items'];
+  sourcePage: number;
+  limit: number;
+  total: number;
+  isLoading: boolean;
+  onPageChange: (page: number) => void;
+}>) {
+  let rows: React.ReactNode;
+  if (sources.length > 0) {
+    rows = sources.map((src) => (
+      <tr key={src.id}>
+        <td className="px-5 py-3 font-mono font-semibold text-on-surface">
+          {src.sourceIp}
+        </td>
+        <td className="px-5 py-3 font-mono">{src.totalMessages}</td>
+        <td className="px-5 py-3 font-mono text-[12px] text-on-surface-subtle">
+          SPF {src.spfPassCount} · DKIM {src.dkimPassCount} · Aligned{' '}
+          {src.dmarcAlignedCount}
+        </td>
+        <td className="px-5 py-3">
+          <StatusBadge status={getSourceBadgeStatus(src.classification)} />
+          <span className="ml-2 font-mono text-[11px] text-on-surface-subtle">
+            {src.classification}
+          </span>
+        </td>
+        <td className="px-5 py-3 text-[12px] text-on-surface-muted">
+          {new Date(src.lastSeenAt).toLocaleDateString()}
+        </td>
+      </tr>
+    ));
+  } else if (summarySources.length > 0) {
+    rows = summarySources.map((src) => (
+      <tr key={src.sourceIp}>
+        <td className="px-5 py-3 font-mono font-semibold text-on-surface">
+          {src.sourceIp}
+        </td>
+        <td className="px-5 py-3 font-mono">{src.count}</td>
+        <td className="px-5 py-3 font-mono text-[12px]">
+          Unaligned: {src.unalignedCount}
+        </td>
+        <td className="px-5 py-3">
+          <StatusBadge status={src.requiresInvestigation ? 'WARN' : 'PASS'} />
+          <span className="ml-2 text-[12px] text-on-surface-subtle">
+            {src.requiresInvestigation ? 'Needs Investigation' : 'Aligned'}
+          </span>
+        </td>
+        <td className="px-5 py-3 text-[12px] text-on-surface-muted">—</td>
+      </tr>
+    ));
+  } else {
+    rows = (
+      <tr>
+        <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+          No DMARC report records ingested for this domain yet.
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <Card className="p-0 overflow-hidden">
+      <div className="border-b border-outline-subtle px-5 py-4">
+        <h2 className="text-[16px] font-semibold text-on-surface">
+          Classified Sending Sources
+        </h2>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-[13px]">
+          <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
+            <tr>
+              <th className="px-5 py-3">Source IP</th>
+              <th className="px-5 py-3">Messages</th>
+              <th className="px-5 py-3">SPF / DKIM / Aligned</th>
+              <th className="px-5 py-3">Classification</th>
+              <th className="px-5 py-3">Observed</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-outline-subtle">{rows}</tbody>
+        </table>
+      </div>
+      <Pagination
+        page={sourcePage}
+        limit={limit}
+        total={total}
+        onPageChange={onPageChange}
+        isLoading={isLoading}
+      />
+    </Card>
+  );
+}
+
+function DmarcReportsTableCard({
+  reports,
+  reportsPage,
+  limit,
+  total,
+  isLoading,
+  onPageChange,
+}: Readonly<{
+  reports: DmarcReportListItem[];
+  reportsPage: number;
+  limit: number;
+  total: number;
+  isLoading: boolean;
+  onPageChange: (page: number) => void;
+}>) {
+  return (
+    <Card className="p-0 overflow-hidden">
+      <div className="border-b border-outline-subtle px-5 py-4">
+        <h2 className="text-[16px] font-semibold text-on-surface">
+          Ingested DMARC Aggregate Reports
+        </h2>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-[13px]">
+          <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
+            <tr>
+              <th className="px-5 py-3">Reporting Org</th>
+              <th className="px-5 py-3">Report ID</th>
+              <th className="px-5 py-3">Date Range</th>
+              <th className="px-5 py-3">Messages</th>
+              <th className="px-5 py-3">Policy</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-outline-subtle">
+            {reports.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={5}
+                  className="px-5 py-8 text-center text-on-surface-muted"
+                >
+                  No DMARC reports persisted yet.
+                </td>
+              </tr>
+            ) : (
+              reports.map((rep) => (
+                <tr key={rep.id}>
+                  <td className="px-5 py-3 font-semibold text-on-surface">
+                    {rep.orgName}
+                  </td>
+                  <td className="px-5 py-3 font-mono text-[12px] text-on-surface-subtle">
+                    {rep.reportId}
+                  </td>
+                  <td className="px-5 py-3 text-[12px] text-on-surface-muted">
+                    {new Date(rep.dateBegin).toLocaleDateString()} –{' '}
+                    {new Date(rep.dateEnd).toLocaleDateString()}
+                  </td>
+                  <td className="px-5 py-3 font-mono text-[12px]">
+                    {rep.recordCount} ({rep.alignedCount} aligned /{' '}
+                    {rep.failedCount} failed)
+                  </td>
+                  <td className="px-5 py-3 font-mono text-[12px]">
+                    p={rep.policy?.p ?? '—'}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      <Pagination
+        page={reportsPage}
+        limit={limit}
+        total={total}
+        onPageChange={onPageChange}
+        isLoading={isLoading}
+      />
+    </Card>
+  );
+}
+
+function DmarcReportsContent({
+  activeOrgId,
+}: Readonly<{ activeOrgId: string }>) {
   const queryClient = useQueryClient();
   const [selectedDomainId, setSelectedDomainId] = useState<string>('');
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [sourcePage, setSourcePage] = useState(1);
+  const [reportsPage, setReportsPage] = useState(1);
 
   const domainsQuery = useQuery({
     queryKey: ['domains', activeOrgId],
@@ -57,6 +387,12 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
     ? selectedDomainId
     : (verifiedDomains[0]?.id ?? '');
 
+  const setupQuery = useQuery({
+    queryKey: ['dmarc-setup', activeOrgId, effectiveDomainId],
+    enabled: Boolean(effectiveDomainId),
+    queryFn: () => fetchDmarcSetup(activeOrgId, effectiveDomainId),
+  });
+
   const summaryQuery = useQuery({
     queryKey: ['dmarc-summary', activeOrgId, effectiveDomainId, sourcePage],
     enabled: Boolean(effectiveDomainId),
@@ -64,6 +400,37 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
       apiRequest<DmarcSummary>(
         `/organisations/${activeOrgId}/domains/${effectiveDomainId}/dmarc/summary?page=${sourcePage}&limit=20`,
       ),
+  });
+
+  const sourcesQuery = useQuery({
+    queryKey: ['dmarc-sources', activeOrgId, effectiveDomainId, sourcePage],
+    enabled: Boolean(effectiveDomainId),
+    queryFn: () =>
+      fetchDmarcSources(activeOrgId, effectiveDomainId, sourcePage, 20),
+  });
+
+  const reportsQuery = useQuery({
+    queryKey: ['dmarc-reports', activeOrgId, effectiveDomainId, reportsPage],
+    enabled: Boolean(effectiveDomainId),
+    queryFn: () =>
+      fetchDmarcReports(activeOrgId, effectiveDomainId, reportsPage, 10),
+  });
+
+  const rotateMutation = useMutation({
+    mutationFn: () => rotateDmarcSetup(activeOrgId, effectiveDomainId),
+    onSuccess: () => {
+      setUploadErr(null);
+      void queryClient.invalidateQueries({
+        queryKey: ['dmarc-setup', activeOrgId, effectiveDomainId],
+      });
+    },
+    onError: (err: unknown) => {
+      setUploadErr(
+        err instanceof Error
+          ? err.message
+          : 'Unable to rotate reporting address.',
+      );
+    },
   });
 
   const ingestMutation = useMutation({
@@ -78,7 +445,7 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
       const chunkSize = 0x8000;
       const chunks: string[] = [];
       for (let i = 0; i < bytes.length; i += chunkSize) {
-        chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+        chunks.push(String.fromCodePoint(...bytes.subarray(i, i + chunkSize)));
       }
       const contentBase64 = btoa(chunks.join(''));
       const isGzip = file.name.toLowerCase().endsWith('.gz');
@@ -87,7 +454,7 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
         `/organisations/${activeOrgId}/domains/${effectiveDomainId}/dmarc/ingest`,
         {
           method: 'POST',
-          body: { contentBase64, isGzip },
+          body: { contentBase64, isGzip, filename: file.name },
         },
       );
     },
@@ -99,6 +466,12 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
       void queryClient.invalidateQueries({
         queryKey: ['dmarc-summary', activeOrgId, effectiveDomainId],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['dmarc-sources', activeOrgId, effectiveDomainId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['dmarc-reports', activeOrgId, effectiveDomainId],
+      });
     },
     onError: (err: unknown) => {
       setUploadMsg(null);
@@ -109,6 +482,176 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
   });
 
   const summary = summaryQuery.data;
+
+  let summarySection: React.ReactNode = null;
+  if (summaryQuery.isLoading) {
+    summarySection = (
+      <Card>
+        <p className="text-[13px] text-on-surface-muted">
+          Loading DMARC summary...
+        </p>
+      </Card>
+    );
+  } else if (summaryQuery.error) {
+    summarySection = (
+      <div
+        role="alert"
+        className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+      >
+        {summaryQuery.error instanceof Error
+          ? summaryQuery.error.message
+          : 'Unable to load DMARC summary.'}
+      </div>
+    );
+  } else if (summary) {
+    summarySection = (
+      <>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card>
+            <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+              Reports Ingested
+            </p>
+            <p className="mt-2 text-[28px] font-bold text-on-surface">
+              {summary.reportCount}
+            </p>
+          </Card>
+          <Card>
+            <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+              Total Messages
+            </p>
+            <p className="mt-2 text-[28px] font-bold text-on-surface">
+              {summary.totalMessages}
+            </p>
+          </Card>
+          <Card>
+            <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+              Alignment Rate
+            </p>
+            <p className="mt-2 text-[28px] font-bold text-on-surface">
+              {summary.alignmentRatePercent !== null
+                ? `${summary.alignmentRatePercent}%`
+                : '—'}
+            </p>
+          </Card>
+          <Card>
+            <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+              Dispositions
+            </p>
+            <p className="mt-2 font-mono text-[13px] text-on-surface">
+              None: {summary.dispositions.NONE} · Quar:{' '}
+              {summary.dispositions.QUARANTINE} · Rej:{' '}
+              {summary.dispositions.REJECT}
+            </p>
+          </Card>
+        </div>
+
+        <DmarcSourcesCard
+          sources={sourcesQuery.data?.items ?? []}
+          summarySources={summary.sources.items}
+          sourcePage={sourcePage}
+          limit={sourcesQuery.data?.limit ?? summary.sources.limit}
+          total={sourcesQuery.data?.total ?? summary.sources.total}
+          isLoading={sourcesQuery.isFetching || summaryQuery.isFetching}
+          onPageChange={setSourcePage}
+        />
+
+        <DmarcReportsTableCard
+          reports={reportsQuery.data?.items ?? []}
+          reportsPage={reportsPage}
+          limit={reportsQuery.data?.limit ?? 10}
+          total={reportsQuery.data?.total ?? 0}
+          isLoading={reportsQuery.isFetching}
+          onPageChange={setReportsPage}
+        />
+
+        <div className="flex items-start gap-2.5 rounded-xl border border-outline-subtle bg-surface p-4 text-[12px] text-on-surface-muted">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{summary.limitation}</span>
+        </div>
+      </>
+    );
+  }
+
+  let domainContent: React.ReactNode;
+  if (domainsQuery.isLoading) {
+    domainContent = (
+      <Card>
+        <p className="text-[14px] text-on-surface-muted">
+          Loading verified domains...
+        </p>
+      </Card>
+    );
+  } else if (verifiedDomains.length === 0) {
+    domainContent = (
+      <Card>
+        <p className="text-[14px] text-on-surface-subtle">
+          No DNS-verified domains yet. Verify a domain under{' '}
+          <strong>Managed Domains</strong> before ingesting DMARC aggregate
+          reports.
+        </p>
+      </Card>
+    );
+  } else {
+    domainContent = (
+      <>
+        <DmarcSetupCard
+          setup={setupQuery.data}
+          reportCount={summary?.reportCount ?? 0}
+          isRotating={rotateMutation.isPending}
+          onRotate={() => rotateMutation.mutate()}
+        />
+
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <FileUp className="h-5 w-5 text-primary" aria-hidden="true" />
+              <div>
+                <h2 className="text-[16px] font-semibold text-on-surface">
+                  Upload DMARC Aggregate Report (.xml / .xml.gz / .zip)
+                </h2>
+                <p className="text-[12px] text-on-surface-muted">
+                  DTDs, external entities, and decompression bombs are blocked
+                  automatically.
+                </p>
+              </div>
+            </div>
+            <label className="cursor-pointer">
+              <input
+                type="file"
+                accept=".xml,.gz,.xml.gz,.zip"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    ingestMutation.mutate(file);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <span className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-[13px] font-semibold text-on-primary hover:bg-primary/90">
+                {ingestMutation.isPending
+                  ? 'Uploading...'
+                  : 'Choose Report File'}
+              </span>
+            </label>
+          </div>
+
+          {uploadErr && (
+            <div className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container">
+              {uploadErr}
+            </div>
+          )}
+          {uploadMsg && (
+            <div className="mt-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+              {uploadMsg}
+            </div>
+          )}
+        </Card>
+
+        {summarySection}
+      </>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -151,216 +694,7 @@ function DmarcReportsContent({ activeOrgId }: Readonly<{ activeOrgId: string }>)
         </div>
       )}
 
-      {domainsQuery.isLoading ? (
-        <Card>
-          <p className="text-[14px] text-on-surface-muted">
-            Loading verified domains...
-          </p>
-        </Card>
-      ) : verifiedDomains.length === 0 ? (
-        <Card>
-          <p className="text-[14px] text-on-surface-subtle">
-            No DNS-verified domains yet. Verify a domain under{' '}
-            <strong>Managed Domains</strong> before ingesting DMARC aggregate
-            reports.
-          </p>
-        </Card>
-      ) : (
-        <>
-          <div className="flex items-start gap-2.5 rounded-xl border border-outline-subtle bg-surface-subtle p-4 text-[13px] text-on-surface-subtle">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <div>
-              <p className="font-semibold text-on-surface">
-                How to receive DMARC aggregate reports
-              </p>
-              <p className="mt-0.5">
-                Add{' '}
-                <code className="font-mono text-[12px]">
-                  rua=mailto:dmarc@yourdomain.com
-                </code>{' '}
-                to your <code className="font-mono text-[12px]">_dmarc</code>{' '}
-                DNS TXT record. Inbox providers like Gmail and Microsoft send
-                daily <code className="font-mono text-[12px]">.xml.gz</code>{' '}
-                reports there, which you can upload below.
-              </p>
-            </div>
-          </div>
-
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <FileUp className="h-5 w-5 text-primary" aria-hidden="true" />
-                <div>
-                  <h2 className="text-[16px] font-semibold text-on-surface">
-                    Upload DMARC Aggregate Report (.xml / .xml.gz)
-                  </h2>
-                  <p className="text-[12px] text-on-surface-muted">
-                    DTDs, external entities, and decompression bombs are blocked
-                    automatically.
-                  </p>
-                </div>
-              </div>
-              <label className="cursor-pointer">
-                <input
-                  type="file"
-                  accept=".xml,.gz,.xml.gz"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      ingestMutation.mutate(file);
-                    }
-                    e.target.value = '';
-                  }}
-                />
-                <span className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-[13px] font-semibold text-on-primary hover:bg-primary/90">
-                  {ingestMutation.isPending
-                    ? 'Uploading...'
-                    : 'Choose Report File'}
-                </span>
-              </label>
-            </div>
-
-            {uploadErr && (
-              <div className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container">
-                {uploadErr}
-              </div>
-            )}
-            {uploadMsg && (
-              <div className="mt-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
-                {uploadMsg}
-              </div>
-            )}
-          </Card>
-
-          {summaryQuery.isLoading ? (
-            <Card>
-              <p className="text-[13px] text-on-surface-muted">
-                Loading DMARC summary...
-              </p>
-            </Card>
-          ) : summaryQuery.error ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-            >
-              {summaryQuery.error instanceof Error
-                ? summaryQuery.error.message
-                : 'Unable to load DMARC summary.'}
-            </div>
-          ) : summary ? (
-            <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Card>
-                  <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-                    Reports Ingested
-                  </p>
-                  <p className="mt-2 text-[28px] font-bold text-on-surface">
-                    {summary.reportCount}
-                  </p>
-                </Card>
-                <Card>
-                  <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-                    Total Messages
-                  </p>
-                  <p className="mt-2 text-[28px] font-bold text-on-surface">
-                    {summary.totalMessages}
-                  </p>
-                </Card>
-                <Card>
-                  <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-                    Alignment Rate
-                  </p>
-                  <p className="mt-2 text-[28px] font-bold text-on-surface">
-                    {summary.alignmentRatePercent !== null
-                      ? `${summary.alignmentRatePercent}%`
-                      : '—'}
-                  </p>
-                </Card>
-                <Card>
-                  <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-                    Dispositions
-                  </p>
-                  <p className="mt-2 font-mono text-[13px] text-on-surface">
-                    None: {summary.dispositions.NONE} · Quar:{' '}
-                    {summary.dispositions.QUARANTINE} · Rej:{' '}
-                    {summary.dispositions.REJECT}
-                  </p>
-                </Card>
-              </div>
-
-              <Card className="p-0 overflow-hidden">
-                <div className="border-b border-outline-subtle px-5 py-4">
-                  <h2 className="text-[16px] font-semibold text-on-surface">
-                    Sending Source IPs
-                  </h2>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[13px]">
-                    <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-                      <tr>
-                        <th className="px-5 py-3">Source IP</th>
-                        <th className="px-5 py-3">Messages</th>
-                        <th className="px-5 py-3">Unaligned</th>
-                        <th className="px-5 py-3">Signal</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-outline-subtle">
-                      {summary.sources.items.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={4}
-                            className="px-5 py-8 text-center text-on-surface-muted"
-                          >
-                            No DMARC report records ingested for this domain
-                            yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        summary.sources.items.map((src) => (
-                          <tr key={src.sourceIp}>
-                            <td className="px-5 py-3 font-mono font-semibold text-on-surface">
-                              {src.sourceIp}
-                            </td>
-                            <td className="px-5 py-3 font-mono">{src.count}</td>
-                            <td className="px-5 py-3 font-mono">
-                              {src.unalignedCount}
-                            </td>
-                            <td className="px-5 py-3">
-                              <StatusBadge
-                                status={
-                                  src.requiresInvestigation ? 'WARN' : 'PASS'
-                                }
-                              />
-                              <span className="ml-2 text-[12px] text-on-surface-subtle">
-                                {src.requiresInvestigation
-                                  ? 'Needs Investigation'
-                                  : 'Aligned'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <Pagination
-                  page={sourcePage}
-                  limit={summary.sources.limit}
-                  total={summary.sources.total}
-                  onPageChange={setSourcePage}
-                  isLoading={summaryQuery.isFetching}
-                />
-              </Card>
-
-              <div className="flex items-start gap-2.5 rounded-xl border border-outline-subtle bg-surface p-4 text-[12px] text-on-surface-muted">
-                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{summary.limitation}</span>
-              </div>
-            </>
-          ) : null}
-        </>
-      )}
+      {domainContent}
     </div>
   );
 }

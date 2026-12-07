@@ -12,7 +12,7 @@ import { PublicFooter } from '@/components/layout/public-footer';
 import { PublicNavbar } from '@/components/layout/public-navbar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { useAuthSession } from '@/features/auth/use-auth';
+import { resolveActiveOrgId, useAuthSession } from '@/features/auth/use-auth';
 import { getApiBaseUrl } from '@/lib/api/client';
 import {
   getPendingClaimScan,
@@ -56,7 +56,15 @@ function LoginContent() {
   }, [inviteParam, claimParam]);
 
   useEffect(() => {
-    if (authQuery.data && !tokenParam) {
+    const activeOrgId = resolveActiveOrgId(authQuery.data);
+    if (
+      !authQuery.isLoading &&
+      !authQuery.isFetching &&
+      !authQuery.isError &&
+      authQuery.data &&
+      activeOrgId &&
+      !tokenParam
+    ) {
       const hasPending = Boolean(getPendingInvite() || getPendingClaimScan());
       const target =
         !hasPending && authQuery.data.platformRole === 'ADMIN'
@@ -64,7 +72,14 @@ function LoginContent() {
           : '/dashboard';
       router.replace(target);
     }
-  }, [authQuery.data, tokenParam, router]);
+  }, [
+    authQuery.isLoading,
+    authQuery.isFetching,
+    authQuery.isError,
+    authQuery.data,
+    tokenParam,
+    router,
+  ]);
 
   const {
     register,
@@ -156,7 +171,7 @@ function LoginContent() {
     }
   };
 
-  const onVerifyOtp = async (e: React.FormEvent) => {
+  const onVerifyOtp = async (e: React.SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!submittedEmail || otp.trim().length !== 6) {
       setErrorMessage('Enter the 6-digit verification code from your email.');

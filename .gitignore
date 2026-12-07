@@ -37,23 +37,24 @@ tmp/
 temp/
 
 # IDE & Editor
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea/
 *.swp
 *.swo
+
+# AI Agents & Tools
+.agent/
+.agents/
+.cursor/
+.impeccable/
+.graphify-out/
+.github/
+agents.md
 
 # OS files
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# docs
+# Docs
 /docs/
-/agents.md
-/.agent/
-/.agents/
-/.impeccable/
-/graphify-out/
-/.cursor/
-/.github/

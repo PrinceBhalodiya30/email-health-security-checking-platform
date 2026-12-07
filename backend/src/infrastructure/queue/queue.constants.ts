@@ -18,6 +18,8 @@ export const PUBLIC_SCAN_JOBS = {
 export const MONITORING_JOBS = {
   SCAN_TICK: 'monitoring.scan-tick',
   RUN_DOMAIN_CHECK: 'monitoring.run-domain',
+  VERIFICATION_RECHECK: 'monitoring.verification-recheck',
+  RECOVER_STALE_RUNS: 'monitoring.recover-stale-runs',
 } as const;
 
 export const NOTIFICATION_JOBS = {

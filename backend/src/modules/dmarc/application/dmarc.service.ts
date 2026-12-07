@@ -1,12 +1,27 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from '../../domains/application/domain-verification.service';
-import { DmarcXmlParserService } from './dmarc-xml-parser.service';
+import {
+  DmarcInboundAdapter,
+  NormalizedInboundDmarcMessage,
+} from '../infrastructure/dmarc-inbound.adapter';
+import { DmarcSourceAnalysisService } from './dmarc-source-analysis.service';
+import {
+  DmarcXmlParserService,
+  MAX_COMPRESSED_DMARC_BYTES,
+  MAX_UNCOMPRESSED_DMARC_BYTES,
+  ParsedDmarcReport,
+} from './dmarc-xml-parser.service';
 
 @Injectable()
 export class DmarcService {
@@ -14,7 +29,91 @@ export class DmarcService {
     private readonly prisma: PrismaService,
     private readonly xmlParser: DmarcXmlParserService,
     private readonly domainVerification: DomainVerificationService,
+    @Optional() private readonly configService?: ConfigService,
+    @Optional() private readonly sourceAnalysis?: DmarcSourceAnalysisService,
+    @Optional() private readonly inboundAdapter?: DmarcInboundAdapter,
   ) {}
+
+  async getSetup(organisationId: string, domainId: string) {
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        organisation_id: organisationId,
+        deleted_at: null,
+      },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const reportingDomain =
+      this.configService
+        ?.get<string>('DMARC_REPORTING_DOMAIN', '')
+        .trim()
+        .toLowerCase() ?? '';
+    const inboundConfigured = this.inboundAdapter?.isConfigured() ?? false;
+    const inboundProvider = this.inboundAdapter?.providerName ?? 'none';
+
+    const ruaAddress =
+      reportingDomain.length > 0
+        ? `dmarc+${domainRow.dmarc_rua_token}@${reportingDomain}`
+        : null;
+    const ruaValue = ruaAddress ? `mailto:${ruaAddress}` : null;
+
+    return {
+      domainId: domainRow.id,
+      domain: domainRow.name,
+      isVerified: domainRow.verified_at !== null,
+      ruaAddress,
+      ruaValue,
+      suggestedDmarcRecord: ruaValue
+        ? `v=DMARC1; p=none; rua=${ruaValue}; fo=1`
+        : null,
+      rotatedAt: domainRow.dmarc_rua_rotated_at?.toISOString() ?? null,
+      inboundConfigured,
+      inboundProvider,
+      operationalStatus: inboundConfigured
+        ? ('OPERATIONAL' as const)
+        : ('NOT_CONFIGURED' as const),
+      statusNote: inboundConfigured
+        ? 'Inbound DMARC aggregate report reception is configured.'
+        : 'Inbound email infrastructure (DMARC_REPORTING_DOMAIN / DMARC_INBOUND_PROVIDER / DMARC_INBOUND_WEBHOOK_SECRET) is not configured. Automatic DMARC report reception is not operational.',
+    };
+  }
+
+  async rotateReportingAddress(
+    organisationId: string,
+    domainId: string,
+    userId: string,
+  ) {
+    await this.domainVerification.assertDomainVerified(
+      domainId,
+      organisationId,
+    );
+
+    const newToken = randomUUID().replaceAll('-', '');
+    const now = new Date();
+
+    await this.prisma.domains.update({
+      where: { id: domainId },
+      data: {
+        dmarc_rua_token: newToken,
+        dmarc_rua_rotated_at: now,
+      },
+    });
+
+    await this.prisma.audit_logs.create({
+      data: {
+        actor_user_id: userId,
+        organisation_id: organisationId,
+        action: 'dmarc.rua_token_rotated',
+        entity_type: 'domain',
+        entity_id: domainId,
+      },
+    });
+
+    return this.getSetup(organisationId, domainId);
+  }
 
   async ingestReport(input: {
     organisationId: string;
@@ -22,6 +121,7 @@ export class DmarcService {
     userId: string;
     payload: Buffer;
     isGzip: boolean;
+    filenameOrMime?: string;
   }) {
     await this.domainVerification.assertDomainVerified(
       input.domainId,
@@ -39,7 +139,154 @@ export class DmarcService {
       throw new NotFoundException('Managed domain not found.');
     }
 
-    const parsed = this.xmlParser.parseBuffer(input.payload, input.isGzip);
+    const maxCompressed =
+      this.configService?.get<number>(
+        'DMARC_MAX_ATTACHMENT_BYTES',
+        MAX_COMPRESSED_DMARC_BYTES,
+      ) ?? MAX_COMPRESSED_DMARC_BYTES;
+    const maxUncompressed =
+      this.configService?.get<number>(
+        'DMARC_MAX_UNCOMPRESSED_BYTES',
+        MAX_UNCOMPRESSED_DMARC_BYTES,
+      ) ?? MAX_UNCOMPRESSED_DMARC_BYTES;
+
+    const parsed = input.filenameOrMime
+      ? this.xmlParser.parseAttachment(
+          input.payload,
+          input.filenameOrMime,
+          maxCompressed,
+          maxUncompressed,
+        )
+      : this.xmlParser.parseBuffer(
+          input.payload,
+          input.isGzip,
+          maxCompressed,
+          maxUncompressed,
+        );
+
+    return this.persistParsedReport({
+      domainRow: {
+        id: domainRow.id,
+        name: domainRow.name,
+        organisationId: input.organisationId,
+      },
+      parsed,
+      actorUserId: input.userId,
+    });
+  }
+
+  async ingestInboundWebhook(input: {
+    signatureHeader: string | undefined;
+    rawBody: string;
+    message: NormalizedInboundDmarcMessage;
+  }) {
+    if (!this.inboundAdapter || !this.inboundAdapter.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'DMARC inbound email integration is not configured.',
+      );
+    }
+
+    if (
+      !this.inboundAdapter.verifyWebhookSignature(
+        input.signatureHeader,
+        input.rawBody,
+      )
+    ) {
+      throw new ForbiddenException('Invalid inbound DMARC webhook signature.');
+    }
+
+    const token = this.inboundAdapter.extractTokenFromRecipient(
+      input.message.recipient,
+    );
+    if (!token) {
+      await this.recordIngestion({
+        domainId: null,
+        provider: this.inboundAdapter.providerName,
+        recipientAddress: input.message.recipient,
+        status: 'REJECTED',
+        attachmentCount: input.message.attachments.length,
+        error: 'Invalid or unrecognized DMARC recipient token.',
+      });
+      throw new BadRequestException('Invalid DMARC reporting recipient.');
+    }
+
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        dmarc_rua_token: token,
+        deleted_at: null,
+        verified_at: { not: null },
+      },
+    });
+
+    if (!domainRow) {
+      await this.recordIngestion({
+        domainId: null,
+        provider: this.inboundAdapter.providerName,
+        recipientAddress: input.message.recipient,
+        status: 'REJECTED',
+        attachmentCount: input.message.attachments.length,
+        error: 'No verified domain matches the DMARC recipient token.',
+      });
+      throw new NotFoundException(
+        'No verified domain matches the DMARC recipient.',
+      );
+    }
+
+    const maxCompressed =
+      this.configService?.get<number>(
+        'DMARC_MAX_ATTACHMENT_BYTES',
+        MAX_COMPRESSED_DMARC_BYTES,
+      ) ?? MAX_COMPRESSED_DMARC_BYTES;
+    const maxUncompressed =
+      this.configService?.get<number>(
+        'DMARC_MAX_UNCOMPRESSED_BYTES',
+        MAX_UNCOMPRESSED_DMARC_BYTES,
+      ) ?? MAX_UNCOMPRESSED_DMARC_BYTES;
+
+    const ingestedReportIds: string[] = [];
+    for (const att of input.message.attachments) {
+      const buf = Buffer.from(att.contentBase64, 'base64');
+      const parsed = this.xmlParser.parseAttachment(
+        buf,
+        att.filename || att.contentType,
+        maxCompressed,
+        maxUncompressed,
+      );
+
+      const res = await this.persistParsedReport({
+        domainRow: {
+          id: domainRow.id,
+          name: domainRow.name,
+          organisationId: domainRow.organisation_id,
+        },
+        parsed,
+        actorUserId: null,
+      });
+      ingestedReportIds.push(res.id);
+    }
+
+    await this.recordIngestion({
+      domainId: domainRow.id,
+      provider: this.inboundAdapter.providerName,
+      recipientAddress: input.message.recipient,
+      status: 'PROCESSED',
+      attachmentCount: input.message.attachments.length,
+      error: null,
+    });
+
+    return {
+      accepted: true,
+      domainId: domainRow.id,
+      ingestedReportIds,
+    };
+  }
+
+  private async persistParsedReport(input: {
+    domainRow: { id: string; name: string; organisationId: string };
+    parsed: ParsedDmarcReport;
+    actorUserId: string | null;
+  }) {
+    const { domainRow, parsed } = input;
     if (parsed.domain.toLowerCase() !== domainRow.name.toLowerCase()) {
       throw new BadRequestException(
         `Report domain (${parsed.domain}) does not match target managed domain (${domainRow.name}).`,
@@ -108,8 +355,8 @@ export class DmarcService {
 
       await tx.audit_logs.create({
         data: {
-          actor_user_id: input.userId,
-          organisation_id: input.organisationId,
+          actor_user_id: input.actorUserId,
+          organisation_id: domainRow.organisationId,
           action: 'dmarc.report_ingested',
           entity_type: 'dmarc_report',
           entity_id: report.id,
@@ -125,6 +372,16 @@ export class DmarcService {
       return report;
     });
 
+    if (this.sourceAnalysis) {
+      await this.sourceAnalysis.analyzeReportSources({
+        domainId: domainRow.id,
+        organisationId: domainRow.organisationId,
+        domainName: domainRow.name,
+        dmarcReportId: created.id,
+        records: parsed.records,
+      });
+    }
+
     return {
       id: created.id,
       domain: created.domain,
@@ -133,6 +390,124 @@ export class DmarcService {
       recordCount: created.record_count,
       alignedCount: created.aligned_count,
       failedCount: created.failed_count,
+    };
+  }
+
+  private async recordIngestion(input: {
+    domainId: string | null;
+    provider: string;
+    recipientAddress: string;
+    status: string;
+    attachmentCount: number;
+    error: string | null;
+  }) {
+    if (!this.prisma.dmarc_report_ingestions) {
+      return;
+    }
+    await this.prisma.dmarc_report_ingestions.create({
+      data: {
+        domain_id: input.domainId,
+        provider: input.provider,
+        recipient_address: input.recipientAddress,
+        status: input.status,
+        attachment_count: input.attachmentCount,
+        error: input.error,
+        processed_at: new Date(),
+      },
+    });
+  }
+
+  async listReports(
+    organisationId: string,
+    domainId: string,
+    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+  ) {
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        organisation_id: organisationId,
+        deleted_at: null,
+      },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const where = { domain_id: domainRow.id };
+    const [rows, total] = await Promise.all([
+      this.prisma.dmarc_reports.findMany({
+        where,
+        orderBy: { date_begin: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.dmarc_reports.count({ where }),
+    ]);
+
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        domain: r.domain,
+        orgName: r.org_name,
+        reportId: r.report_id,
+        dateBegin: r.date_begin.toISOString(),
+        dateEnd: r.date_end.toISOString(),
+        policy: r.policy,
+        recordCount: r.record_count,
+        alignedCount: r.aligned_count,
+        failedCount: r.failed_count,
+        processedAt: r.processed_at.toISOString(),
+      })),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async listSources(
+    organisationId: string,
+    domainId: string,
+    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+  ) {
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        organisation_id: organisationId,
+        deleted_at: null,
+      },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const where = { domain_id: domainRow.id, organisation_id: organisationId };
+    const [rows, total] = await Promise.all([
+      this.prisma.dmarc_sending_sources.findMany({
+        where,
+        orderBy: { total_messages: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.dmarc_sending_sources.count({ where }),
+    ]);
+
+    return {
+      items: rows.map((s) => ({
+        id: s.id,
+        sourceIp: s.source_ip,
+        classification: s.classification,
+        totalMessages: s.total_messages,
+        spfPassCount: s.spf_pass_count,
+        dkimPassCount: s.dkim_pass_count,
+        dmarcAlignedCount: s.dmarc_aligned_count,
+        failedCount: s.failed_count,
+        firstSeenAt: s.first_seen_at.toISOString(),
+        lastSeenAt: s.last_seen_at.toISOString(),
+        evidence: s.evidence,
+      })),
+      total,
+      page,
+      limit,
     };
   }
 

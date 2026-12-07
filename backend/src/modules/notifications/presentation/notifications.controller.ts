@@ -55,10 +55,38 @@ export class NotificationsController {
     return this.notificationsService.getAlert(orgId, alertId);
   }
 
+  @Post('alerts/:alertId/acknowledge')
+  @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Acknowledge an alert' })
+  async acknowledgeAlert(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('alertId', new ParseUUIDPipe()) alertId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.notificationsService.acknowledgeAlert(
+      orgId,
+      alertId,
+      ctx.userId,
+    );
+  }
+
+  @Post('alerts/:alertId/resolve')
+  @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resolve an alert' })
+  async resolveAlert(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('alertId', new ParseUUIDPipe()) alertId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.notificationsService.resolveAlert(orgId, alertId, ctx.userId);
+  }
+
   @Post('alerts/:alertId/suppress')
   @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Acknowledge / suppress an alert' })
+  @ApiOperation({ summary: 'Dismiss / suppress an alert' })
   async suppressAlert(
     @Param('orgId', new ParseUUIDPipe()) orgId: string,
     @Param('alertId', new ParseUUIDPipe()) alertId: string,

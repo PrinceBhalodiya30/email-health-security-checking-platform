@@ -45,13 +45,19 @@ export class NotificationsService {
       items: items.map((a) => ({
         id: a.id,
         organisationId: a.organisation_id,
+        domainId: a.domain_id ?? null,
         monitoringDomainId: a.monitoring_domain_id,
+        category: a.category ?? 'MONITORING',
         type: a.type,
         severity: a.severity,
+        lifecycleStatus: a.lifecycle_status ?? 'OPEN',
         title: a.title,
         body: a.body,
+        recommendedAction: a.recommended_action ?? null,
         status: a.status,
         sentAt: a.sent_at?.toISOString() ?? null,
+        acknowledgedAt: a.acknowledged_at?.toISOString() ?? null,
+        resolvedAt: a.resolved_at?.toISOString() ?? null,
         createdAt: a.created_at.toISOString(),
       })),
       total,
@@ -71,27 +77,88 @@ export class NotificationsService {
     return {
       id: alert.id,
       organisationId: alert.organisation_id,
+      domainId: alert.domain_id ?? null,
       monitoringDomainId: alert.monitoring_domain_id,
+      category: alert.category ?? 'MONITORING',
       type: alert.type,
       severity: alert.severity,
+      lifecycleStatus: alert.lifecycle_status ?? 'OPEN',
       title: alert.title,
       body: alert.body,
+      recommendedAction: alert.recommended_action ?? null,
+      relatedScanId: alert.related_scan_id ?? null,
+      relatedDmarcReportId: alert.related_dmarc_report_id ?? null,
       payload: alert.payload,
       status: alert.status,
       sentAt: alert.sent_at?.toISOString() ?? null,
+      acknowledgedAt: alert.acknowledged_at?.toISOString() ?? null,
+      resolvedAt: alert.resolved_at?.toISOString() ?? null,
       createdAt: alert.created_at.toISOString(),
     };
   }
 
-  async suppressAlert(organisationId: string, alertId: string) {
+  async acknowledgeAlert(
+    organisationId: string,
+    alertId: string,
+    userId: string,
+  ) {
+    const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
       where: { id: alertId, organisation_id: organisationId },
-      data: { status: 'SUPPRESSED' },
+      data: {
+        lifecycle_status: 'ACKNOWLEDGED',
+        acknowledged_at: now,
+        acknowledged_by_user_id: userId,
+      },
     });
     if (updated.count === 0) {
       throw new NotFoundException('Alert not found.');
     }
-    return { id: alertId, status: 'SUPPRESSED' as const };
+    return {
+      id: alertId,
+      lifecycleStatus: 'ACKNOWLEDGED' as const,
+      acknowledgedAt: now.toISOString(),
+    };
+  }
+
+  async resolveAlert(organisationId: string, alertId: string, userId: string) {
+    const now = new Date();
+    const updated = await this.prisma.alerts.updateMany({
+      where: { id: alertId, organisation_id: organisationId },
+      data: {
+        lifecycle_status: 'RESOLVED',
+        resolved_at: now,
+        resolved_by_user_id: userId,
+      },
+    });
+    if (updated.count === 0) {
+      throw new NotFoundException('Alert not found.');
+    }
+    return {
+      id: alertId,
+      lifecycleStatus: 'RESOLVED' as const,
+      resolvedAt: now.toISOString(),
+    };
+  }
+
+  async suppressAlert(organisationId: string, alertId: string) {
+    const now = new Date();
+    const updated = await this.prisma.alerts.updateMany({
+      where: { id: alertId, organisation_id: organisationId },
+      data: {
+        status: 'SUPPRESSED',
+        lifecycle_status: 'DISMISSED',
+        dismissed_at: now,
+      },
+    });
+    if (updated.count === 0) {
+      throw new NotFoundException('Alert not found.');
+    }
+    return {
+      id: alertId,
+      status: 'SUPPRESSED' as const,
+      lifecycleStatus: 'DISMISSED' as const,
+    };
   }
 
   async getPreferences(organisationId: string, userId: string) {
@@ -279,7 +346,7 @@ export class NotificationsService {
             userId: member.user_id,
             email: member.users.email,
             subject: log.subject,
-            textBody: alert.body,
+            textBody: this.buildPlainEnglishAlertEmail(alert),
             correlationId,
             idempotencyKey: `notify-${log.id}`,
             requestedAt: new Date().toISOString(),
@@ -297,5 +364,35 @@ export class NotificationsService {
     }
 
     return enqueuedCount;
+  }
+
+  private buildPlainEnglishAlertEmail(alert: {
+    id: string;
+    title: string;
+    body: string;
+    severity: string;
+    recommended_action?: string | null;
+    payload?: unknown;
+    created_at?: Date;
+  }): string {
+    const occurredAt = (alert.created_at ?? new Date()).toISOString();
+    const evidenceSummary =
+      alert.payload && typeof alert.payload === 'object'
+        ? JSON.stringify(alert.payload)
+        : 'See dashboard alert details.';
+    const nextStep =
+      alert.recommended_action ??
+      'Review this finding in your Email Health & Security dashboard.';
+
+    return [
+      `Security Alert (${alert.severity}): ${alert.title}`,
+      '',
+      `What happened: ${alert.body}`,
+      `When it happened: ${occurredAt}`,
+      'Why it matters: Unresolved DNS or email authentication issues can affect email deliverability or allow unauthorized senders to impersonate your domain.',
+      `Observed evidence: ${evidenceSummary}`,
+      `What to do next: ${nextStep}`,
+      `Reference ID: ${alert.id}`,
+    ].join('\n');
   }
 }

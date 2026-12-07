@@ -5,10 +5,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  DomainValidatorService,
-  HOSTED_ADDRESS_ERROR_MESSAGE,
-} from '../../../common/domain/domain-validator.service';
+import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { resolveDomainInput } from '../../../common/domain/registrable-domain';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
@@ -161,10 +158,10 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('stores www.x.co.uk as x.co.uk and returns the entered domain', async () => {
+  it('preserves full FQDN www.x.co.uk instead of stripping to x.co.uk', async () => {
     const { domains, createDomain } = makeVerificationService({
       domainExists: false,
-      domainName: 'x.co.uk',
+      domainName: 'www.x.co.uk',
     });
 
     const added = await domains.addDomain({
@@ -177,61 +174,74 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       data: {
         organisation_id: 'org-1',
         user_id: 'user-1',
-        name: 'x.co.uk',
+        name: 'www.x.co.uk',
         dns_provider: null,
         mail_provider: null,
       },
     });
-    expect(added.name).toBe('x.co.uk');
+    expect(added.name).toBe('www.x.co.uk');
     expect(added.enteredDomain).toBe('www.x.co.uk');
   });
 
-  it('reduces deep .co.uk names and leaves an already-registrable name unchanged', async () => {
-    const deep = makeVerificationService({
-      domainExists: false,
-      domainName: 'x.co.uk',
-    });
-    const deepResult = await deep.domains.addDomain({
-      organisationId: 'org-1',
-      userId: 'user-1',
-      rawDomain: 'www.shop.x.co.uk',
-    });
-    expect(deepResult.name).toBe('x.co.uk');
-    expect(deepResult.enteredDomain).toBe('www.shop.x.co.uk');
-
-    const root = makeVerificationService({
-      domainExists: false,
-      domainName: 'x.co.uk',
-    });
-    const rootResult = await root.domains.addDomain({
-      organisationId: 'org-1',
-      userId: 'user-1',
-      rawDomain: 'x.co.uk',
-    });
-    expect(rootResult.name).toBe('x.co.uk');
-    expect(rootResult.enteredDomain).toBe('x.co.uk');
-  });
-
-  it('rejects hosted private-suffix addresses without querying or storing them', async () => {
-    const { domains, findDomain, createDomain } = makeVerificationService({
-      domainExists: false,
-    });
-
-    await expect(
-      domains.addDomain({
+  it('preserves single-level, nested, and apex FQDNs unchanged', async () => {
+    for (const target of [
+      'example.com',
+      'mail.example.com',
+      'shop.example.com',
+      'domainpulse.aclclouds.online',
+      'api.staging.example.com',
+      'www.shop.x.co.uk',
+    ]) {
+      const { domains, createDomain } = makeVerificationService({
+        domainExists: false,
+        domainName: target,
+      });
+      const result = await domains.addDomain({
         organisationId: 'org-1',
         userId: 'user-1',
-        rawDomain: 'shop.myshopify.com',
-      }),
-    ).rejects.toThrow(HOSTED_ADDRESS_ERROR_MESSAGE);
-
-    expect(findDomain).not.toHaveBeenCalled();
-    expect(createDomain).not.toHaveBeenCalled();
+        rawDomain: target,
+      });
+      expect(createDomain).toHaveBeenCalledWith({
+        data: {
+          organisation_id: 'org-1',
+          user_id: 'user-1',
+          name: target,
+          dns_provider: null,
+          mail_provider: null,
+        },
+      });
+      expect(result.name).toBe(target);
+      expect(result.enteredDomain).toBe(target);
+    }
   });
 
-  it('treats a subdomain add as a duplicate of the existing registrable domain', async () => {
+  it('accepts hosted private-suffix subdomains such as shop.myshopify.com as exact FQDNs', async () => {
+    const { domains, createDomain } = makeVerificationService({
+      domainExists: false,
+      domainName: 'shop.myshopify.com',
+    });
+
+    const added = await domains.addDomain({
+      organisationId: 'org-1',
+      userId: 'user-1',
+      rawDomain: 'shop.myshopify.com',
+    });
+
+    expect(createDomain).toHaveBeenCalledWith({
+      data: {
+        organisation_id: 'org-1',
+        user_id: 'user-1',
+        name: 'shop.myshopify.com',
+        dns_provider: null,
+        mail_provider: null,
+      },
+    });
+    expect(added.name).toBe('shop.myshopify.com');
+  });
+
+  it('checks duplicate managed domains by exact FQDN so apex and subdomain remain independent', async () => {
     const { domains, findDomain, createDomain } = makeVerificationService({
-      domainName: 'x.co.uk',
+      domainName: 'www.x.co.uk',
     });
 
     await expect(
@@ -245,7 +255,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     expect(findDomain).toHaveBeenCalledWith({
       where: {
         organisation_id: 'org-1',
-        name: 'x.co.uk',
+        name: 'www.x.co.uk',
         deleted_at: null,
       },
     });
@@ -253,7 +263,11 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
   });
 
   it('issues an unpredictable TXT challenge and verifies ownership on matching live DNS TXT', async () => {
-    const { verification } = makeVerificationService();
+    const { verification, prisma } = makeVerificationService();
+    const createChallengeSpy = jest.spyOn(
+      prisma.domain_verifications,
+      'create',
+    );
     const challenge = await verification.issueChallenge(
       'dom-1',
       'org-1',
@@ -261,13 +275,17 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     );
     expect(challenge.txtName).toBe('_emailhealth-verify.mystore.com');
     expect(challenge.txtValue.startsWith(VERIFICATION_TXT_PREFIX)).toBe(true);
+    expect(createChallengeSpy).toHaveBeenCalledTimes(1);
+    const createdArgs = createChallengeSpy.mock.calls[0]?.[0] as {
+      data: { token_hash: string };
+    };
+    expect(createdArgs.data.token_hash).toBe(sha256Hex(challenge.txtValue));
 
-    const rawToken = challenge.txtValue.slice(VERIFICATION_TXT_PREFIX.length);
     const { verification: verifier } = makeVerificationService({
       challenges: [
         {
           id: 'ver-1',
-          token_hash: sha256Hex(rawToken),
+          token_hash: sha256Hex(challenge.txtValue),
           verified_at: null,
           expires_at: new Date(Date.now() + 60_000),
         },
@@ -283,6 +301,53 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     );
     expect(result.verified).toBe(true);
     expect(result.status).toBe('VERIFIED');
+  });
+
+  it('handles split TXT chunks, quoted values, and rejects bare tokens without emailhealth-verify= prefix', async () => {
+    const fullValue = `${VERIFICATION_TXT_PREFIX}qgSwhz2GdE7BASz0k0Me_-vdhK-it1p0okSqDZf4Mks`;
+    const active = [
+      {
+        id: 'ver-split',
+        token_hash: sha256Hex(fullValue),
+        verified_at: null,
+        expires_at: new Date(Date.now() + 60_000),
+      },
+    ];
+
+    // Split TXT chunks + unrelated TXT record
+    const splitResult = await makeVerificationService({
+      challenges: active,
+      txtImpl: jest
+        .fn()
+        .mockResolvedValue([
+          ['v=spf1 -all'],
+          [
+            'emailhealth-verify=',
+            'qgSwhz2GdE7BASz0k0Me',
+            '_-vdhK-it1p0okSqDZf4Mks',
+          ],
+        ]),
+    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    expect(splitResult.verified).toBe(true);
+    expect(splitResult.status).toBe('VERIFIED');
+
+    // Quoted TXT value
+    const quotedResult = await makeVerificationService({
+      challenges: active,
+      txtImpl: jest.fn().mockResolvedValue([[`"${fullValue}"`]]),
+    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    expect(quotedResult.verified).toBe(true);
+    expect(quotedResult.status).toBe('VERIFIED');
+
+    // Bare token without emailhealth-verify= prefix must not verify
+    const bareResult = await makeVerificationService({
+      challenges: active,
+      txtImpl: jest
+        .fn()
+        .mockResolvedValue([['qgSwhz2GdE7BASz0k0Me_-vdhK-it1p0okSqDZf4Mks']]),
+    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    expect(bareResult.verified).toBe(false);
+    expect(bareResult.status).toBe('RECORD_NOT_FOUND');
   });
 
   it('issues the verification TXT name at the registrable domain for a new add', async () => {
@@ -413,5 +478,65 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     await expect(
       verified.checkMonitoringEligibility('dom-1', 'org-1'),
     ).resolves.toEqual({ eligible: true, domainId: 'dom-1' });
+  });
+
+  it('issues 256-bit TXT challenges for exact subdomain FQDNs and handles multiple TXT records', async () => {
+    const { verification } = makeVerificationService({
+      domainName: 'domainpulse.aclclouds.online',
+    });
+    const challenge = await verification.issueChallenge(
+      'dom-1',
+      'org-1',
+      'user-1',
+    );
+    expect(challenge.txtName).toBe(
+      '_emailhealth-verify.domainpulse.aclclouds.online',
+    );
+    const rawToken = challenge.txtValue.slice(VERIFICATION_TXT_PREFIX.length);
+    expect(Buffer.from(rawToken, 'base64url').length).toBeGreaterThanOrEqual(
+      32,
+    );
+
+    const active = [
+      {
+        id: 'ver-sub',
+        domain_id: 'dom-1',
+        token_hash: sha256Hex('sub-token-256'),
+        verified_at: null,
+        expires_at: new Date(Date.now() + 3600_000),
+      },
+    ];
+    const resolveTxt = jest
+      .fn()
+      .mockResolvedValue([
+        ['v=spf1 include:_spf.google.com ~all'],
+        ['emailhealth-verification=sub-token-256'],
+      ]);
+    const subService = makeVerificationService({
+      domainName: 'mail.example.com',
+      challenges: active,
+      txtImpl: resolveTxt,
+    });
+    const result = await subService.verification.verifyOwnership(
+      'dom-1',
+      'org-1',
+      'user-1',
+      '1.2.3.4',
+    );
+    expect(resolveTxt).toHaveBeenCalledWith(
+      '_emailhealth-verify.mail.example.com',
+    );
+    expect(result.verified).toBe(true);
+    expect(result.txtName).toBe('_emailhealth-verify.mail.example.com');
+  });
+
+  it('does not automatically verify an unverified subdomain when a parent domain is verified', async () => {
+    const { verification } = makeVerificationService({
+      domainName: 'mail.example.com',
+      verifiedAt: null,
+    });
+    await expect(
+      verification.assertDomainVerified('dom-sub', 'org-1'),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

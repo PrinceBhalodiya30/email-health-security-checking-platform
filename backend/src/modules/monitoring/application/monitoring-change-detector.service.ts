@@ -11,6 +11,13 @@ export interface MonitoredObservationSnapshot {
   };
 }
 
+export type MonitoringFindingClassification =
+  | 'CONFIRMED_CHANGE'
+  | 'SECURITY_DEGRADATION'
+  | 'SECURITY_IMPROVEMENT'
+  | 'TEMPORARY_LOOKUP_FAILURE'
+  | 'ASSESSMENT_UNAVAILABLE';
+
 export interface DetectedMonitoringChange {
   checkType: ScannerCheckType;
   previousStatus: string | null;
@@ -18,6 +25,14 @@ export interface DetectedMonitoringChange {
   previousValue: string | null;
   newValue: string | null;
   kind: 'DEGRADED' | 'RECOVERED' | 'MODIFIED';
+  classification: MonitoringFindingClassification;
+}
+
+export interface AvailabilityGapObservation {
+  checkType: ScannerCheckType;
+  status: 'ERROR' | 'NOT_ASSESSED';
+  classification: 'TEMPORARY_LOOKUP_FAILURE' | 'ASSESSMENT_UNAVAILABLE';
+  reason: string | null;
 }
 
 const MONITORED_CHECKS = new Set<ScannerCheckType>([
@@ -30,6 +45,7 @@ const MONITORED_CHECKS = new Set<ScannerCheckType>([
   'DNSSEC',
   'CAA',
   'BLOCKLISTS',
+  'LOOKALIKE_DOMAINS',
   'FORGOTTEN_SERVICES',
   'DOMAIN_EXPIRY',
 ]);
@@ -45,8 +61,13 @@ export class MonitoringChangeDetectorService {
     }
 
     const collapsed = observedValue.trim().replaceAll(/\s+/g, ' ');
-    if (checkType === 'MX' || checkType === 'CAA') {
-      // Order of multiple MX/CAA records with equal semantics is normalized
+    if (
+      checkType === 'MX' ||
+      checkType === 'CAA' ||
+      checkType === 'LOOKALIKE_DOMAINS' ||
+      checkType === 'FORGOTTEN_SERVICES'
+    ) {
+      // Order of multiple records/items with equal semantics is normalized
       return collapsed
         .split(',')
         .map((part) => part.trim().toLowerCase())
@@ -58,7 +79,10 @@ export class MonitoringChangeDetectorService {
     if (
       checkType === 'SPF' ||
       checkType === 'DMARC' ||
-      checkType === 'TLS_RPT'
+      checkType === 'TLS_RPT' ||
+      checkType === 'MTA_STS' ||
+      checkType === 'DKIM' ||
+      checkType === 'DNSSEC'
     ) {
       return collapsed.toLowerCase();
     }
@@ -126,17 +150,20 @@ export class MonitoringChangeDetectorService {
       }
 
       let kind: DetectedMonitoringChange['kind'] = 'MODIFIED';
+      let classification: MonitoringFindingClassification = 'CONFIRMED_CHANGE';
       if (
         (prev.status === 'PASS' &&
           (r.logicalStatus === 'FAIL' || r.logicalStatus === 'WARNING')) ||
         (prev.status === 'WARNING' && r.logicalStatus === 'FAIL')
       ) {
         kind = 'DEGRADED';
+        classification = 'SECURITY_DEGRADATION';
       } else if (
         (prev.status === 'FAIL' || prev.status === 'WARNING') &&
         r.logicalStatus === 'PASS'
       ) {
         kind = 'RECOVERED';
+        classification = 'SECURITY_IMPROVEMENT';
       }
 
       changes.push({
@@ -146,9 +173,37 @@ export class MonitoringChangeDetectorService {
         previousValue: prev.normalizedValue,
         newValue: newNorm,
         kind,
+        classification,
       });
     }
 
     return changes;
+  }
+
+  detectAvailabilityGaps(
+    results: CheckerResult[],
+  ): AvailabilityGapObservation[] {
+    const gaps: AvailabilityGapObservation[] = [];
+    for (const r of results) {
+      if (!MONITORED_CHECKS.has(r.checkType)) {
+        continue;
+      }
+      if (r.logicalStatus === 'ERROR') {
+        gaps.push({
+          checkType: r.checkType,
+          status: 'ERROR',
+          classification: 'TEMPORARY_LOOKUP_FAILURE',
+          reason: r.errorReason ?? null,
+        });
+      } else if (r.logicalStatus === 'NOT_ASSESSED') {
+        gaps.push({
+          checkType: r.checkType,
+          status: 'NOT_ASSESSED',
+          classification: 'ASSESSMENT_UNAVAILABLE',
+          reason: r.errorReason ?? null,
+        });
+      }
+    }
+    return gaps;
   }
 }

@@ -1,9 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import {
-  DomainValidatorService,
-  HOSTED_ADDRESS_ERROR_MESSAGE,
-  InvalidDomainError,
-} from '../../../common/domain/domain-validator.service';
+import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { CaptchaVerifier } from '../../../infrastructure/rate-limit/captcha-verifier.interface';
 import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import {
@@ -137,7 +133,7 @@ describe('Public Scans Use Cases', () => {
     expect(JSON.stringify(queueCall)).not.toContain(result.accessToken);
   });
 
-  it('scans the registrable domain but returns the domain the user entered', async () => {
+  it('preserves full subdomain FQDN without truncating to the registrable domain', async () => {
     const { repo, createAnonymousScan } = makeRepo();
     const enqueueScan = jest
       .fn<Promise<void>, [unknown]>()
@@ -158,13 +154,13 @@ describe('Public Scans Use Cases', () => {
     });
 
     expect(createAnonymousScan.mock.calls[0][0].normalizedDomain).toBe(
-      'next.co.uk',
+      'www.shop.next.co.uk',
     );
-    expect(result.domain).toBe('next.co.uk');
+    expect(result.domain).toBe('www.shop.next.co.uk');
     expect(result.enteredDomain).toBe('www.shop.next.co.uk');
   });
 
-  it('rejects private-suffix hosted addresses before creating or enqueueing a scan', async () => {
+  it('preserves multi-level and private-suffix subdomains such as domainpulse.aclclouds.online and shop.myshopify.com', async () => {
     const { repo, createAnonymousScan } = makeRepo();
     const enqueueScan = jest
       .fn<Promise<void>, [unknown]>()
@@ -178,15 +174,21 @@ describe('Public Scans Use Cases', () => {
       { enqueueScan },
     );
 
-    await expect(
-      useCase.execute({
-        domain: 'shop.myshopify.com',
+    for (const target of [
+      'shop.myshopify.com',
+      'domainpulse.aclclouds.online',
+      'api.staging.example.com',
+    ]) {
+      const result = await useCase.execute({
+        domain: target,
         clientIp: '203.0.113.10',
-      }),
-    ).rejects.toThrow(new InvalidDomainError(HOSTED_ADDRESS_ERROR_MESSAGE));
+      });
+      expect(result.domain).toBe(target);
+      expect(result.enteredDomain).toBe(target);
+    }
 
-    expect(createAnonymousScan).not.toHaveBeenCalled();
-    expect(enqueueScan).not.toHaveBeenCalled();
+    expect(createAnonymousScan).toHaveBeenCalledTimes(3);
+    expect(enqueueScan).toHaveBeenCalledTimes(3);
   });
 
   it('marks scan FAILED when queue submission fails', async () => {

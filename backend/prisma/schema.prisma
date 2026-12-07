@@ -8,28 +8,45 @@ datasource db {
 }
 
 model alerts {
-  id                   String              @id @default(dbgenerated("(gen_random_uuid())::text"))
-  organisation_id      String
-  user_id              String?
-  monitoring_domain_id String?
-  type                 alert_type
-  severity             priority
-  title                String
-  body                 String
-  payload              Json?
-  status               alert_status        @default(PENDING)
-  dedupe_key           String              @unique
-  sent_at              DateTime?           @db.Timestamptz(6)
-  created_at           DateTime            @default(now()) @db.Timestamptz(6)
-  updated_at           DateTime            @default(now()) @db.Timestamptz(6)
-  monitoring_domains   monitoring_domains? @relation(fields: [monitoring_domain_id, organisation_id], references: [id, organisation_id], onDelete: SetNull, onUpdate: NoAction)
-  organisations        organisations       @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  users                users?              @relation(fields: [user_id], references: [id], onUpdate: NoAction)
-  notification_logs    notification_logs[]
+  id                                          String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  organisation_id                             String
+  user_id                                     String?
+  monitoring_domain_id                        String?
+  type                                        alert_type
+  severity                                    priority
+  title                                       String
+  body                                        String
+  payload                                     Json?
+  status                                      alert_status           @default(PENDING)
+  dedupe_key                                  String                 @unique
+  sent_at                                     DateTime?              @db.Timestamptz(6)
+  created_at                                  DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at                                  DateTime               @default(now()) @db.Timestamptz(6)
+  domain_id                                   String?
+  category                                    String                 @default("MONITORING")
+  lifecycle_status                            alert_lifecycle_status @default(OPEN)
+  recommended_action                          String?
+  related_scan_id                             String?
+  related_dmarc_report_id                     String?
+  cooldown_until                              DateTime?              @db.Timestamptz(6)
+  acknowledged_at                             DateTime?              @db.Timestamptz(6)
+  acknowledged_by_user_id                     String?
+  resolved_at                                 DateTime?              @db.Timestamptz(6)
+  resolved_by_user_id                         String?
+  dismissed_at                                DateTime?              @db.Timestamptz(6)
+  users_alerts_acknowledged_by_user_idTousers users?                 @relation("alerts_acknowledged_by_user_idTousers", fields: [acknowledged_by_user_id], references: [id], onUpdate: NoAction)
+  domains                                     domains?               @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  monitoring_domains                          monitoring_domains?    @relation(fields: [monitoring_domain_id, organisation_id], references: [id, organisation_id], onDelete: SetNull, onUpdate: NoAction)
+  organisations                               organisations          @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_alerts_resolved_by_user_idTousers     users?                 @relation("alerts_resolved_by_user_idTousers", fields: [resolved_by_user_id], references: [id], onUpdate: NoAction)
+  users                                       users?                 @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  notification_logs                           notification_logs[]
 
   @@index([monitoring_domain_id], map: "alerts_domain_idx")
   @@index([organisation_id, created_at(sort: Desc)], map: "alerts_org_idx")
   @@index([user_id, created_at(sort: Desc)], map: "alerts_user_idx")
+  @@index([domain_id, created_at(sort: Desc)], map: "alerts_domain_id_idx")
+  @@index([organisation_id, lifecycle_status], map: "alerts_lifecycle_idx")
 }
 
 model audit_logs {
@@ -138,15 +155,18 @@ model dns_records {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model domain_verifications {
-  id          String        @id @default(dbgenerated("(gen_random_uuid())::text"))
-  domain_id   String
-  method      verify_method @default(DNS_TXT)
-  token_hash  String        @unique
-  expires_at  DateTime      @db.Timestamptz(6)
-  verified_at DateTime?     @db.Timestamptz(6)
-  created_at  DateTime      @default(now()) @db.Timestamptz(6)
-  updated_at  DateTime      @default(now()) @db.Timestamptz(6)
-  domains     domains       @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id              String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id       String
+  method          verify_method               @default(DNS_TXT)
+  token_hash      String                      @unique
+  expires_at      DateTime                    @db.Timestamptz(6)
+  verified_at     DateTime?                   @db.Timestamptz(6)
+  created_at      DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime                    @default(now()) @db.Timestamptz(6)
+  revoked_at      DateTime?                   @db.Timestamptz(6)
+  last_checked_at DateTime?                   @db.Timestamptz(6)
+  last_status     domain_verification_status?
+  domains         domains                     @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([domain_id], map: "domain_verifications_domain_idx")
   @@index([expires_at], map: "domain_verifications_expires_idx")
@@ -154,32 +174,41 @@ model domain_verifications {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model domains {
-  id                                                                       String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                                                                       String                     @id @default(dbgenerated("(gen_random_uuid())::text"))
   organisation_id                                                          String
   user_id                                                                  String?
-  name                                                                     String                 @db.Citext
-  verified_at                                                              DateTime?              @db.Timestamptz(6)
+  name                                                                     String                     @db.Citext
+  verified_at                                                              DateTime?                  @db.Timestamptz(6)
   dns_provider                                                             String?
   mail_provider                                                            String?
-  dmarc_rua_token                                                          String                 @unique @default(dbgenerated("replace((gen_random_uuid())::text, '-'::text, ''::text)"))
-  current_score                                                            Int?                   @db.SmallInt
+  dmarc_rua_token                                                          String                     @unique @default(dbgenerated("replace((gen_random_uuid())::text, '-'::text, ''::text)"))
+  current_score                                                            Int?                       @db.SmallInt
   current_grade                                                            grade?
   last_scan_id                                                             String?
-  last_scanned_at                                                          DateTime?              @db.Timestamptz(6)
-  created_at                                                               DateTime               @default(now()) @db.Timestamptz(6)
-  updated_at                                                               DateTime               @default(now()) @db.Timestamptz(6)
-  deleted_at                                                               DateTime?              @db.Timestamptz(6)
+  last_scanned_at                                                          DateTime?                  @db.Timestamptz(6)
+  created_at                                                               DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at                                                               DateTime                   @default(now()) @db.Timestamptz(6)
+  deleted_at                                                               DateTime?                  @db.Timestamptz(6)
+  verification_status                                                      domain_verification_status @default(PENDING)
+  verification_method                                                      verify_method?             @default(DNS_TXT)
+  verification_failure_count                                               Int                        @default(0)
+  verification_grace_until                                                 DateTime?                  @db.Timestamptz(6)
+  last_verification_checked_at                                             DateTime?                  @db.Timestamptz(6)
+  dmarc_rua_rotated_at                                                     DateTime?                  @db.Timestamptz(6)
+  alerts                                                                   alerts[]
+  dmarc_report_ingestions                                                  dmarc_report_ingestions[]
   dmarc_reports                                                            dmarc_reports[]
+  dmarc_sending_sources                                                    dmarc_sending_sources[]
   domain_verifications                                                     domain_verifications[]
-  scans_domains_last_scan_idToscans                                        scans?                 @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
-  organisations                                                            organisations          @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  users                                                                    users?                 @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  scans_domains_last_scan_idToscans                                        scans?                     @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
+  organisations                                                            organisations              @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                                                                    users?                     @relation(fields: [user_id], references: [id], onUpdate: NoAction)
   lookalike_domains                                                        lookalike_domains[]
-  monitoring_domains_monitoring_domains_domain_id_nameTodomains            monitoring_domains[]   @relation("monitoring_domains_domain_id_nameTodomains")
-  monitoring_domains_monitoring_domains_domain_id_organisation_idTodomains monitoring_domains[]   @relation("monitoring_domains_domain_id_organisation_idTodomains")
+  monitoring_domains_monitoring_domains_domain_id_nameTodomains            monitoring_domains[]       @relation("monitoring_domains_domain_id_nameTodomains")
+  monitoring_domains_monitoring_domains_domain_id_organisation_idTodomains monitoring_domains[]       @relation("monitoring_domains_domain_id_organisation_idTodomains")
   orders                                                                   orders[]
-  scans_scans_domain_id_normalized_domainTodomains                         scans[]                @relation("scans_domain_id_normalized_domainTodomains")
-  scans_scans_domain_id_organisation_idTodomains                           scans[]                @relation("scans_domain_id_organisation_idTodomains")
+  scans_scans_domain_id_normalized_domainTodomains                         scans[]                    @relation("scans_domain_id_normalized_domainTodomains")
+  scans_scans_domain_id_organisation_idTodomains                           scans[]                    @relation("scans_domain_id_organisation_idTodomains")
   service_jobs                                                             service_jobs[]
   test_emails                                                              test_emails[]
 
@@ -334,27 +363,35 @@ model magic_link_tokens {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model monitoring_domains {
-  id                                                            String               @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                                                            String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
   organisation_id                                               String
-  subscription_id                                               String
+  subscription_id                                               String?
   domain_id                                                     String
-  name                                                          String               @db.Citext
-  active                                                        Boolean              @default(true)
-  current_score                                                 Int?                 @db.SmallInt
+  name                                                          String                      @db.Citext
+  active                                                        Boolean                     @default(true)
+  current_score                                                 Int?                        @db.SmallInt
   current_grade                                                 grade?
   previous_grade                                                grade?
-  last_state                                                    monitor_state        @default(UNKNOWN)
+  last_state                                                    monitor_state               @default(UNKNOWN)
   last_good_state                                               Json?
   pending_confirm_grade                                         grade?
-  next_scan_at                                                  DateTime?            @db.Timestamptz(6)
-  last_scanned_at                                               DateTime?            @db.Timestamptz(6)
-  last_alerted_at                                               DateTime?            @db.Timestamptz(6)
-  created_at                                                    DateTime             @default(now()) @db.Timestamptz(6)
-  updated_at                                                    DateTime             @default(now()) @db.Timestamptz(6)
+  next_scan_at                                                  DateTime?                   @db.Timestamptz(6)
+  last_scanned_at                                               DateTime?                   @db.Timestamptz(6)
+  last_alerted_at                                               DateTime?                   @db.Timestamptz(6)
+  created_at                                                    DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at                                                    DateTime                    @default(now()) @db.Timestamptz(6)
+  status                                                        monitoring_lifecycle_status @default(INACTIVE)
+  interval_hours                                                Int                         @default(24)
+  baseline_scan_id                                              String?
+  consecutive_failures                                          Int                         @default(0)
+  suspended_at                                                  DateTime?                   @db.Timestamptz(6)
+  suspended_reason                                              String?
   alerts                                                        alerts[]
-  domains_monitoring_domains_domain_id_nameTodomains            domains              @relation("monitoring_domains_domain_id_nameTodomains", fields: [domain_id, name], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
-  domains_monitoring_domains_domain_id_organisation_idTodomains domains              @relation("monitoring_domains_domain_id_organisation_idTodomains", fields: [domain_id, organisation_id], references: [id, organisation_id], onDelete: Cascade, onUpdate: NoAction)
-  subscriptions                                                 subscriptions        @relation(fields: [subscription_id, organisation_id], references: [id, organisation_id], onDelete: Cascade, onUpdate: NoAction)
+  scans                                                         scans?                      @relation(fields: [baseline_scan_id], references: [id], onUpdate: NoAction)
+  domains_monitoring_domains_domain_id_nameTodomains            domains                     @relation("monitoring_domains_domain_id_nameTodomains", fields: [domain_id, name], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
+  domains_monitoring_domains_domain_id_organisation_idTodomains domains                     @relation("monitoring_domains_domain_id_organisation_idTodomains", fields: [domain_id, organisation_id], references: [id, organisation_id], onDelete: Cascade, onUpdate: NoAction)
+  subscriptions                                                 subscriptions?              @relation(fields: [subscription_id, organisation_id], references: [id, organisation_id], onDelete: Cascade, onUpdate: NoAction)
+  monitoring_findings                                           monitoring_findings[]
   monitoring_history                                            monitoring_history[]
 
   @@unique([id, organisation_id])
@@ -364,17 +401,18 @@ model monitoring_domains {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model monitoring_history {
-  id                   String             @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                   String                @id @default(dbgenerated("(gen_random_uuid())::text"))
   monitoring_domain_id String
   scan_id              String?
-  score                Int?               @db.SmallInt
+  score                Int?                  @db.SmallInt
   grade                grade
   state                monitor_state
   changes              Json?
-  confirmed_at         DateTime?          @db.Timestamptz(6)
-  created_at           DateTime           @default(now()) @db.Timestamptz(6)
-  monitoring_domains   monitoring_domains @relation(fields: [monitoring_domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  scans                scans?             @relation(fields: [scan_id], references: [id], onUpdate: NoAction)
+  confirmed_at         DateTime?             @db.Timestamptz(6)
+  created_at           DateTime              @default(now()) @db.Timestamptz(6)
+  monitoring_findings  monitoring_findings[]
+  monitoring_domains   monitoring_domains    @relation(fields: [monitoring_domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  scans                scans?                @relation(fields: [scan_id], references: [id], onUpdate: NoAction)
 
   @@index([monitoring_domain_id, created_at(sort: Desc)], map: "monitoring_history_domain_idx")
   @@index([scan_id], map: "monitoring_history_scan_idx")
@@ -514,6 +552,7 @@ model organisations {
   deleted_at                                         DateTime?                  @db.Timestamptz(6)
   alerts                                             alerts[]
   audit_logs                                         audit_logs[]
+  dmarc_sending_sources                              dmarc_sending_sources[]
   domains                                            domains[]
   orders                                             orders[]
   organisation_invitations                           organisation_invitations[]
@@ -752,48 +791,50 @@ model scan_results {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model scans {
-  id                                                              String               @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                                                              String                @id @default(dbgenerated("(gen_random_uuid())::text"))
   organisation_id                                                 String?
   user_id                                                         String?
   domain_id                                                       String?
   parent_scan_id                                                  String?
-  normalized_domain                                               String               @db.Citext
-  source                                                          scan_source          @default(WEB)
-  status                                                          scan_status          @default(QUEUED)
-  score_total                                                     Int?                 @db.SmallInt
-  score_delivery                                                  Int?                 @db.SmallInt
-  score_security                                                  Int?                 @db.SmallInt
+  normalized_domain                                               String                @db.Citext
+  source                                                          scan_source           @default(WEB)
+  status                                                          scan_status           @default(QUEUED)
+  score_total                                                     Int?                  @db.SmallInt
+  score_delivery                                                  Int?                  @db.SmallInt
+  score_security                                                  Int?                  @db.SmallInt
   grade                                                           grade?
   rules_version                                                   String?
   failure_reason                                                  String?
   requester_ip_hash                                               String?
-  started_at                                                      DateTime?            @db.Timestamptz(6)
-  completed_at                                                    DateTime?            @db.Timestamptz(6)
-  created_at                                                      DateTime             @default(now()) @db.Timestamptz(6)
-  updated_at                                                      DateTime             @default(now()) @db.Timestamptz(6)
-  expires_at                                                      DateTime?            @db.Timestamptz(6)
-  access_token_hash                                               String?              @unique
-  access_revoked_at                                               DateTime?            @db.Timestamptz(6)
+  started_at                                                      DateTime?             @db.Timestamptz(6)
+  completed_at                                                    DateTime?             @db.Timestamptz(6)
+  created_at                                                      DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at                                                      DateTime              @default(now()) @db.Timestamptz(6)
+  expires_at                                                      DateTime?             @db.Timestamptz(6)
+  access_token_hash                                               String?
+  access_revoked_at                                               DateTime?             @db.Timestamptz(6)
   correlation_id                                                  String?
-  dns_records_dns_records_scan_id_domain_idToscans                dns_records[]        @relation("dns_records_scan_id_domain_idToscans")
-  dns_records_dns_records_scan_idToscans                          dns_records[]        @relation("dns_records_scan_idToscans")
-  domains_domains_last_scan_idToscans                             domains[]            @relation("domains_last_scan_idToscans")
+  dns_records_dns_records_scan_id_domain_idToscans                dns_records[]         @relation("dns_records_scan_id_domain_idToscans")
+  dns_records_dns_records_scan_idToscans                          dns_records[]         @relation("dns_records_scan_idToscans")
+  domains_domains_last_scan_idToscans                             domains[]             @relation("domains_last_scan_idToscans")
   findings                                                        findings[]
   fix_plans                                                       fix_plans?
+  monitoring_domains                                              monitoring_domains[]
+  monitoring_findings                                             monitoring_findings[]
   monitoring_history                                              monitoring_history[]
   recommendations                                                 recommendations[]
   report_domains                                                  report_domains[]
   scan_checks                                                     scan_checks[]
   scan_results                                                    scan_results?
-  domains_scans_domain_id_normalized_domainTodomains              domains?             @relation("scans_domain_id_normalized_domainTodomains", fields: [domain_id, normalized_domain], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
-  domains_scans_domain_id_organisation_idTodomains                domains?             @relation("scans_domain_id_organisation_idTodomains", fields: [domain_id, organisation_id], references: [id, organisation_id], onDelete: Cascade, onUpdate: NoAction)
-  organisations                                                   organisations?       @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  scans                                                           scans?               @relation("scansToscans", fields: [parent_scan_id, normalized_domain], references: [id, normalized_domain], onDelete: SetNull, onUpdate: NoAction, map: "scans_parent_same_domain_fkey")
-  other_scans                                                     scans[]              @relation("scansToscans")
-  users                                                           users?               @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  domains_scans_domain_id_normalized_domainTodomains              domains?              @relation("scans_domain_id_normalized_domainTodomains", fields: [domain_id, normalized_domain], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
+  domains_scans_domain_id_organisation_idTodomains                domains?              @relation("scans_domain_id_organisation_idTodomains", fields: [domain_id, organisation_id], references: [id, organisation_id], onDelete: Cascade, onUpdate: NoAction)
+  organisations                                                   organisations?        @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  scans                                                           scans?                @relation("scansToscans", fields: [parent_scan_id, normalized_domain], references: [id, normalized_domain], onDelete: SetNull, onUpdate: NoAction, map: "scans_parent_same_domain_fkey")
+  other_scans                                                     scans[]               @relation("scansToscans")
+  users                                                           users?                @relation(fields: [user_id], references: [id], onUpdate: NoAction)
   sending_sources                                                 sending_sources[]
-  service_jobs_service_jobs_after_scan_id_organisation_idToscans  service_jobs[]       @relation("service_jobs_after_scan_id_organisation_idToscans")
-  service_jobs_service_jobs_before_scan_id_organisation_idToscans service_jobs[]       @relation("service_jobs_before_scan_id_organisation_idToscans")
+  service_jobs_service_jobs_after_scan_id_organisation_idToscans  service_jobs[]        @relation("service_jobs_after_scan_id_organisation_idToscans")
+  service_jobs_service_jobs_before_scan_id_organisation_idToscans service_jobs[]        @relation("service_jobs_before_scan_id_organisation_idToscans")
   spoof_examples                                                  spoof_examples?
   test_emails                                                     test_emails[]
 
@@ -834,19 +875,20 @@ model security_rules {
 }
 
 model sender_services {
-  id                   String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
-  service_key          String                 @unique
-  display_name         String
-  spf_includes         String[]               @default([])
-  dkim_selectors       String[]               @default([])
-  ip_ranges            Unsupported("cidr[]")  @default(dbgenerated("'{}'::cidr[]"))
-  help_url             String?
-  fix_guidance         Json?
-  active               Boolean                @default(true)
-  created_at           DateTime               @default(now()) @db.Timestamptz(6)
-  updated_at           DateTime               @default(now()) @db.Timestamptz(6)
-  dmarc_report_records dmarc_report_records[]
-  sending_sources      sending_sources[]
+  id                    String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
+  service_key           String                  @unique
+  display_name          String
+  spf_includes          String[]                @default([])
+  dkim_selectors        String[]                @default([])
+  ip_ranges             Unsupported("cidr[]")  @default(dbgenerated("'{}'::cidr[]"))
+  help_url              String?
+  fix_guidance          Json?
+  active                Boolean                 @default(true)
+  created_at            DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
+  dmarc_report_records  dmarc_report_records[]
+  dmarc_sending_sources dmarc_sending_sources[]
+  sending_sources       sending_sources[]
 }
 
 model sending_sources {
@@ -1037,6 +1079,8 @@ model users {
   updated_at                                                 DateTime                   @default(now()) @db.Timestamptz(6)
   deleted_at                                                 DateTime?                  @db.Timestamptz(6)
   google_sub                                                 String?                    @unique
+  alerts_alerts_acknowledged_by_user_idTousers               alerts[]                   @relation("alerts_acknowledged_by_user_idTousers")
+  alerts_alerts_resolved_by_user_idTousers                   alerts[]                   @relation("alerts_resolved_by_user_idTousers")
   alerts                                                     alerts[]
   audit_logs                                                 audit_logs[]
   domains                                                    domains[]
@@ -1062,6 +1106,69 @@ model users {
   @@index([role])
 }
 
+model dmarc_report_ingestions {
+  id                String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id         String?
+  provider          String
+  recipient_address String?
+  status            String
+  attachment_count  Int       @default(0)
+  error             String?
+  received_at       DateTime  @default(now()) @db.Timestamptz(6)
+  processed_at      DateTime? @db.Timestamptz(6)
+  domains           domains?  @relation(fields: [domain_id], references: [id], onUpdate: NoAction)
+
+  @@index([domain_id, received_at(sort: Desc)], map: "dmarc_report_ingestions_domain_idx")
+}
+
+model dmarc_sending_sources {
+  id                  String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id           String
+  organisation_id     String
+  source_ip           String                      @db.Inet
+  classification      dmarc_source_classification @default(UNCLASSIFIED)
+  sender_service_id   String?
+  total_messages      Int                         @default(0)
+  spf_pass_count      Int                         @default(0)
+  dkim_pass_count     Int                         @default(0)
+  dmarc_aligned_count Int                         @default(0)
+  failed_count        Int                         @default(0)
+  first_seen_at       DateTime                    @default(now()) @db.Timestamptz(6)
+  last_seen_at        DateTime                    @default(now()) @db.Timestamptz(6)
+  evidence            Json?
+  created_at          DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime                    @default(now()) @db.Timestamptz(6)
+  domains             domains                     @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organisations       organisations               @relation(fields: [organisation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  sender_services     sender_services?            @relation(fields: [sender_service_id], references: [id], onUpdate: NoAction)
+
+  @@unique([domain_id, source_ip], map: "dmarc_sending_sources_domain_ip_key")
+  @@index([domain_id, classification], map: "dmarc_sending_sources_classification_idx")
+}
+
+model monitoring_findings {
+  id                    String                            @id @default(dbgenerated("(gen_random_uuid())::text"))
+  monitoring_domain_id  String
+  monitoring_history_id String?
+  scan_id               String?
+  check_type            check_type
+  classification        monitoring_finding_classification
+  severity              priority                          @default(MEDIUM)
+  title                 String
+  description           String
+  previous_status       String?
+  new_status            String?
+  previous_value        String?
+  new_value             String?
+  evidence              Json?
+  created_at            DateTime                          @default(now()) @db.Timestamptz(6)
+  monitoring_domains    monitoring_domains                @relation(fields: [monitoring_domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  monitoring_history    monitoring_history?               @relation(fields: [monitoring_history_id], references: [id], onUpdate: NoAction)
+  scans                 scans?                            @relation(fields: [scan_id], references: [id], onUpdate: NoAction)
+
+  @@index([monitoring_domain_id, created_at(sort: Desc)], map: "monitoring_findings_domain_idx")
+}
+
 enum alert_status {
   PENDING
   SENT
@@ -1081,6 +1188,9 @@ enum alert_type {
   DMARC_POLICY_CHANGED
   FORGOTTEN_SERVICE
   RECOVERED
+  VERIFICATION_LOST
+  DMARC_VOLUME_ANOMALY
+  NEW_SENDING_SOURCE
 }
 
 enum artifact_status {
@@ -1299,4 +1409,44 @@ enum verify_method {
   DNS_TXT
   EMAIL
   FILE
+}
+
+enum alert_lifecycle_status {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  DISMISSED
+}
+
+enum dmarc_source_classification {
+  KNOWN_LEGITIMATE
+  NEW_SOURCE
+  AUTHENTICATION_FAILURE
+  SUSPICIOUS_SOURCE
+  UNCLASSIFIED
+}
+
+enum domain_verification_status {
+  PENDING
+  VERIFIED
+  EXPIRED
+  FAILED
+  TEMPORARILY_UNAVAILABLE
+}
+
+enum monitoring_finding_classification {
+  CONFIRMED_CHANGE
+  SECURITY_DEGRADATION
+  SECURITY_IMPROVEMENT
+  TEMPORARY_LOOKUP_FAILURE
+  ASSESSMENT_UNAVAILABLE
+}
+
+enum monitoring_lifecycle_status {
+  INACTIVE
+  PENDING_INITIAL_SCAN
+  ACTIVE
+  PAUSED
+  SUSPENDED
+  FAILED
 }

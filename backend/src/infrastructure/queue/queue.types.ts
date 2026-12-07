@@ -27,6 +27,14 @@ export interface MonitoringScanTickPayload extends BaseJobPayload {
   batchSize: number;
 }
 
+export interface VerificationRecheckPayload extends BaseJobPayload {
+  batchSize: number;
+}
+
+export interface RecoverStaleRunsPayload extends BaseJobPayload {
+  maxAgeMinutes: number;
+}
+
 export interface RunMonitoringDomainPayload extends BaseJobPayload {
   monitoringDomainId: string;
   domainId: string;

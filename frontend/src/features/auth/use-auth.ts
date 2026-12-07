@@ -26,6 +26,15 @@ export interface AuthUser {
   memberships?: AuthMembership[];
 }
 
+export function resolveActiveOrgId(user?: AuthUser | null): string {
+  return (
+    user?.activeOrganisationId ??
+    user?.defaultOrganisationId ??
+    user?.memberships?.[0]?.organisationId ??
+    ''
+  );
+}
+
 export function useAuthSession() {
   return useQuery<AuthUser>({
     queryKey: ['auth', 'me'],

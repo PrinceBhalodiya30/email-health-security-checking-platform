@@ -18,6 +18,8 @@ interface ManagedDomain {
   organisationId: string;
   name: string;
   enteredDomain?: string;
+  status?: string;
+  verificationStatus?: string;
   isVerified: boolean;
   verifiedAt: string | null;
   dnsProvider: string | null;
@@ -25,6 +27,25 @@ interface ManagedDomain {
   currentScore: number | null;
   currentGrade: string | null;
   createdAt: string;
+}
+
+function formatVerificationLabel(dom: ManagedDomain): {
+  badge: string;
+  text: string;
+} {
+  if (dom.isVerified) {
+    return { badge: 'PASS', text: 'Verified' };
+  }
+  switch (dom.verificationStatus) {
+    case 'EXPIRED':
+      return { badge: 'FAIL', text: 'Challenge Expired' };
+    case 'FAILED':
+      return { badge: 'FAIL', text: 'Verification Failed' };
+    case 'TEMPORARILY_UNAVAILABLE':
+      return { badge: 'WARN', text: 'Temporarily Unavailable' };
+    default:
+      return { badge: 'WARN', text: 'Pending Verification' };
+  }
 }
 
 const HOSTED_ADDRESS_ERROR_PREFIX = 'This looks like a hosted address.';
@@ -108,6 +129,107 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
   });
 
   const domains = domainsQuery.data?.items ?? [];
+
+  let tableBody: React.ReactNode;
+  if (domainsQuery.isLoading) {
+    tableBody = (
+      <tr>
+        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+          Loading managed domains...
+        </td>
+      </tr>
+    );
+  } else if (domains.length === 0) {
+    tableBody = (
+      <tr>
+        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+          No managed domains yet. Add your storefront domain above.
+        </td>
+      </tr>
+    );
+  } else {
+    tableBody = domains.map((dom) => {
+      const verification = formatVerificationLabel(dom);
+      return (
+        <tr key={dom.id} className="hover:bg-surface-subtle/60">
+          <td className="px-5 py-3.5">
+            <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
+              <Globe
+                className="h-4 w-4 text-on-surface-muted"
+                aria-hidden="true"
+              />
+              <span>{dom.name}</span>
+            </div>
+          </td>
+          <td className="px-5 py-3.5">
+            <StatusBadge status={verification.badge} />
+            <span className="ml-2 text-[12px] text-on-surface-subtle">
+              {verification.text}
+            </span>
+          </td>
+          <td className="px-5 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
+            {dom.currentScore !== null
+              ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
+              : '—'}
+          </td>
+          <td className="px-5 py-3.5 text-on-surface-subtle">
+            {[dom.dnsProvider, dom.mailProvider].filter(Boolean).join(' · ') ||
+              '—'}
+          </td>
+          <td className="px-5 py-3.5">
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={orgScanMutation.isPending}
+                onClick={async () => {
+                  setErrorMsg(null);
+                  try {
+                    const res = await orgScanMutation.mutateAsync(dom.name);
+                    router.push(`/scans/${res.scanId}`);
+                  } catch (err: unknown) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : 'Unable to start scan.',
+                    );
+                  }
+                }}
+              >
+                <Radar className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Scan</span>
+              </Button>
+              <Link href={`/dashboard/domains/${dom.id}`}>
+                <Button size="sm" variant="secondary">
+                  <span>
+                    {dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+              <button
+                type="button"
+                disabled={removeMutation.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Remove ${dom.name} from this organisation?`,
+                    )
+                  ) {
+                    removeMutation.mutate(dom.id);
+                  }
+                }}
+                aria-label={`Remove ${dom.name}`}
+                className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </td>
+        </tr>
+      );
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -211,111 +333,7 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {domainsQuery.isLoading ? (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-5 py-10 text-center text-on-surface-muted"
-                  >
-                    Loading managed domains...
-                  </td>
-                </tr>
-              ) : domains.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-5 py-10 text-center text-on-surface-muted"
-                  >
-                    No managed domains yet. Add your storefront domain above.
-                  </td>
-                </tr>
-              ) : (
-                domains.map((dom) => (
-                  <tr key={dom.id} className="hover:bg-surface-subtle/60">
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
-                        <Globe
-                          className="h-4 w-4 text-on-surface-muted"
-                          aria-hidden="true"
-                        />
-                        <span>{dom.name}</span>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />
-                      <span className="ml-2 text-[12px] text-on-surface-subtle">
-                        {dom.isVerified ? 'Verified' : 'DNS TXT Required'}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
-                      {dom.currentScore !== null
-                        ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
-                        : '—'}
-                    </td>
-                    <td className="px-5 py-3.5 text-on-surface-subtle">
-                      {[dom.dnsProvider, dom.mailProvider]
-                        .filter(Boolean)
-                        .join(' · ') || '—'}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={orgScanMutation.isPending}
-                          onClick={async () => {
-                            setErrorMsg(null);
-                            try {
-                              const res = await orgScanMutation.mutateAsync(
-                                dom.name,
-                              );
-                              router.push(`/scans/${res.scanId}`);
-                            } catch (err: unknown) {
-                              setErrorMsg(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to start scan.',
-                              );
-                            }
-                          }}
-                        >
-                          <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Scan</span>
-                        </Button>
-                        <Link href={`/dashboard/domains/${dom.id}`}>
-                          <Button size="sm" variant="secondary">
-                            <span>
-                              {dom.isVerified
-                                ? 'Monitoring & Details'
-                                : 'Verify Ownership'}
-                            </span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </Button>
-                        </Link>
-                        <button
-                          type="button"
-                          disabled={removeMutation.isPending}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Remove ${dom.name} from this organisation?`,
-                              )
-                            ) {
-                              removeMutation.mutate(dom.id);
-                            }
-                          }}
-                          aria-label={`Remove ${dom.name}`}
-                          className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
+            <tbody className="divide-y divide-outline-subtle">{tableBody}</tbody>
           </table>
         </div>
         <Pagination

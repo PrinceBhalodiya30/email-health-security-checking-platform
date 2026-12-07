@@ -2,12 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveIpHashSecret } from '../../../config/env.validation';
-import {
-  DomainValidatorService,
-  HOSTED_ADDRESS_ERROR_MESSAGE,
-  InvalidDomainError,
-} from '../../../common/domain/domain-validator.service';
-import { resolveDomainInput } from '../../../common/domain/registrable-domain';
+import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import {
   CAPTCHA_VERIFIER,
   CaptchaVerifier,
@@ -67,17 +62,10 @@ export class CreatePublicScanUseCase {
   async execute(
     command: CreatePublicScanCommand,
   ): Promise<CreatePublicScanResult> {
-    const validatedDomain = this.domainValidator.validateAndNormalize(
+    const normalizedDomain = this.domainValidator.validateAndNormalize(
       command.domain,
     );
-    const resolution = resolveDomainInput(validatedDomain);
-    if (resolution.isHostedAddress) {
-      throw new InvalidDomainError(HOSTED_ADDRESS_ERROR_MESSAGE);
-    }
-    const enteredDomain = resolution.entered;
-    // Scan the registrable ("root") domain an administrator actually controls:
-    // "www.shop.next.co.uk" is scanned as "next.co.uk".
-    const normalizedDomain = resolution.registrable ?? enteredDomain;
+    const enteredDomain = normalizedDomain;
 
     const captchaResult = await this.captchaVerifier.verify(
       command.captchaToken,
