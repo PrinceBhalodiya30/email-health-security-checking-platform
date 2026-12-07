@@ -172,3 +172,46 @@ export function fetchDmarcSources(
     `/organisations/${orgId}/domains/${domainId}/dmarc/sources?page=${page}&limit=${limit}`,
   );
 }
+
+export type LookalikeStatus =
+  | 'NEW'
+  | 'REVIEWED'
+  | 'DISMISSED'
+  | 'REPORTED'
+  | 'TAKEN_DOWN';
+
+export interface LookalikeDomainItem {
+  id: string;
+  candidateDomain: string;
+  kind: string;
+  registeredAt: string | null;
+  registrar: string | null;
+  hasMx: boolean;
+  hasWeb: boolean;
+  status: LookalikeStatus;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export function fetchDomainLookalikes(
+  orgId: string,
+  domainId: string,
+  page: number,
+  limit = 10,
+): Promise<PaginatedResponse<LookalikeDomainItem>> {
+  return apiRequest<PaginatedResponse<LookalikeDomainItem>>(
+    `/organisations/${orgId}/domains/${domainId}/monitoring/lookalikes?page=${page}&limit=${limit}`,
+  );
+}
+
+export function updateLookalikeStatus(
+  orgId: string,
+  domainId: string,
+  lookalikeId: string,
+  status: LookalikeStatus,
+) {
+  return apiRequest<{ id: string; candidateDomain: string; status: LookalikeStatus }>(
+    `/organisations/${orgId}/domains/${domainId}/monitoring/lookalikes/${lookalikeId}`,
+    { method: 'PATCH', body: { status } },
+  );
+}

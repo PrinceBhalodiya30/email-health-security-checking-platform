@@ -36,6 +36,146 @@ interface RecentAuditRow {
   createdAt: string;
 }
 
+function RecentScansCard({
+  isLoading,
+  error,
+  scans,
+}: Readonly<{
+  isLoading: boolean;
+  error: unknown;
+  scans: RecentScanRow[];
+}>) {
+  let content: React.ReactNode;
+  if (isLoading) {
+    content = (
+      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
+        Loading recent scans...
+      </p>
+    );
+  } else if (error) {
+    content = (
+      <p role="alert" className="px-5 py-6 text-[13px] text-error">
+        {error instanceof Error ? error.message : 'Unable to load recent scans.'}
+      </p>
+    );
+  } else if (scans.length === 0) {
+    content = (
+      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
+        No scans recorded yet.
+      </p>
+    );
+  } else {
+    content = scans.map((scan) => (
+      <div
+        key={scan.scanId}
+        className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]"
+      >
+        <div className="min-w-0">
+          <p className="truncate font-mono font-semibold text-on-surface">
+            {scan.domain}
+          </p>
+          <p className="text-[12px] text-on-surface-muted">
+            {scan.organisationName ?? 'Anonymous'} ·{' '}
+            {new Date(scan.createdAt).toLocaleString()}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          {scan.scoreTotal !== null && (
+            <span className="font-mono text-[12px] font-semibold text-on-surface">
+              {scan.scoreTotal}/100 ({scan.grade ?? '—'})
+            </span>
+          )}
+          <StatusBadge status={scan.status} />
+        </div>
+      </div>
+    ));
+  }
+
+  return (
+    <Card className="p-0 overflow-hidden">
+      <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
+        <h2 className="text-[15px] font-semibold text-on-surface">
+          Latest Domain Scans
+        </h2>
+        <Link
+          href="/admin/organisations?tab=scans"
+          className="text-[12px] font-medium text-primary hover:underline"
+        >
+          View all →
+        </Link>
+      </div>
+      <div className="divide-y divide-outline-subtle">{content}</div>
+    </Card>
+  );
+}
+
+function RecentAuditCard({
+  isLoading,
+  error,
+  events,
+}: Readonly<{
+  isLoading: boolean;
+  error: unknown;
+  events: RecentAuditRow[];
+}>) {
+  let content: React.ReactNode;
+  if (isLoading) {
+    content = (
+      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
+        Loading audit events...
+      </p>
+    );
+  } else if (error) {
+    content = (
+      <p role="alert" className="px-5 py-6 text-[13px] text-error">
+        {error instanceof Error ? error.message : 'Unable to load audit events.'}
+      </p>
+    );
+  } else if (events.length === 0) {
+    content = (
+      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
+        No audit events recorded yet.
+      </p>
+    );
+  } else {
+    content = events.map((event) => (
+      <div
+        key={event.id}
+        className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]"
+      >
+        <div className="min-w-0">
+          <p className="truncate font-mono text-[12px] font-semibold text-on-surface">
+            {event.action}
+          </p>
+          <p className="truncate text-[12px] text-on-surface-muted">
+            {event.actorEmail ?? 'System'} · {event.entityType}
+          </p>
+        </div>
+        <span className="shrink-0 text-[12px] tabular-nums text-on-surface-muted">
+          {new Date(event.createdAt).toLocaleString()}
+        </span>
+      </div>
+    ));
+  }
+
+  return (
+    <Card className="p-0 overflow-hidden">
+      <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
+        <h2 className="text-[15px] font-semibold text-on-surface">
+          Latest Audit Events
+        </h2>
+        <Link
+          href="/admin/audit-logs"
+          className="text-[12px] font-medium text-primary hover:underline"
+        >
+          View all →
+        </Link>
+      </div>
+      <div className="divide-y divide-outline-subtle">{content}</div>
+    </Card>
+  );
+}
+
 function AdminOverviewContent() {
   const overviewQuery = useQuery({
     queryKey: ['admin-overview'],
@@ -142,99 +282,16 @@ function AdminOverviewContent() {
 
       {/* Recent Scans & Recent Audit Events */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="p-0 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
-            <h2 className="text-[15px] font-semibold text-on-surface">
-              Latest Domain Scans
-            </h2>
-            <Link
-              href="/admin/organisations?tab=scans"
-              className="text-[12px] font-medium text-primary hover:underline"
-            >
-              View all →
-            </Link>
-          </div>
-          <div className="divide-y divide-outline-subtle">
-            {recentScansQuery.isLoading ? (
-              <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-                Loading recent scans...
-              </p>
-            ) : recentScans.length === 0 ? (
-              <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-                No scans recorded yet.
-              </p>
-            ) : (
-              recentScans.map((s) => (
-                <div
-                  key={s.scanId}
-                  className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-mono font-semibold text-on-surface">
-                      {s.domain}
-                    </p>
-                    <p className="text-[12px] text-on-surface-muted">
-                      {s.organisationName ?? 'Anonymous'} ·{' '}
-                      {new Date(s.createdAt).toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    {s.scoreTotal !== null && (
-                      <span className="font-mono text-[12px] font-semibold text-on-surface">
-                        {s.scoreTotal}/100 ({s.grade ?? '—'})
-                      </span>
-                    )}
-                    <StatusBadge status={s.status} />
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-
-        <Card className="p-0 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
-            <h2 className="text-[15px] font-semibold text-on-surface">
-              Latest Audit Events
-            </h2>
-            <Link
-              href="/admin/audit-logs"
-              className="text-[12px] font-medium text-primary hover:underline"
-            >
-              View all →
-            </Link>
-          </div>
-          <div className="divide-y divide-outline-subtle">
-            {recentAuditQuery.isLoading ? (
-              <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-                Loading audit events...
-              </p>
-            ) : recentAudit.length === 0 ? (
-              <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-                No audit events recorded yet.
-              </p>
-            ) : (
-              recentAudit.map((a) => (
-                <div
-                  key={a.id}
-                  className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-[12px] font-semibold text-on-surface">
-                      {a.action}
-                    </p>
-                    <p className="truncate text-[12px] text-on-surface-muted">
-                      {a.actorEmail ?? 'System'} · {a.entityType}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-[12px] tabular-nums text-on-surface-muted">
-                    {new Date(a.createdAt).toLocaleString()}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
+        <RecentScansCard
+          isLoading={recentScansQuery.isLoading}
+          error={recentScansQuery.error}
+          scans={recentScans}
+        />
+        <RecentAuditCard
+          isLoading={recentAuditQuery.isLoading}
+          error={recentAuditQuery.error}
+          events={recentAudit}
+        />
       </div>
     </>
   );

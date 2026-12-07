@@ -49,6 +49,8 @@ export interface PublicScanCheck {
   expectedCondition: string | null;
   recommendationCode: string | null;
   errorReason: string | null;
+  includedInScore?: boolean | null;
+  scoreReason?: string | null;
   evidenceSummary: Record<string, unknown> | null;
 }
 
@@ -82,6 +84,7 @@ export interface PublicScanReportSummary {
   calculatedAt?: string;
   assessedCount?: number;
   totalChecksCount?: number;
+  assessmentCoveragePercent?: number;
   notAssessedCount?: number;
   errorCount?: number;
   limitations?: string[];

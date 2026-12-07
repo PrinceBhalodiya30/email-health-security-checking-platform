@@ -80,7 +80,21 @@ async function bootstrap(): Promise<void> {
   app.disable('x-powered-by');
   app.use(buildApiHelmetMiddleware(nodeEnv));
   app.use(cookieParser());
-  app.use(express.json({ limit: '100kb' }));
+  const defaultJsonParser = express.json({ limit: '100kb' });
+  const dmarcIngestJsonParser = express.json({ limit: '8mb' });
+  app.use(
+    (
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ): void => {
+      if (req.path.endsWith('/dmarc/ingest')) {
+        dmarcIngestJsonParser(req, res, next);
+        return;
+      }
+      defaultJsonParser(req, res, next);
+    },
+  );
   app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
   app.useGlobalPipes(

@@ -1,9 +1,9 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Loader2, Lock } from 'lucide-react';
+import { CheckCircle2, Loader2, Lock, X } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -29,6 +29,7 @@ export function DashboardShell({
   children: (ctx: { user: AuthUser; activeOrgId: string }) => ReactNode;
 }>) {
   const router = useRouter();
+  const pathname = usePathname();
   const queryClient = useQueryClient();
   const { data: user, isLoading, isFetching, isError } = useAuthSession();
   const processedPostAuthRef = useRef(false);
@@ -36,6 +37,17 @@ export function DashboardShell({
   const [postAuthError, setPostAuthError] = useState<string | null>(null);
 
   const activeOrgId = resolveActiveOrgId(user);
+
+  useEffect(() => {
+    if (!postAuthNotice) return;
+    const timer = setTimeout(() => setPostAuthNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [postAuthNotice]);
+
+  useEffect(() => {
+    setPostAuthNotice(null);
+    setPostAuthError(null);
+  }, [pathname]);
 
   useEffect(() => {
     if (!user || !activeOrgId || processedPostAuthRef.current) {
@@ -166,15 +178,33 @@ export function DashboardShell({
           {postAuthError && (
             <div
               role="alert"
-              className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+              className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
             >
-              {postAuthError}
+              <span>{postAuthError}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setPostAuthError(null)}
+                className="rounded p-1 hover:bg-error/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
           )}
           {postAuthNotice && (
-            <div className="flex items-center gap-2 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] font-medium text-on-pass-container">
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{postAuthNotice}</span>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] font-medium text-on-pass-container">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{postAuthNotice}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss notice"
+                onClick={() => setPostAuthNotice(null)}
+                className="rounded p-1 hover:bg-pass/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
           )}
 

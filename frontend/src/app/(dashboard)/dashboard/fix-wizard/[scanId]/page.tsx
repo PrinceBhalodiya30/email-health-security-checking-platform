@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Loader2, Radar, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,7 @@ function FixWizardContent({
   const queryClient = useQueryClient();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rescanErr, setRescanErr] = useState<string | null>(null);
+  const [stepErr, setStepErr] = useState<string | null>(null);
   const rescanMutation = useCreateOrgScanMutation(activeOrgId);
 
   const planQuery = useQuery({
@@ -71,13 +72,122 @@ function FixWizardContent({
         body: { userConfirmed },
       }),
     onSuccess: () => {
+      setStepErr(null);
       void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
+    },
+    onError: (err: unknown) => {
+      setStepErr(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save step progress. Please try again.',
+      );
     },
   });
 
   const plan = planQuery.data;
+  const steps = plan?.steps ?? [];
   const confirmedCount =
-    plan?.steps.filter((s) => s.userConfirmed).length ?? 0;
+    steps.filter((s) => s.userConfirmed).length;
+
+  let planContent: ReactNode;
+  if (planQuery.isLoading) {
+    planContent = (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  } else if (planQuery.isError) {
+    planContent = (
+      <Card className="border-error/30 bg-error-container text-on-error-container">
+        <p className="text-[14px] font-medium">
+          {planQuery.error instanceof Error
+            ? planQuery.error.message
+            : 'Unable to load Fix Plan for this scan.'}
+        </p>
+      </Card>
+    );
+  } else if (plan?.steps.length === 0) {
+    planContent = (
+      <Card>
+        <p className="text-[14px] text-on-surface-subtle">
+          No remediation steps needed — no FAIL or WARN checks were found in
+          this scan.
+        </p>
+      </Card>
+    );
+  } else {
+    planContent = (
+      <div className="space-y-4">
+        {steps.map((step) => (
+          <Card key={step.id}>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[12px] font-bold text-primary">
+                    STEP {step.stepOrder}
+                  </span>
+                  {step.timing && (
+                    <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-on-surface-muted">
+                      {step.timing}
+                    </span>
+                  )}
+                  <StatusBadge
+                    status={step.userConfirmed ? 'INFO' : 'WARN'}
+                  />
+                </div>
+                <h3 className="mt-1.5 text-[16px] font-semibold text-on-surface">
+                  {step.title}
+                </h3>
+                {step.location && (
+                  <p className="mt-0.5 font-mono text-[12px] text-on-surface-muted">
+                    Target: {step.location}
+                  </p>
+                )}
+              </div>
+
+              <Button
+                size="sm"
+                variant={step.userConfirmed ? 'secondary' : 'primary'}
+                disabled={toggleStep.isPending}
+                onClick={() =>
+                  toggleStep.mutate({
+                    stepId: step.id,
+                    userConfirmed: !step.userConfirmed,
+                  })
+                }
+              >
+                {step.userConfirmed ? 'Confirmed (Undo)' : 'Mark as Applied'}
+              </Button>
+            </div>
+
+            {step.recordText && (
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
+                <code className="overflow-x-auto font-mono text-[12px] text-on-surface">
+                  {step.recordText}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(step.recordText ?? '');
+                    setCopiedId(step.id);
+                    setTimeout(() => setCopiedId(null), 1500);
+                  }}
+                  className="shrink-0 rounded border border-outline bg-surface p-1.5 text-on-surface-muted hover:text-on-surface cursor-pointer"
+                  aria-label="Copy DNS record"
+                >
+                  {copiedId === step.id ? (
+                    <Check className="h-3.5 w-3.5 text-pass" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+          </Card>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -143,6 +253,15 @@ function FixWizardContent({
         </div>
       )}
 
+      {stepErr && (
+        <div
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
+          {stepErr}
+        </div>
+      )}
+
       <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-container p-4 text-[13px] text-on-warn-container">
         <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         <span>
@@ -153,96 +272,7 @@ function FixWizardContent({
         </span>
       </div>
 
-      {planQuery.isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-6 w-6 animate-spin text-primary" />
-        </div>
-      ) : planQuery.isError ? (
-        <Card className="border-error/30 bg-error-container text-on-error-container">
-          <p className="text-[14px] font-medium">
-            {planQuery.error instanceof Error
-              ? planQuery.error.message
-              : 'Unable to load Fix Plan for this scan.'}
-          </p>
-        </Card>
-      ) : plan && plan.steps.length === 0 ? (
-        <Card>
-          <p className="text-[14px] text-on-surface-subtle">
-            No remediation steps needed — no FAIL or WARN checks were found in
-            this scan.
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-4">
-          {plan?.steps.map((step) => (
-            <Card key={step.id}>
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[12px] font-bold text-primary">
-                      STEP {step.stepOrder}
-                    </span>
-                    {step.timing && (
-                      <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-on-surface-muted">
-                        {step.timing}
-                      </span>
-                    )}
-                    <StatusBadge
-                      status={step.userConfirmed ? 'INFO' : 'WARN'}
-                    />
-                  </div>
-                  <h3 className="mt-1.5 text-[16px] font-semibold text-on-surface">
-                    {step.title}
-                  </h3>
-                  {step.location && (
-                    <p className="mt-0.5 font-mono text-[12px] text-on-surface-muted">
-                      Target: {step.location}
-                    </p>
-                  )}
-                </div>
-
-                <Button
-                  size="sm"
-                  variant={step.userConfirmed ? 'secondary' : 'primary'}
-                  disabled={toggleStep.isPending}
-                  onClick={() =>
-                    toggleStep.mutate({
-                      stepId: step.id,
-                      userConfirmed: !step.userConfirmed,
-                    })
-                  }
-                >
-                  {step.userConfirmed ? 'Confirmed (Undo)' : 'Mark as Applied'}
-                </Button>
-              </div>
-
-              {step.recordText && (
-                <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
-                  <code className="overflow-x-auto font-mono text-[12px] text-on-surface">
-                    {step.recordText}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(step.recordText ?? '');
-                      setCopiedId(step.id);
-                      setTimeout(() => setCopiedId(null), 1500);
-                    }}
-                    className="shrink-0 rounded border border-outline bg-surface p-1.5 text-on-surface-muted hover:text-on-surface cursor-pointer"
-                    aria-label="Copy DNS record"
-                  >
-                    {copiedId === step.id ? (
-                      <Check className="h-3.5 w-3.5 text-pass" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-              )}
-            </Card>
-          ))}
-        </div>
-      )}
+      {planContent}
     </div>
   );
 }

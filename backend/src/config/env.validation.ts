@@ -129,7 +129,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  SCANNER_RULES_VERSION: string = 'v1.0.0';
+  SCANNER_RULES_VERSION: string = 'v1.1.0';
 
   @IsString()
   @IsOptional()

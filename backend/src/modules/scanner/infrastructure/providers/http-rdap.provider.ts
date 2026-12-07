@@ -155,20 +155,30 @@ export class HttpRdapProvider implements RdapProvider {
               e.eventAction === 'expiration' && typeof e.eventDate === 'string',
           )
         : undefined;
+      const registrationEvent = Array.isArray(parsed.events)
+        ? parsed.events.find(
+            (e) =>
+              e.eventAction === 'registration' &&
+              typeof e.eventDate === 'string',
+          )
+        : undefined;
       const expiresAt = expiryEvent?.eventDate ?? null;
+      const registeredAt = registrationEvent?.eventDate ?? null;
 
       const result: RdapLookupResult = {
-        status: expiresAt ? 'FOUND' : 'REDACTED',
+        status: expiresAt || registeredAt ? 'FOUND' : 'REDACTED',
         source: this.rdapSourceName(response.finalUrl),
         observedAt: new Date(),
         expiresAt,
+        registeredAt,
         registrar: this.extractRegistrar(parsed.entities),
         domainStatus: Array.isArray(parsed.status)
           ? parsed.status.filter((s): s is string => typeof s === 'string')
           : [],
-        reason: expiresAt
-          ? null
-          : 'RDAP response did not include an expiration date (redacted or unsupported by registry)',
+        reason:
+          expiresAt || registeredAt
+            ? null
+            : 'RDAP response did not include an expiration date (redacted or unsupported by registry)',
       };
 
       const ttlHours = this.configService.get<number>(

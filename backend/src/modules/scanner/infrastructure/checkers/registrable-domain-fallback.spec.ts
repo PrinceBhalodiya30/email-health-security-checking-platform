@@ -186,14 +186,15 @@ describe('LookalikeDomainsChecker candidate generation', () => {
     const checker = new LookalikeDomainsChecker(makeDns());
 
     const registrable = checker['generateBoundedCandidates']('next.co.uk');
-    expect(registrable).toHaveLength(6);
+    expect(registrable.length).toBeGreaterThanOrEqual(12);
+    expect(registrable.length).toBeLessThanOrEqual(24);
     expect(registrable.map((c) => c.candidate)).not.toContain('next.co.uk');
     expect(registrable.some((c) => c.kind === 'HYPHEN')).toBe(true);
 
     const subdomain = checker['generateBoundedCandidates'](
       'www.shop.next.co.uk',
     );
-    expect(subdomain).toHaveLength(6);
+    expect(subdomain).toEqual(registrable);
     expect(subdomain.map((c) => c.candidate)).not.toContain(
       'www.shop.next.co.uk',
     );
@@ -206,8 +207,11 @@ describe('LookalikeDomainsChecker candidate generation', () => {
       'autodiscover.myshop.co.uk',
     );
 
-    expect(candidates).toHaveLength(6);
-    expect(new Set(candidates.map((c) => c.candidate)).size).toBe(6);
+    expect(candidates.length).toBeGreaterThanOrEqual(12);
+    expect(candidates.length).toBeLessThanOrEqual(24);
+    expect(new Set(candidates.map((c) => c.candidate)).size).toBe(
+      candidates.length,
+    );
     expect(candidates.some((c) => c.kind === 'HYPHEN')).toBe(true);
   });
 });

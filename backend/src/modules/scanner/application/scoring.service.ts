@@ -10,6 +10,12 @@ import {
   ScanGrade,
 } from '../domain/scanner.types';
 
+export const CURRENT_SCORING_RULES_VERSION = 'v1.1.0';
+
+function isLegacyV1Rules(rulesVersion: string): boolean {
+  return rulesVersion === 'v1.0.0';
+}
+
 interface CheckWeightConfig {
   category: ScannerCheckCategory;
   maxScore: number;
@@ -135,7 +141,7 @@ function isAssessedStatus(status: LogicalCheckStatus): boolean {
   return status === 'PASS' || status === 'WARNING' || status === 'FAIL';
 }
 
-function computeAssessedScore(
+function computeAssessedScoreLegacy(
   logicalStatus: 'PASS' | 'WARNING' | 'FAIL',
   maxScore: number,
   warnRatio: number,
@@ -143,6 +149,182 @@ function computeAssessedScore(
   if (logicalStatus === 'PASS') return maxScore;
   if (logicalStatus === 'WARNING') return Math.round(maxScore * warnRatio);
   return 0;
+}
+
+interface OutcomeScoreEvaluation {
+  includedInScore: boolean;
+  score: number | null;
+  maxScore: number;
+  scoreReason: string;
+}
+
+function getRecordPolicyMode(evidence: Record<string, unknown>): string | null {
+  const policy = evidence?.policy;
+  if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+    const mode = (policy as Record<string, unknown>).mode;
+    return typeof mode === 'string' ? mode.toLowerCase() : null;
+  }
+  return null;
+}
+
+function evaluateMtaStsWarning(
+  result: CheckerResult,
+  maxScore: number,
+  warnRatio: number,
+): { score: number; scoreReason: string } {
+  const rec = result.recommendationCode;
+  const evidence = result.evidence ?? {};
+
+  if (rec === 'ADD_MTA_STS' || evidence.dnsTxt === null) {
+    return {
+      score: 0,
+      scoreReason:
+        'MTA-STS record not found — no points awarded for this check.',
+    };
+  }
+
+  if (
+    rec === 'FIX_MTA_STS_POLICY_HOST' ||
+    evidence.policyFetched === false ||
+    result.explanation.includes('different mail servers')
+  ) {
+    return {
+      score: 0,
+      scoreReason:
+        'MTA-STS policy is invalid or misconfigured — no points awarded for this check.',
+    };
+  }
+
+  const mode = getRecordPolicyMode(evidence);
+  if (rec === 'ENFORCE_MTA_STS' || mode === 'testing') {
+    return {
+      score: Math.round(maxScore * warnRatio),
+      scoreReason:
+        'MTA-STS is configured in testing mode — partial points awarded until enforced.',
+    };
+  }
+
+  if (evidence.policyFetched === true) {
+    return {
+      score: Math.round(maxScore * warnRatio),
+      scoreReason:
+        'MTA-STS policy is active with a minor configuration warning — partial points awarded.',
+    };
+  }
+
+  return {
+    score: 0,
+    scoreReason:
+      'MTA-STS protection could not be confirmed — no points awarded for this check.',
+  };
+}
+
+function evaluateV1_1OutcomeScore(
+  result: CheckerResult,
+  weight: CheckWeightConfig,
+): OutcomeScoreEvaluation {
+  if (result.checkType === 'TLS_RPT') {
+    return {
+      includedInScore: false,
+      score: null,
+      maxScore: 0,
+      scoreReason:
+        'TLS-RPT is a reporting improvement and is not included in the score.',
+    };
+  }
+
+  if (result.logicalStatus === 'PASS') {
+    return {
+      includedInScore: true,
+      score: weight.maxScore,
+      maxScore: weight.maxScore,
+      scoreReason: 'Check passed — full points awarded.',
+    };
+  }
+
+  if (result.logicalStatus === 'FAIL') {
+    return {
+      includedInScore: true,
+      score: 0,
+      maxScore: weight.maxScore,
+      scoreReason: 'Check failed — no points awarded.',
+    };
+  }
+
+  // WARNING: outcome-specific rules
+  switch (result.checkType) {
+    case 'MTA_STS': {
+      const mta = evaluateMtaStsWarning(
+        result,
+        weight.maxScore,
+        weight.warnRatio,
+      );
+      return {
+        includedInScore: true,
+        score: mta.score,
+        maxScore: weight.maxScore,
+        scoreReason: mta.scoreReason,
+      };
+    }
+    case 'DNSSEC':
+      return {
+        includedInScore: true,
+        score: 0,
+        maxScore: weight.maxScore,
+        scoreReason:
+          'Domain is not DNSSEC-signed — no points awarded for this check.',
+      };
+    case 'CAA':
+      return {
+        includedInScore: true,
+        score: 0,
+        maxScore: weight.maxScore,
+        scoreReason:
+          'No CAA records found — no points awarded for this check.',
+      };
+    case 'DMARC':
+      if (result.recommendationCode === 'ADD_DMARC_RECORD') {
+        return {
+          includedInScore: true,
+          score: 0,
+          maxScore: weight.maxScore,
+          scoreReason:
+            'DMARC record not found — no points awarded for this check.',
+        };
+      }
+      return {
+        includedInScore: true,
+        score: Math.round(weight.maxScore * weight.warnRatio),
+        maxScore: weight.maxScore,
+        scoreReason:
+          'DMARC record is present in monitoring or partial mode — partial points awarded.',
+      };
+    case 'SPF':
+      if (result.recommendationCode === 'ADD_SPF_RECORD') {
+        return {
+          includedInScore: true,
+          score: 0,
+          maxScore: weight.maxScore,
+          scoreReason:
+            'SPF record not found — no points awarded for this check.',
+        };
+      }
+      return {
+        includedInScore: true,
+        score: Math.round(weight.maxScore * weight.warnRatio),
+        maxScore: weight.maxScore,
+        scoreReason:
+          'SPF record is present with a permissive or suboptimal configuration — partial points awarded.',
+      };
+    default:
+      return {
+        includedInScore: true,
+        score: Math.round(weight.maxScore * weight.warnRatio),
+        maxScore: weight.maxScore,
+        scoreReason:
+          'Partial configuration or warning detected — partial points awarded.',
+      };
+  }
 }
 
 function resolveFinalScanStatus(
@@ -199,7 +381,7 @@ export class ScoringService {
       errorCount,
       blockingNotAssessedCount,
       blockingErrorCount,
-    } = this.evaluateResults(results, isNoOrNullMx);
+    } = this.evaluateResults(results, isNoOrNullMx, rulesVersion);
 
     const scoreDelivery =
       !allCoreFourErrored && !isIntentionalNoEmailDomain && deliveryMax > 0
@@ -271,7 +453,11 @@ export class ScoringService {
     };
   }
 
-  private evaluateResults(results: CheckerResult[], isNoOrNullMx: boolean) {
+  private evaluateResults(
+    results: CheckerResult[],
+    isNoOrNullMx: boolean,
+    rulesVersion: string,
+  ) {
     const state = {
       perCheckScores: [] as CheckScoreEntry[],
       limitations: [] as string[],
@@ -290,7 +476,7 @@ export class ScoringService {
     };
 
     for (const result of results) {
-      this.accumulateCheckResult(result, isNoOrNullMx, state);
+      this.accumulateCheckResult(result, isNoOrNullMx, rulesVersion, state);
     }
 
     return state;
@@ -299,6 +485,7 @@ export class ScoringService {
   private accumulateCheckResult(
     result: CheckerResult,
     isNoOrNullMx: boolean,
+    rulesVersion: string,
     state: {
       perCheckScores: CheckScoreEntry[];
       limitations: string[];
@@ -317,13 +504,36 @@ export class ScoringService {
     },
   ): void {
     const weight = CHECK_WEIGHT_TABLE[result.checkType];
-    const included = isAssessedStatus(result.logicalStatus);
+    const assessed = isAssessedStatus(result.logicalStatus);
+    const legacyRules = isLegacyV1Rules(rulesVersion);
     let score: number | null = null;
+    let maxScore = weight.maxScore;
+    let includedInScore = assessed;
+    let scoreReason: string | null = null;
 
-    if (included) {
-      score = this.recordAssessed(result, weight, state);
+    if (assessed) {
+      if (legacyRules) {
+        score = this.recordAssessedLegacy(result, weight, state);
+      } else {
+        const outcome = this.recordAssessedV1_1(result, weight, state);
+        score = outcome.score;
+        maxScore = outcome.maxScore;
+        includedInScore = outcome.includedInScore;
+        scoreReason = outcome.scoreReason;
+      }
     } else {
       this.recordUnassessed(result, isNoOrNullMx, state);
+      if (!legacyRules) {
+        if (result.logicalStatus === 'INFO') {
+          scoreReason = 'Informational check — not included in the score.';
+        } else if (result.logicalStatus === 'NOT_ASSESSED') {
+          scoreReason =
+            'Check was not assessed and is excluded from the score denominator.';
+        } else if (result.logicalStatus === 'ERROR') {
+          scoreReason =
+            'Check encountered a technical error and is excluded from the score denominator.';
+        }
+      }
     }
 
     state.perCheckScores.push({
@@ -331,12 +541,13 @@ export class ScoringService {
       category: weight.category,
       dbStatus: mapLogicalStatusToDb(result.logicalStatus),
       score,
-      maxScore: weight.maxScore,
-      includedInScore: included,
+      maxScore,
+      includedInScore,
+      ...(scoreReason !== null ? { scoreReason } : {}),
     });
   }
 
-  private recordAssessed(
+  private recordAssessedLegacy(
     result: CheckerResult,
     weight: CheckWeightConfig,
     state: {
@@ -354,7 +565,7 @@ export class ScoringService {
     if (CORE_CHECK_TYPES.has(result.checkType)) {
       state.assessedCoreCount += 1;
     }
-    const score = computeAssessedScore(
+    const score = computeAssessedScoreLegacy(
       result.logicalStatus as 'PASS' | 'WARNING' | 'FAIL',
       weight.maxScore,
       weight.warnRatio,
@@ -370,6 +581,40 @@ export class ScoringService {
       state.securityMax += weight.maxScore;
     }
     return score;
+  }
+
+  private recordAssessedV1_1(
+    result: CheckerResult,
+    weight: CheckWeightConfig,
+    state: {
+      deliveryEarned: number;
+      deliveryMax: number;
+      securityEarned: number;
+      securityMax: number;
+      totalEarned: number;
+      totalMax: number;
+      assessedCoreCount: number;
+      assessedCount: number;
+    },
+  ): OutcomeScoreEvaluation {
+    state.assessedCount += 1;
+    if (CORE_CHECK_TYPES.has(result.checkType)) {
+      state.assessedCoreCount += 1;
+    }
+    const outcome = evaluateV1_1OutcomeScore(result, weight);
+    if (outcome.includedInScore && outcome.score !== null) {
+      state.totalEarned += outcome.score;
+      state.totalMax += outcome.maxScore;
+      if (weight.countsTowardDelivery ?? weight.category === 'DELIVERY') {
+        state.deliveryEarned += outcome.score;
+        state.deliveryMax += outcome.maxScore;
+      }
+      if (weight.countsTowardSecurity ?? weight.category === 'SECURITY') {
+        state.securityEarned += outcome.score;
+        state.securityMax += outcome.maxScore;
+      }
+    }
+    return outcome;
   }
 
   private recordUnassessed(

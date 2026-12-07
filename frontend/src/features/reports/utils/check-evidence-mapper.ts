@@ -3,7 +3,7 @@ export interface LabelledEvidenceRow {
   value: string;
   monospace?: boolean;
   copyValue?: string;
-  highlight?: 'error' | 'warn';
+  highlight?: "error" | "warn";
 }
 
 const SEVERITY_ORDER: Record<string, number> = {
@@ -16,36 +16,42 @@ const SEVERITY_ORDER: Record<string, number> = {
 function formatUkDate(raw: string): string {
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return raw;
-  return date.toLocaleDateString('en-GB');
+  return date.toLocaleDateString("en-GB");
 }
 
 function formatUkDateTime(raw: string): string {
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return raw;
-  return date.toLocaleString('en-GB');
+  return date.toLocaleString("en-GB");
 }
 
 const KNOWN_DNS_PROVIDERS: Array<{ pattern: RegExp; name: string }> = [
-  { pattern: /(?:^|\.)cscdns\.(?:net|uk)$/i, name: 'CSC' },
-  { pattern: /(?:^|\.)cloudflare\.com$/i, name: 'Cloudflare' },
-  { pattern: /(?:^|\.)awsdns-\d+\./i, name: 'Amazon Route 53' },
-  { pattern: /(?:^|\.)googledomains\.com$/i, name: 'Google Cloud DNS' },
-  { pattern: /(?:^|\.)ns-cloud-[a-z0-9]+\.googledomains\.com$/i, name: 'Google Cloud DNS' },
-  { pattern: /(?:^|\.)azure-dns\.(?:com|net|org|info)$/i, name: 'Microsoft Azure DNS' },
-  { pattern: /(?:^|\.)domaincontrol\.com$/i, name: 'GoDaddy' },
-  { pattern: /(?:^|\.)registrar-servers\.com$/i, name: 'Namecheap' },
-  { pattern: /(?:^|\.)ultradns\.(?:com|net|org|co\.uk)$/i, name: 'UltraDNS' },
-  { pattern: /(?:^|\.)akam\.net$/i, name: 'Akamai' },
-  { pattern: /(?:^|\.)nsone\.net$/i, name: 'NS1' },
-  { pattern: /(?:^|\.)digitalocean\.com$/i, name: 'DigitalOcean' },
-  { pattern: /(?:^|\.)123-reg\.co\.uk$/i, name: '123 Reg' },
-  { pattern: /(?:^|\.)fasthosts\.net\.uk$/i, name: 'Fasthosts' },
-  { pattern: /(?:^|\.)ui-dns\.(?:com|org|de|biz)$/i, name: 'IONOS' },
+  { pattern: /(?:^|\.)cscdns\.(?:net|uk)$/i, name: "CSC" },
+  { pattern: /(?:^|\.)cloudflare\.com$/i, name: "Cloudflare" },
+  { pattern: /(?:^|\.)awsdns-\d+\./i, name: "Amazon Route 53" },
+  { pattern: /(?:^|\.)googledomains\.com$/i, name: "Google Cloud DNS" },
+  {
+    pattern: /(?:^|\.)ns-cloud-[a-z0-9]+\.googledomains\.com$/i,
+    name: "Google Cloud DNS",
+  },
+  {
+    pattern: /(?:^|\.)azure-dns\.(?:com|net|org|info)$/i,
+    name: "Microsoft Azure DNS",
+  },
+  { pattern: /(?:^|\.)domaincontrol\.com$/i, name: "GoDaddy" },
+  { pattern: /(?:^|\.)registrar-servers\.com$/i, name: "Namecheap" },
+  { pattern: /(?:^|\.)ultradns\.(?:com|net|org|co\.uk)$/i, name: "UltraDNS" },
+  { pattern: /(?:^|\.)akam\.net$/i, name: "Akamai" },
+  { pattern: /(?:^|\.)nsone\.net$/i, name: "NS1" },
+  { pattern: /(?:^|\.)digitalocean\.com$/i, name: "DigitalOcean" },
+  { pattern: /(?:^|\.)123-reg\.co\.uk$/i, name: "123 Reg" },
+  { pattern: /(?:^|\.)fasthosts\.net\.uk$/i, name: "Fasthosts" },
+  { pattern: /(?:^|\.)ui-dns\.(?:com|org|de|biz)$/i, name: "IONOS" },
 ];
 
 function trimTrailingDots(value: string): string {
   let result = value.trim().toLowerCase();
-  while (result.endsWith('.')) {
+  while (result.endsWith(".")) {
     result = result.slice(0, -1);
   }
   return result;
@@ -54,14 +60,14 @@ function trimTrailingDots(value: string): string {
 function extractRegistrableDomain(hostname: string): string | null {
   const cleaned = trimTrailingDots(hostname);
   if (!cleaned) return null;
-  const parts = cleaned.split('.').filter(Boolean);
+  const parts = cleaned.split(".").filter(Boolean);
   if (parts.length <= 2) return cleaned;
-  const lastTwo = parts.slice(-2).join('.');
+  const lastTwo = parts.slice(-2).join(".");
   if (
     /^(?:co|org|net|gov|ac|ltd|plc|me)\.(?:uk)$/i.test(lastTwo) ||
     /^(?:com|net|org)\.(?:au|nz|br)$/i.test(lastTwo)
   ) {
-    return parts.slice(-3).join('.');
+    return parts.slice(-3).join(".");
   }
   return lastTwo;
 }
@@ -94,19 +100,19 @@ export function sortRecommendationsBySeverity<T extends { severity: string }>(
 
 export function sanitizeSpfServiceName(name: string): string {
   const trimmed = name.trim();
-  if (!trimmed || trimmed.includes('%{')) {
-    return 'other service';
+  if (!trimmed || trimmed.includes("%{")) {
+    return "other service";
   }
   return trimmed;
 }
 
 function asString(val: unknown): string | null {
-  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : null;
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
 }
 
 function asBoolText(val: unknown): string | null {
-  if (typeof val === 'boolean') {
-    return val ? 'Yes' : 'No';
+  if (typeof val === "boolean") {
+    return val ? "Yes" : "No";
   }
   return null;
 }
@@ -114,16 +120,16 @@ function asBoolText(val: unknown): string | null {
 function asStringList(val: unknown): string[] {
   if (!Array.isArray(val)) return [];
   return val.filter(
-    (v): v is string => typeof v === 'string' && v.trim().length > 0,
+    (v): v is string => typeof v === "string" && v.trim().length > 0,
   );
 }
 
 function formatMxRecordEntry(item: unknown): string | null {
-  if (!item || typeof item !== 'object') return null;
+  if (!item || typeof item !== "object") return null;
   const rec = item as { exchange?: unknown; priority?: unknown };
   const host = asString(rec.exchange);
   if (!host) return null;
-  return typeof rec.priority === 'number'
+  return typeof rec.priority === "number"
     ? `${host} (priority ${rec.priority})`
     : host;
 }
@@ -135,13 +141,14 @@ function buildMxResolutionRow(
   if (!Array.isArray(rawHostChecks) || rawHostChecks.length === 0) return null;
   const checks = rawHostChecks.filter(
     (h): h is { exchange?: unknown; resolves?: unknown } =>
-      Boolean(h) && typeof h === 'object',
+      Boolean(h) && typeof h === "object",
   );
   if (checks.length === 0) return null;
 
   const resolvedCount = checks.filter((h) => h.resolves === true).length;
-  if (resolvedCount === checks.length) return { label: 'Resolves', value: 'Yes' };
-  if (resolvedCount === 0) return { label: 'Resolves', value: 'No' };
+  if (resolvedCount === checks.length)
+    return { label: "Resolves", value: "Yes" };
+  if (resolvedCount === 0) return { label: "Resolves", value: "No" };
 
   const unresolvableFromList = asStringList(unresolvableHosts);
   const unresolvableFromChecks = checks
@@ -153,9 +160,9 @@ function buildMxResolutionRow(
       ? unresolvableFromList
       : unresolvableFromChecks;
   return {
-    label: 'Resolves',
+    label: "Resolves",
     value:
-      badHosts.length > 0 ? `Some don't: ${badHosts.join(', ')}` : "Some don't",
+      badHosts.length > 0 ? `Some don't: ${badHosts.join(", ")}` : "Some don't",
   };
 }
 
@@ -166,9 +173,9 @@ function mapMxEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
       .map(formatMxRecordEntry)
       .filter((v): v is string => v !== null);
     if (formatted.length > 0) {
-      const joined = formatted.join(', ');
+      const joined = formatted.join(", ");
       rows.push({
-        label: 'Mail servers',
+        label: "Mail servers",
         value: joined,
         monospace: true,
         copyValue: joined,
@@ -180,37 +187,37 @@ function mapMxEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   if (resRow) rows.push(resRow);
 
   const provider = asString(ev.detectedMailProvider);
-  if (provider) rows.push({ label: 'Mail provider', value: provider });
+  if (provider) rows.push({ label: "Mail provider", value: provider });
   const nullMx = asBoolText(ev.nullMx);
-  if (nullMx) rows.push({ label: 'Null MX', value: nullMx });
+  if (nullMx) rows.push({ label: "Null MX", value: nullMx });
   const implicitMxCandidates = asStringList(ev.implicitMxCandidates);
   if (implicitMxCandidates.length > 0) {
     rows.push({
-      label: 'Implicit MX candidates',
-      value: implicitMxCandidates.join(', '),
+      label: "Implicit MX candidates",
+      value: implicitMxCandidates.join(", "),
       monospace: true,
     });
   }
   const implicitMxNote = asString(ev.implicitMxNote);
   if (implicitMxNote) {
-    rows.push({ label: 'MX fallback note', value: implicitMxNote });
+    rows.push({ label: "MX fallback note", value: implicitMxNote });
   }
   const cnameTargets = asStringList(ev.cnameTargets);
   if (cnameTargets.length > 0) {
     rows.push({
-      label: 'MX names pointing to CNAMEs',
-      value: cnameTargets.join(', '),
+      label: "MX names pointing to CNAMEs",
+      value: cnameTargets.join(", "),
       monospace: true,
-      highlight: 'warn',
+      highlight: "warn",
     });
   }
   const privateMxTargets = asStringList(ev.privateMxTargets);
   if (privateMxTargets.length > 0) {
     rows.push({
-      label: 'MX names with private addresses',
-      value: privateMxTargets.join(', '),
+      label: "MX names with private addresses",
+      value: privateMxTargets.join(", "),
       monospace: true,
-      highlight: 'warn',
+      highlight: "warn",
     });
   }
   return rows;
@@ -225,16 +232,16 @@ function appendSpfSendersRows(
 
   const uniqueSenders = Array.from(new Set(senders));
   rows.push({
-    label: 'Services your SPF allows',
-    value: uniqueSenders.join(', '),
+    label: "Services your SPF allows",
+    value: uniqueSenders.join(", "),
   });
-  if (!uniqueSenders.includes('other service')) return;
+  if (!uniqueSenders.includes("other service")) return;
 
   const includes = asStringList(ev.includes);
   if (includes.length > 0) {
     rows.push({
-      label: 'Included sender domains',
-      value: includes.join(', '),
+      label: "Included sender domains",
+      value: includes.join(", "),
       monospace: true,
     });
   }
@@ -257,8 +264,8 @@ function mapSpfEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const spfRecords = asStringList(ev.spfRecords);
   if (spfRecords.length > 0) {
     rows.push({
-      label: 'Record',
-      value: spfRecords.join(' | '),
+      label: "Record",
+      value: spfRecords.join(" | "),
       monospace: true,
       copyValue: spfRecords[0],
     });
@@ -267,46 +274,45 @@ function mapSpfEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const managedSenders = Array.from(new Set(asStringList(ev.managedSenders)));
   if (managedSenders.length > 0) {
     rows.push({
-      label: 'SPF management',
-      value: `Managed by ${managedSenders.join(', ')} (the individual senders aren't visible here)`,
+      label: "SPF management",
+      value: `Managed by ${managedSenders.join(", ")} (the individual senders aren't visible here)`,
     });
   }
   const qualifier = asString(ev.allQualifier);
   if (qualifier) {
     rows.push({
-      label: 'Ends with',
-      value: qualifier.endsWith('all') ? qualifier : `${qualifier}all`,
+      label: "Ends with",
+      value: qualifier.endsWith("all") ? qualifier : `${qualifier}all`,
       monospace: true,
     });
   }
-  if (typeof ev.totalLookupCount === 'number') {
+  if (typeof ev.totalLookupCount === "number") {
     rows.push({
-      label: 'Lookups used',
+      label: "Lookups used",
       value: formatSpfLookupsValue(ev.totalLookupCount, ev.truncatedAtLimit),
     });
   }
   const redirect = asString(ev.redirectTarget);
   if (redirect) {
-    rows.push({ label: 'Redirect', value: redirect, monospace: true });
+    rows.push({ label: "Redirect", value: redirect, monospace: true });
   }
   return rows;
 }
 
-function mapDkimEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
-  const rows: LabelledEvidenceRow[] = [];
-  const foundList = Array.isArray(ev.foundSelectors) ? ev.foundSelectors : [];
-  const selectors: Array<{
-    selector: string;
-    validKey: boolean;
-    keyType: string | null;
-    keyBits: number | null;
-    flags: string | null;
-    revoked: boolean;
-    keyNote: string | null;
-  }> = [];
+interface DkimSelectorEvidence {
+  selector: string;
+  validKey: boolean;
+  keyType: string | null;
+  keyBits: number | null;
+  flags: string | null;
+  revoked: boolean;
+  keyNote: string | null;
+}
 
+function parseDkimSelectors(foundList: unknown[]): DkimSelectorEvidence[] {
+  const selectors: DkimSelectorEvidence[] = [];
   for (const item of foundList) {
-    if (!item || typeof item !== 'object') continue;
+    if (!item || typeof item !== "object") continue;
     const obj = item as {
       selector?: unknown;
       validKey?: unknown;
@@ -317,16 +323,95 @@ function mapDkimEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
       keyNote?: unknown;
     };
     selectors.push({
-      selector: asString(obj.selector) ?? '',
+      selector: asString(obj.selector) ?? "",
       validKey: obj.validKey === true,
       keyType: asString(obj.keyType),
-      keyBits: typeof obj.keyBits === 'number' ? obj.keyBits : null,
+      keyBits: typeof obj.keyBits === "number" ? obj.keyBits : null,
       flags: asString(obj.flags),
       revoked: obj.revoked === true,
       keyNote: asString(obj.keyNote),
     });
   }
+  return selectors;
+}
 
+function appendDkimKeyDetails(
+  rows: LabelledEvidenceRow[],
+  validSelectors: DkimSelectorEvidence[],
+): void {
+  for (const item of validSelectors) {
+    if (item.keyType) {
+      rows.push({ label: "Key type", value: item.keyType, monospace: true });
+    }
+    if (item.keyBits !== null) {
+      rows.push({ label: "Key size", value: `${item.keyBits} bits` });
+    }
+    if (item.flags) {
+      rows.push({ label: "Key flags", value: item.flags, monospace: true });
+    }
+  }
+}
+
+function appendDkimKeyNotes(
+  rows: LabelledEvidenceRow[],
+  selectors: DkimSelectorEvidence[],
+): void {
+  for (const item of selectors) {
+    if (item.revoked || !item.keyNote || item.keyBits === 1024) continue;
+    rows.push({
+      label: "Key note",
+      value: item.selector ? `${item.selector}: ${item.keyNote}` : item.keyNote,
+      highlight: "warn",
+    });
+  }
+}
+
+function appendDkimSelectorSummary(
+  rows: LabelledEvidenceRow[],
+  selectors: DkimSelectorEvidence[],
+  validSelectors: DkimSelectorEvidence[],
+): void {
+  const revokedSelectors = selectors.filter((item) => item.revoked);
+  const foundNames = validSelectors.map((item) =>
+    item.keyBits === null
+      ? item.selector
+      : `${item.selector} - ${item.keyBits}-bit`,
+  );
+  if (foundNames.length > 0) {
+    rows.push({
+      label: "Selectors found",
+      value: foundNames.join(", "),
+      monospace: true,
+    });
+  }
+  if (revokedSelectors.length > 0) {
+    rows.push({
+      label: "Revoked (empty key)",
+      value: revokedSelectors
+        .map((item) => item.selector)
+        .filter(Boolean)
+        .join(", "),
+      highlight: "warn",
+    });
+  }
+  if (selectors.length > 0) {
+    rows.push({
+      label: "Key valid",
+      value: validSelectors.length > 0 ? "Yes" : "No",
+    });
+  }
+  if (selectors.some((item) => item.keyBits === 1024)) {
+    rows.push({
+      label: "Key advisory",
+      value: "2048-bit keys are recommended",
+      highlight: "warn",
+    });
+  }
+}
+
+function mapDkimEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
+  const foundList = Array.isArray(ev.foundSelectors) ? ev.foundSelectors : [];
+  const selectors = parseDkimSelectors(foundList);
   const validSelectors = selectors.filter(
     (item) => item.validKey && !item.revoked,
   );
@@ -340,92 +425,62 @@ function mapDkimEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   ) {
     return [
       {
-        label: '',
+        label: "",
         value:
-          'This domain publishes empty DKIM keys, which is correct for a domain that sends no email.',
+          "This domain publishes empty DKIM keys, which is correct for a domain that sends no email.",
       },
     ];
   }
 
-  for (const item of validSelectors) {
-    if (item.keyType) {
-      rows.push({
-        label: 'Key type',
-        value: item.keyType,
-        monospace: true,
-      });
-    }
-    if (item.keyBits !== null) {
-      rows.push({
-        label: 'Key size',
-        value: `${item.keyBits} bits`,
-      });
-    }
-    if (item.flags) {
-      rows.push({
-        label: 'Key flags',
-        value: item.flags,
-        monospace: true,
-      });
-    }
-  }
+  const rows: LabelledEvidenceRow[] = [];
+  appendDkimKeyDetails(rows, validSelectors);
+  appendDkimKeyNotes(rows, selectors);
+  appendDkimSelectorSummary(rows, selectors, validSelectors);
 
-  for (const item of selectors) {
-    if (!item.revoked && item.keyNote && item.keyBits !== 1024) {
-      rows.push({
-        label: 'Key note',
-        value: item.selector
-          ? `${item.selector}: ${item.keyNote}`
-          : item.keyNote,
-        highlight: 'warn',
-      });
-    }
-  }
-
-  const foundNames = validSelectors.map((item) =>
-    item.keyBits === null
-      ? item.selector
-      : `${item.selector} - ${item.keyBits}-bit`,
-  );
-  if (foundNames.length > 0) {
-    rows.push({
-      label: 'Selectors found',
-      value: foundNames.join(', '),
-      monospace: true,
-    });
-  }
-  if (revokedSelectors.length > 0) {
-    rows.push({
-      label: 'Revoked (empty key)',
-      value: revokedSelectors
-        .map((item) => item.selector)
-        .filter(Boolean)
-        .join(', '),
-      highlight: 'warn',
-    });
-  }
-  if (selectors.length > 0) {
-    rows.push({
-      label: 'Key valid',
-      value: validSelectors.length > 0 ? 'Yes' : 'No',
-    });
-  }
-  if (selectors.some((item) => item.keyBits === 1024)) {
-    rows.push({
-      label: 'Key advisory',
-      value: '2048-bit keys are recommended',
-      highlight: 'warn',
-    });
-  }
   const tried = asStringList(ev.checkedSelectors);
   if (tried.length > 0) {
     rows.push({
-      label: 'Selectors tried',
-      value: tried.join(', '),
+      label: "Selectors tried",
+      value: tried.join(", "),
       monospace: true,
     });
   }
   return rows;
+}
+
+function appendDmarcReportingAuthorisationRows(
+  ev: Record<string, unknown>,
+  rows: LabelledEvidenceRow[],
+): void {
+  if (!Array.isArray(ev.reportingAuthorisation)) return;
+  for (const item of ev.reportingAuthorisation) {
+    if (!item || typeof item !== "object") continue;
+    const auth = item as {
+      externalDomain?: unknown;
+      authorised?: unknown;
+      lookupError?: unknown;
+      note?: unknown;
+    };
+    const externalDomain = asString(auth.externalDomain);
+    if (!externalDomain) continue;
+
+    let value = asString(auth.note);
+    if (value === null) {
+      if (auth.authorised === true) {
+        value = "Authorised";
+      } else if (auth.lookupError === true) {
+        value = "Could not be checked";
+      } else {
+        value = "Not authorised";
+      }
+    }
+    rows.push({
+      label: `Report authorisation: ${externalDomain}`,
+      value,
+      monospace: false,
+      highlight: auth.lookupError === true ? "warn" : undefined,
+    });
+  }
 }
 
 function mapDmarcEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
@@ -433,7 +488,7 @@ function mapDmarcEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const raw = asString(ev.raw);
   if (raw) {
     rows.push({
-      label: 'Record',
+      label: "Record",
       value: raw,
       monospace: true,
       copyValue: raw,
@@ -441,59 +496,35 @@ function mapDmarcEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   }
   const policy = asString(ev.policy);
   if (policy) {
-    rows.push({ label: 'Policy (p)', value: policy, monospace: true });
+    rows.push({ label: "Policy (p)", value: policy, monospace: true });
   }
   const enforced = asBoolText(ev.enforced);
   if (enforced) {
-    rows.push({ label: 'Enforced', value: enforced });
+    rows.push({ label: "Enforced", value: enforced });
   }
   // Item 1: when the policy was found at the registrable (main) domain while
   // scanning a subdomain, say so plainly (RFC 7489 §6.6.3 policy discovery).
   const queriedName = asString(ev.queriedName);
   if (ev.fallbackUsed === true && queriedName) {
     rows.push({
-      label: 'Policy found at',
+      label: "Policy found at",
       value: queriedName,
       monospace: true,
     });
-    if (asString(ev.policySource) === 'sp') {
+    if (asString(ev.policySource) === "sp") {
       rows.push({
-        label: 'Policy used',
-        value: 'the subdomain policy (sp) from the main domain',
+        label: "Policy used",
+        value: "the subdomain policy (sp) from the main domain",
       });
     }
   }
   if (ev.pctTagIgnored === true) {
     rows.push({
-      label: 'Percentage tag',
-      value: 'ignored under RFC 9989',
+      label: "Percentage tag",
+      value: "ignored under RFC 9989",
     });
   }
-  if (Array.isArray(ev.reportingAuthorisation)) {
-    for (const item of ev.reportingAuthorisation) {
-      if (!item || typeof item !== 'object') continue;
-      const auth = item as {
-        externalDomain?: unknown;
-        authorised?: unknown;
-        lookupError?: unknown;
-        note?: unknown;
-      };
-      const externalDomain = asString(auth.externalDomain);
-      if (!externalDomain) continue;
-      rows.push({
-        label: `Report authorisation: ${externalDomain}`,
-        value:
-          asString(auth.note) ??
-          (auth.authorised === true
-            ? 'Authorised'
-            : auth.lookupError === true
-              ? 'Could not be checked'
-              : 'Not authorised'),
-        monospace: false,
-        highlight: auth.lookupError === true ? 'warn' : undefined,
-      });
-    }
-  }
+  appendDmarcReportingAuthorisationRows(ev, rows);
   return rows;
 }
 
@@ -501,30 +532,34 @@ function appendMtaStsPolicyRows(
   rawPolicy: unknown,
   rows: LabelledEvidenceRow[],
 ): void {
-  if (!rawPolicy || typeof rawPolicy !== 'object' || Array.isArray(rawPolicy)) {
+  if (!rawPolicy || typeof rawPolicy !== "object" || Array.isArray(rawPolicy)) {
     return;
   }
-  const policy = rawPolicy as { mode?: unknown; max_age?: unknown; mx?: unknown };
+  const policy = rawPolicy as {
+    mode?: unknown;
+    max_age?: unknown;
+    mx?: unknown;
+  };
   const mode = asString(policy.mode);
   if (mode) {
     const modeText =
-      mode.toLowerCase() === 'testing'
-        ? 'testing (only reports problems and does not block)'
+      mode.toLowerCase() === "testing"
+        ? "testing (only reports problems and does not block)"
         : mode;
-    rows.push({ label: 'Policy mode', value: modeText });
+    rows.push({ label: "Policy mode", value: modeText });
   }
-  if (typeof policy.max_age === 'number') {
+  if (typeof policy.max_age === "number") {
     const days = Math.round(policy.max_age / 86_400);
     rows.push({
-      label: 'Policy lifetime',
-      value: `${days} ${days === 1 ? 'day' : 'days'}`,
+      label: "Policy lifetime",
+      value: `${days} ${days === 1 ? "day" : "days"}`,
     });
   }
   const policyMx = asStringList(policy.mx);
   if (policyMx.length > 0) {
     rows.push({
-      label: 'Mail servers listed in the policy',
-      value: policyMx.join(', '),
+      label: "Mail servers listed in the policy",
+      value: policyMx.join(", "),
       monospace: true,
     });
   }
@@ -535,25 +570,25 @@ function mapMtaStsEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const dnsTxt = asString(ev.dnsTxt);
   if (dnsTxt !== null || ev.dnsTxt === null) {
     rows.push({
-      label: 'TXT record found',
-      value: dnsTxt ?? 'No',
+      label: "TXT record found",
+      value: dnsTxt ?? "No",
       monospace: Boolean(dnsTxt),
     });
   }
   const fetched = asBoolText(ev.policyFetched);
-  if (fetched) rows.push({ label: 'Policy fetched', value: fetched });
+  if (fetched) rows.push({ label: "Policy fetched", value: fetched });
   appendMtaStsPolicyRows(ev.policy, rows);
   const mismatched = asStringList(ev.mismatchedMxHosts);
   if (mismatched.length > 0) {
     rows.push({
-      label: 'MX mismatch',
-      value: 'Your policy lists different mail servers from your real ones.',
-      highlight: 'warn',
+      label: "MX mismatch",
+      value: "Your policy lists different mail servers from your real ones.",
+      highlight: "warn",
     });
   }
   const contentType = asString(ev.contentType);
   if (contentType) {
-    rows.push({ label: 'Policy content type', value: contentType });
+    rows.push({ label: "Policy content type", value: contentType });
   }
   return rows;
 }
@@ -563,14 +598,14 @@ function mapTlsRptEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const record = asString(ev.record);
   if (record) {
     rows.push({
-      label: 'Reporting record found',
+      label: "Reporting record found",
       value: record,
       monospace: true,
     });
   } else if (Array.isArray(ev.records)) {
     rows.push({
-      label: 'Reporting record found',
-      value: ev.records.length > 0 ? 'Yes' : 'No',
+      label: "Reporting record found",
+      value: ev.records.length > 0 ? "Yes" : "No",
     });
   }
   return rows;
@@ -581,10 +616,10 @@ function mapDnssecEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const status = asString(ev.status);
   if (status) {
     let labelValue = status;
-    if (status === 'SECURE') labelValue = 'Signed and valid';
-    else if (status === 'INSECURE') labelValue = 'Not signed';
-    else if (status === 'BOGUS') labelValue = 'Signed but broken';
-    rows.push({ label: 'DNSSEC status', value: labelValue });
+    if (status === "SECURE") labelValue = "Signed and valid";
+    else if (status === "INSECURE") labelValue = "Not signed";
+    else if (status === "BOGUS") labelValue = "Signed but broken";
+    rows.push({ label: "DNSSEC status", value: labelValue });
   }
   return rows;
 }
@@ -593,15 +628,15 @@ function mapCaaEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   const rows: LabelledEvidenceRow[] = [];
   if (Array.isArray(ev.records)) {
     rows.push({
-      label: 'Records found',
+      label: "Records found",
       value: String(ev.records.length),
     });
   }
   const issuers = asStringList(ev.issuers);
   if (issuers.length > 0) {
-    const joined = issuers.join(', ');
+    const joined = issuers.join(", ");
     rows.push({
-      label: 'Allowed issuers',
+      label: "Allowed issuers",
       value: joined,
       monospace: true,
       copyValue: joined,
@@ -609,30 +644,30 @@ function mapCaaEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
   }
   if (ev.noIssuance === true) {
     rows.push({
-      label: 'Certificate issuance',
-      value: 'No certificate authority is allowed to issue certificates',
+      label: "Certificate issuance",
+      value: "No certificate authority is allowed to issue certificates",
     });
   }
   if (ev.iodefOnly === true) {
     rows.push({
-      label: 'CAA scope',
-      value: 'iodef reporting only; no certificate issuance restriction',
+      label: "CAA scope",
+      value: "iodef reporting only; no certificate issuance restriction",
     });
   }
   const issueWildValues = asStringList(ev.issueWildValues);
   if (issueWildValues.length > 0) {
     rows.push({
-      label: 'Wildcard issuance',
-      value: issueWildValues.join(', '),
+      label: "Wildcard issuance",
+      value: issueWildValues.join(", "),
       monospace: true,
     });
   }
   const criticalUnknownTags = asStringList(ev.criticalUnknownTags);
   if (criticalUnknownTags.length > 0) {
     rows.push({
-      label: 'Critical unknown CAA tags',
-      value: criticalUnknownTags.join(', '),
-      highlight: 'warn',
+      label: "Critical unknown CAA tags",
+      value: criticalUnknownTags.join(", "),
+      highlight: "warn",
     });
   }
   return rows;
@@ -640,32 +675,32 @@ function mapCaaEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
 
 function formatBlocklistStatus(status: unknown): {
   text: string;
-  highlight?: 'error' | 'warn';
+  highlight?: "error" | "warn";
 } {
-  if (status === 'ABUSE_LISTED') {
-    return { text: 'Abuse listing', highlight: 'error' };
+  if (status === "ABUSE_LISTED") {
+    return { text: "Abuse listing", highlight: "error" };
   }
-  if (status === 'POLICY_LISTED') {
-    return { text: 'Policy listing (PBL)', highlight: 'warn' };
+  if (status === "POLICY_LISTED") {
+    return { text: "Policy listing (PBL)", highlight: "warn" };
   }
-  if (status === 'LISTED') {
-    return { text: 'LISTED', highlight: 'error' };
+  if (status === "LISTED") {
+    return { text: "LISTED", highlight: "error" };
   }
-  if (status === 'NOT_LISTED') {
-    return { text: 'Not listed' };
+  if (status === "NOT_LISTED") {
+    return { text: "Not listed" };
   }
-  if (status === 'UNAVAILABLE') {
+  if (status === "UNAVAILABLE") {
     return {
       text: "Couldn't check (provider unavailable)",
-      highlight: 'warn',
+      highlight: "warn",
     };
   }
-  return { text: asString(status) ?? 'Unknown' };
+  return { text: asString(status) ?? "Unknown" };
 }
 
 function formatBlocklistTargetSource(source: unknown): string | null {
-  if (source === 'MX') return 'mail server';
-  if (source === 'SPF') return 'sending address in SPF';
+  if (source === "MX") return "mail server";
+  if (source === "SPF") return "sending address in SPF";
   return null;
 }
 
@@ -685,15 +720,15 @@ function mapBlocklistsEvidence(
   const providers = asStringList(ev.configuredProviders);
   if (providers.length > 0) {
     rows.push({
-      label: 'Blocklists checked',
-      value: `${providers.length} (${providers.join(', ')})`,
+      label: "Blocklists checked",
+      value: `${providers.length} (${providers.join(", ")})`,
     });
   }
 
   let firstObservedAt: string | null = null;
   const results = Array.isArray(ev.results) ? ev.results : [];
   for (const r of results) {
-    if (!r || typeof r !== 'object') continue;
+    if (!r || typeof r !== "object") continue;
     const obj = r as {
       provider?: unknown;
       target?: unknown;
@@ -720,23 +755,23 @@ function mapBlocklistsEvidence(
 
   if (firstObservedAt) {
     rows.push({
-      label: 'Checked at',
+      label: "Checked at",
       value: formatUkDateTime(firstObservedAt),
     });
   }
 
-  if (typeof ev.unavailableCount === 'number' && ev.unavailableCount > 0) {
+  if (typeof ev.unavailableCount === "number" && ev.unavailableCount > 0) {
     rows.push({
-      label: 'Lists that were unavailable',
+      label: "Lists that were unavailable",
       value: String(ev.unavailableCount),
     });
   }
   const policyNote = asString(ev.policyNote);
   if (policyNote) {
     rows.push({
-      label: 'Address policy',
+      label: "Address policy",
       value: policyNote,
-      highlight: 'warn',
+      highlight: "warn",
     });
   }
 
@@ -744,20 +779,23 @@ function mapBlocklistsEvidence(
 }
 
 const LOOKALIKE_KIND_LABELS: Record<string, string> = {
-  TYPO: 'typo',
-  HOMOGLYPH: 'similar-looking character',
-  TLD_SWAP: 'different ending',
-  HYPHEN: 'hyphen added',
+  TYPO: "typo",
+  HOMOGLYPH: "similar-looking character",
+  TLD_SWAP: "different ending",
+  HYPHEN: "hyphen added",
+  KEYWORD: "brand keyword",
 };
 
 function mapLookalikeSignalRow(signal: unknown): LabelledEvidenceRow | null {
-  if (!signal || typeof signal !== 'object') return null;
+  if (!signal || typeof signal !== "object") return null;
   const s = signal as {
     candidate?: unknown;
     kind?: unknown;
     hasA?: unknown;
     hasMx?: unknown;
     sharedDnsInfrastructure?: unknown;
+    registeredAt?: unknown;
+    registrar?: unknown;
   };
   const candidate = asString(s.candidate);
   if (!candidate) return null;
@@ -767,16 +805,26 @@ function mapLookalikeSignalRow(signal: unknown): LabelledEvidenceRow | null {
     ? (LOOKALIKE_KIND_LABELS[rawKind.toUpperCase()] ?? rawKind)
     : null;
   const facts: string[] = [];
-  if (s.hasA === true) facts.push('has a website address');
-  if (s.hasMx === true) facts.push('can receive email');
+  if (s.hasA === true) facts.push("has a website address");
+  if (s.hasMx === true) facts.push("can receive email");
   if (s.sharedDnsInfrastructure === true) {
-    facts.push('shares hosting with your domain');
+    facts.push("shares hosting with your domain");
+  }
+  const registeredAt = asString(s.registeredAt);
+  if (registeredAt && !Number.isNaN(Date.parse(registeredAt))) {
+    facts.push(
+      `registered ${new Date(registeredAt).toISOString().slice(0, 10)}`,
+    );
+  }
+  const registrar = asString(s.registrar);
+  if (registrar) {
+    facts.push(`registrar: ${registrar}`);
   }
 
   const details = [kindDesc, ...facts].filter((v): v is string => Boolean(v));
   return {
     label: candidate,
-    value: details.length > 0 ? details.join(', ') : 'Active in DNS',
+    value: details.length > 0 ? details.join(", ") : "Active in DNS",
     monospace: true,
   };
 }
@@ -785,16 +833,16 @@ function mapLookalikeEvidence(
   ev: Record<string, unknown>,
 ): LabelledEvidenceRow[] {
   const rows: LabelledEvidenceRow[] = [];
-  if (typeof ev.sampledCount === 'number') {
+  if (typeof ev.sampledCount === "number") {
     rows.push({
-      label: 'Variations we tested',
+      label: "Variations we tested",
       value: String(ev.sampledCount),
     });
   }
 
   if (Array.isArray(ev.activeSignals)) {
     rows.push({
-      label: 'Similar domains found',
+      label: "Similar domains found",
       value: String(ev.activeSignals.length),
     });
     for (const signal of ev.activeSignals.slice(0, 6)) {
@@ -807,7 +855,7 @@ function mapLookalikeEvidence(
 }
 
 function mapSuspectedDanglingRow(item: unknown): LabelledEvidenceRow | null {
-  if (!item || typeof item !== 'object') return null;
+  if (!item || typeof item !== "object") return null;
   const d = item as {
     subdomain?: unknown;
     cnameTarget?: unknown;
@@ -830,35 +878,35 @@ function mapForgottenServicesEvidence(
   const rows: LabelledEvidenceRow[] = [];
   const discovered = asStringList(ev.discoveredSubdomains);
   const checkedCount =
-    typeof ev.checkedCount === 'number' ? ev.checkedCount : null;
+    typeof ev.checkedCount === "number" ? ev.checkedCount : null;
   const subs = asStringList(ev.checkedSubdomains);
 
   if (checkedCount !== null || Array.isArray(ev.discoveredSubdomains)) {
     if (checkedCount !== null) {
       rows.push({
-        label: 'Subdomains checked',
+        label: "Subdomains checked",
         value: `${checkedCount} subdomains`,
       });
     }
     rows.push({
-      label: 'Real subdomains found',
-      value: discovered.length > 0 ? discovered.join(', ') : 'None found',
+      label: "Real subdomains found",
+      value: discovered.length > 0 ? discovered.join(", ") : "None found",
       monospace: discovered.length > 0,
     });
   } else if (subs.length > 0) {
     rows.push({
-      label: 'Subdomains checked',
-      value: subs.join(', '),
+      label: "Subdomains checked",
+      value: subs.join(", "),
       monospace: true,
     });
   }
 
   if (Array.isArray(ev.suspectedDangling)) {
     rows.push({
-      label: 'Suspected problems',
+      label: "Suspected problems",
       value:
         ev.suspectedDangling.length === 0
-          ? 'None'
+          ? "None"
           : String(ev.suspectedDangling.length),
     });
     for (const item of ev.suspectedDangling.slice(0, 6)) {
@@ -876,28 +924,28 @@ function mapDomainExpiryEvidence(
   const source = asString(ev.source);
   if (source) {
     rows.push({
-      label: 'Expiry source',
+      label: "Expiry source",
       value:
-        source === 'rdap.org fallback'
-          ? 'rdap.org fallback (used because the registry lookup was unavailable)'
-          : 'Registry RDAP',
+        source === "rdap.org fallback"
+          ? "rdap.org fallback (used because the registry lookup was unavailable)"
+          : "Registry RDAP",
     });
   }
   const expiresOn = asString(ev.expiresAt ?? ev.expiryDate);
   if (expiresOn) {
     rows.push({
-      label: 'Expires on',
+      label: "Expires on",
       value: formatUkDate(expiresOn),
     });
   }
-  if (typeof ev.daysRemaining === 'number') {
-    rows.push({ label: 'Days remaining', value: String(ev.daysRemaining) });
+  if (typeof ev.daysRemaining === "number") {
+    rows.push({ label: "Days remaining", value: String(ev.daysRemaining) });
   }
   const registrar = asString(ev.registrar);
-  if (registrar) rows.push({ label: 'Registrar', value: registrar });
+  if (registrar) rows.push({ label: "Registrar", value: registrar });
   const observedAt = asString(ev.observedAt);
   if (observedAt) {
-    rows.push({ label: 'Checked at', value: formatUkDateTime(observedAt) });
+    rows.push({ label: "Checked at", value: formatUkDateTime(observedAt) });
   }
   return rows;
 }
@@ -924,7 +972,7 @@ export function mapCheckEvidence(
   checkType: string,
   evidence: Record<string, unknown> | null,
 ): LabelledEvidenceRow[] | null {
-  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
     return null;
   }
   const mapper = CHECK_EVIDENCE_MAPPERS[checkType];
@@ -940,7 +988,7 @@ export function mapCheckEvidence(
 }
 
 export interface PlainEnglishSummary {
-  tone: 'pass' | 'warn' | 'error' | 'info';
+  tone: "pass" | "warn" | "error" | "info";
   headline: string;
   detail: string;
 }
@@ -953,21 +1001,21 @@ export function buildPlainEnglishSummary(input: {
 }): PlainEnglishSummary {
   if (input.isIntentionalNoEmailDomain) {
     return {
-      tone: 'info',
-      headline: 'This domain is set up not to send or receive email.',
+      tone: "info",
+      headline: "This domain is set up not to send or receive email.",
       detail:
-        'A Null MX record tells mail servers not to accept email for this domain.',
+        "A Null MX record tells mail servers not to accept email for this domain.",
     };
   }
 
   const urgentCount = input.mainRecommendations.filter(
-    (r) => r.severity === 'CRITICAL' || r.severity === 'HIGH',
+    (r) => r.severity === "CRITICAL" || r.severity === "HIGH",
   ).length;
   const totalCount = input.mainRecommendations.length;
 
   if (totalCount === 0) {
     return {
-      tone: 'pass',
+      tone: "pass",
       headline: `Email for ${input.domain} is well protected. Nothing urgent to fix.`,
       detail: input.dkimUnassessed
         ? `Core email protections for ${input.domain} look strong. DKIM could not be checked automatically without a selector or test email.`
@@ -977,22 +1025,22 @@ export function buildPlainEnglishSummary(input: {
 
   if (urgentCount > 0) {
     return {
-      tone: 'error',
+      tone: "error",
       headline:
         urgentCount === 1
-          ? '1 urgent thing to fix first'
+          ? "1 urgent thing to fix first"
           : `${urgentCount} urgent things to fix first`,
       detail: `Fixing high-priority issues helps stop scammers impersonating ${input.domain} and keeps customer emails out of spam.`,
     };
   }
 
   const improvementText =
-    totalCount === 1 ? '1 improvement' : `${totalCount} improvements`;
+    totalCount === 1 ? "1 improvement" : `${totalCount} improvements`;
   return {
-    tone: 'warn',
+    tone: "warn",
     headline:
       totalCount === 1
-        ? '1 thing worth tightening up'
+        ? "1 thing worth tightening up"
         : `${totalCount} things worth tightening up`,
     detail: `Email sending and receiving for ${input.domain} works, with ${improvementText} listed in Top fixes below.`,
   };
@@ -1016,23 +1064,23 @@ export function getSpoofRiskExample(
 ): SpoofRiskExample | null {
   if (isIntentionalNoEmailDomain) return null;
 
-  const dmarc = checks.find((c) => c.checkType === 'DMARC');
-  const spf = checks.find((c) => c.checkType === 'SPF');
+  const dmarc = checks.find((c) => c.checkType === "DMARC");
+  const spf = checks.find((c) => c.checkType === "SPF");
 
   const dmarcTags =
     dmarc?.evidenceSummary?.tags &&
-    typeof dmarc.evidenceSummary.tags === 'object'
+    typeof dmarc.evidenceSummary.tags === "object"
       ? (dmarc.evidenceSummary.tags as Record<string, unknown>)
       : null;
   const dmarcPolicy =
-    typeof dmarcTags?.p === 'string' ? dmarcTags.p.toLowerCase() : null;
+    typeof dmarcTags?.p === "string" ? dmarcTags.p.toLowerCase() : null;
 
   let reason: string | null = null;
-  if (dmarc?.status === 'FAIL') {
+  if (dmarc?.status === "FAIL") {
     reason = `Because ${domain} has no active DMARC policy, receiving inboxes don't know to block fake emails using your domain name.`;
-  } else if (dmarc?.status === 'WARNING' && dmarcPolicy === 'none') {
+  } else if (dmarc?.status === "WARNING" && dmarcPolicy === "none") {
     reason = `Because ${domain}'s DMARC policy is set to monitoring only (p=none), fake emails using your domain can still land in customer inboxes.`;
-  } else if (spf?.status === 'FAIL') {
+  } else if (spf?.status === "FAIL") {
     reason = `Because ${domain}'s SPF check failed, attackers can more easily forge emails pretending to come from your domain.`;
   }
 
@@ -1040,32 +1088,32 @@ export function getSpoofRiskExample(
 
   return {
     fromAddress: `orders@${domain}`,
-    subject: 'Urgent: Updated bank details for your order',
-    body: 'Hi, our payment account has changed. Please transfer £420.00 to our new sort code before 5pm today so we can dispatch your order.',
+    subject: "Urgent: Updated bank details for your order",
+    body: "Hi, our payment account has changed. Please transfer £420.00 to our new sort code before 5pm today so we can dispatch your order.",
     reason,
   };
 }
 
 const DNS_HOST_STEPS: Record<string, string> = {
-  CSC: 'Log in to your CSC DomainManager portal → open DNS Zone for this domain → Add Record (or request the update through your CSC administrator).',
+  CSC: "Log in to your CSC DomainManager portal → open DNS Zone for this domain → Add Record (or request the update through your CSC administrator).",
   Cloudflare:
-    'Log in to Cloudflare → select your domain → go to DNS → Records → click Add record.',
-  'Amazon Route 53':
-    'Open AWS Route 53 → Hosted zones → select your domain → click Create record.',
-  'Google Cloud DNS':
-    'Open Google Cloud Console → Network Services → Cloud DNS → select your zone → click Add standard.',
-  'Microsoft Azure DNS':
-    'Open Azure Portal → DNS zones → select your domain → click + Record set.',
+    "Log in to Cloudflare → select your domain → go to DNS → Records → click Add record.",
+  "Amazon Route 53":
+    "Open AWS Route 53 → Hosted zones → select your domain → click Create record.",
+  "Google Cloud DNS":
+    "Open Google Cloud Console → Network Services → Cloud DNS → select your zone → click Add standard.",
+  "Microsoft Azure DNS":
+    "Open Azure Portal → DNS zones → select your domain → click + Record set.",
   GoDaddy:
-    'Log in to GoDaddy → My Products → select DNS next to your domain → click Add New Record.',
+    "Log in to GoDaddy → My Products → select DNS next to your domain → click Add New Record.",
   Namecheap:
-    'Log in to Namecheap → Domain List → Manage → Advanced DNS → click Add New Record.',
-  '123 Reg':
-    'Log in to 123 Reg → Control Panel → Manage DNS → Advanced DNS → add a new record.',
+    "Log in to Namecheap → Domain List → Manage → Advanced DNS → click Add New Record.",
+  "123 Reg":
+    "Log in to 123 Reg → Control Panel → Manage DNS → Advanced DNS → add a new record.",
   Fasthosts:
-    'Log in to Fasthosts → Domains → select your domain → Configure Advanced DNS → Add Record.',
+    "Log in to Fasthosts → Domains → select your domain → Configure Advanced DNS → Add Record.",
   IONOS:
-    'Log in to IONOS → Domains & SSL → select your domain → DNS → click Add Record.',
+    "Log in to IONOS → Domains & SSL → select your domain → DNS → click Add Record.",
 };
 
 export function getDnsHostInstructions(nameservers: string[]): {
@@ -1087,14 +1135,12 @@ export function getDnsHostInstructions(nameservers: string[]): {
     }
   }
 
-  const hostDomain = cleaned[0]
-    ? extractRegistrableDomain(cleaned[0])
-    : null;
+  const hostDomain = cleaned[0] ? extractRegistrableDomain(cleaned[0]) : null;
   return {
     provider: hostDomain,
     steps: hostDomain
       ? `Log in to your DNS host (${hostDomain}) → open DNS settings for this domain → add the record below.`
-      : 'Log in to your domain registrar or DNS host → open DNS settings → add the record below.',
+      : "Log in to your domain registrar or DNS host → open DNS settings → add the record below.",
   };
 }
 
@@ -1113,21 +1159,21 @@ function suggestDmarcRecord(
 ): SuggestedDnsRecord | null {
   const tags =
     check.evidenceSummary?.tags &&
-    typeof check.evidenceSummary.tags === 'object'
+    typeof check.evidenceSummary.tags === "object"
       ? (check.evidenceSummary.tags as Record<string, unknown>)
       : null;
-  const policy = typeof tags?.p === 'string' ? tags.p.toLowerCase() : null;
-  if (check.status === 'FAIL' || !policy) {
+  const policy = typeof tags?.p === "string" ? tags.p.toLowerCase() : null;
+  if (check.status === "FAIL" || !policy) {
     return {
-      recordType: 'TXT',
-      host: '_dmarc',
+      recordType: "TXT",
+      host: "_dmarc",
       value: `v=DMARC1; p=none; rua=mailto:dmarc@${domain}`,
     };
   }
-  if (policy === 'none') {
+  if (policy === "none") {
     return {
-      recordType: 'TXT',
-      host: '_dmarc',
+      recordType: "TXT",
+      host: "_dmarc",
       value: `v=DMARC1; p=quarantine; rua=mailto:dmarc@${domain}`,
     };
   }
@@ -1139,12 +1185,12 @@ function suggestSpfRecord(
 ): SuggestedDnsRecord | null {
   const spfRecords = asStringList(evidenceSummary?.spfRecords);
   if (spfRecords.length === 0) {
-    return { recordType: 'TXT', host: '@', value: 'v=spf1 ~all' };
+    return { recordType: "TXT", host: "@", value: "v=spf1 ~all" };
   }
   if (spfRecords.length === 1 && /\s[+?~-]?all\b/i.test(spfRecords[0])) {
-    const updated = spfRecords[0].replace(/\s[+?]?all\b/i, ' ~all');
+    const updated = spfRecords[0].replace(/\s[+?]?all\b/i, " ~all");
     if (updated !== spfRecords[0]) {
-      return { recordType: 'TXT', host: '@', value: updated };
+      return { recordType: "TXT", host: "@", value: updated };
     }
   }
   return null;
@@ -1162,24 +1208,24 @@ export function getSuggestedDnsRecord(
   const check = checks.find((c) => c.checkType === affectedCheck);
   if (!check) return null;
 
-  if (affectedCheck === 'DMARC') return suggestDmarcRecord(check, domain);
-  if (affectedCheck === 'SPF') return suggestSpfRecord(check.evidenceSummary);
-  if (check.status === 'PASS') return null;
+  if (affectedCheck === "DMARC") return suggestDmarcRecord(check, domain);
+  if (affectedCheck === "SPF") return suggestSpfRecord(check.evidenceSummary);
+  if (check.status === "PASS") return null;
 
   const staticSuggestions: Record<string, SuggestedDnsRecord> = {
     TLS_RPT: {
-      recordType: 'TXT',
-      host: '_smtp._tls',
+      recordType: "TXT",
+      host: "_smtp._tls",
       value: `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`,
     },
     MTA_STS: {
-      recordType: 'TXT',
-      host: '_mta-sts',
-      value: 'v=STSv1; id=20260101T000000',
+      recordType: "TXT",
+      host: "_mta-sts",
+      value: "v=STSv1; id=20260101T000000",
     },
     CAA: {
-      recordType: 'CAA',
-      host: '@',
+      recordType: "CAA",
+      host: "@",
       value: '0 issue "letsencrypt.org"',
     },
   };

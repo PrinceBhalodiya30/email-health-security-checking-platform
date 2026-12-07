@@ -57,7 +57,7 @@ export class ScanOrchestratorService {
   async runScan(command: RunScanCommand): Promise<RunScanOutcome> {
     const rulesVersion = this.configService.get<string>(
       'SCANNER_RULES_VERSION',
-      'v1.0.0',
+      'v1.1.0',
     );
     const concurrency = this.configService.get<number>(
       'SCANNER_CONCURRENCY',

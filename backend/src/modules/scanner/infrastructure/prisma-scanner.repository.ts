@@ -71,6 +71,8 @@ export class PrismaScannerRepository implements ScannerRepositoryPort {
               checkerVersion: check.checkerVersion,
               recommendationCode: check.recommendationCode,
               errorReason: check.errorReason,
+              includedInScore: scoreEntry?.includedInScore ?? null,
+              scoreReason: scoreEntry?.scoreReason ?? null,
               evidence: check.evidence,
             } as unknown as Prisma.InputJsonValue,
           };

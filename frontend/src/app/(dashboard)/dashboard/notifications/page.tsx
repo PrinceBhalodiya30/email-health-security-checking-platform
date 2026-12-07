@@ -353,6 +353,7 @@ function NotificationsContent({
                 <option value="">All Alert Statuses</option>
                 <option value="PENDING">PENDING</option>
                 <option value="SENT">SENT</option>
+                <option value="FAILED">FAILED</option>
                 <option value="SUPPRESSED">SUPPRESSED</option>
               </select>
 

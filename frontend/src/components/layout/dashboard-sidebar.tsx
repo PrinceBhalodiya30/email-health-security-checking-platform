@@ -80,6 +80,13 @@ export function DashboardSidebar() {
                 {user ? 'Loading workspace...' : 'Not signed in'}
               </p>
             )}
+            {switchOrg.isError && (
+              <p role="alert" className="mt-1.5 text-[11px] font-medium text-error">
+                {switchOrg.error instanceof Error
+                  ? switchOrg.error.message
+                  : 'Unable to switch organisation.'}
+              </p>
+            )}
           </div>
 
           <nav aria-label="Dashboard navigation" className="space-y-1">

@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -23,8 +24,12 @@ import {
   ParsedDmarcReport,
 } from './dmarc-xml-parser.service';
 
+const DEFAULT_PAGINATION = { page: 1, limit: 20 } as const;
+
 @Injectable()
 export class DmarcService {
+  private readonly logger = new Logger(DmarcService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly xmlParser: DmarcXmlParserService,
@@ -180,7 +185,7 @@ export class DmarcService {
     rawBody: string;
     message: NormalizedInboundDmarcMessage;
   }) {
-    if (!this.inboundAdapter || !this.inboundAdapter.isConfigured()) {
+    if (!this.inboundAdapter?.isConfigured()) {
       throw new ServiceUnavailableException(
         'DMARC inbound email integration is not configured.',
       );
@@ -243,27 +248,30 @@ export class DmarcService {
         MAX_UNCOMPRESSED_DMARC_BYTES,
       ) ?? MAX_UNCOMPRESSED_DMARC_BYTES;
 
-    const ingestedReportIds: string[] = [];
-    for (const att of input.message.attachments) {
+    const parsedReports = input.message.attachments.map((att) => {
       const buf = Buffer.from(att.contentBase64, 'base64');
-      const parsed = this.xmlParser.parseAttachment(
+      return this.xmlParser.parseAttachment(
         buf,
         att.filename || att.contentType,
         maxCompressed,
         maxUncompressed,
       );
+    });
 
-      const res = await this.persistParsedReport({
-        domainRow: {
-          id: domainRow.id,
-          name: domainRow.name,
-          organisationId: domainRow.organisation_id,
-        },
-        parsed,
-        actorUserId: null,
-      });
-      ingestedReportIds.push(res.id);
-    }
+    const ingestedResults = await Promise.all(
+      parsedReports.map((parsed) =>
+        this.persistParsedReport({
+          domainRow: {
+            id: domainRow.id,
+            name: domainRow.name,
+            organisationId: domainRow.organisation_id,
+          },
+          parsed,
+          actorUserId: null,
+        }),
+      ),
+    );
+    const ingestedReportIds = ingestedResults.map((res) => res.id);
 
     await this.recordIngestion({
       domainId: domainRow.id,
@@ -373,13 +381,21 @@ export class DmarcService {
     });
 
     if (this.sourceAnalysis) {
-      await this.sourceAnalysis.analyzeReportSources({
-        domainId: domainRow.id,
-        organisationId: domainRow.organisationId,
-        domainName: domainRow.name,
-        dmarcReportId: created.id,
-        records: parsed.records,
-      });
+      try {
+        await this.sourceAnalysis.analyzeReportSources({
+          domainId: domainRow.id,
+          organisationId: domainRow.organisationId,
+          domainName: domainRow.name,
+          dmarcReportId: created.id,
+          records: parsed.records,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `DMARC source analysis failed for report=${created.id} domain=${domainRow.name}: ${
+            error instanceof Error ? error.message : 'unknown'
+          }`,
+        );
+      }
     }
 
     return {
@@ -420,7 +436,7 @@ export class DmarcService {
   async listReports(
     organisationId: string,
     domainId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    { page, limit }: { page: number; limit: number } = DEFAULT_PAGINATION,
   ) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
@@ -467,7 +483,7 @@ export class DmarcService {
   async listSources(
     organisationId: string,
     domainId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    { page, limit }: { page: number; limit: number } = DEFAULT_PAGINATION,
   ) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
@@ -514,7 +530,7 @@ export class DmarcService {
   async getSummary(
     organisationId: string,
     domainId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    { page, limit }: { page: number; limit: number } = DEFAULT_PAGINATION,
   ) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
@@ -527,8 +543,15 @@ export class DmarcService {
       throw new NotFoundException('Managed domain not found.');
     }
 
+    const summaryWindowDays = 90;
+    const windowStart = new Date(
+      Date.now() - summaryWindowDays * 24 * 3600 * 1000,
+    );
     const reports = await this.prisma.dmarc_reports.findMany({
-      where: { domain_id: domainRow.id },
+      where: {
+        domain_id: domainRow.id,
+        date_begin: { gte: windowStart },
+      },
       orderBy: { date_begin: 'desc' },
       include: { dmarc_report_records: true },
     });

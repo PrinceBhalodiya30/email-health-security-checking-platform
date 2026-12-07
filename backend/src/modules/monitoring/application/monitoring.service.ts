@@ -183,11 +183,12 @@ export class MonitoringService {
       );
     }
 
-    const nextStatus = active
-      ? existing.baseline_scan_id
+    let nextStatus: 'ACTIVE' | 'PENDING_INITIAL_SCAN' | 'PAUSED' = 'PAUSED';
+    if (active) {
+      nextStatus = existing.baseline_scan_id
         ? 'ACTIVE'
-        : 'PENDING_INITIAL_SCAN'
-      : 'PAUSED';
+        : 'PENDING_INITIAL_SCAN';
+    }
 
     const updated = await this.prisma.monitoring_domains.update({
       where: { id: existing.id },
@@ -268,8 +269,10 @@ export class MonitoringService {
   async getMonitoringHistory(
     organisationId: string,
     domainId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    pagination?: { page: number; limit: number },
   ) {
+    const page = pagination?.page ?? 1;
+    const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainId, organisation_id: organisationId },
     });
@@ -307,8 +310,10 @@ export class MonitoringService {
   async getMonitoringFindings(
     organisationId: string,
     domainId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    pagination?: { page: number; limit: number },
   ) {
+    const page = pagination?.page ?? 1;
+    const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainId, organisation_id: organisationId },
     });
@@ -368,33 +373,34 @@ export class MonitoringService {
     });
 
     const hourBucket = now.toISOString().slice(0, 13);
-    let queued = 0;
+    const results = await Promise.all(
+      due.map(async (item) => {
+        const idempotencyKey = `monitor-${item.id}-${hourBucket}`;
+        try {
+          await this.monitoringQueue.add(
+            MONITORING_JOBS.RUN_DOMAIN_CHECK,
+            {
+              monitoringDomainId: item.id,
+              domainId: item.domain_id,
+              organisationId: item.organisation_id,
+              domain: item.name,
+              correlationId: randomUUID(),
+              idempotencyKey,
+              requestedAt: now.toISOString(),
+            },
+            { jobId: idempotencyKey },
+          );
+          return true;
+        } catch (error) {
+          this.logger.warn(
+            `Failed to enqueue monitoring check for domain=${item.name}: ${error instanceof Error ? error.message : 'unknown'}`,
+          );
+          return false;
+        }
+      }),
+    );
 
-    for (const item of due) {
-      const idempotencyKey = `monitor-${item.id}-${hourBucket}`;
-      try {
-        await this.monitoringQueue.add(
-          MONITORING_JOBS.RUN_DOMAIN_CHECK,
-          {
-            monitoringDomainId: item.id,
-            domainId: item.domain_id,
-            organisationId: item.organisation_id,
-            domain: item.name,
-            correlationId: randomUUID(),
-            idempotencyKey,
-            requestedAt: now.toISOString(),
-          },
-          { jobId: idempotencyKey },
-        );
-        queued += 1;
-      } catch (error) {
-        this.logger.warn(
-          `Failed to enqueue monitoring check for domain=${item.name}: ${error instanceof Error ? error.message : 'unknown'}`,
-        );
-      }
-    }
-
-    return queued;
+    return results.filter(Boolean).length;
   }
 
   async executeMonitoringRun(
@@ -416,8 +422,7 @@ export class MonitoringService {
       const domainRow =
         monitor?.domains_monitoring_domains_domain_id_organisation_idTodomains;
       if (
-        !monitor ||
-        !monitor.active ||
+        !monitor?.active ||
         monitor.status === 'PAUSED' ||
         monitor.status === 'SUSPENDED' ||
         !domainRow ||
@@ -493,22 +498,26 @@ export class MonitoringService {
 
       const score = scanOutcome.scores.scoreTotal;
       const grade = scanOutcome.scores.grade ?? monitor.current_grade ?? 'F';
-      let state: 'HEALTHY' | 'DEGRADED' | 'FAILING' = 'HEALTHY';
-      if (isScanFailed || (score !== null && score < 70)) {
-        state = 'FAILING';
-      } else if (score !== null && score < 90) {
-        state = 'DEGRADED';
-      }
+      const state = this.getMonitoringState(isScanFailed, score);
+
+      let newlyObservedLookalikes: Array<{
+        candidate: string;
+        kind: string;
+        registeredAt: string | null;
+        registrar: string | null;
+        hasMx: boolean;
+        hasA: boolean;
+      }> = [];
 
       await this.prisma.$transaction(async (tx) => {
+        const nextStatus = this.getNextMonitoringLifecycleStatus(
+          isScanFailed,
+          monitor.baseline_scan_id,
+        );
         await tx.monitoring_domains.update({
           where: { id: monitor.id },
           data: {
-            status: isScanFailed
-              ? monitor.baseline_scan_id
-                ? 'ACTIVE'
-                : 'FAILED'
-              : 'ACTIVE',
+            status: nextStatus,
             baseline_scan_id:
               !isScanFailed && !monitor.baseline_scan_id
                 ? scan.id
@@ -547,21 +556,49 @@ export class MonitoringService {
           changes,
           availabilityGaps,
         });
+
+        if (!isScanFailed) {
+          newlyObservedLookalikes = await this.persistLookalikeObservations(
+            tx,
+            monitor.domain_id,
+            checkerResults,
+            now,
+          );
+        }
       });
 
-      if (!isScanFailed && changes.length > 0) {
-        const alertIds = await this.createDeduplicatedAlerts(
-          monitor.id,
-          monitor.domain_id,
-          monitor.organisation_id,
-          monitor.name,
-          scan.id,
-          changes,
-        );
+      if (
+        !isScanFailed &&
+        (changes.length > 0 || newlyObservedLookalikes.length > 0)
+      ) {
+        const changeAlertIds =
+          changes.length > 0
+            ? await this.createDeduplicatedAlerts(
+                monitor.id,
+                monitor.domain_id,
+                monitor.organisation_id,
+                monitor.name,
+                scan.id,
+                changes,
+              )
+            : [];
+        const lookalikeAlertIds =
+          newlyObservedLookalikes.length > 0
+            ? await this.createNewLookalikeAlerts(
+                monitor.id,
+                monitor.domain_id,
+                monitor.organisation_id,
+                monitor.name,
+                scan.id,
+                newlyObservedLookalikes,
+              )
+            : [];
 
-        for (const alertId of alertIds) {
-          await this.notificationsService.dispatchAlertNotifications(alertId);
-        }
+        await Promise.all(
+          [...changeAlertIds, ...lookalikeAlertIds].map((alertId) =>
+            this.notificationsService.dispatchAlertNotifications(alertId),
+          ),
+        );
       }
 
       return {
@@ -653,6 +690,29 @@ export class MonitoringService {
     }
   }
 
+  private getMonitoringState(
+    isScanFailed: boolean,
+    score: number | null,
+  ): 'HEALTHY' | 'DEGRADED' | 'FAILING' {
+    if (isScanFailed || (score !== null && score < 70)) {
+      return 'FAILING';
+    }
+    if (score !== null && score < 90) {
+      return 'DEGRADED';
+    }
+    return 'HEALTHY';
+  }
+
+  private getNextMonitoringLifecycleStatus(
+    isScanFailed: boolean,
+    baselineScanId: string | null,
+  ): 'ACTIVE' | 'FAILED' {
+    if (!isScanFailed || baselineScanId) {
+      return 'ACTIVE';
+    }
+    return 'FAILED';
+  }
+
   private async createDeduplicatedAlerts(
     monitoringDomainId: string,
     domainId: string,
@@ -661,102 +721,440 @@ export class MonitoringService {
     scanId: string,
     changes: DetectedMonitoringChange[],
   ): Promise<string[]> {
-    const createdAlertIds: string[] = [];
+    const cooldownMinutes =
+      this.configService?.get<number>('ALERT_COOLDOWN_MINUTES', 1440) ?? 1440;
+    const now = new Date();
+    const cooldownUntil = new Date(now.getTime() + cooldownMinutes * 60 * 1000);
+    const alertableChanges = changes.filter(
+      (change) => change.kind === 'DEGRADED' || change.kind === 'RECOVERED',
+    );
+    const alertIds = await Promise.all(
+      alertableChanges.map((change) =>
+        this.createOrRefreshMonitoringAlert({
+          monitoringDomainId,
+          domainId,
+          organisationId,
+          domainName,
+          scanId,
+          change,
+          now,
+          cooldownUntil,
+        }),
+      ),
+    );
+
+    return alertIds.filter((id): id is string => id !== null);
+  }
+
+  private async createOrRefreshMonitoringAlert(input: {
+    monitoringDomainId: string;
+    domainId: string;
+    organisationId: string;
+    domainName: string;
+    scanId: string;
+    change: DetectedMonitoringChange;
+    now: Date;
+    cooldownUntil: Date;
+  }): Promise<string | null> {
+    const { change, now, cooldownUntil } = input;
+    const alertType = this.getMonitoringAlertType(change);
+    const severity = this.getMonitoringAlertSeverity(change);
+    const dedupeKey = sha256Hex(
+      `${input.monitoringDomainId}:${alertType}:${change.checkType}:${change.newStatus}:${change.newValue ?? 'null'}`,
+    );
+
+    const existing = await this.prisma.alerts.findUnique({
+      where: { dedupe_key: dedupeKey },
+    });
+    if (
+      existing &&
+      (!existing.cooldown_until || existing.cooldown_until > now)
+    ) {
+      return null;
+    }
+
+    const isRecovered = change.kind === 'RECOVERED';
+    const title = isRecovered
+      ? `${input.domainName}: ${change.checkType} recovered`
+      : `${input.domainName}: ${change.checkType} changed to ${change.newStatus}`;
+    const body = isRecovered
+      ? `${change.checkType} for ${input.domainName} improved from ${change.previousStatus} to ${change.newStatus}.`
+      : `${change.checkType} for ${input.domainName} changed from ${change.previousStatus} to ${change.newStatus}.`;
+    const recommendedAction = isRecovered
+      ? 'No action required. Continue monitoring.'
+      : `Review the ${change.checkType} DNS record for ${input.domainName} and verify whether this change was authorized.`;
+
+    const alert = existing
+      ? await this.prisma.alerts.update({
+          where: { id: existing.id },
+          data: {
+            lifecycle_status: 'OPEN',
+            status: 'PENDING',
+            title,
+            body,
+            recommended_action: recommendedAction,
+            related_scan_id: input.scanId,
+            cooldown_until: cooldownUntil,
+            payload: change as unknown as Prisma.InputJsonValue,
+          },
+        })
+      : await this.prisma.alerts.create({
+          data: {
+            organisation_id: input.organisationId,
+            domain_id: input.domainId,
+            monitoring_domain_id: input.monitoringDomainId,
+            category: 'MONITORING',
+            type: alertType,
+            severity,
+            lifecycle_status: 'OPEN',
+            title,
+            body,
+            recommended_action: recommendedAction,
+            related_scan_id: input.scanId,
+            cooldown_until: cooldownUntil,
+            payload: change as unknown as Prisma.InputJsonValue,
+            dedupe_key: dedupeKey,
+          },
+        });
+
+    return alert.id;
+  }
+
+  private getMonitoringAlertType(change: DetectedMonitoringChange) {
+    if (change.kind === 'RECOVERED') {
+      return 'RECOVERED';
+    }
+    switch (change.checkType) {
+      case 'DMARC':
+        return 'DMARC_POLICY_CHANGED';
+      case 'BLOCKLISTS':
+        return 'BLOCKLISTED';
+      case 'DOMAIN_EXPIRY':
+        return 'DOMAIN_EXPIRING';
+      case 'FORGOTTEN_SERVICES':
+        return 'FORGOTTEN_SERVICE';
+      default:
+        return 'DNS_RECORD_CHANGED';
+    }
+  }
+
+  private getMonitoringAlertSeverity(change: DetectedMonitoringChange) {
+    if (change.kind === 'RECOVERED') {
+      return 'LOW';
+    }
+    return change.newStatus === 'FAIL' ? 'HIGH' : 'MEDIUM';
+  }
+
+  async getDomainLookalikes(
+    organisationId: string,
+    domainId: string,
+    pagination?: { page: number; limit: number },
+  ) {
+    const page = pagination?.page ?? 1;
+    const limit = pagination?.limit ?? 20;
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        organisation_id: organisationId,
+        deleted_at: null,
+      },
+      select: { id: true, name: true },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const where = { domain_id: domainRow.id };
+    const [rows, total] = await Promise.all([
+      this.prisma.lookalike_domains.findMany({
+        where,
+        orderBy: [{ first_seen_at: 'desc' }, { candidate_domain: 'asc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.lookalike_domains.count({ where }),
+    ]);
+
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        candidateDomain: row.candidate_domain,
+        kind: row.kind,
+        registeredAt: row.registered_at?.toISOString() ?? null,
+        registrar: row.registrar ?? null,
+        hasMx: row.has_mx ?? false,
+        hasWeb: row.has_web ?? false,
+        status: row.status,
+        firstSeenAt: row.first_seen_at.toISOString(),
+        lastSeenAt: row.last_seen_at.toISOString(),
+      })),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async updateLookalikeStatus(
+    organisationId: string,
+    domainId: string,
+    lookalikeId: string,
+    userId: string,
+    status: 'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN',
+  ) {
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        organisation_id: organisationId,
+        deleted_at: null,
+      },
+      select: { id: true },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const existing = await this.prisma.lookalike_domains.findFirst({
+      where: { id: lookalikeId, domain_id: domainRow.id },
+    });
+    if (!existing) {
+      throw new NotFoundException('Lookalike domain record not found.');
+    }
+
+    const updated = await this.prisma.lookalike_domains.update({
+      where: { id: existing.id },
+      data: { status },
+    });
+
+    await this.prisma.audit_logs.create({
+      data: {
+        actor_user_id: userId,
+        organisation_id: organisationId,
+        action: 'monitoring.lookalike_status_updated',
+        entity_type: 'lookalike_domain',
+        entity_id: updated.id,
+        before: { status: existing.status },
+        after: { status: updated.status },
+      },
+    });
+
+    return {
+      id: updated.id,
+      candidateDomain: updated.candidate_domain,
+      status: updated.status,
+    };
+  }
+
+  private async persistLookalikeObservations(
+    tx: Prisma.TransactionClient,
+    domainId: string,
+    checkerResults: CheckerResult[],
+    now: Date,
+  ): Promise<
+    Array<{
+      candidate: string;
+      kind: string;
+      registeredAt: string | null;
+      registrar: string | null;
+      hasMx: boolean;
+      hasA: boolean;
+    }>
+  > {
+    if (!tx.lookalike_domains) {
+      return [];
+    }
+
+    const lookalikeCheck = checkerResults.find(
+      (c) => c.checkType === 'LOOKALIKE_DOMAINS',
+    );
+    const rawSignals = lookalikeCheck?.evidence?.activeSignals;
+    if (!Array.isArray(rawSignals) || rawSignals.length === 0) {
+      return [];
+    }
+
+    const validKinds = new Set([
+      'TYPO',
+      'HOMOGLYPH',
+      'HYPHEN',
+      'TLD_SWAP',
+      'KEYWORD',
+      'OTHER',
+    ]);
+    const signals = rawSignals
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === 'object',
+      )
+      .map((s) => ({
+        candidate:
+          typeof s.candidate === 'string'
+            ? s.candidate.trim().toLowerCase()
+            : '',
+        kind:
+          typeof s.kind === 'string' && validKinds.has(s.kind.toUpperCase())
+            ? (s.kind.toUpperCase() as
+                | 'TYPO'
+                | 'HOMOGLYPH'
+                | 'HYPHEN'
+                | 'TLD_SWAP'
+                | 'KEYWORD'
+                | 'OTHER')
+            : ('OTHER' as const),
+        registeredAt:
+          typeof s.registeredAt === 'string' ? s.registeredAt : null,
+        registrar: typeof s.registrar === 'string' ? s.registrar : null,
+        hasMx: s.hasMx === true,
+        hasA: s.hasA === true,
+      }))
+      .filter((s) => s.candidate.length > 0);
+
+    if (signals.length === 0) {
+      return [];
+    }
+
+    const existingRows = await tx.lookalike_domains.findMany({
+      where: {
+        domain_id: domainId,
+        candidate_domain: { in: signals.map((s) => s.candidate) },
+      },
+    });
+    const existingByDomain = new Map(
+      existingRows.map((row) => [row.candidate_domain.toLowerCase(), row]),
+    );
+
+    const newlyObserved: Array<{
+      candidate: string;
+      kind: string;
+      registeredAt: string | null;
+      registrar: string | null;
+      hasMx: boolean;
+      hasA: boolean;
+    }> = [];
+
+    const operations: Array<Promise<unknown>> = [];
+    for (const sig of signals) {
+      const parsedRegDate =
+        sig.registeredAt && !Number.isNaN(Date.parse(sig.registeredAt))
+          ? new Date(sig.registeredAt)
+          : null;
+      const existing = existingByDomain.get(sig.candidate);
+      if (existing) {
+        operations.push(
+          tx.lookalike_domains.update({
+            where: { id: existing.id },
+            data: {
+              last_seen_at: now,
+              has_mx: sig.hasMx,
+              has_web: sig.hasA,
+              registered_at: existing.registered_at ?? parsedRegDate,
+              registrar: existing.registrar ?? sig.registrar,
+            },
+          }),
+        );
+      } else {
+        newlyObserved.push(sig);
+        operations.push(
+          tx.lookalike_domains.create({
+            data: {
+              domain_id: domainId,
+              candidate_domain: sig.candidate,
+              kind: sig.kind,
+              registered_at: parsedRegDate,
+              registrar: sig.registrar,
+              has_mx: sig.hasMx,
+              has_web: sig.hasA,
+              status: 'NEW',
+              first_seen_at: now,
+              last_seen_at: now,
+            },
+          }),
+        );
+      }
+    }
+
+    await Promise.all(operations);
+    return newlyObserved;
+  }
+
+  private async createNewLookalikeAlerts(
+    monitoringDomainId: string,
+    domainId: string,
+    organisationId: string,
+    domainName: string,
+    scanId: string,
+    newlyObserved: Array<{
+      candidate: string;
+      kind: string;
+      registeredAt: string | null;
+      registrar: string | null;
+      hasMx: boolean;
+      hasA: boolean;
+    }>,
+  ): Promise<string[]> {
     const cooldownMinutes =
       this.configService?.get<number>('ALERT_COOLDOWN_MINUTES', 1440) ?? 1440;
     const now = new Date();
     const cooldownUntil = new Date(now.getTime() + cooldownMinutes * 60 * 1000);
 
-    for (const change of changes) {
-      if (change.kind !== 'DEGRADED' && change.kind !== 'RECOVERED') {
-        continue;
-      }
+    const createdIds = await Promise.all(
+      newlyObserved.map(async (sig) => {
+        const dedupeKey = sha256Hex(
+          `${monitoringDomainId}:LOOKALIKE_DOMAIN:${sig.candidate}`,
+        );
+        const existing = await this.prisma.alerts.findUnique({
+          where: { dedupe_key: dedupeKey },
+        });
+        if (
+          existing &&
+          (!existing.cooldown_until || existing.cooldown_until > now)
+        ) {
+          return null;
+        }
 
-      const alertType =
-        change.kind === 'RECOVERED'
-          ? 'RECOVERED'
-          : change.checkType === 'DMARC'
-            ? 'DMARC_POLICY_CHANGED'
-            : change.checkType === 'BLOCKLISTS'
-              ? 'BLOCKLISTED'
-              : change.checkType === 'DOMAIN_EXPIRY'
-                ? 'DOMAIN_EXPIRING'
-                : change.checkType === 'FORGOTTEN_SERVICES'
-                  ? 'FORGOTTEN_SERVICE'
-                  : 'DNS_RECORD_CHANGED';
+        const regNote = sig.registeredAt
+          ? ` Registered on ${new Date(sig.registeredAt).toISOString().slice(0, 10)}.`
+          : '';
+        const mxNote = sig.hasMx
+          ? ' MX records are active (can receive email).'
+          : '';
+        const alert = existing
+          ? await this.prisma.alerts.update({
+              where: { id: existing.id },
+              data: {
+                lifecycle_status: 'OPEN',
+                status: 'PENDING',
+                title: `${domainName}: New lookalike domain detected (${sig.candidate})`,
+                body: `Newly observed active lookalike domain ${sig.candidate} (${sig.kind}).${mxNote}${regNote}`,
+                recommended_action:
+                  'Verify whether you own this domain. If unauthorized, monitor for impersonation or initiate registrar takedown.',
+                related_scan_id: scanId,
+                cooldown_until: cooldownUntil,
+                payload: sig,
+              },
+            })
+          : await this.prisma.alerts.create({
+              data: {
+                organisation_id: organisationId,
+                domain_id: domainId,
+                monitoring_domain_id: monitoringDomainId,
+                category: 'MONITORING',
+                type: 'LOOKALIKE_DOMAIN',
+                severity: sig.hasMx ? 'HIGH' : 'MEDIUM',
+                lifecycle_status: 'OPEN',
+                title: `${domainName}: New lookalike domain detected (${sig.candidate})`,
+                body: `Newly observed active lookalike domain ${sig.candidate} (${sig.kind}).${mxNote}${regNote}`,
+                recommended_action:
+                  'Verify whether you own this domain. If unauthorized, monitor for impersonation or initiate registrar takedown.',
+                related_scan_id: scanId,
+                cooldown_until: cooldownUntil,
+                payload: sig,
+                dedupe_key: dedupeKey,
+              },
+            });
+        return alert.id;
+      }),
+    );
 
-      const severity =
-        change.kind === 'RECOVERED'
-          ? 'LOW'
-          : change.newStatus === 'FAIL'
-            ? 'HIGH'
-            : 'MEDIUM';
-
-      const dedupeKey = sha256Hex(
-        `${monitoringDomainId}:${alertType}:${change.checkType}:${change.newStatus}:${change.newValue ?? 'null'}`,
-      );
-
-      const existing = await this.prisma.alerts.findUnique({
-        where: { dedupe_key: dedupeKey },
-      });
-      if (
-        existing &&
-        (!existing.cooldown_until || existing.cooldown_until > now)
-      ) {
-        continue;
-      }
-
-      const title =
-        change.kind === 'RECOVERED'
-          ? `${domainName}: ${change.checkType} recovered`
-          : `${domainName}: ${change.checkType} changed to ${change.newStatus}`;
-
-      const body =
-        change.kind === 'RECOVERED'
-          ? `${change.checkType} for ${domainName} improved from ${change.previousStatus} to ${change.newStatus}.`
-          : `${change.checkType} for ${domainName} changed from ${change.previousStatus} to ${change.newStatus}.`;
-
-      const recommendedAction =
-        change.kind === 'RECOVERED'
-          ? 'No action required. Continue monitoring.'
-          : `Review the ${change.checkType} DNS record for ${domainName} and verify whether this change was authorized.`;
-
-      const alert = existing
-        ? await this.prisma.alerts.update({
-            where: { id: existing.id },
-            data: {
-              lifecycle_status: 'OPEN',
-              status: 'PENDING',
-              title,
-              body,
-              recommended_action: recommendedAction,
-              related_scan_id: scanId,
-              cooldown_until: cooldownUntil,
-              payload: change as unknown as Prisma.InputJsonValue,
-            },
-          })
-        : await this.prisma.alerts.create({
-            data: {
-              organisation_id: organisationId,
-              domain_id: domainId,
-              monitoring_domain_id: monitoringDomainId,
-              category: 'MONITORING',
-              type: alertType,
-              severity,
-              lifecycle_status: 'OPEN',
-              title,
-              body,
-              recommended_action: recommendedAction,
-              related_scan_id: scanId,
-              cooldown_until: cooldownUntil,
-              payload: change as unknown as Prisma.InputJsonValue,
-              dedupe_key: dedupeKey,
-            },
-          });
-      createdAlertIds.push(alert.id);
-    }
-
-    return createdAlertIds;
+    return createdIds.filter((id): id is string => id !== null);
   }
 
   private async acquireDomainLock(

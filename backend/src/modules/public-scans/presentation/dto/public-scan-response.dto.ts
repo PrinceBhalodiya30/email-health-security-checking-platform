@@ -61,6 +61,12 @@ export class PublicScanCheckResponseDto implements PublicScanCheckView {
   errorReason!: string | null;
 
   @Expose()
+  includedInScore?: boolean | null;
+
+  @Expose()
+  scoreReason?: string | null;
+
+  @Expose()
   evidenceSummary!: Record<string, unknown> | null;
 }
 

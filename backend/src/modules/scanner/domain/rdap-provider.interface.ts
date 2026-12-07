@@ -8,6 +8,7 @@ export interface RdapLookupResult {
   source: string;
   observedAt: Date;
   expiresAt: string | null;
+  registeredAt?: string | null;
   registrar: string | null;
   domainStatus: string[];
   reason: string | null;

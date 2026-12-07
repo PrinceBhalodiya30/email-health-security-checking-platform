@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Globe, Plus, Radar, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,6 +59,12 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
   const [mailProvider, setMailProvider] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!successMsg) return;
+    const timer = setTimeout(() => setSuccessMsg(null), 4000);
+    return () => clearTimeout(timer);
+  }, [successMsg]);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const orgScanMutation = useCreateOrgScanMutation(activeOrgId);
@@ -81,6 +87,11 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
           ...(mailProvider.trim() ? { mailProvider: mailProvider.trim() } : {}),
         },
       }),
+    onMutate: () => {
+      setErrorMsg(null);
+      setSuccessMsg(null);
+      setDomainFieldError(null);
+    },
     onSuccess: (addedDomain) => {
       setErrorMsg(null);
       setDomainFieldError(null);
@@ -116,12 +127,18 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
       apiRequest(`/organisations/${activeOrgId}/domains/${domainId}`, {
         method: 'DELETE',
       }),
+    onMutate: () => {
+      setErrorMsg(null);
+      setSuccessMsg(null);
+    },
     onSuccess: () => {
       setErrorMsg(null);
+      setSuccessMsg('Domain removed.');
       setPage(1);
       void queryClient.invalidateQueries({ queryKey: ['domains', activeOrgId] });
     },
     onError: (err: unknown) => {
+      setSuccessMsg(null);
       setErrorMsg(
         err instanceof Error ? err.message : 'Unable to remove domain.',
       );

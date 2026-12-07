@@ -10,7 +10,7 @@ import {
   Send,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AdminShell } from '@/components/layout/admin-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -38,6 +38,12 @@ function AdminSystemContent() {
   const [pingErr, setPingErr] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
 
+  useEffect(() => {
+    if (!pingMsg) return;
+    const timer = setTimeout(() => setPingMsg(null), 5000);
+    return () => clearTimeout(timer);
+  }, [pingMsg]);
+
   const healthQuery = useQuery({
     queryKey: ['admin-queue-health'],
     queryFn: () =>
@@ -50,6 +56,10 @@ function AdminSystemContent() {
         method: 'POST',
         body: { message: 'admin-console-health-ping' },
       }),
+    onMutate: () => {
+      setPingErr(null);
+      setPingMsg(null);
+    },
     onSuccess: (res) => {
       setPingErr(null);
       setPingMsg(`Diagnostics job queued: ${JSON.stringify(res)}`);
@@ -65,6 +75,138 @@ function AdminSystemContent() {
 
   const allFailedJobs =
     healthQuery.data?.queues.flatMap((q) => q.recentFailedJobs) ?? [];
+
+  let healthSection: React.ReactNode = null;
+  if (healthQuery.isLoading) {
+    healthSection = (
+      <Card>
+        <p className="text-[13px] text-on-surface-muted">
+          Loading queue health...
+        </p>
+      </Card>
+    );
+  } else if (healthQuery.error) {
+    healthSection = (
+      <Card>
+        <p className="text-[13px] text-error">
+          {healthQuery.error instanceof Error
+            ? healthQuery.error.message
+            : 'Unable to load queue health.'}
+        </p>
+      </Card>
+    );
+  } else if (healthQuery.data) {
+    healthSection = (
+      <>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {healthQuery.data.queues.map((q) => (
+            <Card key={q.queueName} className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-mono text-[15px] font-semibold text-on-surface">
+                  {q.queueName}
+                </h2>
+                <span className="text-[12px] text-on-surface-muted">
+                  {q.recentFailedJobs.length} failed
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-2">
+                {Object.entries(q.counts).map(([key, value]) => (
+                  <div
+                    key={key}
+                    className="rounded-lg border border-outline-subtle bg-surface-subtle p-2.5 text-center"
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                      {key}
+                    </p>
+                    <p className="mt-0.5 font-display text-[18px] font-bold tabular-nums text-on-surface">
+                      {value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ))}
+        </div>
+
+        <Card className="space-y-3">
+          <h2 className="text-[16px] font-semibold text-on-surface">
+            Recent Failed Jobs ({allFailedJobs.length})
+          </h2>
+          {allFailedJobs.length === 0 ? (
+            <p className="text-[13px] text-on-surface-muted">
+              No recent failed jobs across any queue.
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-outline-subtle">
+              <table className="w-full border-collapse text-left text-[12px]">
+                <thead>
+                  <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                    <th scope="col" className="px-4 py-2.5">
+                      Queue
+                    </th>
+                    <th scope="col" className="px-4 py-2.5">
+                      Job
+                    </th>
+                    <th scope="col" className="px-4 py-2.5">
+                      Attempts
+                    </th>
+                    <th scope="col" className="px-4 py-2.5">
+                      Reason
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 text-right">
+                      Time
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-subtle">
+                  {allFailedJobs.map((job, idx) => (
+                    <tr key={job.id ?? `${job.name}-${idx}`}>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-on-surface-muted">
+                        {job.queueName ?? '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-on-surface">
+                        {job.name}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono tabular-nums text-on-surface">
+                        {job.attemptsMade}
+                      </td>
+                      <td className="px-4 py-2.5 text-error">
+                        {job.failedReason}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-on-surface-muted">
+                        {new Date(job.timestamp).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div>
+            <button
+              type="button"
+              aria-expanded={showRawJson}
+              onClick={() => setShowRawJson((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
+            >
+              <span>{showRawJson ? 'Hide raw JSON' : 'Show raw JSON'}</span>
+              {showRawJson ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+            {showRawJson && (
+              <pre className="mt-2 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-4 font-mono text-[12px] text-on-surface">
+                {JSON.stringify(healthQuery.data, null, 2)}
+              </pre>
+            )}
+          </div>
+        </Card>
+      </>
+    );
+  }
 
   return (
     <>
@@ -133,130 +275,7 @@ function AdminSystemContent() {
         </div>
       )}
 
-      {healthQuery.isLoading ? (
-        <Card>
-          <p className="text-[13px] text-on-surface-muted">
-            Loading queue health...
-          </p>
-        </Card>
-      ) : healthQuery.error ? (
-        <Card>
-          <p className="text-[13px] text-error">
-            {healthQuery.error instanceof Error
-              ? healthQuery.error.message
-              : 'Unable to load queue health.'}
-          </p>
-        </Card>
-      ) : healthQuery.data ? (
-        <>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {healthQuery.data.queues.map((q) => (
-              <Card key={q.queueName} className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-mono text-[15px] font-semibold text-on-surface">
-                    {q.queueName}
-                  </h2>
-                  <span className="text-[12px] text-on-surface-muted">
-                    {q.recentFailedJobs.length} failed
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {Object.entries(q.counts).map(([key, value]) => (
-                    <div
-                      key={key}
-                      className="rounded-lg border border-outline-subtle bg-surface-subtle p-2.5 text-center"
-                    >
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                        {key}
-                      </p>
-                      <p className="mt-0.5 font-display text-[18px] font-bold tabular-nums text-on-surface">
-                        {value}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            ))}
-          </div>
-
-          <Card className="space-y-3">
-            <h2 className="text-[16px] font-semibold text-on-surface">
-              Recent Failed Jobs ({allFailedJobs.length})
-            </h2>
-            {allFailedJobs.length === 0 ? (
-              <p className="text-[13px] text-on-surface-muted">
-                No recent failed jobs across any queue.
-              </p>
-            ) : (
-              <div className="overflow-x-auto rounded-lg border border-outline-subtle">
-                <table className="w-full border-collapse text-left text-[12px]">
-                  <thead>
-                    <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                      <th scope="col" className="px-4 py-2.5">
-                        Queue
-                      </th>
-                      <th scope="col" className="px-4 py-2.5">
-                        Job
-                      </th>
-                      <th scope="col" className="px-4 py-2.5">
-                        Attempts
-                      </th>
-                      <th scope="col" className="px-4 py-2.5">
-                        Reason
-                      </th>
-                      <th scope="col" className="px-4 py-2.5 text-right">
-                        Time
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-subtle">
-                    {allFailedJobs.map((job, idx) => (
-                      <tr key={job.id ?? `${job.name}-${idx}`}>
-                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-on-surface-muted">
-                          {job.queueName ?? '—'}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-on-surface">
-                          {job.name}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 font-mono tabular-nums text-on-surface">
-                          {job.attemptsMade}
-                        </td>
-                        <td className="px-4 py-2.5 text-error">
-                          {job.failedReason}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-on-surface-muted">
-                          {new Date(job.timestamp).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <div>
-              <button
-                type="button"
-                aria-expanded={showRawJson}
-                onClick={() => setShowRawJson((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
-              >
-                <span>{showRawJson ? 'Hide raw JSON' : 'Show raw JSON'}</span>
-                {showRawJson ? (
-                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-              {showRawJson && (
-                <pre className="mt-2 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-4 font-mono text-[12px] text-on-surface">
-                  {JSON.stringify(healthQuery.data, null, 2)}
-                </pre>
-              )}
-            </div>
-          </Card>
-        </>
-      ) : null}
+      {healthSection}
     </>
   );
 }

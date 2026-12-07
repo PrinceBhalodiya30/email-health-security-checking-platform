@@ -1,4 +1,5 @@
 import { Lock } from 'lucide-react';
+import Link from 'next/link';
 
 export function PublicFooter() {
   return (
@@ -11,7 +12,15 @@ export function PublicFooter() {
             automatically.
           </span>
         </div>
-        <span>DomainPulse — Email Health &amp; Security Platform</span>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/how-scoring-works"
+            className="font-medium text-on-surface-subtle hover:text-primary hover:underline"
+          >
+            How scoring works
+          </Link>
+          <span>DomainPulse — Email Health &amp; Security Platform</span>
+        </div>
       </div>
     </footer>
   );

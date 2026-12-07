@@ -64,19 +64,34 @@ function DmarcSetupCard({
   setup,
   reportCount,
   isRotating,
+  isLoading,
+  setupError,
+  rotateError,
   onRotate,
+  onRetrySetup,
 }: Readonly<{
   setup: DmarcSetupResponse | undefined;
   reportCount: number;
   isRotating: boolean;
+  isLoading: boolean;
+  setupError: string | null;
+  rotateError: string | null;
   onRotate: () => void;
+  onRetrySetup: () => void;
 }>) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
-  const copyField = (field: string, value: string) => {
-    void navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(null), 1500);
+  const copyField = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyError(null);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(null), 1500);
+    } catch {
+      setCopiedField(null);
+      setCopyError('Unable to copy to clipboard. Copy the value manually.');
+    }
   };
 
   return (
@@ -100,6 +115,22 @@ function DmarcSetupCard({
         )}
       </div>
 
+      {isLoading && (
+        <p className="text-[13px] text-on-surface-muted">
+          Loading reporting setup...
+        </p>
+      )}
+      {setupError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
+          <span>{setupError}</span>
+          <Button size="sm" variant="secondary" onClick={onRetrySetup}>
+            Retry setup
+          </Button>
+        </div>
+      )}
       {setup && (
         <div className="space-y-2.5 text-[13px] text-on-surface-subtle">
           <p>{setup.statusNote}</p>
@@ -172,6 +203,27 @@ function DmarcSetupCard({
               </Button>
             </div>
           )}
+          {copyError && (
+            <p role="alert" className="text-[12px] text-error">
+              {copyError}
+            </p>
+          )}
+          {rotateError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-error"
+            >
+              <span>{rotateError}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isRotating}
+                onClick={onRotate}
+              >
+                Retry rotation
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </Card>
@@ -185,7 +237,9 @@ function DmarcSourcesCard({
   limit,
   total,
   isLoading,
+  error,
   onPageChange,
+  onRetry,
 }: Readonly<{
   sources: DmarcSendingSourceItem[];
   summarySources: DmarcSummary['sources']['items'];
@@ -193,10 +247,36 @@ function DmarcSourcesCard({
   limit: number;
   total: number;
   isLoading: boolean;
+  error: string | null;
   onPageChange: (page: number) => void;
+  onRetry: () => void;
 }>) {
   let rows: React.ReactNode;
-  if (sources.length > 0) {
+  if (error) {
+    rows = (
+      <tr>
+        <td colSpan={5} className="px-5 py-5">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 text-error"
+          >
+            <span>{error}</span>
+            <Button size="sm" variant="secondary" onClick={onRetry}>
+              Retry sources
+            </Button>
+          </div>
+        </td>
+      </tr>
+    );
+  } else if (isLoading && sources.length === 0 && summarySources.length === 0) {
+    rows = (
+      <tr>
+        <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+          Loading sending sources...
+        </td>
+      </tr>
+    );
+  } else if (sources.length > 0) {
     rows = sources.map((src) => (
       <tr key={src.id}>
         <td className="px-5 py-3 font-mono font-semibold text-on-surface">
@@ -271,7 +351,7 @@ function DmarcSourcesCard({
       <Pagination
         page={sourcePage}
         limit={limit}
-        total={total}
+        total={error ? 0 : total}
         onPageChange={onPageChange}
         isLoading={isLoading}
       />
@@ -285,15 +365,76 @@ function DmarcReportsTableCard({
   limit,
   total,
   isLoading,
+  error,
   onPageChange,
+  onRetry,
 }: Readonly<{
   reports: DmarcReportListItem[];
   reportsPage: number;
   limit: number;
   total: number;
   isLoading: boolean;
+  error: string | null;
   onPageChange: (page: number) => void;
+  onRetry: () => void;
 }>) {
+  let rows: React.ReactNode;
+  if (error) {
+    rows = (
+      <tr>
+        <td colSpan={5} className="px-5 py-5">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 text-error"
+          >
+            <span>{error}</span>
+            <Button size="sm" variant="secondary" onClick={onRetry}>
+              Retry reports
+            </Button>
+          </div>
+        </td>
+      </tr>
+    );
+  } else if (isLoading && reports.length === 0) {
+    rows = (
+      <tr>
+        <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+          Loading DMARC reports...
+        </td>
+      </tr>
+    );
+  } else if (reports.length === 0) {
+    rows = (
+      <tr>
+        <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+          No DMARC reports persisted yet.
+        </td>
+      </tr>
+    );
+  } else {
+    rows = reports.map((rep) => (
+      <tr key={rep.id}>
+        <td className="px-5 py-3 font-semibold text-on-surface">
+          {rep.orgName}
+        </td>
+        <td className="px-5 py-3 font-mono text-[12px] text-on-surface-subtle">
+          {rep.reportId}
+        </td>
+        <td className="px-5 py-3 text-[12px] text-on-surface-muted">
+          {new Date(rep.dateBegin).toLocaleDateString()} –{' '}
+          {new Date(rep.dateEnd).toLocaleDateString()}
+        </td>
+        <td className="px-5 py-3 font-mono text-[12px]">
+          {rep.recordCount} ({rep.alignedCount} aligned / {rep.failedCount}{' '}
+          failed)
+        </td>
+        <td className="px-5 py-3 font-mono text-[12px]">
+          p={rep.policy?.p ?? '—'}
+        </td>
+      </tr>
+    ));
+  }
+
   return (
     <Card className="p-0 overflow-hidden">
       <div className="border-b border-outline-subtle px-5 py-4">
@@ -312,46 +453,13 @@ function DmarcReportsTableCard({
               <th className="px-5 py-3">Policy</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-outline-subtle">
-            {reports.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-5 py-8 text-center text-on-surface-muted"
-                >
-                  No DMARC reports persisted yet.
-                </td>
-              </tr>
-            ) : (
-              reports.map((rep) => (
-                <tr key={rep.id}>
-                  <td className="px-5 py-3 font-semibold text-on-surface">
-                    {rep.orgName}
-                  </td>
-                  <td className="px-5 py-3 font-mono text-[12px] text-on-surface-subtle">
-                    {rep.reportId}
-                  </td>
-                  <td className="px-5 py-3 text-[12px] text-on-surface-muted">
-                    {new Date(rep.dateBegin).toLocaleDateString()} –{' '}
-                    {new Date(rep.dateEnd).toLocaleDateString()}
-                  </td>
-                  <td className="px-5 py-3 font-mono text-[12px]">
-                    {rep.recordCount} ({rep.alignedCount} aligned /{' '}
-                    {rep.failedCount} failed)
-                  </td>
-                  <td className="px-5 py-3 font-mono text-[12px]">
-                    p={rep.policy?.p ?? '—'}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
+          <tbody className="divide-y divide-outline-subtle">{rows}</tbody>
         </table>
       </div>
       <Pagination
         page={reportsPage}
         limit={limit}
-        total={total}
+        total={error ? 0 : total}
         onPageChange={onPageChange}
         isLoading={isLoading}
       />
@@ -419,17 +527,9 @@ function DmarcReportsContent({
   const rotateMutation = useMutation({
     mutationFn: () => rotateDmarcSetup(activeOrgId, effectiveDomainId),
     onSuccess: () => {
-      setUploadErr(null);
       void queryClient.invalidateQueries({
         queryKey: ['dmarc-setup', activeOrgId, effectiveDomainId],
       });
-    },
-    onError: (err: unknown) => {
-      setUploadErr(
-        err instanceof Error
-          ? err.message
-          : 'Unable to rotate reporting address.',
-      );
     },
   });
 
@@ -496,11 +596,18 @@ function DmarcReportsContent({
     summarySection = (
       <div
         role="alert"
-        className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
       >
         {summaryQuery.error instanceof Error
           ? summaryQuery.error.message
           : 'Unable to load DMARC summary.'}
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => void summaryQuery.refetch()}
+        >
+          Retry summary
+        </Button>
       </div>
     );
   } else if (summary) {
@@ -551,8 +658,16 @@ function DmarcReportsContent({
           sourcePage={sourcePage}
           limit={sourcesQuery.data?.limit ?? summary.sources.limit}
           total={sourcesQuery.data?.total ?? summary.sources.total}
-          isLoading={sourcesQuery.isFetching || summaryQuery.isFetching}
+          isLoading={sourcesQuery.isLoading}
+          error={
+            sourcesQuery.error instanceof Error
+              ? sourcesQuery.error.message
+              : sourcesQuery.error
+                ? 'Unable to load sending sources.'
+                : null
+          }
           onPageChange={setSourcePage}
+          onRetry={() => void sourcesQuery.refetch()}
         />
 
         <DmarcReportsTableCard
@@ -560,8 +675,16 @@ function DmarcReportsContent({
           reportsPage={reportsPage}
           limit={reportsQuery.data?.limit ?? 10}
           total={reportsQuery.data?.total ?? 0}
-          isLoading={reportsQuery.isFetching}
+          isLoading={reportsQuery.isLoading}
+          error={
+            reportsQuery.error instanceof Error
+              ? reportsQuery.error.message
+              : reportsQuery.error
+                ? 'Unable to load DMARC reports.'
+                : null
+          }
           onPageChange={setReportsPage}
+          onRetry={() => void reportsQuery.refetch()}
         />
 
         <div className="flex items-start gap-2.5 rounded-xl border border-outline-subtle bg-surface p-4 text-[12px] text-on-surface-muted">
@@ -581,6 +704,26 @@ function DmarcReportsContent({
         </p>
       </Card>
     );
+  } else if (domainsQuery.error) {
+    domainContent = (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+      >
+        <span>
+          {domainsQuery.error instanceof Error
+            ? domainsQuery.error.message
+            : 'Unable to load domains.'}
+        </span>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => void domainsQuery.refetch()}
+        >
+          Retry domains
+        </Button>
+      </div>
+    );
   } else if (verifiedDomains.length === 0) {
     domainContent = (
       <Card>
@@ -598,7 +741,23 @@ function DmarcReportsContent({
           setup={setupQuery.data}
           reportCount={summary?.reportCount ?? 0}
           isRotating={rotateMutation.isPending}
+          isLoading={setupQuery.isLoading}
+          setupError={
+            setupQuery.error instanceof Error
+              ? setupQuery.error.message
+              : setupQuery.error
+                ? 'Unable to load reporting setup.'
+                : null
+          }
+          rotateError={
+            rotateMutation.error instanceof Error
+              ? rotateMutation.error.message
+              : rotateMutation.error
+                ? 'Unable to rotate reporting address.'
+                : null
+          }
           onRotate={() => rotateMutation.mutate()}
+          onRetrySetup={() => void setupQuery.refetch()}
         />
 
         <Card>
@@ -620,6 +779,7 @@ function DmarcReportsContent({
                 type="file"
                 accept=".xml,.gz,.xml.gz,.zip"
                 className="hidden"
+                disabled={ingestMutation.isPending}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) {
@@ -637,12 +797,18 @@ function DmarcReportsContent({
           </div>
 
           {uploadErr && (
-            <div className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container">
+            <div
+              role="alert"
+              className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+            >
               {uploadErr}
             </div>
           )}
           {uploadMsg && (
-            <div className="mt-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+            <div
+              role="status"
+              className="mt-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+            >
               {uploadMsg}
             </div>
           )}
@@ -671,7 +837,13 @@ function DmarcReportsContent({
           <select
             aria-label="Select verified domain"
             value={effectiveDomainId}
-            onChange={(e) => setSelectedDomainId(e.target.value)}
+            onChange={(e) => {
+              setSelectedDomainId(e.target.value);
+              setSourcePage(1);
+              setReportsPage(1);
+              setUploadMsg(null);
+              setUploadErr(null);
+            }}
             className="rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] font-semibold text-on-surface"
           >
             {verifiedDomains.map((d) => (
@@ -683,17 +855,6 @@ function DmarcReportsContent({
         )}
       </div>
 
-      {domainsQuery.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-        >
-          {domainsQuery.error instanceof Error
-            ? domainsQuery.error.message
-            : 'Unable to load domains.'}
-        </div>
-      )}
-
       {domainContent}
     </div>
   );
@@ -702,7 +863,9 @@ function DmarcReportsContent({
 export default function DmarcReportsPage() {
   return (
     <DashboardShell>
-      {({ activeOrgId }) => <DmarcReportsContent activeOrgId={activeOrgId} />}
+      {({ activeOrgId }) => (
+        <DmarcReportsContent key={activeOrgId} activeOrgId={activeOrgId} />
+      )}
     </DashboardShell>
   );
 }

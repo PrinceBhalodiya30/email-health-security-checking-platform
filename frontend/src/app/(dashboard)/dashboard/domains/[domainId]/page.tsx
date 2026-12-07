@@ -21,10 +21,14 @@ import { Card } from '@/components/ui/card';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
 import {
   DomainVerificationStatusResponse,
+  LookalikeDomainItem,
+  LookalikeStatus,
   MonitoringFindingItem,
+  fetchDomainLookalikes,
   fetchDomainVerificationStatus,
   fetchMonitoringFindings,
   regenerateDomainVerificationChallenge,
+  updateLookalikeStatus,
 } from '@/features/protection/api/protection.api';
 import { apiRequest } from '@/lib/api/client';
 
@@ -218,135 +222,209 @@ function VerificationCard({
         )}
       </div>
 
-      {dom?.isVerified ? (
-        <div className="mt-4 space-y-2">
-          <div className="flex items-center gap-2 rounded-lg border border-pass/30 bg-pass-container p-3.5 text-[13px] text-on-pass-container">
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              Ownership verified via live DNS TXT lookup
-              {dom.verifiedAt
-                ? ` on ${new Date(dom.verifiedAt).toLocaleString()}`
-                : ''}
-              . Monitoring and DMARC analytics are unlocked.
-            </span>
-          </div>
-          {ver && (
-            <p className="text-[12px] text-on-surface-muted">
-              Status:{' '}
-              <span className="font-mono font-semibold text-on-surface">
-                {ver.verificationStatus}
-              </span>
-              {ver.lastCheckedAt
-                ? ` · Last checked ${new Date(ver.lastCheckedAt).toLocaleString()}`
-                : ''}
-              {ver.failureCount > 0
-                ? ` · Consecutive lookup misses: ${ver.failureCount}`
-                : ''}
-              {ver.graceUntil
-                ? ` · Grace until ${new Date(ver.graceUntil).toLocaleString()}`
-                : ''}
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className="mt-4 space-y-4">
-          <p className="text-[13px] text-on-surface-subtle">
-            Signing in proves inbox access only. Publish a DNS TXT record on your
-            domain to prove control before enabling continuous monitoring or
-            DMARC ingestion.
-          </p>
-          {ver && (
-            <div className="flex flex-wrap items-center gap-2 text-[12px] text-on-surface-muted">
-              <span>Verification status:</span>
-              <span className="font-mono font-semibold text-on-surface">
-                {ver.verificationStatus}
-              </span>
-              {ver.hasActiveChallenge && ver.challengeExpiresAt && (
-                <span>
-                  · Active challenge expires{' '}
-                  {new Date(ver.challengeExpiresAt).toLocaleString()}
-                </span>
-              )}
-            </div>
-          )}
-
-          {challenge && (
-            <ChallengeInstructionsBox
-              challenge={challenge}
-              copiedKey={copiedKey}
-              onCopy={copyValue}
-              isVerifying={isVerifying}
-              onVerifyNow={onVerifyNow}
-            />
-          )}
-
-          {!challenge && ver?.hasActiveChallenge && (
-            <div className="space-y-3 rounded-xl border border-outline-subtle bg-surface-subtle p-4">
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
-                  Active TXT Record Name (Host)
-                </p>
-                <div className="mt-1 flex items-center justify-between gap-2 rounded border border-outline bg-surface px-3 py-2 font-mono text-[12px]">
-                  <span>{ver.txtName}</span>
-                  <button
-                    type="button"
-                    onClick={() => copyValue('name', ver.txtName)}
-                    className="text-on-surface-muted hover:text-on-surface cursor-pointer"
-                  >
-                    {copiedKey === 'name' ? (
-                      <Check className="h-3.5 w-3.5 text-pass" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-              <p className="text-[12px] text-on-surface-subtle">
-                An active verification challenge is already waiting. If you
-                already published the TXT record in DNS, click{' '}
-                <strong>Verify DNS Now</strong>. If you need to see a new token
-                value, click <strong>Regenerate TXT Challenge</strong> above.
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <span className="text-[12px] text-on-surface-muted">
-                  {ver.challengeExpiresAt
-                    ? `Expires: ${new Date(ver.challengeExpiresAt).toLocaleString()}`
-                    : ''}
-                </span>
-                <Button
-                  size="sm"
-                  onClick={onVerifyNow}
-                  disabled={isVerifying}
-                >
-                  {isVerifying ? 'Checking DNS...' : 'Verify DNS Now'}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {verifyMsg && (
-            <div
-              className={`rounded-lg border p-3 text-[13px] ${
-                verifyMsg.verified
-                  ? 'border-pass/30 bg-pass-container text-on-pass-container'
-                  : 'border-warn/30 bg-warn-container text-on-warn-container'
-              }`}
-            >
-              <strong>{verifyMsg.status}:</strong> {verifyMsg.message}
-            </div>
-          )}
-        </div>
-      )}
+      <VerificationStatusContent
+        isVerified={Boolean(dom?.isVerified)}
+        verifiedAt={dom?.verifiedAt ?? null}
+        ver={ver}
+        challenge={challenge}
+        verifyMsg={verifyMsg}
+        copiedKey={copiedKey}
+        onCopy={copyValue}
+        isVerifying={isVerifying}
+        onVerifyNow={onVerifyNow}
+      />
     </Card>
   );
 }
 
-function MonitoringControlCard({
+function VerificationStatusContent({
+  isVerified,
+  verifiedAt,
+  ver,
+  challenge,
+  verifyMsg,
+  copiedKey,
+  onCopy,
+  isVerifying,
+  onVerifyNow,
+}: Readonly<{
+  isVerified: boolean;
+  verifiedAt: string | null;
+  ver: DomainVerificationStatusResponse | undefined;
+  challenge: ChallengeResponse | null;
+  verifyMsg: VerifyResponse | null;
+  copiedKey: string | null;
+  onCopy: (key: string, value: string) => void;
+  isVerifying: boolean;
+  onVerifyNow: () => void;
+}>) {
+  if (isVerified) {
+    return (
+      <div className="mt-4 space-y-2">
+        <div className="flex items-center gap-2 rounded-lg border border-pass/30 bg-pass-container p-3.5 text-[13px] text-on-pass-container">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            Ownership verified via live DNS TXT lookup
+            {verifiedAt ? ` on ${new Date(verifiedAt).toLocaleString()}` : ''}
+            . Monitoring and DMARC analytics are unlocked.
+          </span>
+        </div>
+        {ver && (
+          <p className="text-[12px] text-on-surface-muted">
+            Status:{' '}
+            <span className="font-mono font-semibold text-on-surface">
+              {ver.verificationStatus}
+            </span>
+            {ver.lastCheckedAt
+              ? ` · Last checked ${new Date(ver.lastCheckedAt).toLocaleString()}`
+              : ''}
+            {ver.failureCount > 0
+              ? ` · Consecutive lookup misses: ${ver.failureCount}`
+              : ''}
+            {ver.graceUntil
+              ? ` · Grace until ${new Date(ver.graceUntil).toLocaleString()}`
+              : ''}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <UnverifiedDomainContent
+      ver={ver}
+      challenge={challenge}
+      verifyMsg={verifyMsg}
+      copiedKey={copiedKey}
+      onCopy={onCopy}
+      isVerifying={isVerifying}
+      onVerifyNow={onVerifyNow}
+    />
+  );
+}
+
+function UnverifiedDomainContent({
+  ver,
+  challenge,
+  verifyMsg,
+  copiedKey,
+  onCopy,
+  isVerifying,
+  onVerifyNow,
+}: Readonly<{
+  ver: DomainVerificationStatusResponse | undefined;
+  challenge: ChallengeResponse | null;
+  verifyMsg: VerifyResponse | null;
+  copiedKey: string | null;
+  onCopy: (key: string, value: string) => void;
+  isVerifying: boolean;
+  onVerifyNow: () => void;
+}>) {
+  const activeChallengeWithoutDetails = !challenge && ver?.hasActiveChallenge;
+  return (
+    <div className="mt-4 space-y-4">
+      <p className="text-[13px] text-on-surface-subtle">
+        Signing in proves inbox access only. Publish a DNS TXT record on your
+        domain to prove control before enabling continuous monitoring or DMARC
+        ingestion.
+      </p>
+      {ver && (
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-on-surface-muted">
+          <span>Verification status:</span>
+          <span className="font-mono font-semibold text-on-surface">
+            {ver.verificationStatus}
+          </span>
+          {ver.hasActiveChallenge && ver.challengeExpiresAt && (
+            <span>
+              · Active challenge expires{' '}
+              {new Date(ver.challengeExpiresAt).toLocaleString()}
+            </span>
+          )}
+        </div>
+      )}
+
+      {challenge && (
+        <ChallengeInstructionsBox
+          challenge={challenge}
+          copiedKey={copiedKey}
+          onCopy={onCopy}
+          isVerifying={isVerifying}
+          onVerifyNow={onVerifyNow}
+        />
+      )}
+
+      {activeChallengeWithoutDetails && ver && (
+        <div className="space-y-3 rounded-xl border border-outline-subtle bg-surface-subtle p-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+              Active TXT Record Name (Host)
+            </p>
+            <div className="mt-1 flex items-center justify-between gap-2 rounded border border-outline bg-surface px-3 py-2 font-mono text-[12px]">
+              <span>{ver.txtName}</span>
+              <button
+                type="button"
+                onClick={() => onCopy('name', ver.txtName)}
+                className="text-on-surface-muted hover:text-on-surface cursor-pointer"
+              >
+                {copiedKey === 'name' ? (
+                  <Check className="h-3.5 w-3.5 text-pass" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+          <p className="text-[12px] text-on-surface-subtle">
+            An active verification challenge is already waiting. If you already
+            published the TXT record in DNS, click <strong>Verify DNS Now</strong>.
+            If you need a new token, click <strong>Regenerate TXT Challenge</strong>{' '}
+            above.
+          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span className="text-[12px] text-on-surface-muted">
+              {ver.challengeExpiresAt
+                ? `Expires: ${new Date(ver.challengeExpiresAt).toLocaleString()}`
+                : ''}
+            </span>
+            <Button size="sm" onClick={onVerifyNow} disabled={isVerifying}>
+              {isVerifying ? 'Checking DNS...' : 'Verify DNS Now'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {verifyMsg && (
+        <div
+          className={`rounded-lg border p-3 text-[13px] ${
+            verifyMsg.verified
+              ? 'border-pass/30 bg-pass-container text-on-pass-container'
+              : 'border-warn/30 bg-warn-container text-on-warn-container'
+          }`}
+        >
+          <strong>{verifyMsg.status}:</strong> {verifyMsg.message}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function getMonitoringStatusLabel(
+  monitoring: MonitoringStatus | undefined,
+): string {
+  if (monitoring?.status) {
+    return monitoring.status;
+  }
+  if (monitoring?.active) {
+    return monitoring.lastState ?? 'ACTIVE';
+  }
+  return 'PAUSED';
+}
+
+function MonitoringActionControls({
   isVerified,
   mon,
   isMonitorPending,
   isPreflightPending,
-  preflightResult,
   onPreflight,
   onMonitorAction,
 }: Readonly<{
@@ -354,19 +432,19 @@ function MonitoringControlCard({
   mon: MonitoringStatus | undefined;
   isMonitorPending: boolean;
   isPreflightPending: boolean;
-  preflightResult: Record<string, unknown> | null;
   onPreflight: () => void;
   onMonitorAction: (action: 'enable' | 'pause' | 'resume' | 'disable') => void;
 }>) {
-  let actionControls: React.ReactNode;
   if (!isVerified) {
-    actionControls = (
+    return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-[12px] font-semibold text-on-surface-muted">
         <Lock className="h-3.5 w-3.5" /> Verify Domain First
       </span>
     );
-  } else if (!mon?.enabled) {
-    actionControls = (
+  }
+
+  if (!mon?.enabled) {
+    return (
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
@@ -386,51 +464,82 @@ function MonitoringControlCard({
         </Button>
       </div>
     );
-  } else {
-    actionControls = (
-      <div className="flex gap-2">
-        {mon.active ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => onMonitorAction('pause')}
-            disabled={isMonitorPending}
-          >
-            <Pause className="h-3.5 w-3.5" />
-            <span>Pause</span>
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            onClick={() => onMonitorAction('resume')}
-            disabled={isMonitorPending}
-          >
-            <Play className="h-3.5 w-3.5" />
-            <span>Resume</span>
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => {
-            if (
-              window.confirm(
-                'Disable continuous monitoring for this domain? Existing scan history will be preserved.',
-              )
-            ) {
-              onMonitorAction('disable');
-            }
-          }}
-          disabled={isMonitorPending}
-        >
-          Disable
-        </Button>
-      </div>
-    );
   }
 
-  const resolvedStatus =
-    mon?.status ?? (mon?.active ? (mon.lastState ?? 'ACTIVE') : 'PAUSED');
+  const action = mon.active ? 'pause' : 'resume';
+  const ActionIcon = mon.active ? Pause : Play;
+  const actionLabel = mon.active ? 'Pause' : 'Resume';
+
+  return (
+    <div className="flex gap-2">
+      <Button
+        size="sm"
+        variant={mon.active ? 'secondary' : 'primary'}
+        onClick={() => onMonitorAction(action)}
+        disabled={isMonitorPending}
+      >
+        <ActionIcon className="h-3.5 w-3.5" />
+        <span>{actionLabel}</span>
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={() => {
+          if (
+            window.confirm(
+              'Disable continuous monitoring for this domain? Existing scan history will be preserved.',
+            )
+          ) {
+            onMonitorAction('disable');
+          }
+        }}
+        disabled={isMonitorPending}
+      >
+        Disable
+      </Button>
+    </div>
+  );
+}
+
+type MonitorAction = 'enable' | 'pause' | 'resume' | 'disable';
+
+function MonitoringControlCard({
+  isVerified,
+  mon,
+  isLoading,
+  error,
+  isMonitorPending,
+  isPreflightPending,
+  preflightResult,
+  onPreflight,
+  onMonitorAction,
+}: Readonly<{
+  isVerified: boolean;
+  mon: MonitoringStatus | undefined;
+  isLoading: boolean;
+  error: unknown;
+  isMonitorPending: boolean;
+  isPreflightPending: boolean;
+  preflightResult: Record<string, unknown> | null;
+  onPreflight: () => void;
+  onMonitorAction: (action: MonitorAction) => void;
+}>) {
+  let statusMessage: React.ReactNode = null;
+  if (error) {
+    statusMessage = (
+      <p role="alert" className="mt-4 text-[13px] text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load monitoring status.'}
+      </p>
+    );
+  } else if (isLoading) {
+    statusMessage = (
+      <p className="mt-4 text-[13px] text-on-surface-muted">
+        Loading monitoring status...
+      </p>
+    );
+  }
 
   return (
     <Card>
@@ -441,8 +550,17 @@ function MonitoringControlCard({
             Continuous Domain Monitoring
           </h2>
         </div>
-        {actionControls}
+        <MonitoringActionControls
+          isVerified={isVerified}
+          mon={mon}
+          isMonitorPending={isMonitorPending}
+          isPreflightPending={isPreflightPending}
+          onPreflight={onPreflight}
+          onMonitorAction={onMonitorAction}
+        />
       </div>
+
+      {statusMessage}
 
       {preflightResult && (
         <pre className="mt-4 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-3 font-mono text-[12px] text-on-surface">
@@ -457,7 +575,7 @@ function MonitoringControlCard({
               Protection Status
             </p>
             <p className="mt-1 font-mono text-[14px] font-bold text-on-surface">
-              {resolvedStatus}
+              {getMonitoringStatusLabel(mon)}
             </p>
             <p className="mt-0.5 text-[11px] text-on-surface-muted">
               Every {mon.intervalHours ?? 24}h
@@ -505,6 +623,7 @@ function MonitoringControlCard({
 function FindingsCard({
   findings,
   isLoading,
+  error,
   isFetching,
   page,
   limit,
@@ -513,6 +632,7 @@ function FindingsCard({
 }: Readonly<{
   findings: MonitoringFindingItem[];
   isLoading: boolean;
+  error: unknown;
   isFetching: boolean;
   page: number;
   limit: number;
@@ -520,7 +640,15 @@ function FindingsCard({
   onPageChange: (page: number) => void;
 }>) {
   let content: React.ReactNode;
-  if (isLoading) {
+  if (error) {
+    content = (
+      <p role="alert" className="mt-3 text-[13px] text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load monitoring findings.'}
+      </p>
+    );
+  } else if (isLoading) {
     content = (
       <p className="mt-3 text-[13px] text-on-surface-muted">
         Loading monitoring findings...
@@ -583,6 +711,8 @@ function FindingsCard({
 
 function RelatedScansCard({
   scans,
+  isLoading,
+  error,
   isFetching,
   page,
   limit,
@@ -590,55 +720,302 @@ function RelatedScansCard({
   onPageChange,
 }: Readonly<{
   scans: RelatedScanItem[];
+  isLoading: boolean;
+  error: unknown;
   isFetching: boolean;
   page: number;
   limit: number;
   total: number;
   onPageChange: (page: number) => void;
 }>) {
+  let content: React.ReactNode;
+  if (error) {
+    content = (
+      <p role="alert" className="mt-3 text-[13px] text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load related scans.'}
+      </p>
+    );
+  } else if (isLoading) {
+    content = (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        Loading related scans...
+      </p>
+    );
+  } else if (scans.length === 0) {
+    content = (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        No claimed scans found for this domain yet.
+      </p>
+    );
+  } else {
+    content = (
+      <div className="mt-3 space-y-2">
+        {scans.map((scan) => (
+          <div
+            key={scan.scanId}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
+          >
+            <div className="flex items-center gap-3">
+              <StatusBadge status={getScanBadgeStatus(scan.status)} />
+              <span className="font-mono font-semibold text-on-surface">
+                {scan.scoreTotal !== null
+                  ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
+                  : 'Unscored'}
+              </span>
+              <span className="text-[12px] text-on-surface-muted">
+                {new Date(scan.createdAt).toLocaleString()}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link href={`/dashboard/scans/${scan.scanId}`}>
+                <Button size="sm" variant="secondary">
+                  View Report
+                </Button>
+              </Link>
+              <Link href={`/dashboard/fix-wizard/${scan.scanId}`}>
+                <Button size="sm" variant="secondary">
+                  Fix Wizard
+                </Button>
+              </Link>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <Card>
       <h2 className="text-[16px] font-semibold text-on-surface">
         Related Claimed Scans
       </h2>
-      {scans.length === 0 ? (
-        <p className="mt-3 text-[13px] text-on-surface-muted">
-          No claimed scans found for this domain yet.
-        </p>
-      ) : (
-        <div className="mt-3 space-y-2">
-          {scans.map((scan) => (
-            <div
-              key={scan.scanId}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
-            >
-              <div className="flex items-center gap-3">
-                <StatusBadge status={getScanBadgeStatus(scan.status)} />
-                <span className="font-mono font-semibold text-on-surface">
-                  {scan.scoreTotal !== null
-                    ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
-                    : 'Unscored'}
-                </span>
-                <span className="text-[12px] text-on-surface-muted">
-                  {new Date(scan.createdAt).toLocaleString()}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Link href={`/dashboard/scans/${scan.scanId}`}>
-                  <Button size="sm" variant="secondary">
-                    View Report
-                  </Button>
-                </Link>
-                <Link href={`/dashboard/fix-wizard/${scan.scanId}`}>
-                  <Button size="sm" variant="secondary">
-                    Fix Wizard
-                  </Button>
-                </Link>
-              </div>
+      {content}
+      <Pagination
+        page={page}
+        limit={limit}
+        total={total}
+        onPageChange={onPageChange}
+        isLoading={isFetching}
+      />
+    </Card>
+  );
+}
+
+function MonitoringHistoryCard({
+  history,
+  error,
+  isLoading,
+  isFetching,
+  page,
+  limit,
+  total,
+  onPageChange,
+}: Readonly<{
+  history: MonitoringHistoryItem[];
+  error: unknown;
+  isLoading: boolean;
+  isFetching: boolean;
+  page: number;
+  limit: number;
+  total: number;
+  onPageChange: (page: number) => void;
+}>) {
+  let content: React.ReactNode;
+  if (error) {
+    content = (
+      <p role="alert" className="mt-3 text-[13px] text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load monitoring history.'}
+      </p>
+    );
+  } else if (isLoading) {
+    content = (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        Loading monitoring history...
+      </p>
+    );
+  } else if (history.length === 0) {
+    content = (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        No scheduled monitoring runs recorded yet.
+      </p>
+    );
+  } else {
+    content = (
+      <div className="mt-4 space-y-3">
+        {history.map((item) => (
+          <div
+            key={item.id}
+            className="rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[13px]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-mono font-semibold text-on-surface">
+                {item.state} · {item.score ?? '—'}/100 ({item.grade})
+              </span>
+              <span className="text-[12px] text-on-surface-muted">
+                {new Date(item.createdAt).toLocaleString()}
+              </span>
             </div>
-          ))}
-        </div>
-      )}
+            {item.changes && item.changes.length > 0 && (
+              <ul className="mt-2 space-y-1 text-[12px] text-on-surface-subtle">
+                {item.changes.map((change, index) => (
+                  <li key={`${item.id}-${index}`}>
+                    <strong>{change.checkType}</strong> ({change.kind}):{' '}
+                    {change.previousStatus ?? '—'} → {change.newStatus}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <Card>
+      <h2 className="text-[16px] font-semibold text-on-surface">
+        DNS &amp; Security Change History
+      </h2>
+      {content}
+      <Pagination
+        page={page}
+        limit={limit}
+        total={total}
+        onPageChange={onPageChange}
+        isLoading={isFetching}
+      />
+    </Card>
+  );
+}
+
+function getLookalikeBadge(status: LookalikeStatus): string {
+  if (status === 'DISMISSED' || status === 'TAKEN_DOWN') return 'PASS';
+  if (status === 'REPORTED') return 'FAIL';
+  if (status === 'REVIEWED') return 'INFO';
+  return 'WARN';
+}
+
+function LookalikeWatchCard({
+  items,
+  isLoading,
+  error,
+  isFetching,
+  page,
+  limit,
+  total,
+  isUpdating,
+  onPageChange,
+  onStatusChange,
+}: Readonly<{
+  items: LookalikeDomainItem[];
+  isLoading: boolean;
+  error: unknown;
+  isFetching: boolean;
+  page: number;
+  limit: number;
+  total: number;
+  isUpdating: boolean;
+  onPageChange: (page: number) => void;
+  onStatusChange: (id: string, status: LookalikeStatus) => void;
+}>) {
+  let content: React.ReactNode;
+  if (error) {
+    content = (
+      <p role="alert" className="mt-3 text-[13px] text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load lookalike domain observations.'}
+      </p>
+    );
+  } else if (isLoading) {
+    content = (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        Loading lookalike domain observations...
+      </p>
+    );
+  } else if (items.length === 0) {
+    content = (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        No active lookalike domains observed across the sampled typo, homoglyph,
+        TLD-swap, and brand-keyword variants yet.
+      </p>
+    );
+  } else {
+    content = (
+      <div className="mt-3 space-y-2.5">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle px-4 py-3 text-[13px]"
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-semibold text-on-surface">
+                  {item.candidateDomain}
+                </span>
+                <StatusBadge status={getLookalikeBadge(item.status)} />
+                <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-on-surface-muted">
+                  {item.kind}
+                </span>
+              </div>
+              <p className="text-[12px] text-on-surface-subtle">
+                {item.hasWeb ? 'Web DNS active' : 'No A record'} ·{' '}
+                {item.hasMx ? 'MX active (can receive email)' : 'No MX'}
+                {item.registeredAt
+                  ? ` · Registered ${new Date(item.registeredAt).toLocaleDateString()}`
+                  : ''}
+                {item.registrar ? ` (${item.registrar})` : ''}
+              </p>
+              <p className="text-[11px] text-on-surface-muted">
+                First seen {new Date(item.firstSeenAt).toLocaleString()} · Last
+                seen {new Date(item.lastSeenAt).toLocaleString()}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {item.status !== 'REVIEWED' && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={isUpdating}
+                  onClick={() => onStatusChange(item.id, 'REVIEWED')}
+                >
+                  Mark Reviewed
+                </Button>
+              )}
+              {item.status !== 'DISMISSED' && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={isUpdating}
+                  onClick={() => onStatusChange(item.id, 'DISMISSED')}
+                >
+                  Dismiss
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[16px] font-semibold text-on-surface">
+          Lookalike Domain Watch ({total})
+        </h2>
+      </div>
+      <p className="mt-1 text-[12px] text-on-surface-muted">
+        Checks a bounded deterministic sample of typo, homoglyph, TLD-swap, and
+        seller-keyword variants via DNS and RDAP; not an internet-wide registry
+        scan.
+      </p>
+      {content}
       <Pagination
         page={page}
         limit={limit}
@@ -663,11 +1040,18 @@ function DomainDetailContent({
   const [mailProvider, setMailProvider] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
   const [findingsPage, setFindingsPage] = useState(1);
+  const [lookalikesPage, setLookalikesPage] = useState(1);
   const [scansPage, setScansPage] = useState(1);
   const [preflightResult, setPreflightResult] = useState<Record<
     string,
     unknown
   > | null>(null);
+
+  useEffect(() => {
+    if (!actionMsg) return;
+    const timer = setTimeout(() => setActionMsg(null), 4000);
+    return () => clearTimeout(timer);
+  }, [actionMsg]);
 
   const domainQuery = useQuery({
     queryKey: ['domain', activeOrgId, domainId],
@@ -727,6 +1111,40 @@ function DomainDetailContent({
       fetchMonitoringFindings(activeOrgId, domainId, findingsPage, 10),
   });
 
+  const lookalikesQuery = useQuery({
+    queryKey: ['monitoring-lookalikes', activeOrgId, domainId, lookalikesPage],
+    queryFn: () =>
+      fetchDomainLookalikes(activeOrgId, domainId, lookalikesPage, 10),
+  });
+
+  const lookalikeStatusMutation = useMutation({
+    mutationFn: ({
+      lookalikeId,
+      status,
+    }: {
+      lookalikeId: string;
+      status: LookalikeStatus;
+    }) => updateLookalikeStatus(activeOrgId, domainId, lookalikeId, status),
+    onMutate: () => {
+      setActionErr(null);
+      setActionMsg(null);
+    },
+    onSuccess: (res) => {
+      setActionMsg(`Marked ${res.candidateDomain} as ${res.status}.`);
+      void queryClient.invalidateQueries({
+        queryKey: ['monitoring-lookalikes', activeOrgId, domainId],
+      });
+    },
+    onError: (err: unknown) => {
+      setActionMsg(null);
+      setActionErr(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update lookalike status.',
+      );
+    },
+  });
+
   const issueChallenge = useMutation({
     mutationFn: () => {
       if (challenge || verificationQuery.data?.hasActiveChallenge) {
@@ -737,6 +1155,10 @@ function DomainDetailContent({
         { method: 'POST' },
       );
     },
+    onMutate: () => {
+      setActionErr(null);
+      setActionMsg(null);
+    },
     onSuccess: (res) => {
       setActionErr(null);
       setChallenge(res);
@@ -745,6 +1167,7 @@ function DomainDetailContent({
       });
     },
     onError: (err: unknown) => {
+      setActionMsg(null);
       setActionErr(
         err instanceof Error ? err.message : 'Failed to issue challenge.',
       );
@@ -757,6 +1180,10 @@ function DomainDetailContent({
         `/organisations/${activeOrgId}/domains/${domainId}/verify`,
         { method: 'POST' },
       ),
+    onMutate: () => {
+      setActionErr(null);
+      setActionMsg(null);
+    },
     onSuccess: (res) => {
       setActionErr(null);
       setVerifyMsg(res);
@@ -770,6 +1197,7 @@ function DomainDetailContent({
       }
     },
     onError: (err: unknown) => {
+      setActionMsg(null);
       setActionErr(
         err instanceof Error ? err.message : 'Verification failed.',
       );
@@ -777,7 +1205,7 @@ function DomainDetailContent({
   });
 
   const monitorAction = useMutation({
-    mutationFn: (action: 'enable' | 'pause' | 'resume' | 'disable') => {
+    mutationFn: (action: MonitorAction) => {
       if (action === 'disable') {
         return apiRequest(
           `/organisations/${activeOrgId}/domains/${domainId}/monitoring`,
@@ -789,6 +1217,10 @@ function DomainDetailContent({
         { method: 'POST' },
       );
     },
+    onMutate: () => {
+      setActionErr(null);
+      setActionMsg(null);
+    },
     onSuccess: () => {
       setActionErr(null);
       void queryClient.invalidateQueries({
@@ -799,6 +1231,7 @@ function DomainDetailContent({
       });
     },
     onError: (err: unknown) => {
+      setActionMsg(null);
       setActionErr(
         err instanceof Error ? err.message : 'Monitoring action failed.',
       );
@@ -814,6 +1247,10 @@ function DomainDetailContent({
           mailProvider: mailProvider.trim() || undefined,
         },
       }),
+    onMutate: () => {
+      setActionErr(null);
+      setActionMsg(null);
+    },
     onSuccess: () => {
       setActionErr(null);
       setActionMsg('Domain provider metadata updated.');
@@ -835,11 +1272,16 @@ function DomainDetailContent({
         `/organisations/${activeOrgId}/domains/${domainId}/monitoring/preflight`,
         { method: 'POST' },
       ),
+    onMutate: () => {
+      setActionErr(null);
+      setActionMsg(null);
+    },
     onSuccess: (res) => {
       setActionErr(null);
       setPreflightResult(res);
     },
     onError: (err: unknown) => {
+      setActionMsg(null);
       setActionErr(
         err instanceof Error ? err.message : 'Preflight check failed.',
       );
@@ -861,12 +1303,24 @@ function DomainDetailContent({
           </Link>
           <div className="mt-1 flex items-center gap-3">
             <h1 className="font-mono text-[26px] font-bold text-on-surface">
-              {dom?.name ?? 'Loading...'}
+              {dom?.name ??
+                (domainQuery.error ? 'Domain Unavailable' : 'Loading...')}
             </h1>
             {dom && <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />}
           </div>
         </div>
       </div>
+
+      {domainQuery.error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
+          {domainQuery.error instanceof Error
+            ? domainQuery.error.message
+            : 'Unable to load domain details.'}
+        </div>
+      )}
 
       {actionErr && (
         <div className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container">
@@ -924,6 +1378,8 @@ function DomainDetailContent({
       <MonitoringControlCard
         isVerified={Boolean(dom?.isVerified)}
         mon={monitoringQuery.data}
+        isLoading={monitoringQuery.isLoading}
+        error={monitoringQuery.error}
         isMonitorPending={monitorAction.isPending}
         isPreflightPending={preflightMutation.isPending}
         preflightResult={preflightResult}
@@ -934,6 +1390,7 @@ function DomainDetailContent({
       <FindingsCard
         findings={findingsQuery.data?.items ?? []}
         isLoading={findingsQuery.isLoading}
+        error={findingsQuery.error}
         isFetching={findingsQuery.isFetching}
         page={findingsPage}
         limit={findingsQuery.data?.limit ?? 10}
@@ -941,54 +1398,36 @@ function DomainDetailContent({
         onPageChange={setFindingsPage}
       />
 
-      <Card>
-        <h2 className="text-[16px] font-semibold text-on-surface">
-          DNS &amp; Security Change History
-        </h2>
-        {history.length === 0 ? (
-          <p className="mt-3 text-[13px] text-on-surface-muted">
-            No scheduled monitoring runs recorded yet.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {history.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[13px]"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-semibold text-on-surface">
-                    {item.state} · {item.score ?? '—'}/100 ({item.grade})
-                  </span>
-                  <span className="text-[12px] text-on-surface-muted">
-                    {new Date(item.createdAt).toLocaleString()}
-                  </span>
-                </div>
-                {item.changes && item.changes.length > 0 && (
-                  <ul className="mt-2 space-y-1 text-[12px] text-on-surface-subtle">
-                    {item.changes.map((c, idx) => (
-                      <li key={`${item.id}-${idx}`}>
-                        <strong>{c.checkType}</strong> ({c.kind}):{' '}
-                        {c.previousStatus ?? '—'} → {c.newStatus}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-        <Pagination
-          page={historyPage}
-          limit={historyQuery.data?.limit ?? 20}
-          total={historyQuery.data?.total ?? 0}
-          onPageChange={setHistoryPage}
-          isLoading={historyQuery.isFetching}
-        />
-      </Card>
+      <LookalikeWatchCard
+        items={lookalikesQuery.data?.items ?? []}
+        isLoading={lookalikesQuery.isLoading}
+        error={lookalikesQuery.error}
+        isFetching={lookalikesQuery.isFetching}
+        page={lookalikesPage}
+        limit={lookalikesQuery.data?.limit ?? 10}
+        total={lookalikesQuery.data?.total ?? 0}
+        isUpdating={lookalikeStatusMutation.isPending}
+        onPageChange={setLookalikesPage}
+        onStatusChange={(lookalikeId, status) =>
+          lookalikeStatusMutation.mutate({ lookalikeId, status })
+        }
+      />
+
+      <MonitoringHistoryCard
+        history={history}
+        error={historyQuery.error}
+        isLoading={historyQuery.isLoading}
+        isFetching={historyQuery.isFetching}
+        page={historyPage}
+        limit={historyQuery.data?.limit ?? 20}
+        total={historyQuery.data?.total ?? 0}
+        onPageChange={setHistoryPage}
+      />
 
       <RelatedScansCard
         scans={relatedScansQuery.data?.items ?? []}
+        isLoading={relatedScansQuery.isLoading}
+        error={relatedScansQuery.error}
         isFetching={relatedScansQuery.isFetching}
         page={scansPage}
         limit={relatedScansQuery.data?.limit ?? 10}

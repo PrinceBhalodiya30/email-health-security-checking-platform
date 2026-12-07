@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -6,11 +7,13 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { IsIn } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
@@ -23,6 +26,11 @@ import {
   RequireOrgRole,
 } from '../../organisations/presentation/guards/org-member.guard';
 import { MonitoringService } from '../application/monitoring.service';
+
+class UpdateLookalikeStatusDto {
+  @IsIn(['NEW', 'REVIEWED', 'DISMISSED', 'REPORTED', 'TAKEN_DOWN'])
+  status!: 'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN';
+}
 
 @ApiTags('monitoring')
 @Controller('organisations/:orgId/domains/:domainId/monitoring')
@@ -129,5 +137,37 @@ export class MonitoringController {
       page: query.page,
       limit: query.limit,
     });
+  }
+
+  @Get('lookalikes')
+  @ApiOperation({ summary: 'List observed lookalike domains for domain' })
+  async getLookalikes(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.monitoringService.getDomainLookalikes(orgId, domainId, {
+      page: query.page,
+      limit: query.limit,
+    });
+  }
+
+  @Patch('lookalikes/:lookalikeId')
+  @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
+  @ApiOperation({ summary: 'Update review status for a lookalike domain' })
+  async updateLookalikeStatus(
+    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Param('lookalikeId', new ParseUUIDPipe()) lookalikeId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: UpdateLookalikeStatusDto,
+  ) {
+    return this.monitoringService.updateLookalikeStatus(
+      orgId,
+      domainId,
+      lookalikeId,
+      ctx.userId,
+      dto.status,
+    );
   }
 }

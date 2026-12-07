@@ -12,6 +12,7 @@ import {
   Printer,
   Server,
 } from 'lucide-react';
+import Link from 'next/link';
 import { ReactNode, useState } from 'react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -86,8 +87,15 @@ function formatCheckScore(
   score: number | null,
   maxScore: number | null,
   status?: string,
+  includedInScore?: boolean | null,
 ): string {
-  if (status?.toUpperCase() === 'INFO') return 'Not scored';
+  if (
+    includedInScore === false ||
+    status?.toUpperCase() === 'INFO' ||
+    (maxScore === 0 && score === null)
+  ) {
+    return 'Not scored';
+  }
   if (score !== null && maxScore !== null) return `${score}/${maxScore}`;
   if (maxScore !== null) return `—/${maxScore}`;
   return '—';
@@ -308,6 +316,7 @@ function CheckRow({
     check.score,
     check.maxScore,
     check.status,
+    check.includedInScore,
   );
   const meta = CHECK_METADATA_BY_TYPE[check.checkType];
   const isDkimUnassessed =
@@ -442,6 +451,15 @@ function CheckRow({
               evidenceRows={evidenceRows}
               observedValue={check.observedValue}
             />
+
+            {check.scoreReason && (
+              <p className="text-[12px] text-on-surface-muted">
+                <span className="font-semibold text-on-surface-subtle">
+                  Scoring:
+                </span>{' '}
+                {check.scoreReason}
+              </p>
+            )}
 
             {check.status !== 'PASS' && check.expectedCondition && (
               <div className="border-t border-outline-subtle pt-3">
@@ -1222,9 +1240,26 @@ export function ScanReportBody({
                   ? `${report.scores.security}/100`
                   : 'Unavailable'}
               </p>
+              {typeof report.summary?.assessedCount === 'number' &&
+                typeof report.summary?.totalChecksCount === 'number' &&
+                report.summary.totalChecksCount > 0 && (
+                  <p className="text-[12px] tabular-nums text-on-surface-muted">
+                    {report.summary.assessedCount} of{' '}
+                    {report.summary.totalChecksCount} checks assessed
+                    {report.status === 'PARTIAL'
+                      ? ' · Incomplete assessment (unassessed checks excluded from score)'
+                      : ''}
+                  </p>
+                )}
               <p className="text-[13px] text-on-surface-subtle">
                 DNS changes can take a while to appear. If you just fixed
-                something, wait a little and scan again.
+                something, wait a little and scan again.{' '}
+                <Link
+                  href="/how-scoring-works"
+                  className="font-medium text-primary hover:underline print:hidden"
+                >
+                  How scoring works
+                </Link>
               </p>
             </div>
           </div>

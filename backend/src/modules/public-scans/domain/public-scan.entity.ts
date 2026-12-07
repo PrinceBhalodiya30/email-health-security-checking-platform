@@ -41,6 +41,8 @@ export interface PublicScanCheckView {
   expectedCondition: string | null;
   recommendationCode: string | null;
   errorReason: string | null;
+  includedInScore?: boolean | null;
+  scoreReason?: string | null;
   evidenceSummary: Record<string, unknown> | null;
 }
 

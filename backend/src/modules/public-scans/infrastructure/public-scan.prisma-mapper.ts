@@ -63,6 +63,11 @@ export function mapPrismaScanCheckToDomain(
       ? asStringOrNull(details.recommendationCode)
       : null,
     errorReason: details ? asStringOrNull(details.errorReason) : null,
+    includedInScore:
+      details && typeof details.includedInScore === 'boolean'
+        ? details.includedInScore
+        : null,
+    scoreReason: details ? asStringOrNull(details.scoreReason) : null,
     evidenceSummary: evidence,
   };
 }

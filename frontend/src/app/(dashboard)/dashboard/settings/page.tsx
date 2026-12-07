@@ -16,12 +16,14 @@ interface UserSessionItem {
   isCurrent: boolean;
 }
 
+type OrgRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
+
 interface OrgMemberItem {
   id: string;
   userId: string;
   email: string;
   name: string | null;
-  role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
+  role: OrgRole;
 }
 
 interface PendingInviteItem {
@@ -52,6 +54,12 @@ function SettingsContent({
   const [pendingInvites, setPendingInvites] = useState<PendingInviteItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!statusMsg) return;
+    const timer = setTimeout(() => setStatusMsg(null), 4000);
+    return () => clearTimeout(timer);
+  }, [statusMsg]);
 
   useEffect(() => {
     setName(user.name ?? '');
@@ -100,6 +108,7 @@ function SettingsContent({
       void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
     onError: (e: unknown) => {
+      setStatusMsg(null);
       setErrMsg(e instanceof Error ? e.message : 'Failed to save profile.');
     },
   });
@@ -131,6 +140,7 @@ function SettingsContent({
       void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
     onError: (e: unknown) => {
+      setStatusMsg(null);
       setErrMsg(e instanceof Error ? e.message : 'Failed to create org.');
     },
   });
@@ -151,6 +161,7 @@ function SettingsContent({
       });
     },
     onError: (e: unknown) => {
+      setStatusMsg(null);
       setErrMsg(e instanceof Error ? e.message : 'Invitation failed.');
     },
   });
@@ -200,7 +211,7 @@ function SettingsContent({
       role,
     }: {
       memberId: string;
-      role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
+      role: OrgRole;
     }) =>
       apiRequest(`/organisations/${activeOrgId}/members/${memberId}`, {
         method: 'PATCH',
@@ -239,6 +250,128 @@ function SettingsContent({
   const currentRole =
     user.memberships?.find((m) => m.organisationId === activeOrgId)?.role ??
     'VIEWER';
+
+  let sessionsBody: React.ReactNode;
+  if (sessionsQuery.isLoading) {
+    sessionsBody = (
+      <p className="text-[13px] text-on-surface-muted">
+        Loading active sessions...
+      </p>
+    );
+  } else if (sessions.length === 0) {
+    sessionsBody = (
+      <p className="text-[13px] text-on-surface-muted">
+        No active sessions found.
+      </p>
+    );
+  } else {
+    sessionsBody = sessions.map((s) => (
+      <div
+        key={s.id}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
+      >
+        <div>
+          <p className="font-medium text-on-surface">
+            {s.userAgent || 'Browser Session'}{' '}
+            {s.isCurrent && (
+              <span className="ml-1 rounded bg-primary-container px-2 py-0.5 text-[11px] font-semibold text-on-primary-container">
+                Current
+              </span>
+            )}
+          </p>
+          <p className="text-[11px] text-on-surface-muted">
+            Created {new Date(s.createdAt).toLocaleString()}
+          </p>
+        </div>
+        {!s.isCurrent && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => revokeSession.mutate(s.id)}
+          >
+            Revoke
+          </Button>
+        )}
+      </div>
+    ));
+  }
+
+  let membersBody: React.ReactNode;
+  if (membersQuery.isLoading) {
+    membersBody = (
+      <p className="text-[13px] text-on-surface-muted">
+        Loading organisation members...
+      </p>
+    );
+  } else if (members.length === 0) {
+    membersBody = (
+      <p className="text-[13px] text-on-surface-muted">No members found.</p>
+    );
+  } else {
+    membersBody = members.map((m) => (
+      <div
+        key={m.id}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
+      >
+        <div>
+          <p className="font-medium text-on-surface">
+            {m.name || m.email}
+            {m.userId === user.id && (
+              <span className="ml-1.5 rounded bg-primary-container px-2 py-0.5 text-[11px] font-semibold text-on-primary-container">
+                You
+              </span>
+            )}
+          </p>
+          <p className="text-[12px] text-on-surface-muted">{m.email}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {currentRole === 'OWNER' && m.userId !== user.id ? (
+            <select
+              aria-label={`Role for ${m.email}`}
+              value={m.role}
+              disabled={updateMemberRole.isPending}
+              onChange={(e) =>
+                updateMemberRole.mutate({
+                  memberId: m.id,
+                  role: e.target.value as OrgRole,
+                })
+              }
+              className="rounded border border-outline bg-surface px-2.5 py-1 font-mono text-[12px] font-semibold text-on-surface"
+            >
+              <option value="OWNER">OWNER</option>
+              <option value="ADMIN">ADMIN</option>
+              <option value="MEMBER">MEMBER</option>
+              <option value="VIEWER">VIEWER</option>
+            </select>
+          ) : (
+            <span className="rounded bg-surface-muted px-2.5 py-1 font-mono text-[12px] font-semibold text-on-surface">
+              {m.role}
+            </span>
+          )}
+
+          {(currentRole === 'OWNER' || currentRole === 'ADMIN') &&
+            m.userId !== user.id && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={removeMember.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Remove ${m.email} from this organisation?`,
+                    )
+                  ) {
+                    removeMember.mutate(m.id);
+                  }
+                }}
+              >
+                Remove
+              </Button>
+            )}
+        </div>
+      </div>
+    ));
+  }
 
   return (
     <div className="space-y-6">
@@ -308,47 +441,7 @@ function SettingsContent({
         <h2 className="text-[16px] font-semibold text-on-surface">
           Active Sessions
         </h2>
-        <div className="mt-3 space-y-2">
-          {sessionsQuery.isLoading ? (
-            <p className="text-[13px] text-on-surface-muted">
-              Loading active sessions...
-            </p>
-          ) : sessions.length === 0 ? (
-            <p className="text-[13px] text-on-surface-muted">
-              No active sessions found.
-            </p>
-          ) : (
-            sessions.map((s) => (
-            <div
-              key={s.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
-            >
-              <div>
-                <p className="font-medium text-on-surface">
-                  {s.userAgent || 'Browser Session'}{' '}
-                  {s.isCurrent && (
-                    <span className="ml-1 rounded bg-primary-container px-2 py-0.5 text-[11px] font-semibold text-on-primary-container">
-                      Current
-                    </span>
-                  )}
-                </p>
-                <p className="text-[11px] text-on-surface-muted">
-                  Created {new Date(s.createdAt).toLocaleString()}
-                </p>
-              </div>
-              {!s.isCurrent && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => revokeSession.mutate(s.id)}
-                >
-                  Revoke
-                </Button>
-              )}
-            </div>
-            ))
-          )}
-        </div>
+        <div className="mt-3 space-y-2">{sessionsBody}</div>
       </Card>
 
       {/* Organisation Members & Invitations */}
@@ -356,85 +449,7 @@ function SettingsContent({
         <h2 className="text-[16px] font-semibold text-on-surface">
           Organisation Members
         </h2>
-        <div className="mt-3 space-y-2">
-          {membersQuery.isLoading ? (
-            <p className="text-[13px] text-on-surface-muted">
-              Loading organisation members...
-            </p>
-          ) : members.length === 0 ? (
-            <p className="text-[13px] text-on-surface-muted">
-              No members found.
-            </p>
-          ) : (
-            members.map((m) => (
-            <div
-              key={m.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
-            >
-              <div>
-                <p className="font-medium text-on-surface">
-                  {m.name || m.email}
-                  {m.userId === user.id && (
-                    <span className="ml-1.5 rounded bg-primary-container px-2 py-0.5 text-[11px] font-semibold text-on-primary-container">
-                      You
-                    </span>
-                  )}
-                </p>
-                <p className="text-[12px] text-on-surface-muted">{m.email}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {currentRole === 'OWNER' && m.userId !== user.id ? (
-                  <select
-                    aria-label={`Role for ${m.email}`}
-                    value={m.role}
-                    disabled={updateMemberRole.isPending}
-                    onChange={(e) =>
-                      updateMemberRole.mutate({
-                        memberId: m.id,
-                        role: e.target.value as
-                          | 'OWNER'
-                          | 'ADMIN'
-                          | 'MEMBER'
-                          | 'VIEWER',
-                      })
-                    }
-                    className="rounded border border-outline bg-surface px-2.5 py-1 font-mono text-[12px] font-semibold text-on-surface"
-                  >
-                    <option value="OWNER">OWNER</option>
-                    <option value="ADMIN">ADMIN</option>
-                    <option value="MEMBER">MEMBER</option>
-                    <option value="VIEWER">VIEWER</option>
-                  </select>
-                ) : (
-                  <span className="rounded bg-surface-muted px-2.5 py-1 font-mono text-[12px] font-semibold text-on-surface">
-                    {m.role}
-                  </span>
-                )}
-
-                {(currentRole === 'OWNER' || currentRole === 'ADMIN') &&
-                  m.userId !== user.id && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={removeMember.isPending}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Remove ${m.email} from this organisation?`,
-                          )
-                        ) {
-                          removeMember.mutate(m.id);
-                        }
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  )}
-              </div>
-            </div>
-            ))
-          )}
-        </div>
+        <div className="mt-3 space-y-2">{membersBody}</div>
 
         {canManageTeam && (
           <>

@@ -1,4 +1,4 @@
-﻿import { ConfigService } from '@nestjs/config';
+import { ConfigService } from '@nestjs/config';
 import { generateKeyPairSync } from 'node:crypto';
 import {
   DnsLookupError,
@@ -1833,7 +1833,8 @@ describe('Scanner Checkers', () => {
       }),
     ).execute({ ...ctx, domain: 'next.co.uk' });
     expect(noHits.logicalStatus).toBe('PASS');
-    expect(noHits.evidence.sampledCount).toBe(6);
+    expect(noHits.evidence.sampledCount).toBeGreaterThanOrEqual(12);
+    expect(noHits.evidence.sampledCount).toBeLessThanOrEqual(24);
 
     const someHits = await new LookalikeDomainsChecker(
       makeDns({
@@ -1848,7 +1849,7 @@ describe('Scanner Checkers', () => {
       }),
     ).execute({ ...ctx, domain: 'next.co.uk' });
     expect(someHits.logicalStatus).toBe('INFO');
-    expect(someHits.evidence.sampledCount).toBe(6);
+    expect(someHits.evidence.sampledCount).toBe(noHits.evidence.sampledCount);
     expect(someHits.evidence.activeSignals).toHaveLength(1);
 
     const allHits = await new LookalikeDomainsChecker(
@@ -1860,7 +1861,9 @@ describe('Scanner Checkers', () => {
       }),
     ).execute({ ...ctx, domain: 'next.co.uk' });
     expect(allHits.logicalStatus).toBe('INFO');
-    expect(allHits.evidence.sampledCount).toBe(6);
-    expect(allHits.evidence.activeSignals).toHaveLength(6);
+    expect(allHits.evidence.sampledCount).toBe(noHits.evidence.sampledCount);
+    expect(allHits.evidence.activeSignals).toHaveLength(
+      noHits.evidence.sampledCount as number,
+    );
   });
 });

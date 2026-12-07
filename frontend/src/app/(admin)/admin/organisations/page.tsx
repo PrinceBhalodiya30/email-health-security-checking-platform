@@ -60,6 +60,391 @@ interface AdminScanItem {
   createdAt: string;
 }
 
+function getAdminDomainSummary(domain: AdminOrgDetail['domains'][number]): string {
+  if (domain.currentScore !== null) {
+    return `${domain.currentScore}/100 (${domain.currentGrade ?? '—'})`;
+  }
+  return domain.verifiedAt ? 'Verified' : 'Unverified';
+}
+
+function OrganisationMembersList({
+  members,
+  page,
+  pageSize,
+  onPageChange,
+}: Readonly<{
+  members: AdminOrgDetail['members'];
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+}>) {
+  return (
+    <div>
+      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
+        Members ({members.length})
+      </h3>
+      <ul className="mt-2 space-y-1.5 text-[12px]">
+        {members
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((member) => (
+            <li
+              key={member.id}
+              className="flex items-center justify-between gap-2 rounded bg-surface-subtle px-2.5 py-1.5"
+            >
+              <span className="truncate font-mono text-on-surface">
+                {member.email}
+              </span>
+              <span className="shrink-0 font-semibold text-on-surface-muted">
+                {member.role}
+              </span>
+            </li>
+          ))}
+      </ul>
+      <Pagination
+        page={page}
+        limit={pageSize}
+        total={members.length}
+        onPageChange={onPageChange}
+        className="mt-2 px-0"
+      />
+    </div>
+  );
+}
+
+function PendingInvitationsList({
+  invitations,
+  page,
+  pageSize,
+  onPageChange,
+}: Readonly<{
+  invitations: AdminOrgDetail['pendingInvites'];
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+}>) {
+  let content: React.ReactNode;
+  if (invitations.length === 0) {
+    content = <p className="mt-2 text-[12px] text-on-surface-muted">None</p>;
+  } else {
+    content = (
+      <ul className="mt-2 space-y-1.5 text-[12px]">
+        {invitations
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((invitation) => (
+            <li
+              key={invitation.id}
+              className="flex items-center justify-between gap-2 rounded bg-surface-subtle px-2.5 py-1.5"
+            >
+              <span className="truncate font-mono text-on-surface">
+                {invitation.email}
+              </span>
+              <span className="shrink-0 text-on-surface-muted">
+                {invitation.role}
+              </span>
+            </li>
+          ))}
+      </ul>
+    );
+  }
+
+  return (
+    <div>
+      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
+        Pending Invites ({invitations.length})
+      </h3>
+      {content}
+      <Pagination
+        page={page}
+        limit={pageSize}
+        total={invitations.length}
+        onPageChange={onPageChange}
+        className="mt-2 px-0"
+      />
+    </div>
+  );
+}
+
+function OrganisationDomainsList({
+  domains,
+  page,
+  pageSize,
+  onPageChange,
+}: Readonly<{
+  domains: AdminOrgDetail['domains'];
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+}>) {
+  let content: React.ReactNode;
+  if (domains.length === 0) {
+    content = <p className="mt-2 text-[12px] text-on-surface-muted">None</p>;
+  } else {
+    content = (
+      <ul className="mt-2 space-y-1.5 text-[12px]">
+        {domains
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((domain) => (
+            <li
+              key={domain.id}
+              className="flex items-center justify-between gap-2 rounded bg-surface-subtle px-2.5 py-1.5"
+            >
+              <span className="truncate font-mono text-on-surface">
+                {domain.name}
+              </span>
+              <span className="shrink-0 text-on-surface-muted">
+                {getAdminDomainSummary(domain)}
+              </span>
+            </li>
+          ))}
+      </ul>
+    );
+  }
+
+  return (
+    <div>
+      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
+        Domains ({domains.length})
+      </h3>
+      {content}
+      <Pagination
+        page={page}
+        limit={pageSize}
+        total={domains.length}
+        onPageChange={onPageChange}
+        className="mt-2 px-0"
+      />
+    </div>
+  );
+}
+
+function OrganisationDetailPanel({
+  detail,
+  isLoading,
+  error,
+  memberPage,
+  invitePage,
+  domainPage,
+  pageSize,
+  onClose,
+  onMemberPageChange,
+  onInvitePageChange,
+  onDomainPageChange,
+}: Readonly<{
+  detail: AdminOrgDetail | undefined;
+  isLoading: boolean;
+  error: unknown;
+  memberPage: number;
+  invitePage: number;
+  domainPage: number;
+  pageSize: number;
+  onClose: () => void;
+  onMemberPageChange: (page: number) => void;
+  onInvitePageChange: (page: number) => void;
+  onDomainPageChange: (page: number) => void;
+}>) {
+  let content: React.ReactNode = null;
+  if (isLoading) {
+    content = (
+      <p className="text-[13px] text-on-surface-muted">
+        Loading organisation details...
+      </p>
+    );
+  } else if (error) {
+    content = (
+      <p className="text-[13px] text-error">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load organisation details.'}
+      </p>
+    );
+  } else if (detail) {
+    content = (
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <OrganisationMembersList
+          members={detail.members}
+          page={memberPage}
+          pageSize={pageSize}
+          onPageChange={onMemberPageChange}
+        />
+        <PendingInvitationsList
+          invitations={detail.pendingInvites}
+          page={invitePage}
+          pageSize={pageSize}
+          onPageChange={onInvitePageChange}
+        />
+        <OrganisationDomainsList
+          domains={detail.domains}
+          page={domainPage}
+          pageSize={pageSize}
+          onPageChange={onDomainPageChange}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <Card className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[16px] font-semibold text-on-surface">
+          {detail?.name ?? 'Organisation Details'}
+        </h2>
+        <button
+          type="button"
+          aria-label="Close organisation details"
+          onClick={onClose}
+          className="rounded-lg p-1 text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+      {content}
+    </Card>
+  );
+}
+
+function OrganisationRows({
+  orgs,
+  isLoading,
+  error,
+  onSelect,
+}: Readonly<{
+  orgs: AdminOrgItem[];
+  isLoading: boolean;
+  error: unknown;
+  onSelect: (id: string) => void;
+}>) {
+  if (isLoading) {
+    return (
+      <tr>
+        <td colSpan={6} className="px-6 py-10 text-center text-on-surface-muted">
+          Loading organisations...
+        </td>
+      </tr>
+    );
+  }
+  if (error) {
+    return (
+      <tr>
+        <td colSpan={6} className="px-6 py-10 text-center text-error">
+          {error instanceof Error
+            ? error.message
+            : 'Unable to load organisations.'}
+        </td>
+      </tr>
+    );
+  }
+  if (orgs.length === 0) {
+    return (
+      <tr>
+        <td colSpan={6} className="px-6 py-10 text-center text-on-surface-muted">
+          No organisations found.
+        </td>
+      </tr>
+    );
+  }
+
+  return orgs.map((org) => (
+    <tr key={org.id} className="hover:bg-surface-subtle">
+      <td className="whitespace-nowrap px-6 py-4 font-semibold text-on-surface">
+        {org.name}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
+        {org.memberCount}
+        {(org.pendingInviteCount ?? 0) > 0 && (
+          <span className="ml-1.5 text-[11px] text-on-surface-muted">
+            (+{org.pendingInviteCount} pending)
+          </span>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
+        {org.domainCount}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
+        {org.scanCount}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
+        {new Date(org.createdAt).toLocaleDateString()}
+      </td>
+      <td className="whitespace-nowrap px-6 py-4 text-right">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onSelect(org.id)}
+        >
+          Inspect
+        </Button>
+      </td>
+    </tr>
+  ));
+}
+
+function PlatformScanRows({
+  scans,
+  isLoading,
+  error,
+}: Readonly<{
+  scans: AdminScanItem[];
+  isLoading: boolean;
+  error: unknown;
+}>) {
+  if (isLoading) {
+    return (
+      <tr>
+        <td colSpan={5} className="px-6 py-10 text-center text-on-surface-muted">
+          Loading platform scans...
+        </td>
+      </tr>
+    );
+  }
+  if (error) {
+    return (
+      <tr>
+        <td colSpan={5} className="px-6 py-10 text-center text-error">
+          {error instanceof Error
+            ? error.message
+            : 'Unable to load platform scans.'}
+        </td>
+      </tr>
+    );
+  }
+  if (scans.length === 0) {
+    return (
+      <tr>
+        <td colSpan={5} className="px-6 py-10 text-center text-on-surface-muted">
+          No scans matched your filters.
+        </td>
+      </tr>
+    );
+  }
+
+  return scans.map((scan) => (
+    <tr key={scan.scanId} className="hover:bg-surface-subtle">
+      <td className="px-6 py-4">
+        <p className="font-mono font-semibold text-on-surface">{scan.domain}</p>
+        {scan.failureReason && (
+          <p className="mt-0.5 max-w-md truncate text-[11px] text-error">
+            {scan.failureReason}
+          </p>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4">
+        <StatusBadge status={scan.status} />
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 font-mono text-[12px] tabular-nums text-on-surface">
+        {scan.scoreTotal !== null
+          ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
+          : '—'}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 text-on-surface-subtle">
+        {scan.organisationName ?? 'Anonymous'}
+      </td>
+      <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-on-surface-muted">
+        {new Date(scan.createdAt).toLocaleString()}
+      </td>
+    </tr>
+  ));
+}
+
 function OrganisationsAndScansContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -251,150 +636,19 @@ function OrganisationsAndScansContent() {
           )}
 
           {selectedOrgId && (
-            <Card className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-[16px] font-semibold text-on-surface">
-                  {orgDetailQuery.data?.name ?? 'Organisation Details'}
-                </h2>
-                <button
-                  type="button"
-                  aria-label="Close organisation details"
-                  onClick={() => setSelectedOrgId(null)}
-                  className="rounded-lg p-1 text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-              {orgDetailQuery.isLoading ? (
-                <p className="text-[13px] text-on-surface-muted">
-                  Loading organisation details...
-                </p>
-              ) : orgDetailQuery.error ? (
-                <p className="text-[13px] text-error">
-                  {orgDetailQuery.error instanceof Error
-                    ? orgDetailQuery.error.message
-                    : 'Unable to load organisation details.'}
-                </p>
-              ) : orgDetailQuery.data ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <div>
-                    <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                      Members ({orgDetailQuery.data.members.length})
-                    </h3>
-                    <ul className="mt-2 space-y-1.5 text-[12px]">
-                      {orgDetailQuery.data.members
-                        .slice(
-                          (memberPage - 1) * SUB_LIST_PAGE_SIZE,
-                          memberPage * SUB_LIST_PAGE_SIZE,
-                        )
-                        .map((m) => (
-                          <li
-                            key={m.id}
-                            className="flex items-center justify-between gap-2 rounded bg-surface-subtle px-2.5 py-1.5"
-                          >
-                            <span className="truncate font-mono text-on-surface">
-                              {m.email}
-                            </span>
-                            <span className="shrink-0 font-semibold text-on-surface-muted">
-                              {m.role}
-                            </span>
-                          </li>
-                        ))}
-                    </ul>
-                    <Pagination
-                      page={memberPage}
-                      limit={SUB_LIST_PAGE_SIZE}
-                      total={orgDetailQuery.data.members.length}
-                      onPageChange={setMemberPage}
-                      className="mt-2 px-0"
-                    />
-                  </div>
-
-                  <div>
-                    <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                      Pending Invites (
-                      {orgDetailQuery.data.pendingInvites.length})
-                    </h3>
-                    {orgDetailQuery.data.pendingInvites.length === 0 ? (
-                      <p className="mt-2 text-[12px] text-on-surface-muted">
-                        None
-                      </p>
-                    ) : (
-                      <ul className="mt-2 space-y-1.5 text-[12px]">
-                        {orgDetailQuery.data.pendingInvites
-                          .slice(
-                            (invitePage - 1) * SUB_LIST_PAGE_SIZE,
-                            invitePage * SUB_LIST_PAGE_SIZE,
-                          )
-                          .map((inv) => (
-                            <li
-                              key={inv.id}
-                              className="flex items-center justify-between gap-2 rounded bg-surface-subtle px-2.5 py-1.5"
-                            >
-                              <span className="truncate font-mono text-on-surface">
-                                {inv.email}
-                              </span>
-                              <span className="shrink-0 text-on-surface-muted">
-                                {inv.role}
-                              </span>
-                            </li>
-                          ))}
-                      </ul>
-                    )}
-                    <Pagination
-                      page={invitePage}
-                      limit={SUB_LIST_PAGE_SIZE}
-                      total={orgDetailQuery.data.pendingInvites.length}
-                      onPageChange={setInvitePage}
-                      className="mt-2 px-0"
-                    />
-                  </div>
-
-                  <div>
-                    <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                      Domains ({orgDetailQuery.data.domains.length})
-                    </h3>
-                    {orgDetailQuery.data.domains.length === 0 ? (
-                      <p className="mt-2 text-[12px] text-on-surface-muted">
-                        None
-                      </p>
-                    ) : (
-                      <ul className="mt-2 space-y-1.5 text-[12px]">
-                        {orgDetailQuery.data.domains
-                          .slice(
-                            (domainPage - 1) * SUB_LIST_PAGE_SIZE,
-                            domainPage * SUB_LIST_PAGE_SIZE,
-                          )
-                          .map((d) => (
-                            <li
-                              key={d.id}
-                              className="flex items-center justify-between gap-2 rounded bg-surface-subtle px-2.5 py-1.5"
-                            >
-                              <span className="truncate font-mono text-on-surface">
-                                {d.name}
-                              </span>
-                              <span className="shrink-0 text-on-surface-muted">
-                                {d.currentScore !== null
-                                  ? `${d.currentScore}/100 (${d.currentGrade ?? '—'})`
-                                  : d.verifiedAt
-                                    ? 'Verified'
-                                    : 'Unverified'}
-                              </span>
-                            </li>
-                          ))}
-                      </ul>
-                    )}
-                    <Pagination
-                      page={domainPage}
-                      limit={SUB_LIST_PAGE_SIZE}
-                      total={orgDetailQuery.data.domains.length}
-                      onPageChange={setDomainPage}
-                      className="mt-2 px-0"
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </Card>
+            <OrganisationDetailPanel
+              detail={orgDetailQuery.data}
+              isLoading={orgDetailQuery.isLoading}
+              error={orgDetailQuery.error}
+              memberPage={memberPage}
+              invitePage={invitePage}
+              domainPage={domainPage}
+              pageSize={SUB_LIST_PAGE_SIZE}
+              onClose={() => setSelectedOrgId(null)}
+              onMemberPageChange={setMemberPage}
+              onInvitePageChange={setInvitePage}
+              onDomainPageChange={setDomainPage}
+            />
           )}
 
           <Card className="overflow-hidden p-0">
@@ -423,59 +677,12 @@ function OrganisationsAndScansContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-subtle text-[13px]">
-                  {orgsQuery.isLoading ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-6 py-10 text-center text-on-surface-muted"
-                      >
-                        Loading organisations...
-                      </td>
-                    </tr>
-                  ) : orgs.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-6 py-10 text-center text-on-surface-muted"
-                      >
-                        No organisations found.
-                      </td>
-                    </tr>
-                  ) : (
-                    orgs.map((o) => (
-                      <tr key={o.id} className="hover:bg-surface-subtle">
-                        <td className="whitespace-nowrap px-6 py-4 font-semibold text-on-surface">
-                          {o.name}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
-                          {o.memberCount}
-                          {(o.pendingInviteCount ?? 0) > 0 && (
-                            <span className="ml-1.5 text-[11px] text-on-surface-muted">
-                              (+{o.pendingInviteCount} pending)
-                            </span>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
-                          {o.domainCount}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
-                          {o.scanCount}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
-                          {new Date(o.createdAt).toLocaleDateString()}
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-4 text-right">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setSelectedOrgId(o.id)}
-                          >
-                            Inspect
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                  <OrganisationRows
+                    orgs={orgs}
+                    isLoading={orgsQuery.isLoading}
+                    error={orgsQuery.error}
+                    onSelect={setSelectedOrgId}
+                  />
                 </tbody>
               </table>
             </div>
@@ -528,54 +735,11 @@ function OrganisationsAndScansContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-subtle text-[13px]">
-                  {scansQuery.isLoading ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="px-6 py-10 text-center text-on-surface-muted"
-                      >
-                        Loading platform scans...
-                      </td>
-                    </tr>
-                  ) : scans.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="px-6 py-10 text-center text-on-surface-muted"
-                      >
-                        No scans matched your filters.
-                      </td>
-                    </tr>
-                  ) : (
-                    scans.map((s) => (
-                      <tr key={s.scanId} className="hover:bg-surface-subtle">
-                        <td className="px-6 py-4">
-                          <p className="font-mono font-semibold text-on-surface">
-                            {s.domain}
-                          </p>
-                          {s.failureReason && (
-                            <p className="mt-0.5 max-w-md truncate text-[11px] text-error">
-                              {s.failureReason}
-                            </p>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4">
-                          <StatusBadge status={s.status} />
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4 font-mono text-[12px] tabular-nums text-on-surface">
-                          {s.scoreTotal !== null
-                            ? `${s.scoreTotal}/100 (${s.grade ?? '—'})`
-                            : '—'}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-4 text-on-surface-subtle">
-                          {s.organisationName ?? 'Anonymous'}
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-on-surface-muted">
-                          {new Date(s.createdAt).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                  <PlatformScanRows
+                    scans={scans}
+                    isLoading={scansQuery.isLoading}
+                    error={scansQuery.error}
+                  />
                 </tbody>
               </table>
             </div>

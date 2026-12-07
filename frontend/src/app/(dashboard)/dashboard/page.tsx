@@ -2,31 +2,23 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  BookmarkPlus,
   CheckCircle2,
   FileText,
   Link2,
   Radar,
   Search,
   Wrench,
-  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type SyntheticEvent } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
-import { fetchPublicScanStatus } from '@/features/scanner/api/public-scan.api';
 import { useCreateOrgScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { apiRequest } from '@/lib/api/client';
-import {
-  listStoredScanTokens,
-  removeScanToken,
-} from '@/lib/auth/scan-token-store';
-import { PublicScanStatus } from '@/types/public-scan';
 
 interface ScanHistoryItem {
   scanId: string;
@@ -58,14 +50,329 @@ interface AlertsSummary {
   total: number;
 }
 
-interface BrowserUnclaimedScan {
-  scanId: string;
-  token: string;
-  domain: string;
-  status: PublicScanStatus;
+function getMetricValue(
+  isLoading: boolean,
+  hasError: boolean,
+  value: number | string | null,
+): number | string {
+  if (isLoading) return '...';
+  if (hasError || value === null) return '—';
+  return value;
 }
 
-const UNCLAIMED_PAGE_SIZE = 5;
+function getAverageScoreValue(
+  isLoading: boolean,
+  averageScore: number | null,
+): string {
+  if (isLoading) return '...';
+  if (averageScore === null) return '—';
+  return `${averageScore}/100`;
+}
+
+function DashboardKpiCards({
+  domainCount,
+  verifiedDomainCount,
+  domainIsLoading,
+  domainHasError,
+  averageScore,
+  scoredScanCount,
+  scanCount,
+  scansIsLoading,
+  scansHaveError,
+  alertCount,
+  alertsIsLoading,
+  alertsHaveError,
+}: Readonly<{
+  domainCount: number | undefined;
+  verifiedDomainCount: number;
+  domainIsLoading: boolean;
+  domainHasError: boolean;
+  averageScore: number | null;
+  scoredScanCount: number;
+  scanCount: number | undefined;
+  scansIsLoading: boolean;
+  scansHaveError: boolean;
+  alertCount: number | undefined;
+  alertsIsLoading: boolean;
+  alertsHaveError: boolean;
+}>) {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Card>
+        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          Managed Domains
+        </p>
+        <p className="mt-2 text-[28px] font-bold text-on-surface">
+          {getMetricValue(domainIsLoading, domainHasError, domainCount ?? null)}
+        </p>
+        <p className="mt-1 text-[12px] text-on-surface-subtle">
+          {domainHasError
+            ? 'Unable to load domains'
+            : `${verifiedDomainCount} DNS-verified`}
+        </p>
+      </Card>
+      <Card>
+        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          Avg Health Score
+        </p>
+        <p className="mt-2 text-[28px] font-bold text-on-surface">
+          {getAverageScoreValue(scansIsLoading, averageScore)}
+        </p>
+        <p className="mt-1 text-[12px] text-on-surface-subtle">
+          {scansHaveError
+            ? 'Unable to load scan scores'
+            : `Across ${scoredScanCount} scored scan(s) on this page`}
+        </p>
+      </Card>
+      <Card>
+        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          Claimed Scans
+        </p>
+        <p className="mt-2 text-[28px] font-bold text-on-surface">
+          {getMetricValue(scansIsLoading, scansHaveError, scanCount ?? null)}
+        </p>
+        <p className="mt-1 text-[12px] text-on-surface-subtle">
+          {scansHaveError
+            ? 'Unable to load scan count'
+            : 'Saved to organisation'}
+        </p>
+      </Card>
+      <Card>
+        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          Pending Alerts
+        </p>
+        <p className="mt-2 text-[28px] font-bold text-on-surface">
+          {getMetricValue(
+            alertsIsLoading,
+            alertsHaveError,
+            alertCount ?? null,
+          )}
+        </p>
+        {alertsHaveError ? (
+          <p className="mt-1 text-[12px] text-error">Unable to load alerts</p>
+        ) : (
+          <Link
+            href="/dashboard/notifications"
+            className="mt-1 inline-block text-[12px] font-semibold text-primary hover:underline"
+          >
+            View alerts →
+          </Link>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function ScanHistoryFilters({
+  domainFilter,
+  statusFilter,
+  gradeFilter,
+  onDomainFilterChange,
+  onStatusFilterChange,
+  onGradeFilterChange,
+}: Readonly<{
+  domainFilter: string;
+  statusFilter: string;
+  gradeFilter: string;
+  onDomainFilterChange: (value: string) => void;
+  onStatusFilterChange: (value: string) => void;
+  onGradeFilterChange: (value: string) => void;
+}>) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative flex items-center">
+        <Search
+          className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-on-surface-muted"
+          aria-hidden="true"
+        />
+        <input
+          type="text"
+          value={domainFilter}
+          onChange={(event) => onDomainFilterChange(event.target.value)}
+          placeholder="Filter domain..."
+          className="rounded-lg border border-outline bg-surface py-1.5 pl-8 pr-3 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+        />
+      </div>
+      <select
+        aria-label="Filter by status"
+        value={statusFilter}
+        onChange={(event) => onStatusFilterChange(event.target.value)}
+        className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[13px] text-on-surface"
+      >
+        <option value="">All Statuses</option>
+        <option value="COMPLETE">COMPLETE</option>
+        <option value="PARTIAL">PARTIAL</option>
+        <option value="FAILED">FAILED</option>
+      </select>
+      <select
+        aria-label="Filter by grade"
+        value={gradeFilter}
+        onChange={(event) => onGradeFilterChange(event.target.value)}
+        className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[13px] text-on-surface"
+      >
+        <option value="">All Grades</option>
+        {['A', 'B', 'C', 'D', 'E', 'F'].map((grade) => (
+          <option key={grade} value={grade}>
+            Grade {grade}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function getScanStatusBadge(status: string): string {
+  if (status === 'COMPLETE') return 'PASS';
+  if (status === 'PARTIAL') return 'WARN';
+  return 'FAIL';
+}
+
+function getMatchingManagedDomain(
+  scan: ScanHistoryItem,
+  domains: ManagedDomainSummary[],
+): ManagedDomainSummary | undefined {
+  if (scan.domainId) return undefined;
+  return domains.find(
+    (domain) => domain.name.toLowerCase() === scan.domain.toLowerCase(),
+  );
+}
+
+function ScanHistoryRow({
+  scan,
+  matchedDomain,
+  isLinking,
+  onLinkDomain,
+}: Readonly<{
+  scan: ScanHistoryItem;
+  matchedDomain: ManagedDomainSummary | undefined;
+  isLinking: boolean;
+  onLinkDomain: (scanId: string, domainId: string) => void;
+}>) {
+  return (
+    <tr className="hover:bg-surface-subtle/60">
+      <td className="px-5 py-3.5 font-mono font-semibold text-on-surface">
+        <div className="flex items-center gap-2">
+          <span>{scan.domain}</span>
+          {scan.domainId && (
+            <Link
+              href={`/dashboard/domains/${scan.domainId}`}
+              className="rounded bg-primary-container px-1.5 py-0.5 font-sans text-[10px] font-semibold text-on-primary-container hover:underline"
+            >
+              Managed
+            </Link>
+          )}
+        </div>
+      </td>
+      <td className="px-5 py-3.5 font-mono">
+        {scan.scoreTotal !== null
+          ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
+          : '—'}
+      </td>
+      <td className="px-5 py-3.5">
+        <StatusBadge status={getScanStatusBadge(scan.status)} />
+      </td>
+      <td className="px-5 py-3.5 text-on-surface-subtle">
+        {new Date(scan.createdAt).toLocaleDateString()}
+      </td>
+      <td className="px-5 py-3.5 text-right">
+        <div className="inline-flex items-center gap-2">
+          {matchedDomain && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={isLinking}
+              onClick={() => onLinkDomain(scan.scanId, matchedDomain.id)}
+            >
+              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Link Domain</span>
+            </Button>
+          )}
+          <Link href={`/dashboard/scans/${scan.scanId}`}>
+            <Button size="sm" variant="secondary">
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>View Report</span>
+            </Button>
+          </Link>
+          <Link href={`/dashboard/fix-wizard/${scan.scanId}`}>
+            <Button size="sm" variant="secondary">
+              <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Fix Wizard</span>
+            </Button>
+          </Link>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function ScanHistoryRows({
+  scans,
+  domains,
+  isLoading,
+  error,
+  isLinking,
+  onRetry,
+  onLinkDomain,
+}: Readonly<{
+  scans: ScanHistoryItem[];
+  domains: ManagedDomainSummary[];
+  isLoading: boolean;
+  error: unknown;
+  isLinking: boolean;
+  onRetry: () => void;
+  onLinkDomain: (scanId: string, domainId: string) => void;
+}>) {
+  if (isLoading) {
+    return (
+      <tr>
+        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+          Loading scan history...
+        </td>
+      </tr>
+    );
+  }
+  if (error) {
+    return (
+      <tr>
+        <td colSpan={5} className="px-5 py-6 text-center">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-center gap-3 text-[13px] text-error"
+          >
+            <span>
+              {error instanceof Error
+                ? error.message
+                : 'Unable to load scan history.'}
+            </span>
+            <Button size="sm" variant="secondary" onClick={onRetry}>
+              Retry
+            </Button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+  if (scans.length === 0) {
+    return (
+      <tr>
+        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+          No claimed scans yet. Run a public scan and claim it above to track
+          history here.
+        </td>
+      </tr>
+    );
+  }
+
+  return scans.map((scan) => (
+    <ScanHistoryRow
+      key={scan.scanId}
+      scan={scan}
+      matchedDomain={getMatchingManagedDomain(scan, domains)}
+      isLinking={isLinking}
+      onLinkDomain={onLinkDomain}
+    />
+  ));
+}
 
 function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) {
   const router = useRouter();
@@ -78,49 +385,35 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
   const [gradeFilter, setGradeFilter] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [unclaimedScans, setUnclaimedScans] = useState<BrowserUnclaimedScan[]>(
-    [],
-  );
-  const [unclaimedPage, setUnclaimedPage] = useState(1);
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
   const [claimErr, setClaimErr] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    const stored = listStoredScanTokens();
-    if (stored.length === 0) {
-      return;
+    if (!claimMsg) return;
+    const timer = setTimeout(() => setClaimMsg(null), 4000);
+    return () => clearTimeout(timer);
+  }, [claimMsg]);
+
+  const handleQuickScanSubmit = async (
+    event: SyntheticEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    const target = quickDomain.trim();
+    if (!target) return;
+    setQuickScanErr(null);
+    try {
+      const res = await orgScanMutation.mutateAsync(target);
+      router.push(`/scans/${res.scanId}`);
+    } catch (err: unknown) {
+      setQuickScanErr(
+        err instanceof Error ? err.message : 'Unable to start scan.',
+      );
     }
+  };
 
-    Promise.all(
-      stored.map(async ({ scanId, token }) => {
-        try {
-          const status = await fetchPublicScanStatus(scanId, token);
-          return {
-            scanId,
-            token,
-            domain: status.domain,
-            status: status.status,
-          };
-        } catch {
-          removeScanToken(scanId);
-          return null;
-        }
-      }),
-    ).then((resolved) => {
-      if (!cancelled) {
-        setUnclaimedScans(
-          resolved.filter(
-            (item): item is BrowserUnclaimedScan => item !== null,
-          ),
-        );
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const handleLinkDomain = (scanId: string, domainId: string) => {
+    linkDomainMutation.mutate({ scanId, domainId });
+  };
 
   const params = new URLSearchParams({
     organisationId: activeOrgId,
@@ -160,43 +453,16 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
       ),
   });
 
-  const claimMutation = useMutation({
-    mutationFn: ({ scanId, token }: { scanId: string; token: string }) =>
-      apiRequest<{ scanId: string; alreadyClaimed: boolean }>(
-        `/scans/${encodeURIComponent(scanId)}/claim`,
-        {
-          method: 'POST',
-          body: {
-            capabilityToken: token,
-            organisationId: activeOrgId,
-          },
-        },
-      ),
-    onSuccess: (res, variables) => {
-      removeScanToken(variables.scanId);
-      setUnclaimedScans((prev) =>
-        prev.filter((item) => item.scanId !== variables.scanId),
-      );
-      setClaimErr(null);
-      setClaimMsg(
-        res.alreadyClaimed
-          ? 'Scan was already saved to this organisation.'
-          : 'Scan saved to your organisation history.',
-      );
-      void queryClient.invalidateQueries({ queryKey: ['scans', activeOrgId] });
-    },
-    onError: (err: unknown) => {
-      setClaimMsg(null);
-      setClaimErr(err instanceof Error ? err.message : 'Unable to save scan.');
-    },
-  });
-
   const linkDomainMutation = useMutation({
     mutationFn: ({ scanId, domainId }: { scanId: string; domainId: string }) =>
       apiRequest(`/scans/${scanId}/link-domain`, {
         method: 'POST',
         body: { domainId },
       }),
+    onMutate: () => {
+      setClaimErr(null);
+      setClaimMsg(null);
+    },
     onSuccess: () => {
       setClaimErr(null);
       setClaimMsg('Scan linked to managed domain.');
@@ -234,19 +500,8 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const target = quickDomain.trim();
-              if (!target) return;
-              setQuickScanErr(null);
-              try {
-                const res = await orgScanMutation.mutateAsync(target);
-                router.push(`/scans/${res.scanId}`);
-              } catch (err: unknown) {
-                setQuickScanErr(
-                  err instanceof Error ? err.message : 'Unable to start scan.',
-                );
-              }
+            onSubmit={(event) => {
+              void handleQuickScanSubmit(event);
             }}
             className="flex items-center gap-2"
           >
@@ -255,7 +510,10 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
               required
               aria-label="Scan domain in workspace"
               value={quickDomain}
-              onChange={(e) => setQuickDomain(e.target.value)}
+              onChange={(e) => {
+                setQuickDomain(e.target.value);
+                if (quickScanErr) setQuickScanErr(null);
+              }}
               placeholder="Scan a domain (e.g. mystore.com)"
               className="w-52 rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-[13px] text-on-surface focus:border-primary focus:outline-none sm:w-60"
             />
@@ -288,179 +546,35 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
       )}
 
       {/* KPI Row */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-            Managed Domains
-          </p>
-          <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {domainsQuery.data?.total ?? 0}
-          </p>
-          <p className="mt-1 text-[12px] text-on-surface-subtle">
-            {verifiedDomains} DNS-verified
-          </p>
-        </Card>
-        <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-            Avg Health Score
-          </p>
-          <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {avgScore !== null ? `${avgScore}/100` : '—'}
-          </p>
-          <p className="mt-1 text-[12px] text-on-surface-subtle">
-            Across {scoredScans.length} scored scan(s)
-          </p>
-        </Card>
-        <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-            Claimed Scans
-          </p>
-          <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {scansQuery.data?.total ?? 0}
-          </p>
-          <p className="mt-1 text-[12px] text-on-surface-subtle">
-            Saved to organisation
-          </p>
-        </Card>
-        <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
-            Pending Alerts
-          </p>
-          <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {alertsQuery.data?.total ?? 0}
-          </p>
-          <Link
-            href="/dashboard/notifications"
-            className="mt-1 inline-block text-[12px] font-semibold text-primary hover:underline"
-          >
-            View alerts →
-          </Link>
-        </Card>
-      </div>
+      <DashboardKpiCards
+        domainCount={domainsQuery.data?.total}
+        verifiedDomainCount={verifiedDomains}
+        domainIsLoading={domainsQuery.isLoading}
+        domainHasError={Boolean(domainsQuery.error)}
+        averageScore={avgScore}
+        scoredScanCount={scoredScans.length}
+        scanCount={scansQuery.data?.total}
+        scansIsLoading={scansQuery.isLoading}
+        scansHaveError={Boolean(scansQuery.error)}
+        alertCount={alertsQuery.data?.total}
+        alertsIsLoading={alertsQuery.isLoading}
+        alertsHaveError={Boolean(alertsQuery.error)}
+      />
 
-      {/* Unsaved Browser Scans (conditional — only shown when localStorage has unclaimed tokens) */}
-      {(() => {
-        const claimedIds = new Set(scans.map((s) => s.scanId));
-        const pendingBrowserScans = unclaimedScans.filter(
-          (item) => !claimedIds.has(item.scanId),
-        );
-        if (pendingBrowserScans.length === 0 && !claimErr && !claimMsg) {
-          return null;
-        }
-        const unclaimedTotalPages = Math.max(
-          1,
-          Math.ceil(pendingBrowserScans.length / UNCLAIMED_PAGE_SIZE),
-        );
-        const safeUnclaimedPage = Math.min(unclaimedPage, unclaimedTotalPages);
-        const startIdx = (safeUnclaimedPage - 1) * UNCLAIMED_PAGE_SIZE;
-        const visibleUnclaimed = pendingBrowserScans.slice(
-          startIdx,
-          startIdx + UNCLAIMED_PAGE_SIZE,
-        );
-
-        return (
-          <Card>
-            {pendingBrowserScans.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <BookmarkPlus
-                    className="h-4 w-4 text-primary"
-                    aria-hidden="true"
-                  />
-                  <h2 className="text-[16px] font-semibold text-on-surface">
-                    Unsaved scans from this browser ({pendingBrowserScans.length})
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    for (const item of pendingBrowserScans) {
-                      removeScanToken(item.scanId);
-                    }
-                    setUnclaimedScans([]);
-                    setUnclaimedPage(1);
-                  }}
-                  className="text-[12px] font-medium text-on-surface-muted hover:text-on-surface hover:underline"
-                >
-                  Dismiss all
-                </button>
-              </div>
-            )}
-            {pendingBrowserScans.length > 0 && (
-              <p className="mt-1 text-[13px] text-on-surface-subtle">
-                Save recent public scans run in this browser permanently to your
-                organisation.
-              </p>
-            )}
-
-            {claimErr && (
-              <div className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container">
-                {claimErr}
-              </div>
-            )}
-            {claimMsg && (
-              <div className="mt-3 flex items-center gap-2 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{claimMsg}</span>
-              </div>
-            )}
-
-            {visibleUnclaimed.length > 0 && (
-              <div className="mt-4 space-y-2.5">
-                {visibleUnclaimed.map((item) => (
-                  <div
-                    key={item.scanId}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle px-4 py-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="truncate font-mono text-[14px] font-semibold text-on-surface">
-                        {item.domain}
-                      </span>
-                      <StatusBadge status={item.status} />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={claimMutation.isPending}
-                        onClick={() =>
-                          claimMutation.mutate({
-                            scanId: item.scanId,
-                            token: item.token,
-                          })
-                        }
-                      >
-                        {claimMutation.isPending
-                          ? 'Saving...'
-                          : 'Save to Organisation'}
-                      </Button>
-                      <button
-                        type="button"
-                        aria-label={`Dismiss ${item.domain}`}
-                        onClick={() => {
-                          removeScanToken(item.scanId);
-                          setUnclaimedScans((prev) =>
-                            prev.filter((x) => x.scanId !== item.scanId),
-                          );
-                        }}
-                        className="rounded-lg p-1.5 text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <Pagination
-              page={safeUnclaimedPage}
-              limit={UNCLAIMED_PAGE_SIZE}
-              total={pendingBrowserScans.length}
-              onPageChange={setUnclaimedPage}
-            />
-          </Card>
-        );
-      })()}
+      {claimErr && (
+        <div
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
+          {claimErr}
+        </div>
+      )}
+      {claimMsg && (
+        <output className="flex items-center gap-2 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{claimMsg}</span>
+        </output>
+      )}
 
       {/* Scan History Table */}
       <Card className="p-0 overflow-hidden">
@@ -468,54 +582,23 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
           <h2 className="text-[16px] font-semibold text-on-surface">
             Saved Scan History
           </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex items-center">
-              <Search
-                className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-on-surface-muted"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={domainFilter}
-                onChange={(e) => {
-                  setDomainFilter(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Filter domain..."
-                className="rounded-lg border border-outline bg-surface py-1.5 pl-8 pr-3 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-              />
-            </div>
-            <select
-              aria-label="Filter by status"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
-              }}
-              className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[13px] text-on-surface"
-            >
-              <option value="">All Statuses</option>
-              <option value="COMPLETE">COMPLETE</option>
-              <option value="PARTIAL">PARTIAL</option>
-              <option value="FAILED">FAILED</option>
-            </select>
-            <select
-              aria-label="Filter by grade"
-              value={gradeFilter}
-              onChange={(e) => {
-                setGradeFilter(e.target.value);
-                setPage(1);
-              }}
-              className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[13px] text-on-surface"
-            >
-              <option value="">All Grades</option>
-              {['A', 'B', 'C', 'D', 'E', 'F'].map((g) => (
-                <option key={g} value={g}>
-                  Grade {g}
-                </option>
-              ))}
-            </select>
-          </div>
+          <ScanHistoryFilters
+            domainFilter={domainFilter}
+            statusFilter={statusFilter}
+            gradeFilter={gradeFilter}
+            onDomainFilterChange={(value) => {
+              setDomainFilter(value);
+              setPage(1);
+            }}
+            onStatusFilterChange={(value) => {
+              setStatusFilter(value);
+              setPage(1);
+            }}
+            onGradeFilterChange={(value) => {
+              setGradeFilter(value);
+              setPage(1);
+            }}
+          />
         </div>
 
         <div className="overflow-x-auto">
@@ -530,94 +613,15 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">
-              {scans.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-5 py-10 text-center text-on-surface-muted"
-                  >
-                    No claimed scans yet. Run a public scan and claim it above
-                    to track history here.
-                  </td>
-                </tr>
-              ) : (
-                scans.map((scan) => {
-                  const matchedDomain = !scan.domainId
-                    ? domains.find(
-                        (d) => d.name.toLowerCase() === scan.domain.toLowerCase(),
-                      )
-                    : undefined;
-
-                  return (
-                    <tr key={scan.scanId} className="hover:bg-surface-subtle/60">
-                      <td className="px-5 py-3.5 font-mono font-semibold text-on-surface">
-                        <div className="flex items-center gap-2">
-                          <span>{scan.domain}</span>
-                          {scan.domainId && (
-                            <Link
-                              href={`/dashboard/domains/${scan.domainId}`}
-                              className="rounded bg-primary-container px-1.5 py-0.5 font-sans text-[10px] font-semibold text-on-primary-container hover:underline"
-                            >
-                              Managed
-                            </Link>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono">
-                        {scan.scoreTotal !== null
-                          ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
-                          : '—'}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <StatusBadge
-                          status={
-                            scan.status === 'COMPLETE'
-                              ? 'PASS'
-                              : scan.status === 'PARTIAL'
-                                ? 'WARN'
-                                : 'FAIL'
-                          }
-                        />
-                      </td>
-                      <td className="px-5 py-3.5 text-on-surface-subtle">
-                        {new Date(scan.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          {matchedDomain && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={linkDomainMutation.isPending}
-                              onClick={() =>
-                                linkDomainMutation.mutate({
-                                  scanId: scan.scanId,
-                                  domainId: matchedDomain.id,
-                                })
-                              }
-                            >
-                              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Link Domain</span>
-                            </Button>
-                          )}
-                          <Link href={`/dashboard/scans/${scan.scanId}`}>
-                            <Button size="sm" variant="secondary">
-                              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>View Report</span>
-                            </Button>
-                          </Link>
-                          <Link href={`/dashboard/fix-wizard/${scan.scanId}`}>
-                            <Button size="sm" variant="secondary">
-                              <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Fix Wizard</span>
-                            </Button>
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
+              <ScanHistoryRows
+                scans={scans}
+                domains={domains}
+                isLoading={scansQuery.isLoading}
+                error={scansQuery.error}
+                isLinking={linkDomainMutation.isPending}
+                onRetry={() => void scansQuery.refetch()}
+                onLinkDomain={handleLinkDomain}
+              />
             </tbody>
           </table>
         </div>

@@ -162,11 +162,14 @@ describe('Real subdomain discovery & registrable lookalike handling', () => {
     expect(probed).not.toContain('autodiscove.myshop.co.uk');
   });
 
-  it('LookalikeDomainsChecker returns six mixed unique candidates including a hyphen', async () => {
+  it('LookalikeDomainsChecker generates up to 24 unique candidates including hyphen/keyword variants and enriches active matches via RDAP', async () => {
     const probed: string[] = [];
     const dns = {
       resolveA: jest.fn((host: string) => {
         probed.push(host);
+        if (host === 'next-shop.co.uk') {
+          return Promise.resolve(['198.51.100.10']);
+        }
         return Promise.reject(new DnsLookupError('NXDOMAIN', 'none'));
       }),
       resolveMx: jest
@@ -176,13 +179,36 @@ describe('Real subdomain discovery & registrable lookalike handling', () => {
         .fn()
         .mockRejectedValue(new DnsLookupError('NXDOMAIN', 'none')),
     } as unknown as DnsResolver;
-    const result = await new LookalikeDomainsChecker(dns).execute(
+    const rdap = {
+      lookupDomain: jest.fn().mockResolvedValue({
+        status: 'FOUND',
+        source: 'rdap',
+        observedAt: new Date(),
+        expiresAt: '2027-01-01T00:00:00Z',
+        registeredAt: '2026-11-15T00:00:00Z',
+        registrar: 'Example Registrar',
+        domainStatus: ['active'],
+        reason: null,
+      }),
+    };
+    const result = await new LookalikeDomainsChecker(dns, rdap).execute(
       makeBaseContext('next.co.uk'),
     );
-    expect(result.evidence.sampledCount).toBe(6);
-    expect(probed).toHaveLength(6);
-    expect(new Set(probed).size).toBe(6);
+    expect(result.evidence.sampledCount).toBe(probed.length);
+    expect(probed.length).toBeGreaterThanOrEqual(12);
+    expect(probed.length).toBeLessThanOrEqual(24);
+    expect(new Set(probed).size).toBe(probed.length);
     expect(probed).not.toContain('next.co.uk');
     expect(probed.some((host) => host.includes('-'))).toBe(true);
+    expect(probed).toContain('next-shop.co.uk');
+    expect(rdap.lookupDomain).toHaveBeenCalledWith('next-shop.co.uk');
+    expect(result.evidence.activeSignals).toEqual([
+      expect.objectContaining({
+        candidate: 'next-shop.co.uk',
+        kind: 'KEYWORD',
+        registeredAt: '2026-11-15T00:00:00Z',
+        registrar: 'Example Registrar',
+      }),
+    ]);
   });
 });

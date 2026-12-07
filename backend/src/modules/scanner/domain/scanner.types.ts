@@ -72,6 +72,7 @@ export interface CheckScoreEntry {
   score: number | null;
   maxScore: number;
   includedInScore: boolean;
+  scoreReason?: string | null;
 }
 
 export interface NormalizedScoreReport {

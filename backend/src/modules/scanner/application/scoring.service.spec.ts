@@ -312,4 +312,195 @@ describe('ScoringService', () => {
     expect(report.finalScanStatus).toBe('FAILED');
     expect(report.limitations).toContain("This domain doesn't exist");
   });
+
+  describe('v1.1.0 outcome-specific scoring rules', () => {
+    it('awards 0 points for missing MTA_STS, unsigned DNSSEC, and missing CAA while preserving WARN status', () => {
+      const mtaMissing: CheckerResult = {
+        ...makeResult('MTA_STS', 'WARNING'),
+        recommendationCode: 'ADD_MTA_STS',
+        evidence: { dnsTxt: null, policyFetched: false },
+      };
+      const dnssecUnsigned: CheckerResult = {
+        ...makeResult('DNSSEC', 'WARNING'),
+        recommendationCode: 'ENABLE_DNSSEC',
+        evidence: { status: 'INSECURE', adFlag: false },
+      };
+      const caaMissing: CheckerResult = {
+        ...makeResult('CAA', 'WARNING'),
+        recommendationCode: 'ADD_CAA_RECORDS',
+        evidence: { records: [] },
+      };
+
+      const report = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          mtaMissing,
+          dnssecUnsigned,
+          caaMissing,
+        ],
+        'v1.1.0',
+      );
+
+      const mtaScore = report.perCheckScores.find(
+        (c) => c.checkType === 'MTA_STS',
+      );
+      const dnssecScore = report.perCheckScores.find(
+        (c) => c.checkType === 'DNSSEC',
+      );
+      const caaScore = report.perCheckScores.find((c) => c.checkType === 'CAA');
+
+      expect(mtaScore).toMatchObject({
+        dbStatus: 'WARN',
+        score: 0,
+        maxScore: 5,
+        includedInScore: true,
+      });
+      expect(mtaScore?.scoreReason).toContain('MTA-STS record not found');
+
+      expect(dnssecScore).toMatchObject({
+        dbStatus: 'WARN',
+        score: 0,
+        maxScore: 3,
+        includedInScore: true,
+      });
+      expect(caaScore).toMatchObject({
+        dbStatus: 'WARN',
+        score: 0,
+        maxScore: 2,
+        includedInScore: true,
+      });
+
+      // Total: (30 + 25 + 30) / (30 + 25 + 30 + 5 + 3 + 2) = 85 / 95 = 89
+      expect(report.scoreTotal).toBe(89);
+    });
+
+    it('awards partial credit for MTA_STS in testing mode, full credit on PASS, and excludes ERROR/NOT_ASSESSED', () => {
+      const mtaTesting: CheckerResult = {
+        ...makeResult('MTA_STS', 'WARNING'),
+        recommendationCode: 'ENFORCE_MTA_STS',
+        evidence: {
+          dnsTxt: 'v=STSv1; id=123',
+          policyFetched: true,
+          policy: { version: 'STSv1', mode: 'testing' },
+        },
+      };
+      const testingReport = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          mtaTesting,
+        ],
+        'v1.1.0',
+      );
+      expect(
+        testingReport.perCheckScores.find((c) => c.checkType === 'MTA_STS'),
+      ).toMatchObject({
+        dbStatus: 'WARN',
+        score: 3,
+        maxScore: 5,
+        includedInScore: true,
+      });
+
+      const passReport = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          makeResult('MTA_STS', 'PASS'),
+          makeResult('DNSSEC', 'PASS'),
+          makeResult('CAA', 'PASS'),
+        ],
+        'v1.1.0',
+      );
+      expect(
+        passReport.perCheckScores.find((c) => c.checkType === 'MTA_STS')?.score,
+      ).toBe(5);
+      expect(
+        passReport.perCheckScores.find((c) => c.checkType === 'DNSSEC')?.score,
+      ).toBe(3);
+      expect(
+        passReport.perCheckScores.find((c) => c.checkType === 'CAA')?.score,
+      ).toBe(2);
+      expect(passReport.scoreTotal).toBe(100);
+
+      const errorReport = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          makeResult('MTA_STS', 'ERROR'),
+          makeResult('DNSSEC', 'NOT_ASSESSED'),
+        ],
+        'v1.1.0',
+      );
+      expect(
+        errorReport.perCheckScores.find((c) => c.checkType === 'MTA_STS'),
+      ).toMatchObject({
+        dbStatus: 'ERROR',
+        score: null,
+        includedInScore: false,
+      });
+      expect(errorReport.scoreTotal).toBe(100);
+      expect(errorReport.assessedCount).toBe(3);
+      expect(errorReport.totalChecksCount).toBe(5);
+    });
+
+    it('excludes TLS_RPT from the score denominator as recommendation-only', () => {
+      const report = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          {
+            ...makeResult('TLS_RPT', 'WARNING'),
+            recommendationCode: 'ADD_TLS_RPT',
+          },
+        ],
+        'v1.1.0',
+      );
+
+      expect(
+        report.perCheckScores.find((c) => c.checkType === 'TLS_RPT'),
+      ).toMatchObject({
+        dbStatus: 'WARN',
+        score: null,
+        maxScore: 0,
+        includedInScore: false,
+      });
+      expect(report.scoreTotal).toBe(100);
+      expect(report.scoreDelivery).toBe(100);
+      expect(report.assessedCount).toBe(4);
+    });
+
+    it('preserves v1.0.0 legacy warning ratios for historical rule compatibility', () => {
+      const report = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          makeResult('MTA_STS', 'WARNING'),
+          makeResult('TLS_RPT', 'WARNING'),
+          makeResult('DNSSEC', 'WARNING'),
+          makeResult('CAA', 'WARNING'),
+        ],
+        'v1.0.0',
+      );
+
+      expect(
+        report.perCheckScores.find((c) => c.checkType === 'MTA_STS')?.score,
+      ).toBe(3);
+      expect(
+        report.perCheckScores.find((c) => c.checkType === 'TLS_RPT')?.score,
+      ).toBe(2);
+      expect(
+        report.perCheckScores.find((c) => c.checkType === 'DNSSEC')?.score,
+      ).toBe(2);
+      expect(
+        report.perCheckScores.find((c) => c.checkType === 'CAA')?.score,
+      ).toBe(1);
+    });
+  });
 });

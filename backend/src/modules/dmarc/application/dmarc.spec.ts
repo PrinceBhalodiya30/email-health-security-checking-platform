@@ -176,4 +176,64 @@ describe('Phase 10 DMARC Parser & Service', () => {
     expect(summary.alignmentRatePercent).toBe(80);
     expect(summary.dispositions.REJECT).toBe(3);
   });
+
+  it('still returns committed DMARC report if post-commit source analysis fails', async () => {
+    const parser = new DmarcXmlParserService();
+    const domainVerification = {
+      assertDomainVerified: jest.fn().mockResolvedValue(undefined),
+    } as unknown as DomainVerificationService;
+    const tx = {
+      dmarc_reports: {
+        create: jest.fn().mockResolvedValue({
+          id: 'rep-safe-1',
+          domain: 'mystore.com',
+          org_name: 'google.com',
+          report_id: 'r-12345',
+          record_count: 15,
+          aligned_count: 12,
+          failed_count: 3,
+        }),
+      },
+      dmarc_report_records: { createMany: jest.fn().mockResolvedValue({}) },
+      audit_logs: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      domains: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'dom-1',
+          organisation_id: 'org-1',
+          name: 'mystore.com',
+        }),
+      },
+      dmarc_reports: { findFirst: jest.fn().mockResolvedValue(null) },
+      $transaction: jest
+        .fn()
+        .mockImplementation((cb: (client: typeof tx) => unknown) => cb(tx)),
+    } as unknown as PrismaService;
+    const sourceAnalysis = {
+      analyzeReportSources: jest
+        .fn()
+        .mockRejectedValue(new Error('transient analysis error')),
+    };
+
+    const service = new DmarcService(
+      prisma,
+      parser,
+      domainVerification,
+      undefined,
+      sourceAnalysis as never,
+    );
+
+    const res = await service.ingestReport({
+      organisationId: 'org-1',
+      domainId: 'dom-1',
+      userId: 'user-1',
+      payload: Buffer.from(VALID_DMARC_XML),
+      isGzip: false,
+    });
+
+    expect(res.id).toBe('rep-safe-1');
+    expect(res.recordCount).toBe(15);
+    expect(sourceAnalysis.analyzeReportSources).toHaveBeenCalledTimes(1);
+  });
 });
