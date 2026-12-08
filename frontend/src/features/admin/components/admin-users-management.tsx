@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -21,6 +21,29 @@ export interface AdminUserItem {
   organisationCount: number;
 }
 
+interface AdminUserDetail {
+  id: string;
+  email: string;
+  name: string | null;
+  companyName: string | null;
+  role: 'USER' | 'ADMIN';
+  emailVerifiedAt: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+  organisations: Array<{
+    organisationId: string;
+    name: string;
+    role: string;
+  }>;
+  activeSessions: Array<{
+    id: string;
+    userAgent: string | null;
+    createdAt: string;
+    lastSeenAt: string | null;
+    expiresAt: string;
+  }>;
+}
+
 export function AdminUsersManagement({
   currentUser,
 }: Readonly<{ currentUser: AuthUser }>) {
@@ -32,7 +55,9 @@ export function AdminUsersManagement({
     userId: string;
     email: string;
     role: 'USER' | 'ADMIN';
+    reason: string;
   } | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -58,10 +83,18 @@ export function AdminUsersManagement({
   });
 
   const roleMutation = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: 'USER' | 'ADMIN' }) =>
+    mutationFn: ({
+      userId,
+      role,
+      reason,
+    }: {
+      userId: string;
+      role: 'USER' | 'ADMIN';
+      reason?: string;
+    }) =>
       apiRequest(`/admin/users/${userId}/role`, {
         method: 'PATCH',
-        body: { role },
+        body: { role, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
       }),
     onMutate: () => {
       setErrMsg(null);
@@ -71,11 +104,36 @@ export function AdminUsersManagement({
       setErrMsg(null);
       setStatusMsg('User platform role updated.');
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
     },
     onError: (err: unknown) => {
       setStatusMsg(null);
       setErrMsg(
         err instanceof Error ? err.message : 'Unable to update user role.',
+      );
+    },
+  });
+
+  const userDetailQuery = useQuery({
+    queryKey: ['admin-user-detail', selectedUserId],
+    enabled: Boolean(selectedUserId),
+    queryFn: () =>
+      apiRequest<AdminUserDetail>(`/admin/users/${selectedUserId}`),
+  });
+
+  const revokeSessionsMutation = useMutation({
+    mutationFn: (userId: string) =>
+      apiRequest<{ userId: string; revokedCount: number }>(
+        `/admin/users/${userId}/revoke-sessions`,
+        { method: 'POST', body: { reason: 'Admin force sign-out' } },
+      ),
+    onSuccess: (res) => {
+      setStatusMsg(`Revoked ${res.revokedCount} active session(s).`);
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
+    },
+    onError: (err: unknown) => {
+      setErrMsg(
+        err instanceof Error ? err.message : 'Unable to revoke sessions.',
       );
     },
   });
@@ -88,7 +146,7 @@ export function AdminUsersManagement({
     usersTableBody = (
       <tr>
         <td
-          colSpan={5}
+          colSpan={6}
           className="px-6 py-10 text-center text-on-surface-muted"
         >
           Loading users...
@@ -99,7 +157,7 @@ export function AdminUsersManagement({
     usersTableBody = (
       <tr>
         <td
-          colSpan={5}
+          colSpan={6}
           className="px-6 py-10 text-center text-on-surface-muted"
         >
           No users matched your search.
@@ -110,7 +168,16 @@ export function AdminUsersManagement({
     usersTableBody = users.map((u) => (
       <tr key={u.id} className="hover:bg-surface-subtle">
         <td className="whitespace-nowrap px-6 py-4 font-mono text-[12px] text-on-surface">
-          {u.email}
+          <div>{u.email}</div>
+          <span
+            className={`mt-1 inline-flex rounded-full px-2 py-0.5 font-sans text-[10px] font-semibold uppercase ${
+              u.emailVerifiedAt
+                ? 'bg-pass-container text-on-pass-container'
+                : 'bg-warn-container text-on-warn-container'
+            }`}
+          >
+            {u.emailVerifiedAt ? 'Verified' : 'Unverified'}
+          </span>
         </td>
         <td className="whitespace-nowrap px-4 py-4 text-on-surface">
           {u.name || '—'}
@@ -125,6 +192,7 @@ export function AdminUsersManagement({
                 userId: u.id,
                 email: u.email,
                 role: e.target.value as 'USER' | 'ADMIN',
+                reason: '',
               })
             }
             className="rounded border border-outline bg-surface px-3 py-1.5 font-mono text-[12px] font-semibold text-on-surface disabled:opacity-60"
@@ -136,10 +204,19 @@ export function AdminUsersManagement({
         <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
           {u.organisationCount}
         </td>
-        <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-on-surface-muted">
+        <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
           {u.lastLoginAt
             ? new Date(u.lastLoginAt).toLocaleString()
             : 'Never'}
+        </td>
+        <td className="whitespace-nowrap px-6 py-4 text-right">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setSelectedUserId(u.id)}
+          >
+            Inspect
+          </Button>
         </td>
       </tr>
     ));
@@ -172,38 +249,185 @@ export function AdminUsersManagement({
       )}
 
       {pendingRoleChange && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 border-warn/40 bg-warn-container/40 p-4">
-          <p className="text-[13px] font-medium text-on-surface">
-            Change platform role for{' '}
-            <span className="font-mono font-semibold">
-              {pendingRoleChange.email}
-            </span>{' '}
-            to <span className="font-mono font-semibold">{pendingRoleChange.role}</span>?
-          </p>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setPendingRoleChange(null)}
-              disabled={roleMutation.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={roleMutation.isPending}
-              onClick={() => {
-                const target = pendingRoleChange;
-                setPendingRoleChange(null);
-                roleMutation.mutate({
-                  userId: target.userId,
-                  role: target.role,
-                });
-              }}
-            >
-              Confirm
-            </Button>
+        <Card className="flex flex-col gap-3 border-warn/40 bg-warn-container/40 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] font-medium text-on-surface">
+              Change platform role for{' '}
+              <span className="font-mono font-semibold">
+                {pendingRoleChange.email}
+              </span>{' '}
+              to <span className="font-mono font-semibold">{pendingRoleChange.role}</span>?
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setPendingRoleChange(null)}
+                disabled={roleMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={roleMutation.isPending}
+                onClick={() => {
+                  const target = pendingRoleChange;
+                  setPendingRoleChange(null);
+                  roleMutation.mutate({
+                    userId: target.userId,
+                    role: target.role,
+                    reason: target.reason,
+                  });
+                }}
+              >
+                Confirm
+              </Button>
+            </div>
           </div>
+          <input
+            type="text"
+            aria-label="Reason for role change"
+            value={pendingRoleChange.reason}
+            onChange={(e) =>
+              setPendingRoleChange((prev) =>
+                prev ? { ...prev, reason: e.target.value } : null,
+              )
+            }
+            placeholder="Optional reason for audit log (e.g. Support onboarding)"
+            className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 text-[12px] text-on-surface"
+          />
+        </Card>
+      )}
+
+      {selectedUserId && (
+        <Card className="space-y-4 border-primary/30 p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-[16px] font-semibold text-on-surface">
+                {userDetailQuery.isLoading
+                  ? 'Loading user...'
+                  : userDetailQuery.isError
+                    ? 'Unable to load user details'
+                    : (userDetailQuery.data?.email ?? 'User details')}
+              </h2>
+              {userDetailQuery.data && (
+                <p className="mt-0.5 text-[12px] text-on-surface-muted">
+                  Role: {userDetailQuery.data.role} ·{' '}
+                  {userDetailQuery.data.emailVerifiedAt
+                    ? 'Email verified'
+                    : 'Email unverified'}{' '}
+                  · Joined{' '}
+                  {new Date(userDetailQuery.data.createdAt).toLocaleDateString()}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {userDetailQuery.isError && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void userDetailQuery.refetch()}
+                >
+                  Retry
+                </Button>
+              )}
+              {userDetailQuery.data &&
+                userDetailQuery.data.id !== currentUser.id && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={revokeSessionsMutation.isPending}
+                    onClick={() =>
+                      revokeSessionsMutation.mutate(userDetailQuery.data.id)
+                    }
+                  >
+                    {revokeSessionsMutation.isPending
+                      ? 'Revoking...'
+                      : 'Force Sign-Out Sessions'}
+                  </Button>
+                )}
+              <button
+                type="button"
+                aria-label="Close user detail"
+                onClick={() => setSelectedUserId(null)}
+                className="rounded p-1 text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {userDetailQuery.isError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+            >
+              {userDetailQuery.error instanceof Error
+                ? userDetailQuery.error.message
+                : 'Failed to load user details.'}
+            </div>
+          )}
+
+          {userDetailQuery.data && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  Organisations ({userDetailQuery.data.organisations.length})
+                </h3>
+                {userDetailQuery.data.organisations.length === 0 ? (
+                  <p className="mt-1.5 text-[12px] text-on-surface-muted">
+                    None
+                  </p>
+                ) : (
+                  <ul className="mt-1.5 space-y-1 text-[12px]">
+                    {userDetailQuery.data.organisations.map((o) => (
+                      <li
+                        key={o.organisationId}
+                        className="flex justify-between rounded bg-surface-subtle px-2.5 py-1.5"
+                      >
+                        <span className="font-medium text-on-surface">
+                          {o.name}
+                        </span>
+                        <span className="font-mono text-on-surface-muted">
+                          {o.role}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  Active Sessions ({userDetailQuery.data.activeSessions.length})
+                </h3>
+                {userDetailQuery.data.activeSessions.length === 0 ? (
+                  <p className="mt-1.5 text-[12px] text-on-surface-muted">
+                    No active sessions
+                  </p>
+                ) : (
+                  <ul className="mt-1.5 space-y-1 text-[12px]">
+                    {userDetailQuery.data.activeSessions.map((s) => (
+                      <li
+                        key={s.id}
+                        className="rounded bg-surface-subtle px-2.5 py-1.5 text-on-surface-subtle"
+                      >
+                        <p className="truncate font-mono text-[11px]">
+                          {s.userAgent || 'Unknown browser'}
+                        </p>
+                        <p className="text-[11px] text-on-surface-muted">
+                          Last seen:{' '}
+                          {s.lastSeenAt
+                            ? new Date(s.lastSeenAt).toLocaleString()
+                            : new Date(s.createdAt).toLocaleString()}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
@@ -261,8 +485,11 @@ export function AdminUsersManagement({
                 <th scope="col" className="px-4 py-3 text-right">
                   Organisations
                 </th>
-                <th scope="col" className="px-6 py-3 text-right">
+                <th scope="col" className="px-4 py-3 text-right">
                   Last Login
+                </th>
+                <th scope="col" className="px-6 py-3 text-right">
+                  Detail
                 </th>
               </tr>
             </thead>

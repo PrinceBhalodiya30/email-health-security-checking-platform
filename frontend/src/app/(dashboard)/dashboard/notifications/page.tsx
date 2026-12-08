@@ -506,7 +506,7 @@ function NotificationsContent({
               Email Alert Preferences
             </h2>
             {prefsSavedMsg && (
-              <span className="text-[12px] font-semibold text-pass">
+              <span className="text-[12px] font-semibold text-on-pass-container">
                 {prefsSavedMsg}
               </span>
             )}

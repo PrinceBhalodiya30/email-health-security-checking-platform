@@ -1,12 +1,17 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AuthUser } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
+import {
+  clearPendingClaimScan,
+  clearPendingInvite,
+} from '@/lib/auth/scan-token-store';
 
 interface UserSessionItem {
   id: string;
@@ -37,6 +42,7 @@ function SettingsContent({
   user,
   activeOrgId,
 }: Readonly<{ user: AuthUser; activeOrgId: string }>) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const activeMembership = user.memberships?.find(
     (m) => m.organisationId === activeOrgId,
@@ -52,8 +58,25 @@ function SettingsContent({
     'MEMBER',
   );
   const [pendingInvites, setPendingInvites] = useState<PendingInviteItem[]>([]);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const deleteAccount = useMutation({
+    mutationFn: () =>
+      apiRequest<{ deleted: true }>('/auth/me', {
+        method: 'DELETE',
+        skipAuthRefresh: true,
+      }),
+    onSuccess: async () => {
+      await queryClient.cancelQueries();
+      clearPendingClaimScan();
+      clearPendingInvite();
+      queryClient.clear();
+      router.replace('/');
+    },
+    onError: (e: Error) => setErrMsg(e.message),
+  });
 
   useEffect(() => {
     if (!statusMsg) return;
@@ -574,6 +597,44 @@ function SettingsContent({
           />
           <Button type="submit" disabled={createOrg.isPending}>
             {createOrg.isPending ? 'Creating...' : 'Create Organisation'}
+          </Button>
+        </form>
+      </Card>
+
+      {/* Danger Zone — Delete Account */}
+      <Card className="border-error/30 bg-error-container/20">
+        <h2 className="text-[16px] font-semibold text-on-error-container">
+          Danger Zone — Delete Account
+        </h2>
+        <p className="mt-1 text-[13px] text-on-surface-subtle">
+          Soft-delete your user account, clear your personal profile, and
+          immediately sign out of all active sessions.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (deleteConfirm === 'DELETE') {
+              setErrMsg(null);
+              deleteAccount.mutate();
+            }
+          }}
+          className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"
+        >
+          <input
+            type="text"
+            aria-label="Type DELETE to confirm account deletion"
+            value={deleteConfirm}
+            onChange={(e) => setDeleteConfirm(e.target.value)}
+            placeholder="Type DELETE to confirm"
+            className="flex-1 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] text-on-surface"
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={deleteConfirm !== 'DELETE' || deleteAccount.isPending}
+            className="border-error bg-error text-on-error hover:bg-error/90"
+          >
+            {deleteAccount.isPending ? 'Deleting...' : 'Delete Account'}
           </Button>
         </form>
       </Card>

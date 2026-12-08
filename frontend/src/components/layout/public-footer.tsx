@@ -1,25 +1,101 @@
-import { Lock } from 'lucide-react';
+import { Lock, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 
 export function PublicFooter() {
   return (
-    <footer className="border-t border-outline-subtle bg-surface-subtle">
-      <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 py-8 text-[13px] text-on-surface-muted sm:flex-row sm:items-center sm:px-8">
-        <div className="flex items-center gap-2">
-          <Lock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-          <span>
-            Read-only DNS diagnostics. We never modify your DNS records
-            automatically.
-          </span>
+    <footer className="border-t border-outline-subtle bg-surface-subtle print:hidden">
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-8">
+        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col gap-3 lg:col-span-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2 text-[15px] font-bold text-on-surface"
+            >
+              <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-on-primary">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span>DomainPulse</span>
+            </Link>
+            <p className="max-w-md text-[13px] leading-[20px] text-on-surface-muted">
+              Email health and DNS security diagnostics for online sellers.
+            </p>
+            <div className="inline-flex items-center gap-2 text-[12px] text-on-surface-subtle">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>
+                This check reads public DNS records only. It never changes your
+                DNS settings.
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+              Diagnostics
+            </h2>
+            <ul className="flex flex-col gap-2 text-[13px]">
+              <li>
+                <Link
+                  href="/#hero-scanner"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Check a domain
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/how-scoring-works"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  How scoring works
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/#faq"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Frequently asked questions
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+              Workspace
+            </h2>
+            <ul className="flex flex-col gap-2 text-[13px]">
+              <li>
+                <Link
+                  href="/login"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Sign in
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/dashboard"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Dashboard
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/dashboard/domains"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Managed domains
+                </Link>
+              </li>
+            </ul>
+          </div>
         </div>
-        <div className="flex items-center gap-4">
-          <Link
-            href="/how-scoring-works"
-            className="font-medium text-on-surface-subtle hover:text-primary hover:underline"
-          >
-            How scoring works
-          </Link>
+
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-outline-subtle pt-6 text-[12px] text-on-surface-muted">
           <span>DomainPulse — Email Health &amp; Security Platform</span>
+          <span>Read-only DNS &amp; RDAP diagnostics</span>
         </div>
       </div>
     </footer>

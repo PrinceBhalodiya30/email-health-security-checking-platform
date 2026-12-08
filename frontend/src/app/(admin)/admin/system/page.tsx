@@ -37,6 +37,7 @@ function AdminSystemContent() {
   const [pingMsg, setPingMsg] = useState<string | null>(null);
   const [pingErr, setPingErr] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(false);
 
   useEffect(() => {
     if (!pingMsg) return;
@@ -48,6 +49,20 @@ function AdminSystemContent() {
     queryKey: ['admin-queue-health'],
     queryFn: () =>
       apiRequest<AllQueuesHealthSnapshot>('/admin/system/queues'),
+    refetchInterval: autoRefresh ? 15_000 : false,
+  });
+
+  const outcomesQuery = useQuery({
+    queryKey: ['admin-system-outcomes'],
+    queryFn: () =>
+      apiRequest<{
+        windowScans: number;
+        windowFailedScans: number;
+        activeMonitors: number;
+        pendingAlerts: number;
+        lastMonitoringRunAt: string | null;
+      }>('/admin/overview?window=24h'),
+    refetchInterval: autoRefresh ? 15_000 : false,
   });
 
   const pingMutation = useMutation({
@@ -106,7 +121,7 @@ function AdminSystemContent() {
                   {q.queueName}
                 </h2>
                 <span className="text-[12px] text-on-surface-muted">
-                  {q.recentFailedJobs.length} failed
+                  {q.counts.failed} failed
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-2">
@@ -215,6 +230,12 @@ function AdminSystemContent() {
           <Activity className="h-4 w-4 text-primary" aria-hidden="true" />
           <span className="text-[14px]">
             Inspect live BullMQ worker queue counts across all platform queues.
+            {healthQuery.dataUpdatedAt > 0 && (
+              <span className="ml-2 text-[12px] text-on-surface-muted">
+                Last updated:{' '}
+                {new Date(healthQuery.dataUpdatedAt).toLocaleTimeString()}
+              </span>
+            )}
           </span>
         </div>
         <div className="flex items-center gap-2.5">
@@ -239,10 +260,22 @@ function AdminSystemContent() {
               </span>
             </span>
           )}
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-on-surface-subtle">
+            <input
+              type="checkbox"
+              checked={autoRefresh}
+              onChange={(e) => setAutoRefresh(e.target.checked)}
+              className="rounded border-outline"
+            />
+            <span>Auto-refresh (15s)</span>
+          </label>
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => void healthQuery.refetch()}
+            onClick={() => {
+              void healthQuery.refetch();
+              void outcomesQuery.refetch();
+            }}
             disabled={healthQuery.isFetching}
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -273,6 +306,45 @@ function AdminSystemContent() {
         <div className="rounded-lg border border-pass/30 bg-pass-container p-3 font-mono text-[12px] text-on-pass-container">
           {pingMsg}
         </div>
+      )}
+
+      {outcomesQuery.data && (
+        <Card className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              24h Scans
+            </p>
+            <p className="mt-1 font-mono text-[18px] font-bold text-on-surface">
+              {outcomesQuery.data.windowScans}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              24h Failed Scans
+            </p>
+            <p className="mt-1 font-mono text-[18px] font-bold text-error">
+              {outcomesQuery.data.windowFailedScans}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              Active Monitors
+            </p>
+            <p className="mt-1 font-mono text-[18px] font-bold text-on-surface">
+              {outcomesQuery.data.activeMonitors} ({outcomesQuery.data.pendingAlerts} alerts)
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              Last Monitoring Run
+            </p>
+            <p className="mt-1 text-[13px] font-medium text-on-surface">
+              {outcomesQuery.data.lastMonitoringRunAt
+                ? new Date(outcomesQuery.data.lastMonitoringRunAt).toLocaleString()
+                : 'No scheduled runs yet'}
+            </p>
+          </div>
+        </Card>
       )}
 
       {healthSection}

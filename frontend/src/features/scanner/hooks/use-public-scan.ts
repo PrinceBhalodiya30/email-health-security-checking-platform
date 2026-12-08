@@ -53,10 +53,10 @@ export function usePublicScanStatusQuery(
     refetchInterval: (query) => {
       const status = query.state.data?.status;
       if (status === 'RUNNING') {
-        return 500;
+        return 1_500;
       }
       if (status === 'QUEUED') {
-        return 1_000;
+        return 2_000;
       }
       return false;
     },

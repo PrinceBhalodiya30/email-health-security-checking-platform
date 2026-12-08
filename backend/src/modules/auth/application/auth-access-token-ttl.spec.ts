@@ -111,7 +111,10 @@ describe('Item 2: Server-side 15-minute access token TTL without schema change',
             where: Record<string, unknown>;
             data: Record<string, unknown>;
           }) => {
-            if (args.where.id !== sessionRow.id) {
+            if (args.where.id && args.where.id !== sessionRow.id) {
+              return Promise.resolve({ count: 0 });
+            }
+            if (args.where.user_id && args.where.user_id !== sessionRow.user_id) {
               return Promise.resolve({ count: 0 });
             }
             if (
@@ -127,6 +130,14 @@ describe('Item 2: Server-side 15-minute access token TTL without schema change',
       },
       audit_logs: {
         create: jest.fn().mockResolvedValue(undefined),
+      },
+      users: {
+        updateMany: jest.fn(
+          (args: { data: Record<string, unknown> }) => {
+            Object.assign(sessionRow.users, args.data);
+            return Promise.resolve({ count: 1 });
+          },
+        ),
       },
     } as unknown as PrismaService;
 
@@ -201,5 +212,17 @@ describe('Item 2: Server-side 15-minute access token TTL without schema change',
     await expect(service.refreshSession(currentRefresh)).rejects.toThrow(
       'Refresh session expired or revoked.',
     );
+  });
+
+  it('soft-deletes account, anonymizes email, and revokes active sessions', async () => {
+    const { service, sessionRow } = setupWithStatefulRepo();
+    const rawAccess = 'initial_access_token_12345678901234567890';
+
+    await service.deleteAccount('user-1');
+
+    expect(sessionRow.users.deleted_at).toBeInstanceOf(Date);
+    expect(sessionRow.users.email).toBe('deleted+user-1@deleted.invalid');
+    expect(sessionRow.revoked_at).toBeInstanceOf(Date);
+    expect(await service.authenticateAccessToken(rawAccess)).toBeNull();
   });
 });

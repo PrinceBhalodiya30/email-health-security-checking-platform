@@ -98,6 +98,7 @@ export interface AuthRepositoryPort {
     minIssuedAt?: Date,
   ): Promise<ActiveSessionRecord | null>;
   revokeSessionById(sessionId: string, actorUserId: string): Promise<void>;
+  softDeleteUserAccount?(userId: string): Promise<void>;
   recordAuditEvent(input: AuthAuditInput): Promise<void>;
   findLatestActiveMagicLinkIdByEmail?(
     email: string,

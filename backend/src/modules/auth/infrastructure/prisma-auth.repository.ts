@@ -189,7 +189,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         user = await tx.users.update({
           where: { id: user.id },
           data: {
-            ...(shouldBeAdmin ? { role: 'ADMIN' } : {}),
             email_verified_at: user.email_verified_at ?? now,
             last_login_at: now,
           },
@@ -264,7 +263,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           data: {
             google_sub: user.google_sub ?? input.googleSub,
             name: user.name ?? input.name,
-            ...(shouldBeAdmin ? { role: 'ADMIN' } : {}),
             email_verified_at: user.email_verified_at ?? now,
             last_login_at: now,
           },
@@ -424,6 +422,35 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           action: 'auth.logout',
           entity_type: 'session',
           entity_id: sessionId,
+        },
+      });
+    });
+  }
+
+  async softDeleteUserAccount(userId: string): Promise<void> {
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.users.updateMany({
+        where: { id: userId, deleted_at: null },
+        data: {
+          deleted_at: now,
+          email: `deleted+${userId}@deleted.invalid`,
+          name: null,
+          company_name: null,
+          google_sub: null,
+          updated_at: now,
+        },
+      });
+      await tx.sessions.updateMany({
+        where: { user_id: userId, revoked_at: null },
+        data: { revoked_at: now },
+      });
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: userId,
+          action: 'auth.account_deleted',
+          entity_type: 'user',
+          entity_id: userId,
         },
       });
     });

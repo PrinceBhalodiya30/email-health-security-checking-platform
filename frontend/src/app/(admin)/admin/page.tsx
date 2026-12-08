@@ -3,10 +3,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 import { AdminShell } from '@/components/layout/admin-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
+
+type OverviewWindow = '24h' | '7d' | '30d' | 'all';
 
 interface AdminOverview {
   totalUsers: number;
@@ -16,6 +19,11 @@ interface AdminOverview {
   totalScans: number;
   activeMonitors: number;
   pendingAlerts: number;
+  window?: OverviewWindow;
+  windowScans?: number;
+  windowFailedScans?: number;
+  windowNewUsers?: number;
+  lastMonitoringRunAt?: string | null;
 }
 
 interface RecentScanRow {
@@ -177,9 +185,12 @@ function RecentAuditCard({
 }
 
 function AdminOverviewContent() {
+  const [windowRange, setWindowRange] = useState<OverviewWindow>('24h');
+
   const overviewQuery = useQuery({
-    queryKey: ['admin-overview'],
-    queryFn: () => apiRequest<AdminOverview>('/admin/overview'),
+    queryKey: ['admin-overview', windowRange],
+    queryFn: () =>
+      apiRequest<AdminOverview>(`/admin/overview?window=${windowRange}`),
   });
 
   const recentScansQuery = useQuery({
@@ -213,15 +224,46 @@ function AdminOverviewContent() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="text-[13px] text-on-surface-muted">
+          Activity window for scan &amp; sign-up counts:
+        </span>
+        <div
+          role="group"
+          aria-label="Overview time range"
+          className="inline-flex rounded-full border border-outline-subtle bg-surface p-1"
+        >
+          {(['24h', '7d', '30d', 'all'] as const).map((w) => (
+            <button
+              key={w}
+              type="button"
+              onClick={() => setWindowRange(w)}
+              className={`cursor-pointer rounded-full px-3 py-1 text-[12px] font-semibold transition-colors ${
+                windowRange === w
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-muted hover:text-on-surface'
+              }`}
+            >
+              {w === 'all' ? 'All-time' : w}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* 4 KPI Cards */}
       <section
         aria-label="Platform KPIs"
         className="grid grid-cols-1 items-stretch gap-5 sm:grid-cols-2 xl:grid-cols-4"
       >
         <Card className="flex flex-col justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-            Total Users
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              Total Users
+            </span>
+            <span className="text-[11px] text-on-surface-muted">
+              +{ov?.windowNewUsers ?? 0} ({windowRange})
+            </span>
+          </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
             {overviewQuery.isLoading ? '...' : (ov?.totalUsers ?? '—')}
           </span>
@@ -235,9 +277,12 @@ function AdminOverviewContent() {
         </Card>
 
         <Card className="flex flex-col justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-            Organisations
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              Organisations
+            </span>
+            <span className="text-[11px] text-on-surface-muted">All-time</span>
+          </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
             {overviewQuery.isLoading ? '...' : (ov?.totalOrganisations ?? '—')}
           </span>
@@ -251,32 +296,43 @@ function AdminOverviewContent() {
         </Card>
 
         <Card className="flex flex-col justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-            Total Scans
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              Scans ({windowRange})
+            </span>
+            <span className="text-[11px] text-error">
+              {ov?.windowFailedScans ?? 0} failed
+            </span>
+          </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
-            {overviewQuery.isLoading ? '...' : (ov?.totalScans ?? '—')}
+            {overviewQuery.isLoading ? '...' : (ov?.windowScans ?? ov?.totalScans ?? '—')}
           </span>
           <Link
             href="/admin/organisations?tab=scans"
             className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
           >
-            <span>Public &amp; scheduled</span>
+            <span>All {ov?.totalScans ?? 0} platform scans</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </Card>
 
         <Card className="flex flex-col justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-            Verified Domains
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              Verified Domains
+            </span>
+            <span className="text-[11px] text-on-surface-muted">Active</span>
+          </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
             {overviewQuery.isLoading ? '...' : (ov?.verifiedDomains ?? '—')}
           </span>
-          <span className="text-[13px] tabular-nums text-on-surface-muted">
+          <Link
+            href="/admin/organisations"
+            className="text-[13px] tabular-nums text-primary hover:underline"
+          >
             {ov?.totalDomains ?? 0} total · {ov?.activeMonitors ?? 0} monitors ·{' '}
-            {ov?.pendingAlerts ?? 0} alerts
-          </span>
+            {ov?.pendingAlerts ?? 0} alerts →
+          </Link>
         </Card>
       </section>
 

@@ -116,7 +116,7 @@ function getCheckScoreColorClass(status?: string): string {
 
 function getEvidenceHighlightClass(highlight?: 'error' | 'warn'): string {
   if (highlight === 'error') return 'font-bold text-error';
-  if (highlight === 'warn') return 'font-semibold text-warn';
+  if (highlight === 'warn') return 'font-semibold text-on-warn-container';
   return 'text-on-surface';
 }
 

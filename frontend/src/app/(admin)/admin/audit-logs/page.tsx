@@ -184,8 +184,11 @@ function AuditLogsContent() {
                     <Fragment key={a.id}>
                       <tr className="hover:bg-surface-subtle">
                         <td className="whitespace-nowrap px-6 py-4">
-                          <span className="inline-flex rounded bg-surface-muted px-2.5 py-1 font-mono text-[12px] font-semibold text-on-surface">
-                            {a.action}
+                          <span
+                            title={a.action}
+                            className="inline-flex rounded bg-surface-muted px-2.5 py-1 text-[12px] font-semibold text-on-surface"
+                          >
+                            {formatAuditAction(a.action)}
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-4 font-mono text-[12px] text-on-surface-subtle">
@@ -206,6 +209,8 @@ function AuditLogsContent() {
                           {hasDiff ? (
                             <button
                               type="button"
+                              aria-expanded={isExpanded}
+                              aria-controls={`audit-diff-${a.id}`}
                               onClick={() =>
                                 setExpandedId(isExpanded ? null : a.id)
                               }
@@ -232,7 +237,10 @@ function AuditLogsContent() {
                         </td>
                       </tr>
                       {isExpanded && (
-                        <tr className="bg-surface-subtle">
+                        <tr
+                          id={`audit-diff-${a.id}`}
+                          className="bg-surface-subtle"
+                        >
                           <td colSpan={5} className="px-6 py-3">
                             <pre className="max-h-56 overflow-auto rounded-lg border border-outline bg-surface p-3 font-mono text-[12px] text-on-surface-subtle">
                               {JSON.stringify(
@@ -267,6 +275,25 @@ function AuditLogsContent() {
       </Card>
     </>
   );
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  'admin.user_role_updated': 'Changed platform role',
+  'admin.user_viewed': 'Viewed user detail',
+  'admin.user_sessions_revoked': 'Revoked user sessions',
+  'admin.organisation_viewed': 'Viewed organisation',
+  'admin.scan_viewed': 'Viewed scan detail',
+  'auth.magic_link_verified': 'Signed in (magic link)',
+  'auth.google_oauth_verified': 'Signed in (Google)',
+  'auth.logout': 'Signed out',
+  'auth.account_deleted': 'Deleted account',
+  'auth.refresh_token_reuse_detected': 'Refresh token reuse detected',
+  'auth.magic_link_blocked_policy': 'Blocked disposable sign-in',
+  'auth.magic_link_delivery_failed': 'Magic-link delivery failed',
+};
+
+function formatAuditAction(action: string): string {
+  return ACTION_LABELS[action] ?? action;
 }
 
 export default function AdminAuditLogsPage() {

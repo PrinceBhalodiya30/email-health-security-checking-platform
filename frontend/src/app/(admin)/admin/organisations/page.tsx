@@ -54,10 +54,35 @@ interface AdminScanItem {
   status: string;
   scoreTotal: number | null;
   grade: string | null;
+  rulesVersion?: string | null;
   isAnonymous: boolean;
   organisationName: string | null;
   failureReason: string | null;
   createdAt: string;
+}
+
+interface AdminScanDetail {
+  scanId: string;
+  domain: string;
+  status: string;
+  scoreTotal: number | null;
+  scoreDelivery: number | null;
+  scoreSecurity: number | null;
+  grade: string | null;
+  rulesVersion: string | null;
+  failureReason: string | null;
+  organisationName: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  checks: Array<{
+    checkType: string;
+    category: string;
+    status: string;
+    score: number | null;
+    maxScore: number | null;
+    summary: string | null;
+    details?: Record<string, unknown> | null;
+  }>;
 }
 
 function getAdminDomainSummary(domain: AdminOrgDetail['domains'][number]): string {
@@ -382,15 +407,17 @@ function PlatformScanRows({
   scans,
   isLoading,
   error,
+  onInspect,
 }: Readonly<{
   scans: AdminScanItem[];
   isLoading: boolean;
   error: unknown;
+  onInspect: (scanId: string) => void;
 }>) {
   if (isLoading) {
     return (
       <tr>
-        <td colSpan={5} className="px-6 py-10 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-6 py-10 text-center text-on-surface-muted">
           Loading platform scans...
         </td>
       </tr>
@@ -399,7 +426,7 @@ function PlatformScanRows({
   if (error) {
     return (
       <tr>
-        <td colSpan={5} className="px-6 py-10 text-center text-error">
+        <td colSpan={6} className="px-6 py-10 text-center text-error">
           {error instanceof Error
             ? error.message
             : 'Unable to load platform scans.'}
@@ -410,7 +437,7 @@ function PlatformScanRows({
   if (scans.length === 0) {
     return (
       <tr>
-        <td colSpan={5} className="px-6 py-10 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-6 py-10 text-center text-on-surface-muted">
           No scans matched your filters.
         </td>
       </tr>
@@ -438,8 +465,17 @@ function PlatformScanRows({
       <td className="whitespace-nowrap px-4 py-4 text-on-surface-subtle">
         {scan.organisationName ?? 'Anonymous'}
       </td>
-      <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-on-surface-muted">
+      <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
         {new Date(scan.createdAt).toLocaleString()}
+      </td>
+      <td className="whitespace-nowrap px-6 py-4 text-right">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onInspect(scan.scanId)}
+        >
+          Inspect
+        </Button>
       </td>
     </tr>
   ));
@@ -458,6 +494,10 @@ function OrganisationsAndScansContent() {
   const [scanStatus, setScanStatus] = useState('ALL');
   const [scanScope, setScanScope] = useState('ALL');
   const [scanPage, setScanPage] = useState(1);
+  const [selectedScanId, setSelectedScanId] = useState<string | null>(null);
+  const [expandedScanCheck, setExpandedScanCheck] = useState<string | null>(
+    null,
+  );
 
   const SUB_LIST_PAGE_SIZE = 5;
   const [memberPage, setMemberPage] = useState(1);
@@ -507,6 +547,13 @@ function OrganisationsAndScansContent() {
         `/admin/scans?${params.toString()}`,
       );
     },
+  });
+
+  const scanDetailQuery = useQuery({
+    queryKey: ['admin-scan-detail', selectedScanId],
+    queryFn: () =>
+      apiRequest<AdminScanDetail>(`/admin/scans/${selectedScanId}`),
+    enabled: Boolean(selectedScanId),
   });
 
   const orgs = orgsQuery.data?.items ?? [];
@@ -712,6 +759,126 @@ function OrganisationsAndScansContent() {
             </div>
           )}
 
+          {selectedScanId && (
+            <Card className="space-y-4 border-primary/30 p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="font-mono text-[16px] font-semibold text-on-surface">
+                    {scanDetailQuery.isLoading
+                      ? 'Loading scan...'
+                      : scanDetailQuery.isError
+                        ? 'Unable to load scan details'
+                        : (scanDetailQuery.data?.domain ?? 'Scan details')}
+                  </h2>
+                  {scanDetailQuery.data && (
+                    <p className="mt-0.5 text-[12px] text-on-surface-muted">
+                      Status: {scanDetailQuery.data.status} · Score:{' '}
+                      {scanDetailQuery.data.scoreTotal ?? '—'}/100 (
+                      {scanDetailQuery.data.grade ?? '—'}) · Delivery:{' '}
+                      {scanDetailQuery.data.scoreDelivery ?? '—'} · Security:{' '}
+                      {scanDetailQuery.data.scoreSecurity ?? '—'} · Rules:{' '}
+                      {scanDetailQuery.data.rulesVersion ?? 'legacy'}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {scanDetailQuery.isError && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void scanDetailQuery.refetch()}
+                    >
+                      Retry
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close scan detail"
+                    onClick={() => {
+                      setSelectedScanId(null);
+                      setExpandedScanCheck(null);
+                    }}
+                    className="rounded p-1 text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {scanDetailQuery.isError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+                >
+                  {scanDetailQuery.error instanceof Error
+                    ? scanDetailQuery.error.message
+                    : 'Failed to load scan details.'}
+                </div>
+              )}
+
+              {scanDetailQuery.data && (
+                <div className="divide-y divide-outline-subtle rounded-lg border border-outline-subtle">
+                  {scanDetailQuery.data.checks.length === 0 ? (
+                    <p className="p-4 text-[12px] text-on-surface-muted">
+                      No per-check records persisted for this scan.
+                    </p>
+                  ) : (
+                    scanDetailQuery.data.checks.map((chk) => {
+                      const hasDetails =
+                        chk.details !== undefined &&
+                        chk.details !== null &&
+                        Object.keys(chk.details).length > 0;
+                      const isExpanded = expandedScanCheck === chk.checkType;
+                      return (
+                        <div key={chk.checkType} className="px-4 py-2.5 text-[12px]">
+                          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold text-on-surface">
+                                {chk.checkType}
+                              </span>{' '}
+                              <span className="text-on-surface-muted">
+                                ({chk.status})
+                              </span>
+                              {chk.summary && (
+                                <p className="mt-0.5 text-on-surface-subtle">
+                                  {chk.summary}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-3">
+                              <span className="font-mono text-on-surface">
+                                {chk.score ?? '—'}/{chk.maxScore ?? '—'}
+                              </span>
+                              {hasDetails && (
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  onClick={() =>
+                                    setExpandedScanCheck(
+                                      isExpanded ? null : chk.checkType,
+                                    )
+                                  }
+                                  className="text-[11px] font-semibold text-primary hover:underline"
+                                >
+                                  {isExpanded ? 'Hide evidence' : 'Evidence'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {isExpanded && hasDetails && (
+                            <pre className="mt-2 max-h-48 overflow-auto rounded border border-outline-subtle bg-surface-subtle p-2.5 font-mono text-[11px] text-on-surface-subtle">
+                              {JSON.stringify(chk.details, null, 2)}
+                            </pre>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </Card>
+          )}
+
           <Card className="overflow-hidden p-0">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
@@ -729,8 +896,11 @@ function OrganisationsAndScansContent() {
                     <th scope="col" className="px-4 py-3">
                       Scope
                     </th>
-                    <th scope="col" className="px-6 py-3 text-right">
+                    <th scope="col" className="px-4 py-3 text-right">
                       Timestamp
+                    </th>
+                    <th scope="col" className="px-6 py-3 text-right">
+                      Detail
                     </th>
                   </tr>
                 </thead>
@@ -739,6 +909,7 @@ function OrganisationsAndScansContent() {
                     scans={scans}
                     isLoading={scansQuery.isLoading}
                     error={scansQuery.error}
+                    onInspect={setSelectedScanId}
                   />
                 </tbody>
               </table>

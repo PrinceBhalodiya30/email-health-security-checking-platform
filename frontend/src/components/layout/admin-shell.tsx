@@ -2,12 +2,13 @@
 
 import {
   Activity,
-  ArrowRight,
+  BellRing,
   Building2,
   Cpu,
   Loader2,
   LogOut,
   Radar,
+  ShieldAlert,
   ShieldCheck,
   ShieldEllipsis,
   Users,
@@ -52,6 +53,18 @@ function AdminSidebarNav() {
       label: 'All Domain Scans',
       icon: Radar,
       active: pathname === '/admin/organisations' && activeTab === 'scans',
+    },
+    {
+      href: '/admin/monitoring',
+      label: 'Monitoring',
+      icon: BellRing,
+      active: pathname === '/admin/monitoring',
+    },
+    {
+      href: '/admin/abuse',
+      label: 'Abuse & Traffic',
+      icon: ShieldAlert,
+      active: pathname === '/admin/abuse',
     },
     {
       href: '/admin/audit-logs',
@@ -149,16 +162,6 @@ export function AdminShell({
           <Suspense fallback={<div className="h-40" />}>
             <AdminSidebarNav />
           </Suspense>
-        </div>
-
-        <div className="mt-4 border-t border-outline-subtle pt-4">
-          <Link
-            href="/dashboard"
-            className="flex items-center justify-between gap-2 rounded-lg border border-outline bg-surface-subtle px-3 py-2 text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-muted"
-          >
-            <span>Switch to Customer Workspace</span>
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </Link>
         </div>
       </aside>
 

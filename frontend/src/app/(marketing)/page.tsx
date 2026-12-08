@@ -127,8 +127,8 @@ export default function LandingPage() {
                     aria-hidden="true"
                   />
                   <span>
-                    Plain-English verdict at the top (&ldquo;2 urgent things to
-                    fix first&rdquo;)
+                    Plain-English verdict at the top (&ldquo;Example report: two
+                    items marked urgent&rdquo;)
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -177,12 +177,15 @@ export default function LandingPage() {
                   </span>
                 </div>
                 <span className="text-[13px] font-semibold tabular-nums text-on-surface">
-                  Grade B • 82/100
+                  Grade B • 82/100{' '}
+                  <span className="font-normal text-on-surface-muted">
+                    (illustrative)
+                  </span>
                 </span>
               </div>
 
               <p className="text-[15px] font-semibold text-on-surface">
-                2 urgent things to fix first
+                Example report: two items marked urgent
               </p>
 
               <div className="divide-y divide-outline-subtle overflow-hidden rounded-lg border border-outline-subtle">
@@ -227,6 +230,16 @@ export default function LandingPage() {
                     Custom selector in use
                   </span>
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5 rounded-lg bg-warn-container p-3.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-on-warn-container">
+                  Example spoofed message (illustrative)
+                </span>
+                <p className="font-mono text-[12px] text-on-surface">
+                  From: billing@example.com — Subject: Urgent: Update your order
+                  payment details
+                </p>
               </div>
 
               <div className="flex flex-col gap-1.5 rounded-lg bg-surface-subtle p-3.5">

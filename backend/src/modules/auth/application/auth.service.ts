@@ -492,6 +492,10 @@ export class AuthService {
     await this.authRepository.revokeSessionById(sessionId, userId);
   }
 
+  async deleteAccount(userId: string): Promise<void> {
+    await this.authRepository.softDeleteUserAccount?.(userId);
+  }
+
   getCurrentUserProfile(
     userId: string,
   ): Promise<AuthenticatedUserProfileRecord> {

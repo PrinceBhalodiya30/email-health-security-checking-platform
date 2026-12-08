@@ -60,10 +60,29 @@ export class AdminListQueryDto {
   @IsOptional()
   @IsIn(['anonymous', 'organisation'])
   scope?: 'anonymous' | 'organisation';
+
+  @ApiPropertyOptional({ enum: ['true', 'false'] })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  failingOnly?: 'true' | 'false';
 }
 
 export class AdminUpdateUserRoleDto {
   @ApiProperty({ enum: ['USER', 'ADMIN'] })
   @IsIn(['USER', 'ADMIN'])
   role!: 'USER' | 'ADMIN';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(240)
+  reason?: string;
+}
+
+export class AdminRevokeSessionsDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(240)
+  reason?: string;
 }

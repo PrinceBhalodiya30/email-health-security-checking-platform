@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpException,
@@ -301,6 +302,21 @@ export class AuthController {
       },
       { excludeExtraneousValues: true },
     );
+  }
+
+  @Delete('me')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthGuard, CsrfGuard)
+  @ApiOperation({
+    summary: 'Soft-delete current user account and revoke all active sessions',
+  })
+  async deleteMe(
+    @CurrentUser() user: AuthenticatedContext,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ deleted: true }> {
+    await this.authService.deleteAccount(user.userId);
+    this.clearSessionCookies(res);
+    return { deleted: true };
   }
 
   private baseCookieOptions(httpOnly: boolean): CookieOptions {

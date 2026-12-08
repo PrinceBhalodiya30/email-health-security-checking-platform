@@ -13,7 +13,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: 'MX @',
     category: 'DELIVERY',
     description:
-      'Shows where your store receives incoming emails (like customer replies and order bounces) so messages never get lost.',
+      'Shows which mail servers your domain lists for incoming email. A valid setup helps other mail systems route messages.',
   },
   {
     checkType: 'SPF',
@@ -29,7 +29,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: '_domainkey TXT',
     category: 'SECURITY',
     description:
-      'Adds a digital signature to your outgoing emails so Gmail and Outlook know the message truly came from your store.',
+      'Adds a signature mail providers can use to check whether a message matches your domain’s signing setup.',
   },
   {
     checkType: 'DMARC',
@@ -37,7 +37,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: '_dmarc TXT',
     category: 'SECURITY',
     description:
-      'Tells inbox providers to block or quarantine fake phishing emails when scammers try to impersonate your store.',
+      'Tells participating mail providers what action to take when a message fails your DMARC policy.',
   },
   {
     checkType: 'MTA_STS',
@@ -45,7 +45,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: '_mta-sts + HTTPS',
     category: 'DELIVERY',
     description:
-      'Requires encrypted TLS connections when other mail servers deliver email to your domain, preventing eavesdropping.',
+      'Requires supporting mail servers to use encrypted TLS connections when delivering email to your domain.',
   },
   {
     checkType: 'TLS_RPT',
@@ -61,7 +61,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: 'Validating DoH',
     category: 'SECURITY',
     description:
-      'Digitally signs your domain DNS records so attackers cannot secretly redirect your website or email traffic.',
+      'Checks whether DNSSEC signatures are present and validate for your domain; DNSSEC does not prevent every redirection or attack.',
   },
   {
     checkType: 'CAA',
@@ -85,7 +85,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: 'Typo / TLD sample',
     category: 'SECURITY',
     description:
-      'Checks a small sample of typo or alternate-ending domains (like .co or .net) to spot potential brand impersonation.',
+      'Checks a limited sample of similar domains. This can surface possible lookalikes, but it cannot find every impersonating domain.',
   },
   {
     checkType: 'FORGOTTEN_SERVICES',
@@ -93,7 +93,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: 'Subdomain CNAMEs',
     category: 'SECURITY',
     description:
-      'Checks if old subdomains still point to deleted third-party services that attackers could claim and hijack.',
+      'Flags certain DNS records that may point to a service that is no longer configured. Confirm with your provider before changing them.',
   },
   {
     checkType: 'DOMAIN_EXPIRY',
@@ -101,7 +101,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: 'RDAP',
     category: 'SECURITY',
     description:
-      'Checks when your domain registration expires so your storefront and store emails never go offline unexpectedly.',
+      'Shows the registration expiry information we could retrieve. Renew with your registrar before the date shown.',
   },
 ];
 
