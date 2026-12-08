@@ -11,7 +11,6 @@ export type PublicScanStatus =
 
 export interface PublicScanRecord {
   id: string;
-  organisationId: string | null;
   userId: string | null;
   normalizedDomain: string;
   status: PublicScanStatus;

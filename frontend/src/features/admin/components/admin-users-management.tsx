@@ -18,7 +18,7 @@ export interface AdminUserItem {
   emailVerifiedAt: string | null;
   lastLoginAt: string | null;
   createdAt: string;
-  organisationCount: number;
+  domainCount: number;
 }
 
 interface AdminUserDetail {
@@ -30,10 +30,12 @@ interface AdminUserDetail {
   emailVerifiedAt: string | null;
   lastLoginAt: string | null;
   createdAt: string;
-  organisations: Array<{
-    organisationId: string;
+  domains: Array<{
+    id: string;
     name: string;
-    role: string;
+    verifiedAt: string | null;
+    currentScore: number | null;
+    currentGrade: string | null;
   }>;
   activeSessions: Array<{
     id: string;
@@ -202,7 +204,7 @@ export function AdminUsersManagement({
           </select>
         </td>
         <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
-          {u.organisationCount}
+          {u.domainCount}
         </td>
         <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
           {u.lastLoginAt
@@ -220,6 +222,13 @@ export function AdminUsersManagement({
         </td>
       </tr>
     ));
+  }
+
+  let userDetailTitle = userDetailQuery.data?.email ?? 'User details';
+  if (userDetailQuery.isLoading) {
+    userDetailTitle = 'Loading user...';
+  } else if (userDetailQuery.isError) {
+    userDetailTitle = 'Unable to load user details';
   }
 
   return (
@@ -304,11 +313,7 @@ export function AdminUsersManagement({
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="text-[16px] font-semibold text-on-surface">
-                {userDetailQuery.isLoading
-                  ? 'Loading user...'
-                  : userDetailQuery.isError
-                    ? 'Unable to load user details'
-                    : (userDetailQuery.data?.email ?? 'User details')}
+                {userDetailTitle}
               </h2>
               {userDetailQuery.data && (
                 <p className="mt-0.5 text-[12px] text-on-surface-muted">
@@ -372,24 +377,24 @@ export function AdminUsersManagement({
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                  Organisations ({userDetailQuery.data.organisations.length})
+                  Domains ({userDetailQuery.data.domains.length})
                 </h3>
-                {userDetailQuery.data.organisations.length === 0 ? (
+                {userDetailQuery.data.domains.length === 0 ? (
                   <p className="mt-1.5 text-[12px] text-on-surface-muted">
                     None
                   </p>
                 ) : (
                   <ul className="mt-1.5 space-y-1 text-[12px]">
-                    {userDetailQuery.data.organisations.map((o) => (
+                    {userDetailQuery.data.domains.map((d) => (
                       <li
-                        key={o.organisationId}
+                        key={d.id}
                         className="flex justify-between rounded bg-surface-subtle px-2.5 py-1.5"
                       >
                         <span className="font-medium text-on-surface">
-                          {o.name}
+                          {d.name}
                         </span>
                         <span className="font-mono text-on-surface-muted">
-                          {o.role}
+                          {d.verifiedAt ? 'VERIFIED' : 'PENDING'}
                         </span>
                       </li>
                     ))}
@@ -464,6 +469,19 @@ export function AdminUsersManagement({
             <option value="ADMIN">ADMIN</option>
             <option value="USER">USER</option>
           </select>
+          {(search || roleFilter !== 'ALL') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setRoleFilter('ALL');
+                setPage(1);
+              }}
+              className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       </Card>
 
@@ -483,7 +501,7 @@ export function AdminUsersManagement({
                   Platform Role
                 </th>
                 <th scope="col" className="px-4 py-3 text-right">
-                  Organisations
+                  Domains
                 </th>
                 <th scope="col" className="px-4 py-3 text-right">
                   Last Login

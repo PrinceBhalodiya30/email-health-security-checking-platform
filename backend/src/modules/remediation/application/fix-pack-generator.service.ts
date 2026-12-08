@@ -52,7 +52,7 @@ export class FixPackGeneratorService {
   ) {}
 
   async generateAndStore(
-    organisationId: string,
+    userId: string,
     plan: FixPlanDomain,
     format: string,
     ttlHours = 24 * 7,
@@ -64,7 +64,7 @@ export class FixPackGeneratorService {
     const spec = FORMAT_MAP[format];
     const buffer = this.renderBuffer(plan, format);
     const fileName = `fix-pack-${plan.domain.replace(/[^a-z0-9.-]/gi, '_')}.${spec.ext}`;
-    const storageKey = `org-${organisationId}/plan-${plan.id}/fix-pack.${spec.ext}`;
+    const storageKey = `user-${userId}/plan-${plan.id}/fix-pack.${spec.ext}`;
 
     const storage = await this.storage.putObject({
       storageKey,
@@ -115,21 +115,20 @@ export class FixPackGeneratorService {
     for (const step of plan.steps) {
       lines.push(
         `[${step.stepOrder}] ${step.checkType} (${step.timing}) — ${step.title}`,
+        `Location: ${step.location}`,
+        `Risk: ${step.risk}`,
       );
-      lines.push(`Location: ${step.location}`);
-      lines.push(`Risk: ${step.risk}`);
       if (step.recordText) {
         lines.push(`Suggested Record: ${step.recordText}`);
       }
-      lines.push(`Instructions: ${step.instructions.join(' ')}`);
-      lines.push('');
+      lines.push(`Instructions: ${step.instructions.join(' ')}`, '');
     }
 
     return Buffer.from(lines.join('\n'), 'utf8');
   }
 
   private csvEscape(value: string): string {
-    const escaped = value.replace(/"/g, '""');
+    const escaped = value.replaceAll('"', '""');
     return `"${escaped}"`;
   }
 }

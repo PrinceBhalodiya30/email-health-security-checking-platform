@@ -38,7 +38,7 @@ export interface RecoverStaleRunsPayload extends BaseJobPayload {
 export interface RunMonitoringDomainPayload extends BaseJobPayload {
   monitoringDomainId: string;
   domainId: string;
-  organisationId: string;
+  userId: string;
   domain: string;
 }
 

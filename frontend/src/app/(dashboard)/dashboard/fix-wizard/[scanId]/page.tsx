@@ -9,7 +9,7 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { useCreateOrgScanMutation } from '@/features/scanner/hooks/use-public-scan';
+import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
 
 interface FixPlanStep {
@@ -34,14 +34,14 @@ interface FixPlanView {
 
 function FixWizardContent({
   scanId,
-  activeOrgId,
-}: Readonly<{ scanId: string; activeOrgId: string }>) {
+  userId,
+}: Readonly<{ scanId: string; userId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rescanErr, setRescanErr] = useState<string | null>(null);
   const [stepErr, setStepErr] = useState<string | null>(null);
-  const rescanMutation = useCreateOrgScanMutation(activeOrgId);
+  const rescanMutation = useCreateUserScanMutation(userId);
 
   const planQuery = useQuery({
     queryKey: ['fix-plan', scanId],
@@ -283,8 +283,8 @@ export default function FixWizardPage() {
 
   return (
     <DashboardShell>
-      {({ activeOrgId }) => (
-        <FixWizardContent scanId={scanId} activeOrgId={activeOrgId} />
+      {({ user }) => (
+        <FixWizardContent scanId={scanId} userId={user.id} />
       )}
     </DashboardShell>
   );

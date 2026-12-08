@@ -7,6 +7,7 @@ import {
   Link2,
   Radar,
   Search,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -16,14 +17,18 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
-import { useCreateOrgScanMutation } from '@/features/scanner/hooks/use-public-scan';
+import { useToast } from '@/components/ui/toast';
+import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { apiRequest } from '@/lib/api/client';
 
 interface ScanHistoryItem {
   scanId: string;
   domain: string;
   domainId: string | null;
+  source?: string;
+  canDelete?: boolean;
   status: string;
   scoreTotal: number | null;
   scoreDelivery: number | null;
@@ -134,7 +139,7 @@ function DashboardKpiCards({
         <p className="mt-1 text-[12px] text-on-surface-subtle">
           {scansHaveError
             ? 'Unable to load scan count'
-            : 'Saved to organisation'}
+            : 'Saved to your account'}
         </p>
       </Card>
       <Card>
@@ -170,6 +175,7 @@ function ScanHistoryFilters({
   onDomainFilterChange,
   onStatusFilterChange,
   onGradeFilterChange,
+  onClearFilters,
 }: Readonly<{
   domainFilter: string;
   statusFilter: string;
@@ -177,7 +183,9 @@ function ScanHistoryFilters({
   onDomainFilterChange: (value: string) => void;
   onStatusFilterChange: (value: string) => void;
   onGradeFilterChange: (value: string) => void;
+  onClearFilters: () => void;
 }>) {
+  const hasFilters = Boolean(domainFilter || statusFilter || gradeFilter);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative flex items-center">
@@ -217,6 +225,11 @@ function ScanHistoryFilters({
           </option>
         ))}
       </select>
+      {hasFilters && (
+        <Button size="sm" variant="ghost" onClick={onClearFilters}>
+          Clear filters
+        </Button>
+      )}
     </div>
   );
 }
@@ -241,12 +254,16 @@ function ScanHistoryRow({
   scan,
   matchedDomain,
   isLinking,
+  isDeleting,
   onLinkDomain,
+  onDeleteScan,
 }: Readonly<{
   scan: ScanHistoryItem;
   matchedDomain: ManagedDomainSummary | undefined;
   isLinking: boolean;
+  isDeleting: boolean;
   onLinkDomain: (scanId: string, domainId: string) => void;
+  onDeleteScan: (scanId: string, domain: string) => void;
 }>) {
   return (
     <tr className="hover:bg-surface-subtle/60">
@@ -299,6 +316,19 @@ function ScanHistoryRow({
               <span>Fix Wizard</span>
             </Button>
           </Link>
+          {scan.canDelete !== false && scan.source !== 'MONITOR' && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={isDeleting}
+              aria-label={`Delete scan for ${scan.domain}`}
+              onClick={() => onDeleteScan(scan.scanId, scan.domain)}
+              className="text-error hover:bg-error-container hover:text-on-error-container"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Delete</span>
+            </Button>
+          )}
         </div>
       </td>
     </tr>
@@ -311,16 +341,20 @@ function ScanHistoryRows({
   isLoading,
   error,
   isLinking,
+  isDeleting,
   onRetry,
   onLinkDomain,
+  onDeleteScan,
 }: Readonly<{
   scans: ScanHistoryItem[];
   domains: ManagedDomainSummary[];
   isLoading: boolean;
   error: unknown;
   isLinking: boolean;
+  isDeleting: boolean;
   onRetry: () => void;
   onLinkDomain: (scanId: string, domainId: string) => void;
+  onDeleteScan: (scanId: string, domain: string) => void;
 }>) {
   if (isLoading) {
     return (
@@ -369,17 +403,20 @@ function ScanHistoryRows({
       scan={scan}
       matchedDomain={getMatchingManagedDomain(scan, domains)}
       isLinking={isLinking}
+      isDeleting={isDeleting}
       onLinkDomain={onLinkDomain}
+      onDeleteScan={onDeleteScan}
     />
   ));
 }
 
-function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) {
+function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
   const [quickDomain, setQuickDomain] = useState('');
   const [quickScanErr, setQuickScanErr] = useState<string | null>(null);
-  const orgScanMutation = useCreateOrgScanMutation(activeOrgId);
+  const userScanMutation = useCreateUserScanMutation(userId);
   const [domainFilter, setDomainFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [gradeFilter, setGradeFilter] = useState('');
@@ -387,6 +424,10 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
   const [pageSize, setPageSize] = useState(10);
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
   const [claimErr, setClaimErr] = useState<string | null>(null);
+  const [pendingDeleteScan, setPendingDeleteScan] = useState<{
+    scanId: string;
+    domain: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!claimMsg) return;
@@ -402,7 +443,7 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
     if (!target) return;
     setQuickScanErr(null);
     try {
-      const res = await orgScanMutation.mutateAsync(target);
+      const res = await userScanMutation.mutateAsync(target);
       router.push(`/scans/${res.scanId}`);
     } catch (err: unknown) {
       setQuickScanErr(
@@ -416,7 +457,6 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
   };
 
   const params = new URLSearchParams({
-    organisationId: activeOrgId,
     limit: String(pageSize),
     page: String(page),
   });
@@ -427,7 +467,7 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
   const scansQuery = useQuery({
     queryKey: [
       'scans',
-      activeOrgId,
+      userId,
       domainFilter,
       statusFilter,
       gradeFilter,
@@ -438,19 +478,17 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
   });
 
   const domainsQuery = useQuery({
-    queryKey: ['domains', activeOrgId],
+    queryKey: ['domains', userId],
     queryFn: () =>
       apiRequest<PaginatedResponse<ManagedDomainSummary>>(
-        `/organisations/${activeOrgId}/domains?page=1&limit=100`,
+        '/domains?page=1&limit=100',
       ),
   });
 
   const alertsQuery = useQuery({
-    queryKey: ['alerts-count', activeOrgId],
+    queryKey: ['alerts-count', userId],
     queryFn: () =>
-      apiRequest<AlertsSummary>(
-        `/organisations/${activeOrgId}/notifications/alerts?status=PENDING&limit=1`,
-      ),
+      apiRequest<AlertsSummary>('/notifications/alerts?status=PENDING&limit=1'),
   });
 
   const linkDomainMutation = useMutation({
@@ -466,13 +504,40 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
     onSuccess: () => {
       setClaimErr(null);
       setClaimMsg('Scan linked to managed domain.');
-      void queryClient.invalidateQueries({ queryKey: ['scans', activeOrgId] });
+      void queryClient.invalidateQueries({ queryKey: ['scans', userId] });
     },
     onError: (err: unknown) => {
       setClaimMsg(null);
       setClaimErr(err instanceof Error ? err.message : 'Unable to link domain.');
     },
   });
+
+  const deleteScanMutation = useMutation({
+    mutationFn: (scanId: string) =>
+      apiRequest(`/scans/${scanId}`, {
+        method: 'DELETE',
+      }),
+    onMutate: () => {
+      setClaimErr(null);
+      setClaimMsg(null);
+    },
+    onSuccess: () => {
+      setPendingDeleteScan(null);
+      showToast('Scan removed from history.', 'success');
+      void queryClient.invalidateQueries({ queryKey: ['scans', userId] });
+    },
+    onError: (err: unknown) => {
+      setPendingDeleteScan(null);
+      showToast(
+        err instanceof Error ? err.message : 'Unable to delete scan.',
+        'error',
+      );
+    },
+  });
+
+  const handleDeleteScan = (scanId: string, domain: string) => {
+    setPendingDeleteScan({ scanId, domain });
+  };
 
   const scans = scansQuery.data?.items ?? [];
   const domains = domainsQuery.data?.items ?? [];
@@ -495,7 +560,7 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
           </h1>
           <p className="mt-1 text-[14px] text-on-surface-subtle">
             Claimed scans, managed domains, and email security posture for your
-            organisation.
+            account.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -520,11 +585,11 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
             <Button
               type="submit"
               size="sm"
-              disabled={orgScanMutation.isPending}
+              disabled={userScanMutation.isPending}
             >
               <Radar className="h-4 w-4" aria-hidden="true" />
               <span>
-                {orgScanMutation.isPending ? 'Starting...' : 'Run Scan'}
+                {userScanMutation.isPending ? 'Starting...' : 'Run Scan'}
               </span>
             </Button>
           </form>
@@ -598,6 +663,12 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
               setGradeFilter(value);
               setPage(1);
             }}
+            onClearFilters={() => {
+              setDomainFilter('');
+              setStatusFilter('');
+              setGradeFilter('');
+              setPage(1);
+            }}
           />
         </div>
 
@@ -619,8 +690,10 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
                 isLoading={scansQuery.isLoading}
                 error={scansQuery.error}
                 isLinking={linkDomainMutation.isPending}
+                isDeleting={deleteScanMutation.isPending}
                 onRetry={() => void scansQuery.refetch()}
                 onLinkDomain={handleLinkDomain}
+                onDeleteScan={handleDeleteScan}
               />
             </tbody>
           </table>
@@ -639,6 +712,25 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
           isLoading={scansQuery.isFetching}
         />
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteScan)}
+        title="Remove scan from history?"
+        description={
+          pendingDeleteScan
+            ? `This will permanently remove the scan for ${pendingDeleteScan.domain} from your saved scan history.`
+            : ''
+        }
+        confirmLabel="Delete Scan"
+        variant="danger"
+        isPending={deleteScanMutation.isPending}
+        onCancel={() => setPendingDeleteScan(null)}
+        onConfirm={() => {
+          if (pendingDeleteScan) {
+            deleteScanMutation.mutate(pendingDeleteScan.scanId);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -646,8 +738,8 @@ function DashboardOverviewContent({ activeOrgId }: Readonly<{ activeOrgId: strin
 export default function DashboardHistoryPage() {
   return (
     <DashboardShell>
-      {({ activeOrgId }) => (
-        <DashboardOverviewContent activeOrgId={activeOrgId} />
+      {({ user }) => (
+        <DashboardOverviewContent userId={user.id} />
       )}
     </DashboardShell>
   );

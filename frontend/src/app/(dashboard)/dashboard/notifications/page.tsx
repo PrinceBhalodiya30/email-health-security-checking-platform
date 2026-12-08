@@ -110,9 +110,7 @@ function AlertDetailsBox({
   );
 }
 
-function NotificationsContent({
-  activeOrgId,
-}: Readonly<{ activeOrgId: string }>) {
+function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'alerts' | 'preferences' | 'logs'>('alerts');
   const [alertStatus, setAlertStatus] = useState('');
@@ -135,35 +133,31 @@ function NotificationsContent({
   }
 
   const alertsQuery = useQuery({
-    queryKey: ['alerts', activeOrgId, alertStatus, alertSeverity, alertPage],
+    queryKey: ['alerts', userId, alertStatus, alertSeverity, alertPage],
     queryFn: () =>
       apiRequest<{ items: AlertItem[]; total?: number }>(
-        `/organisations/${activeOrgId}/notifications/alerts?${alertParams.toString()}`,
+        `/notifications/alerts?${alertParams.toString()}`,
       ),
   });
 
   const alertDetailQuery = useQuery({
-    queryKey: ['alert-detail', activeOrgId, selectedAlertId],
+    queryKey: ['alert-detail', userId, selectedAlertId],
     enabled: Boolean(selectedAlertId),
     queryFn: () =>
-      apiRequest<AlertDetail>(
-        `/organisations/${activeOrgId}/notifications/alerts/${selectedAlertId}`,
-      ),
+      apiRequest<AlertDetail>(`/notifications/alerts/${selectedAlertId}`),
   });
 
   const prefsQuery = useQuery({
-    queryKey: ['notification-prefs', activeOrgId],
+    queryKey: ['notification-prefs', userId],
     queryFn: () =>
-      apiRequest<NotificationPreferences>(
-        `/organisations/${activeOrgId}/notifications/preferences`,
-      ),
+      apiRequest<NotificationPreferences>('/notifications/preferences'),
   });
 
   const logsQuery = useQuery({
-    queryKey: ['notification-logs', activeOrgId, logPage],
+    queryKey: ['notification-logs', userId, logPage],
     queryFn: () =>
       apiRequest<PaginatedResponse<DeliveryLogItem>>(
-        `/organisations/${activeOrgId}/notifications/delivery-logs?page=${logPage}&limit=20`,
+        `/notifications/delivery-logs?page=${logPage}&limit=20`,
       ),
   });
 
@@ -175,16 +169,15 @@ function NotificationsContent({
       alertId: string;
       action: 'acknowledge' | 'resolve' | 'suppress';
     }) =>
-      apiRequest(
-        `/organisations/${activeOrgId}/notifications/alerts/${alertId}/${action}`,
-        { method: 'POST' },
-      ),
+      apiRequest(`/notifications/alerts/${alertId}/${action}`, {
+        method: 'POST',
+      }),
     onSuccess: () => {
       setActionError(null);
-      void queryClient.invalidateQueries({ queryKey: ['alerts', activeOrgId] });
+      void queryClient.invalidateQueries({ queryKey: ['alerts', userId] });
       if (selectedAlertId) {
         void queryClient.invalidateQueries({
-          queryKey: ['alert-detail', activeOrgId, selectedAlertId],
+          queryKey: ['alert-detail', userId, selectedAlertId],
         });
       }
     },
@@ -197,16 +190,16 @@ function NotificationsContent({
 
   const updatePrefMutation = useMutation({
     mutationFn: (patch: Partial<NotificationPreferences>) =>
-      apiRequest(
-        `/organisations/${activeOrgId}/notifications/preferences`,
-        { method: 'PATCH', body: patch },
-      ),
+      apiRequest('/notifications/preferences', {
+        method: 'PATCH',
+        body: patch,
+      }),
     onSuccess: () => {
       setActionError(null);
       setPrefsSavedMsg('Notification preferences saved.');
       setTimeout(() => setPrefsSavedMsg(null), 3000);
       void queryClient.invalidateQueries({
-        queryKey: ['notification-prefs', activeOrgId],
+        queryKey: ['notification-prefs', userId],
       });
     },
     onError: (err: unknown) => {
@@ -298,7 +291,7 @@ function NotificationsContent({
         </h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">
           Security change alerts, email delivery logs, and notification
-          preferences for your organisation.
+          preferences for your account.
         </p>
       </div>
 
@@ -372,6 +365,20 @@ function NotificationsContent({
                 <option value="MEDIUM">MEDIUM</option>
                 <option value="LOW">LOW</option>
               </select>
+
+              {(alertStatus || alertSeverity) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setAlertStatus('');
+                    setAlertSeverity('');
+                    setAlertPage(1);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
             </div>
 
             <Pagination
@@ -385,7 +392,7 @@ function NotificationsContent({
           {alerts.length === 0 ? (
             <Card>
               <p className="text-[14px] text-on-surface-muted">
-                No alerts recorded for this organisation yet.
+                No alerts recorded yet.
               </p>
             </Card>
           ) : (
@@ -545,9 +552,7 @@ function NotificationsContent({
 export default function NotificationsPage() {
   return (
     <DashboardShell>
-      {({ activeOrgId }) => (
-        <NotificationsContent activeOrgId={activeOrgId} />
-      )}
+      {({ user }) => <NotificationsContent userId={user.id} />}
     </DashboardShell>
   );
 }

@@ -2,14 +2,12 @@ import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 
 export type MagicLinkPurpose = 'LOGIN';
 export type PlatformRole = 'USER' | 'ADMIN';
-export type OrgRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
 
 export interface AuthenticatedContext {
   userId: string;
   email: string;
   platformRole: PlatformRole;
   sessionId: string;
-  activeOrganisationId: string | null;
 }
 
 export interface SessionCredentials {

@@ -2,17 +2,19 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
@@ -20,10 +22,6 @@ import {
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
-import {
-  OrgMemberGuard,
-  RequireOrgRole,
-} from '../../organisations/presentation/guards/org-member.guard';
 import { DmarcService } from '../application/dmarc.service';
 
 export class IngestDmarcReportDto {
@@ -39,46 +37,51 @@ export class IngestDmarcReportDto {
   filename?: string;
 }
 
+const DMARC_SOURCE_CLASSIFICATIONS = [
+  'KNOWN_LEGITIMATE',
+  'NEW_SOURCE',
+  'AUTHENTICATION_FAILURE',
+  'SUSPICIOUS_SOURCE',
+  'UNCLASSIFIED',
+] as const;
+
+export class UpdateDmarcSourceClassificationDto {
+  @IsIn(DMARC_SOURCE_CLASSIFICATIONS)
+  classification!: (typeof DMARC_SOURCE_CLASSIFICATIONS)[number];
+}
+
 @ApiTags('dmarc')
-@Controller('organisations/:orgId/domains/:domainId/dmarc')
-@UseGuards(AuthGuard, CsrfGuard, OrgMemberGuard)
+@Controller('domains/:domainId/dmarc')
+@UseGuards(AuthGuard, CsrfGuard)
 export class DmarcController {
   constructor(private readonly dmarcService: DmarcService) {}
 
   @Get('setup')
   @ApiOperation({ summary: 'Get DMARC aggregate reporting address setup' })
   async getSetup(
-    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    return this.dmarcService.getSetup(orgId, domainId);
+    return this.dmarcService.getSetup(ctx.userId, domainId);
   }
 
   @Post('setup/rotate')
-  @RequireOrgRole('OWNER', 'ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Rotate DMARC aggregate reporting address token' })
   async rotateSetup(
-    @Param('orgId', new ParseUUIDPipe()) orgId: string,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
-    return this.dmarcService.rotateReportingAddress(
-      orgId,
-      domainId,
-      ctx.userId,
-    );
+    return this.dmarcService.rotateReportingAddress(domainId, ctx.userId);
   }
 
   @Post('ingest')
-  @RequireOrgRole('OWNER', 'ADMIN', 'MEMBER')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary:
       'Ingest a DMARC aggregate XML/gzip/zip report for a verified domain',
   })
   async ingestReport(
-    @Param('orgId', new ParseUUIDPipe()) orgId: string,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: IngestDmarcReportDto,
@@ -91,7 +94,6 @@ export class DmarcController {
     }
 
     return this.dmarcService.ingestReport({
-      organisationId: orgId,
       domainId,
       userId: ctx.userId,
       payload: buffer,
@@ -103,11 +105,11 @@ export class DmarcController {
   @Get('reports')
   @ApiOperation({ summary: 'List ingested DMARC aggregate reports for domain' })
   async listReports(
-    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.dmarcService.listReports(orgId, domainId, {
+    return this.dmarcService.listReports(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -116,11 +118,11 @@ export class DmarcController {
   @Get('sources')
   @ApiOperation({ summary: 'List classified DMARC sending sources for domain' })
   async listSources(
-    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.dmarcService.listSources(orgId, domainId, {
+    return this.dmarcService.listSources(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -129,13 +131,41 @@ export class DmarcController {
   @Get('summary')
   @ApiOperation({ summary: 'Get DMARC aggregate report statistics for domain' })
   async getSummary(
-    @Param('orgId', new ParseUUIDPipe()) orgId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.dmarcService.getSummary(orgId, domainId, {
+    return this.dmarcService.getSummary(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
+  }
+
+  @Delete('reports/:reportId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete an ingested DMARC aggregate report' })
+  async deleteReport(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Param('reportId', new ParseUUIDPipe()) reportId: string,
+  ) {
+    return this.dmarcService.deleteReport(ctx.userId, domainId, reportId);
+  }
+
+  @Patch('sources/:sourceId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update DMARC sending source classification' })
+  async updateSourceClassification(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Param('sourceId', new ParseUUIDPipe()) sourceId: string,
+    @Body() dto: UpdateDmarcSourceClassificationDto,
+  ) {
+    return this.dmarcService.updateSourceClassification(
+      ctx.userId,
+      domainId,
+      sourceId,
+      dto.classification,
+    );
   }
 }

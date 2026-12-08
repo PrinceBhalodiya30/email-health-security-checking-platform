@@ -48,15 +48,13 @@ describe('Protection API Integration', () => {
         }),
       });
 
-    const status = await fetchDomainVerificationStatus('org-1', 'dom-1');
+    const status = await fetchDomainVerificationStatus('dom-1');
     expect(status.verificationStatus).toBe('PENDING');
 
-    const regen = await regenerateDomainVerificationChallenge('org-1', 'dom-1');
+    const regen = await regenerateDomainVerificationChallenge('dom-1');
     expect(regen.txtValue).toBe('emailhealth-verify=abc');
     expect(global.fetch).toHaveBeenLastCalledWith(
-      expect.stringContaining(
-        '/organisations/org-1/domains/dom-1/verification/regenerate',
-      ),
+      expect.stringContaining('/domains/dom-1/verification/regenerate'),
       expect.objectContaining({
         method: 'POST',
         credentials: 'include',
@@ -114,15 +112,15 @@ describe('Protection API Integration', () => {
         json: async () => ({ items: [], total: 0, page: 1, limit: 20 }),
       });
 
-    await fetchMonitoringFindings('org-1', 'dom-1', 1, 10);
-    const setup = await fetchDmarcSetup('org-1', 'dom-1');
+    await fetchMonitoringFindings('dom-1', 1, 10);
+    const setup = await fetchDmarcSetup('dom-1');
     expect(setup.operationalStatus).toBe('NOT_CONFIGURED');
 
-    const rotated = await rotateDmarcSetup('org-1', 'dom-1');
+    const rotated = await rotateDmarcSetup('dom-1');
     expect(rotated.ruaAddress).toBe('dmarc+new@dmarc.test');
 
-    await fetchDmarcReports('org-1', 'dom-1', 1, 10);
-    await fetchDmarcSources('org-1', 'dom-1', 1, 20);
+    await fetchDmarcReports('dom-1', 1, 10);
+    await fetchDmarcSources('dom-1', 1, 20);
   });
 
   it('propagates ApiError on forbidden or rate-limited responses', async () => {
@@ -135,9 +133,7 @@ describe('Protection API Integration', () => {
       }),
     });
 
-    await expect(
-      fetchDomainVerificationStatus('org-1', 'dom-1'),
-    ).rejects.toMatchObject({
+    await expect(fetchDomainVerificationStatus('dom-1')).rejects.toMatchObject({
       name: 'ApiError',
       statusCode: 429,
       retryAfterSeconds: 60,

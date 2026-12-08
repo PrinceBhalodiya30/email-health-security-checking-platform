@@ -139,8 +139,6 @@ export class AuthController {
           name: result.session.user.name,
           companyName: result.session.user.companyName,
           platformRole: result.session.user.role,
-          activeOrganisationId: result.session.activeOrganisationId,
-          defaultOrganisationId: result.session.user.defaultOrganisationId,
           emailVerifiedAt:
             result.session.user.emailVerifiedAt?.toISOString() ?? null,
         },
@@ -282,7 +280,7 @@ export class AuthController {
   @Get('me')
   @UseGuards(AuthGuard)
   @ApiOperation({
-    summary: 'Get authenticated user and organisation memberships',
+    summary: 'Get authenticated user profile',
   })
   async me(@CurrentUser() ctx: AuthenticatedContext): Promise<AuthUserViewDto> {
     const user = await this.authService.getCurrentUserProfile(ctx.userId);
@@ -295,10 +293,7 @@ export class AuthController {
         name: user.name,
         companyName: user.companyName,
         platformRole: user.role,
-        activeOrganisationId: ctx.activeOrganisationId,
-        defaultOrganisationId: user.defaultOrganisationId,
         emailVerifiedAt: user.emailVerifiedAt?.toISOString() ?? null,
-        memberships: user.memberships,
       },
       { excludeExtraneousValues: true },
     );

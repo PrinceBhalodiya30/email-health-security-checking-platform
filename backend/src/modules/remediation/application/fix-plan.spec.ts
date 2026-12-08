@@ -4,19 +4,16 @@ import { FixPlanService } from './fix-plan.service';
 import { FixWizardGeneratorService } from './fix-wizard-generator.service';
 
 describe('Phase 8 FixPlanService Authorisation', () => {
-  it('enforces scan ownership & organisation membership on Fix Wizard requests', async () => {
+  it('enforces scan ownership on Fix Wizard requests', async () => {
     const prisma = {
       scans: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'scan-1',
-          organisation_id: 'org-1',
+          user_id: 'owner-user',
           normalized_domain: 'example.com',
           scan_checks: [],
           findings: [],
         }),
-      },
-      organisation_members: {
-        findFirst: jest.fn().mockResolvedValue(null),
       },
     } as unknown as PrismaService;
 

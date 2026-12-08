@@ -22,7 +22,6 @@ function mapUserRow(row: {
   name: string | null;
   company_name: string | null;
   role: string;
-  default_organisation_id: string | null;
   email_verified_at: Date | null;
   last_login_at: Date | null;
 }): AuthUserRecord {
@@ -32,36 +31,8 @@ function mapUserRow(row: {
     name: row.name,
     companyName: row.company_name,
     role: row.role as PlatformRole,
-    defaultOrganisationId: row.default_organisation_id,
     emailVerifiedAt: row.email_verified_at,
     lastLoginAt: row.last_login_at,
-  };
-}
-
-type UserProfileWithMemberships = Prisma.usersGetPayload<{
-  include: {
-    organisation_members: {
-      include: {
-        organisations: {
-          select: { id: true; name: true; deleted_at: true };
-        };
-      };
-    };
-  };
-}>;
-
-function mapUserProfileRow(
-  row: UserProfileWithMemberships,
-): AuthenticatedUserProfileRecord {
-  return {
-    ...mapUserRow(row),
-    memberships: row.organisation_members
-      .filter((membership) => membership.organisations.deleted_at === null)
-      .map((membership) => ({
-        organisationId: membership.organisation_id,
-        organisationName: membership.organisations.name,
-        role: membership.role,
-      })),
   };
 }
 
@@ -94,18 +65,9 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
   ): Promise<AuthenticatedUserProfileRecord> {
     const row = await this.prisma.users.findUniqueOrThrow({
       where: { id: userId },
-      include: {
-        organisation_members: {
-          include: {
-            organisations: {
-              select: { id: true, name: true, deleted_at: true },
-            },
-          },
-        },
-      },
     });
 
-    return mapUserProfileRow(row);
+    return mapUserRow(row);
   }
 
   async createMagicLinkToken(input: CreateMagicLinkTokenInput): Promise<void> {
@@ -173,17 +135,13 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       const shouldBeAdmin = this.isAllowlistedAdminEmail(tokenRow.email);
 
       if (!user) {
-        await tx.users.create({
+        user = await tx.users.create({
           data: {
             email: tokenRow.email,
             ...(shouldBeAdmin ? { role: 'ADMIN' } : {}),
             email_verified_at: now,
             last_login_at: now,
           },
-        });
-        // Re-fetch so default_organisation_id populated by users_create_personal_org trigger is visible
-        user = await tx.users.findFirstOrThrow({
-          where: { email: tokenRow.email, deleted_at: null },
         });
       } else {
         user = await tx.users.update({
@@ -200,7 +158,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           user_id: user.id,
           token_hash: input.accessTokenHash,
           refresh_token_hash: input.refreshTokenHash,
-          active_organisation_id: user.default_organisation_id,
           user_agent: input.userAgent,
           ip_hash: input.ipHash,
           expires_at: input.sessionExpiresAt,
@@ -211,7 +168,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       await tx.audit_logs.create({
         data: {
           actor_user_id: user.id,
-          organisation_id: user.default_organisation_id,
           actor_ip_hash: input.ipHash,
           action: 'auth.magic_link_verified',
           entity_type: 'session',
@@ -222,7 +178,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       return {
         sessionId: session.id,
         user: mapUserRow(user),
-        activeOrganisationId: session.active_organisation_id,
         expiresAt: session.expires_at,
       };
     });
@@ -274,7 +229,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           user_id: user.id,
           token_hash: input.accessTokenHash,
           refresh_token_hash: input.refreshTokenHash,
-          active_organisation_id: user.default_organisation_id,
           user_agent: input.userAgent,
           ip_hash: input.ipHash,
           expires_at: input.sessionExpiresAt,
@@ -285,7 +239,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       await tx.audit_logs.create({
         data: {
           actor_user_id: user.id,
-          organisation_id: user.default_organisation_id,
           actor_ip_hash: input.ipHash,
           action: 'auth.google_oauth_verified',
           entity_type: 'session',
@@ -296,7 +249,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       return {
         sessionId: session.id,
         user: mapUserRow(user),
-        activeOrganisationId: session.active_organisation_id,
         expiresAt: session.expires_at,
       };
     });
@@ -329,7 +281,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           await tx.audit_logs.create({
             data: {
               actor_user_id: reused.user_id,
-              organisation_id: reused.active_organisation_id,
               action: 'auth.refresh_token_reuse_detected',
               entity_type: 'session',
               entity_id: reused.id,
@@ -365,7 +316,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       return {
         sessionId: current.id,
         user: mapUserRow(current.users),
-        activeOrganisationId: current.active_organisation_id,
         expiresAt: current.expires_at,
       };
     });
@@ -401,7 +351,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     return {
       sessionId: row.id,
       user: mapUserRow(row.users),
-      activeOrganisationId: row.active_organisation_id,
       expiresAt: row.expires_at,
     };
   }
@@ -460,7 +409,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: input.actorUserId ?? null,
-        organisation_id: input.organisationId ?? null,
         actor_ip_hash: input.actorIpHash ?? null,
         action: input.action,
         entity_type: input.entityType,

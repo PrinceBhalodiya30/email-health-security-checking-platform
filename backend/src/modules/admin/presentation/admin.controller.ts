@@ -129,27 +129,6 @@ export class AdminController {
     );
   }
 
-  @Get('organisations')
-  @ApiOperation({ summary: 'List platform organisations (ADMIN only)' })
-  listOrganisations(@Query() query: AdminListQueryDto) {
-    return this.adminService.listOrganisations(
-      query.page,
-      query.limit,
-      query.search,
-    );
-  }
-
-  @Get('organisations/:organisationId')
-  @ApiOperation({
-    summary: 'Get organisation members, invites, and domains (ADMIN only)',
-  })
-  getOrganisationDetail(
-    @Param('organisationId', new ParseUUIDPipe()) organisationId: string,
-    @CurrentUser() ctx: AuthenticatedContext,
-  ) {
-    return this.adminService.getOrganisationDetail(organisationId, ctx.userId);
-  }
-
   @Get('scans')
   @ApiOperation({ summary: 'List recent platform scans (ADMIN only)' })
   listScans(@Query() query: AdminListQueryDto) {

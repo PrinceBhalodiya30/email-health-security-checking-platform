@@ -518,7 +518,7 @@ describe('Phase 6 Remediation, Fix Wizard, Fix Pack, and Report History', () => 
       );
 
       const page = await history.listForTenant(
-        { userId: 'user-1', organisationId: 'org-1', role: 'OWNER' },
+        { userId: 'user-1' },
         {
           domain: 'Shop.Example.COM',
           status: 'COMPLETE',
@@ -544,7 +544,7 @@ describe('Phase 6 Remediation, Fix Wizard, Fix Pack, and Report History', () => 
           ]
         >
       )[0][0];
-      expect(queryArg.where.organisation_id).toBe('org-1');
+      expect(queryArg.where.user_id).toBe('user-1');
       expect(queryArg.where.status).toBe('COMPLETE');
       expect(queryArg.orderBy).toEqual({ score_total: 'desc' });
       expect(queryArg.skip).toBe(0);

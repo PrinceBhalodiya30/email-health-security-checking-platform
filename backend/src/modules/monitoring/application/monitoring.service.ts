@@ -48,20 +48,16 @@ export class MonitoringService {
   ) {}
 
   async enableMonitoring(
-    organisationId: string,
     domainId: string,
     userId: string,
     intervalHours?: number,
   ) {
-    await this.domainVerification.assertDomainVerified(
-      domainId,
-      organisationId,
-    );
+    await this.domainVerification.assertDomainVerified(domainId, userId);
 
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -70,7 +66,7 @@ export class MonitoringService {
     }
 
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainRow.id, organisation_id: organisationId },
+      where: { domain_id: domainRow.id, user_id: userId },
     });
 
     if (
@@ -106,7 +102,7 @@ export class MonitoringService {
         })
       : await this.prisma.monitoring_domains.create({
           data: {
-            organisation_id: organisationId,
+            user_id: userId,
             subscription_id: null,
             domain_id: domainRow.id,
             name: domainRow.name,
@@ -120,7 +116,6 @@ export class MonitoringService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'monitoring.enabled',
         entity_type: 'monitoring_domain',
         entity_id: record.id,
@@ -141,7 +136,7 @@ export class MonitoringService {
           {
             monitoringDomainId: record.id,
             domainId: record.domain_id,
-            organisationId: record.organisation_id,
+            userId: record.user_id,
             domain: record.name,
             correlationId: randomUUID(),
             idempotencyKey,
@@ -162,20 +157,16 @@ export class MonitoringService {
   }
 
   async pauseOrResumeMonitoring(
-    organisationId: string,
     domainId: string,
     userId: string,
     active: boolean,
   ) {
     if (active) {
-      await this.domainVerification.assertDomainVerified(
-        domainId,
-        organisationId,
-      );
+      await this.domainVerification.assertDomainVerified(domainId, userId);
     }
 
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, organisation_id: organisationId },
+      where: { domain_id: domainId, user_id: userId },
     });
     if (!existing) {
       throw new NotFoundException(
@@ -208,7 +199,6 @@ export class MonitoringService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: active ? 'monitoring.resumed' : 'monitoring.paused',
         entity_type: 'monitoring_domain',
         entity_id: updated.id,
@@ -218,13 +208,9 @@ export class MonitoringService {
     return this.mapMonitoringRecord(updated);
   }
 
-  async disableMonitoring(
-    organisationId: string,
-    domainId: string,
-    userId: string,
-  ) {
+  async disableMonitoring(domainId: string, userId: string) {
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, organisation_id: organisationId },
+      where: { domain_id: domainId, user_id: userId },
     });
     if (!existing) {
       throw new NotFoundException(
@@ -237,7 +223,6 @@ export class MonitoringService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'monitoring.disabled',
         entity_type: 'monitoring_domain',
         entity_id: existing.id,
@@ -247,9 +232,9 @@ export class MonitoringService {
     return { disabled: true as const };
   }
 
-  async getMonitoringStatus(organisationId: string, domainId: string) {
+  async getMonitoringStatus(userId: string, domainId: string) {
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, organisation_id: organisationId },
+      where: { domain_id: domainId, user_id: userId },
     });
     if (!existing) {
       return {
@@ -267,14 +252,14 @@ export class MonitoringService {
   }
 
   async getMonitoringHistory(
-    organisationId: string,
+    userId: string,
     domainId: string,
     pagination?: { page: number; limit: number },
   ) {
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, organisation_id: organisationId },
+      where: { domain_id: domainId, user_id: userId },
     });
     if (!existing) {
       return { items: [], total: 0, page, limit };
@@ -308,14 +293,14 @@ export class MonitoringService {
   }
 
   async getMonitoringFindings(
-    organisationId: string,
+    userId: string,
     domainId: string,
     pagination?: { page: number; limit: number },
   ) {
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, organisation_id: organisationId },
+      where: { domain_id: domainId, user_id: userId },
     });
     if (!existing) {
       return { items: [], total: 0, page, limit };
@@ -363,7 +348,7 @@ export class MonitoringService {
         active: true,
         status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
         OR: [{ next_scan_at: null }, { next_scan_at: { lte: now } }],
-        domains_monitoring_domains_domain_id_organisation_idTodomains: {
+        domains_monitoring_domains_domain_idTodomains: {
           deleted_at: null,
           verified_at: { not: null },
         },
@@ -382,7 +367,7 @@ export class MonitoringService {
             {
               monitoringDomainId: item.id,
               domainId: item.domain_id,
-              organisationId: item.organisation_id,
+              userId: item.user_id,
               domain: item.name,
               correlationId: randomUUID(),
               idempotencyKey,
@@ -415,19 +400,18 @@ export class MonitoringService {
       const monitor = await this.prisma.monitoring_domains.findUnique({
         where: { id: monitoringDomainId },
         include: {
-          domains_monitoring_domains_domain_id_organisation_idTodomains: true,
+          domains_monitoring_domains_domain_idTodomains: true,
         },
       });
 
       const domainRow =
-        monitor?.domains_monitoring_domains_domain_id_organisation_idTodomains;
+        monitor?.domains_monitoring_domains_domain_idTodomains;
       if (
         !monitor?.active ||
         monitor.status === 'PAUSED' ||
         monitor.status === 'SUSPENDED' ||
-        !domainRow ||
-        domainRow.deleted_at !== null ||
-        domainRow.verified_at === null
+        domainRow?.deleted_at !== null ||
+        domainRow?.verified_at === null
       ) {
         return { outcome: 'skipped_inactive_or_unverified' };
       }
@@ -435,7 +419,7 @@ export class MonitoringService {
       const startedAt = new Date();
       const scan = await this.prisma.scans.create({
         data: {
-          organisation_id: monitor.organisation_id,
+          user_id: monitor.user_id,
           domain_id: monitor.domain_id,
           normalized_domain: monitor.name,
           source: 'MONITOR',
@@ -576,7 +560,7 @@ export class MonitoringService {
             ? await this.createDeduplicatedAlerts(
                 monitor.id,
                 monitor.domain_id,
-                monitor.organisation_id,
+                monitor.user_id,
                 monitor.name,
                 scan.id,
                 changes,
@@ -587,7 +571,7 @@ export class MonitoringService {
             ? await this.createNewLookalikeAlerts(
                 monitor.id,
                 monitor.domain_id,
-                monitor.organisation_id,
+                monitor.user_id,
                 monitor.name,
                 scan.id,
                 newlyObservedLookalikes,
@@ -716,7 +700,7 @@ export class MonitoringService {
   private async createDeduplicatedAlerts(
     monitoringDomainId: string,
     domainId: string,
-    organisationId: string,
+    userId: string,
     domainName: string,
     scanId: string,
     changes: DetectedMonitoringChange[],
@@ -733,7 +717,7 @@ export class MonitoringService {
         this.createOrRefreshMonitoringAlert({
           monitoringDomainId,
           domainId,
-          organisationId,
+          userId,
           domainName,
           scanId,
           change,
@@ -749,7 +733,7 @@ export class MonitoringService {
   private async createOrRefreshMonitoringAlert(input: {
     monitoringDomainId: string;
     domainId: string;
-    organisationId: string;
+    userId: string;
     domainName: string;
     scanId: string;
     change: DetectedMonitoringChange;
@@ -800,7 +784,7 @@ export class MonitoringService {
         })
       : await this.prisma.alerts.create({
           data: {
-            organisation_id: input.organisationId,
+            user_id: input.userId,
             domain_id: input.domainId,
             monitoring_domain_id: input.monitoringDomainId,
             category: 'MONITORING',
@@ -846,7 +830,7 @@ export class MonitoringService {
   }
 
   async getDomainLookalikes(
-    organisationId: string,
+    userId: string,
     domainId: string,
     pagination?: { page: number; limit: number },
   ) {
@@ -855,7 +839,7 @@ export class MonitoringService {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
       select: { id: true, name: true },
@@ -895,7 +879,6 @@ export class MonitoringService {
   }
 
   async updateLookalikeStatus(
-    organisationId: string,
     domainId: string,
     lookalikeId: string,
     userId: string,
@@ -904,7 +887,7 @@ export class MonitoringService {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
       select: { id: true },
@@ -928,7 +911,6 @@ export class MonitoringService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'monitoring.lookalike_status_updated',
         entity_type: 'lookalike_domain',
         entity_id: updated.id,
@@ -1078,7 +1060,7 @@ export class MonitoringService {
   private async createNewLookalikeAlerts(
     monitoringDomainId: string,
     domainId: string,
-    organisationId: string,
+    userId: string,
     domainName: string,
     scanId: string,
     newlyObserved: Array<{
@@ -1133,7 +1115,7 @@ export class MonitoringService {
             })
           : await this.prisma.alerts.create({
               data: {
-                organisation_id: organisationId,
+                user_id: userId,
                 domain_id: domainId,
                 monitoring_domain_id: monitoringDomainId,
                 category: 'MONITORING',

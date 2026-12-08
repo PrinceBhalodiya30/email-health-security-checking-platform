@@ -15,14 +15,6 @@ export class ClaimScanDto {
   @IsString()
   @MaxLength(256)
   capabilityToken!: string;
-
-  @ApiPropertyOptional({
-    description: 'Target organisation ID (defaults to active session org)',
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  organisationId?: string;
 }
 
 export class LinkScanDomainDto {
@@ -33,12 +25,6 @@ export class LinkScanDomainDto {
 }
 
 export class ListScanHistoryQueryDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  organisationId?: string;
-
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

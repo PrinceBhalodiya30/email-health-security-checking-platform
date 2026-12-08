@@ -119,13 +119,12 @@ export class DomainVerificationService {
 
   async issueChallenge(
     domainId: string,
-    organisationId: string,
     userId: string,
   ): Promise<VerificationChallengeResult> {
     const domain = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -171,7 +170,6 @@ export class DomainVerificationService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'domain.verification_challenge_issued',
         entity_type: 'domain',
         entity_id: domain.id,
@@ -191,7 +189,6 @@ export class DomainVerificationService {
 
   async regenerateChallenge(
     domainId: string,
-    organisationId: string,
     userId: string,
   ): Promise<VerificationChallengeResult> {
     const now = new Date();
@@ -204,16 +201,11 @@ export class DomainVerificationService {
       data: { revoked_at: now },
     });
 
-    const challenge = await this.issueChallenge(
-      domainId,
-      organisationId,
-      userId,
-    );
+    const challenge = await this.issueChallenge(domainId, userId);
 
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'domain.verification_challenge_regenerated',
         entity_type: 'domain',
         entity_id: domainId,
@@ -225,12 +217,12 @@ export class DomainVerificationService {
 
   async getVerificationStatus(
     domainId: string,
-    organisationId: string,
+    userId: string,
   ): Promise<VerificationStatusResult> {
     const domain = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -281,14 +273,13 @@ export class DomainVerificationService {
 
   async verifyOwnership(
     domainId: string,
-    organisationId: string,
     userId: string,
     clientIp: string,
   ): Promise<VerifyOwnershipResult> {
     const domain = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -427,7 +418,6 @@ export class DomainVerificationService {
       await tx.audit_logs.create({
         data: {
           actor_user_id: userId,
-          organisation_id: organisationId,
           actor_ip_hash: ipHash,
           action: 'domain.ownership_verified',
           entity_type: 'domain',
@@ -455,12 +445,12 @@ export class DomainVerificationService {
 
   async assertDomainVerified(
     domainId: string,
-    organisationId: string,
+    userId: string,
   ): Promise<void> {
     const domain = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
       select: { verified_at: true },

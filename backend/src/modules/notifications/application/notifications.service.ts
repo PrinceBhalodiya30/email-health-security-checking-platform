@@ -23,9 +23,9 @@ export class NotificationsService {
     private readonly notificationsQueue: Queue<SendAlertEmailPayload>,
   ) {}
 
-  async listAlerts(organisationId: string, query: ListAlertsQueryDto) {
+  async listAlerts(userId: string, query: ListAlertsQueryDto) {
     const where = {
-      organisation_id: organisationId,
+      user_id: userId,
       ...(query.status ? { status: query.status } : {}),
       ...(query.severity ? { severity: query.severity } : {}),
     };
@@ -44,7 +44,7 @@ export class NotificationsService {
     return {
       items: items.map((a) => ({
         id: a.id,
-        organisationId: a.organisation_id,
+        userId: a.user_id,
         domainId: a.domain_id ?? null,
         monitoringDomainId: a.monitoring_domain_id,
         category: a.category ?? 'MONITORING',
@@ -66,9 +66,9 @@ export class NotificationsService {
     };
   }
 
-  async getAlert(organisationId: string, alertId: string) {
+  async getAlert(userId: string, alertId: string) {
     const alert = await this.prisma.alerts.findFirst({
-      where: { id: alertId, organisation_id: organisationId },
+      where: { id: alertId, user_id: userId },
     });
     if (!alert) {
       throw new NotFoundException('Alert not found.');
@@ -76,7 +76,7 @@ export class NotificationsService {
 
     return {
       id: alert.id,
-      organisationId: alert.organisation_id,
+      userId: alert.user_id,
       domainId: alert.domain_id ?? null,
       monitoringDomainId: alert.monitoring_domain_id,
       category: alert.category ?? 'MONITORING',
@@ -97,14 +97,10 @@ export class NotificationsService {
     };
   }
 
-  async acknowledgeAlert(
-    organisationId: string,
-    alertId: string,
-    userId: string,
-  ) {
+  async acknowledgeAlert(alertId: string, userId: string) {
     const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
-      where: { id: alertId, organisation_id: organisationId },
+      where: { id: alertId, user_id: userId },
       data: {
         lifecycle_status: 'ACKNOWLEDGED',
         acknowledged_at: now,
@@ -121,10 +117,10 @@ export class NotificationsService {
     };
   }
 
-  async resolveAlert(organisationId: string, alertId: string, userId: string) {
+  async resolveAlert(alertId: string, userId: string) {
     const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
-      where: { id: alertId, organisation_id: organisationId },
+      where: { id: alertId, user_id: userId },
       data: {
         lifecycle_status: 'RESOLVED',
         resolved_at: now,
@@ -141,10 +137,10 @@ export class NotificationsService {
     };
   }
 
-  async suppressAlert(organisationId: string, alertId: string) {
+  async suppressAlert(userId: string, alertId: string) {
     const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
-      where: { id: alertId, organisation_id: organisationId },
+      where: { id: alertId, user_id: userId },
       data: {
         status: 'SUPPRESSED',
         lifecycle_status: 'DISMISSED',
@@ -161,23 +157,14 @@ export class NotificationsService {
     };
   }
 
-  async getPreferences(organisationId: string, userId: string) {
+  async getPreferences(userId: string) {
     const pref = await this.prisma.notification_preferences.upsert({
-      where: {
-        organisation_id_user_id: {
-          organisation_id: organisationId,
-          user_id: userId,
-        },
-      },
-      create: {
-        organisation_id: organisationId,
-        user_id: userId,
-      },
+      where: { user_id: userId },
+      create: { user_id: userId },
       update: {},
     });
 
     return {
-      organisationId: pref.organisation_id,
       emailEnabled: pref.email_enabled,
       criticalAlerts: pref.critical_alerts,
       warningAlerts: pref.warning_alerts,
@@ -187,19 +174,12 @@ export class NotificationsService {
   }
 
   async updatePreferences(
-    organisationId: string,
     userId: string,
     dto: UpdateNotificationPreferencesDto,
   ) {
     const pref = await this.prisma.notification_preferences.upsert({
-      where: {
-        organisation_id_user_id: {
-          organisation_id: organisationId,
-          user_id: userId,
-        },
-      },
+      where: { user_id: userId },
       create: {
-        organisation_id: organisationId,
         user_id: userId,
         ...(dto.emailEnabled !== undefined
           ? { email_enabled: dto.emailEnabled }
@@ -237,7 +217,6 @@ export class NotificationsService {
     });
 
     return {
-      organisationId: pref.organisation_id,
       emailEnabled: pref.email_enabled,
       criticalAlerts: pref.critical_alerts,
       warningAlerts: pref.warning_alerts,
@@ -247,13 +226,13 @@ export class NotificationsService {
   }
 
   async listDeliveryLogs(
-    organisationId: string,
     userId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    pagination?: { page: number; limit: number },
   ) {
+    const page = pagination?.page ?? 1;
+    const limit = pagination?.limit ?? 20;
     const where = {
       user_id: userId,
-      alerts: { organisation_id: organisationId },
     };
     const [logs, total] = await Promise.all([
       this.prisma.notification_logs.findMany({
@@ -290,80 +269,87 @@ export class NotificationsService {
       return 0;
     }
 
-    const members = await this.prisma.organisation_members.findMany({
-      where: { organisation_id: alert.organisation_id },
-      include: {
-        users: { select: { id: true, email: true, deleted_at: true } },
+    let targetUserId = alert.user_id;
+    if (!targetUserId && alert.domain_id) {
+      const domain = await this.prisma.domains.findUnique({
+        where: { id: alert.domain_id },
+        select: { user_id: true },
+      });
+      targetUserId = domain?.user_id ?? null;
+    }
+    if (!targetUserId) {
+      return 0;
+    }
+
+    const user = await this.prisma.users.findUnique({
+      where: { id: targetUserId },
+      select: {
+        id: true,
+        email: true,
+        deleted_at: true,
         notification_preferences: true,
       },
     });
+    if (user?.deleted_at !== null) {
+      return 0;
+    }
 
     const isCritical =
       alert.severity === 'CRITICAL' || alert.severity === 'HIGH';
-    let enqueuedCount = 0;
+    const prefs = user.notification_preferences;
+    const emailEnabled = prefs ? prefs.email_enabled : true;
+    const categoryEnabled = isCritical
+      ? (prefs?.critical_alerts ?? true)
+      : (prefs?.warning_alerts ?? true);
 
-    for (const member of members) {
-      if (member.users.deleted_at !== null) {
-        continue;
-      }
-
-      const prefs = member.notification_preferences;
-      const emailEnabled = prefs ? prefs.email_enabled : true;
-      const categoryEnabled = isCritical
-        ? (prefs?.critical_alerts ?? true)
-        : (prefs?.warning_alerts ?? true);
-
-      if (!emailEnabled || !categoryEnabled) {
-        continue;
-      }
-
-      const existing = await this.prisma.notification_logs.findFirst({
-        where: { alert_id: alert.id, user_id: member.user_id },
-      });
-      if (existing) {
-        continue;
-      }
-
-      // Persist notification log BEFORE enqueueing BullMQ delivery
-      const log = await this.prisma.notification_logs.create({
-        data: {
-          user_id: member.user_id,
-          alert_id: alert.id,
-          email: member.users.email,
-          template: `alert.${alert.type.toLowerCase()}`,
-          subject: `[${alert.severity}] ${alert.title}`,
-          status: 'QUEUED',
-        },
-      });
-
-      const correlationId = randomUUID();
-      try {
-        await this.notificationsQueue.add(
-          NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
-          {
-            notificationLogId: log.id,
-            alertId: alert.id,
-            userId: member.user_id,
-            email: member.users.email,
-            subject: log.subject,
-            textBody: this.buildPlainEnglishAlertEmail(alert),
-            correlationId,
-            idempotencyKey: `notify-${log.id}`,
-            requestedAt: new Date().toISOString(),
-          },
-          { jobId: `notify-${log.id}` },
-        );
-        enqueuedCount += 1;
-      } catch (error) {
-        const msg =
-          error instanceof Error ? error.message : 'Queue unavailable';
-        this.logger.warn(
-          `Failed to enqueue notification log=${log.id}: ${msg}`,
-        );
-      }
+    if (!emailEnabled || !categoryEnabled) {
+      return 0;
     }
 
-    return enqueuedCount;
+    const existing = await this.prisma.notification_logs.findFirst({
+      where: { alert_id: alert.id, user_id: user.id },
+    });
+    if (existing) {
+      return 0;
+    }
+
+    // Persist notification log BEFORE enqueueing BullMQ delivery
+    const log = await this.prisma.notification_logs.create({
+      data: {
+        user_id: user.id,
+        alert_id: alert.id,
+        email: user.email,
+        template: `alert.${alert.type.toLowerCase()}`,
+        subject: `[${alert.severity}] ${alert.title}`,
+        status: 'QUEUED',
+      },
+    });
+
+    const correlationId = randomUUID();
+    try {
+      await this.notificationsQueue.add(
+        NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
+        {
+          notificationLogId: log.id,
+          alertId: alert.id,
+          userId: user.id,
+          email: user.email,
+          subject: log.subject,
+          textBody: this.buildPlainEnglishAlertEmail(alert),
+          correlationId,
+          idempotencyKey: `notify-${log.id}`,
+          requestedAt: new Date().toISOString(),
+        },
+        { jobId: `notify-${log.id}` },
+      );
+      return 1;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Queue unavailable';
+      this.logger.warn(
+        `Failed to enqueue notification log=${log.id}: ${msg}`,
+      );
+      return 0;
+    }
   }
 
   private buildPlainEnglishAlertEmail(alert: {

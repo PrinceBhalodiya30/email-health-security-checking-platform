@@ -21,7 +21,6 @@ export class PrismaPublicScanRepository implements PublicScanRepositoryPort {
   ): Promise<PublicScanRecord> {
     const created = await this.prisma.scans.create({
       data: {
-        organisation_id: null,
         user_id: null,
         domain_id: null,
         normalized_domain: input.normalizedDomain,
@@ -93,7 +92,7 @@ export class PrismaPublicScanRepository implements PublicScanRepositoryPort {
   async countActiveAnonymousScansByIpHash(ipHash: string): Promise<number> {
     return this.prisma.scans.count({
       where: {
-        organisation_id: null,
+        user_id: null,
         requester_ip_hash: ipHash,
         status: { in: ['QUEUED', 'RUNNING'] },
         expires_at: { gt: new Date() },
@@ -198,7 +197,7 @@ export class PrismaPublicScanRepository implements PublicScanRepositoryPort {
   async deleteExpiredAnonymousScans(batchSize: number): Promise<number> {
     const expired = await this.prisma.scans.findMany({
       where: {
-        organisation_id: null,
+        user_id: null,
         status: { not: 'RUNNING' },
         expires_at: { lt: new Date() },
       },
@@ -214,7 +213,7 @@ export class PrismaPublicScanRepository implements PublicScanRepositoryPort {
     const result = await this.prisma.scans.deleteMany({
       where: {
         id: { in: expired.map((row) => row.id) },
-        organisation_id: null,
+        user_id: null,
         status: { not: 'RUNNING' },
       },
     });

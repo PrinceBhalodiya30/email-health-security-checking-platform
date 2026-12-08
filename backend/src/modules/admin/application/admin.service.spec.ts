@@ -10,11 +10,6 @@ describe('AdminService', () => {
       findFirst: jest.fn(),
       update: jest.fn(),
     },
-    organisations: {
-      count: jest.fn().mockResolvedValue(3),
-      findMany: jest.fn().mockResolvedValue([]),
-      findFirst: jest.fn(),
-    },
     domains: {
       count: jest.fn().mockResolvedValue(4),
     },
@@ -44,7 +39,6 @@ describe('AdminService', () => {
 
     expect(overview).toEqual({
       totalUsers: 5,
-      totalOrganisations: 3,
       totalDomains: 4,
       verifiedDomains: 4,
       totalScans: 12,
@@ -74,10 +68,10 @@ describe('AdminService', () => {
         status: 'COMPLETE',
         score_total: 92,
         grade: 'A',
-        organisation_id: null,
+        user_id: null,
         failure_reason: null,
         created_at: new Date('2026-12-03T10:00:00Z'),
-        organisations: null,
+        users: null,
       },
     ]);
     prisma.scans.count.mockResolvedValue(1);
@@ -98,20 +92,10 @@ describe('AdminService', () => {
     });
     const findArgs = (
       prisma.scans.findMany.mock.calls as Array<
-        [{ where?: { status?: string; organisation_id?: string | null } }]
+        [{ where?: { status?: string; user_id?: string | null } }]
       >
     )[0][0];
     expect(findArgs.where?.status).toBe('COMPLETE');
-    expect(findArgs.where?.organisation_id).toBeNull();
-  });
-
-  it('throws NotFoundException when organisation detail is missing', async () => {
-    const prisma = createMockPrisma();
-    prisma.organisations.findFirst.mockResolvedValue(null);
-    const service = new AdminService(prisma as unknown as PrismaService);
-
-    await expect(service.getOrganisationDetail('missing-org')).rejects.toThrow(
-      NotFoundException,
-    );
+    expect(findArgs.where?.user_id).toBeNull();
   });
 });

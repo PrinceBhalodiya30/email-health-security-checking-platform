@@ -55,7 +55,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
           .mockResolvedValueOnce({ id: 'dom-verified-org1' }) // verified in org-1
           .mockResolvedValueOnce({
             id: 'dom-2',
-            organisation_id: 'org-2',
+            user_id: 'user-2',
             name: 'freshshop.co.uk',
             verified_at: null,
           }),
@@ -92,17 +92,12 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
 
     await expect(
       domains.addDomain({
-        organisationId: 'org-2',
         userId: 'user-2',
         rawDomain: 'claimed.com',
       }),
     ).rejects.toThrow(ConflictException);
 
-    const regen = await verification.regenerateChallenge(
-      'dom-2',
-      'org-2',
-      'user-2',
-    );
+    const regen = await verification.regenerateChallenge('dom-2', 'user-2');
     expect(updateManyChallenges).toHaveBeenCalled();
     expect(regen.recordType).toBe('TXT');
     expect(regen.txtName).toBe('_emailhealth-verify.freshshop.co.uk');
@@ -117,7 +112,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
       domains: {
         findFirst: jest.fn().mockResolvedValue({
           id: 'dom-1',
-          organisation_id: 'org-1',
+          user_id: 'u-1',
           name: 'shop.co.uk',
           verified_at: new Date(),
           deleted_at: null,
@@ -128,7 +123,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
         create: jest.fn().mockResolvedValue({
           id: 'mon-1',
           domain_id: 'dom-1',
-          organisation_id: 'org-1',
+          user_id: 'u-1',
           name: 'shop.co.uk',
           active: true,
           status: 'PENDING_INITIAL_SCAN',
@@ -144,7 +139,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
         findUnique: jest.fn().mockResolvedValue({
           id: 'mon-1',
           domain_id: 'dom-1',
-          organisation_id: 'org-1',
+          user_id: 'u-1',
           name: 'shop.co.uk',
           active: true,
           status: 'ACTIVE',
@@ -156,7 +151,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
           last_good_state: {
             SPF: { status: 'PASS', normalizedValue: 'v=spf1 -all' },
           },
-          domains_monitoring_domains_domain_id_organisation_idTodomains: {
+          domains_monitoring_domains_domain_idTodomains: {
             id: 'dom-1',
             deleted_at: null,
             verified_at: new Date(),
@@ -214,7 +209,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
       queue,
     );
 
-    const enabled = await monitoring.enableMonitoring('org-1', 'dom-1', 'u-1');
+    const enabled = await monitoring.enableMonitoring('dom-1', 'u-1');
     expect(enabled.status).toBe('PENDING_INITIAL_SCAN');
     expect(queueAdd).toHaveBeenCalled();
 
@@ -314,7 +309,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
       unconfiguredAdapter,
     );
 
-    const setup = await dmarcService.getSetup('org-1', 'dom-1');
+    const setup = await dmarcService.getSetup('u-1', 'dom-1');
     expect(setup.inboundConfigured).toBe(false);
     expect(setup.operationalStatus).toBe('NOT_CONFIGURED');
 
@@ -341,7 +336,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
 
     const analyzed = await analysis.analyzeReportSources({
       domainId: 'dom-1',
-      organisationId: 'org-1',
+      userId: 'u-1',
       domainName: 'mystore.com',
       dmarcReportId: 'rep-1',
       records: parsed.records,
@@ -361,7 +356,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
         findMany: jest.fn().mockResolvedValue([
           {
             id: 'dom-temp',
-            organisation_id: 'org-1',
+            user_id: 'u-1',
             name: 'tempfail.com',
             verification_failure_count: 1,
             verification_grace_until: null,
@@ -369,7 +364,7 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
           },
           {
             id: 'dom-lost',
-            organisation_id: 'org-1',
+            user_id: 'u-1',
             name: 'lost.com',
             verification_failure_count: 3,
             verification_grace_until: pastGrace,
@@ -448,9 +443,9 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
       {} as Queue<SendAlertEmailPayload>,
     );
 
-    const ack = await notifications.acknowledgeAlert('org-1', 'a-1', 'u-1');
+    const ack = await notifications.acknowledgeAlert('a-1', 'u-1');
     expect(ack.lifecycleStatus).toBe('ACKNOWLEDGED');
-    const resolved = await notifications.resolveAlert('org-1', 'a-1', 'u-1');
+    const resolved = await notifications.resolveAlert('a-1', 'u-1');
     expect(resolved.lifecycleStatus).toBe('RESOLVED');
   });
 });

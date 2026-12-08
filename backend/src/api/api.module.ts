@@ -18,7 +18,6 @@ import { DmarcModule } from '../modules/dmarc/dmarc.module';
 import { DomainsModule } from '../modules/domains/domains.module';
 import { MonitoringModule } from '../modules/monitoring/monitoring.module';
 import { NotificationsModule } from '../modules/notifications/notifications.module';
-import { OrganisationsModule } from '../modules/organisations/organisations.module';
 import { ProtectionModule } from '../modules/protection/protection.module';
 import { PublicScansModule } from '../modules/public-scans/public-scans.module';
 import { RemediationModule } from '../modules/remediation/remediation.module';
@@ -42,7 +41,6 @@ import { UsersModule } from '../modules/users/users.module';
     AuthModule,
     AdminModule,
     UsersModule,
-    OrganisationsModule,
     DomainsModule,
     MonitoringModule,
     DmarcModule,

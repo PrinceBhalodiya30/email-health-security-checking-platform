@@ -21,7 +21,7 @@ interface MonitoringResponse {
   items: Array<{
     id: string;
     domain: string;
-    organisationName: string;
+    ownerEmail: string;
     active: boolean;
     status: string;
     currentScore: number | null;
@@ -40,7 +40,7 @@ interface MonitoringResponse {
     status: string;
     lifecycleStatus: string;
     category: string;
-    organisationName: string;
+    ownerEmail: string | null;
     createdAt: string;
   }>;
   total: number;
@@ -162,18 +162,33 @@ function AdminMonitoringContent() {
             className="w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-4 text-[13px] text-on-surface"
           />
         </div>
-        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-on-surface-subtle">
-          <input
-            type="checkbox"
-            checked={failingOnly}
-            onChange={(e) => {
-              setFailingOnly(e.target.checked);
-              setPage(1);
-            }}
-            className="rounded border-outline"
-          />
-          <span>Show failing monitors only</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-on-surface-subtle">
+            <input
+              type="checkbox"
+              checked={failingOnly}
+              onChange={(e) => {
+                setFailingOnly(e.target.checked);
+                setPage(1);
+              }}
+              className="rounded border-outline"
+            />
+            <span>Show failing monitors only</span>
+          </label>
+          {(search || failingOnly) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFailingOnly(false);
+                setPage(1);
+              }}
+              className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
       </Card>
 
       {/* Monitored Domains Table */}
@@ -186,7 +201,7 @@ function AdminMonitoringContent() {
                   Domain
                 </th>
                 <th scope="col" className="px-4 py-3">
-                  Organisation
+                  Owner
                 </th>
                 <th scope="col" className="px-4 py-3">
                   Status / State
@@ -203,7 +218,7 @@ function AdminMonitoringContent() {
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle text-[13px]">
-              {monitoringQuery.isLoading ? (
+              {monitoringQuery.isLoading && (
                 <tr>
                   <td
                     colSpan={6}
@@ -212,7 +227,8 @@ function AdminMonitoringContent() {
                     Loading monitored domains...
                   </td>
                 </tr>
-              ) : (data?.items ?? []).length === 0 ? (
+              )}
+              {!monitoringQuery.isLoading && (data?.items ?? []).length === 0 && (
                 <tr>
                   <td
                     colSpan={6}
@@ -221,7 +237,8 @@ function AdminMonitoringContent() {
                     No monitored domains match your filters.
                   </td>
                 </tr>
-              ) : (
+              )}
+              {!monitoringQuery.isLoading &&
                 (data?.items ?? []).map((m) => (
                   <tr key={m.id} className="hover:bg-surface-subtle">
                     <td className="px-6 py-4">
@@ -234,7 +251,7 @@ function AdminMonitoringContent() {
                       </p>
                     </td>
                     <td className="whitespace-nowrap px-4 py-4 text-on-surface-subtle">
-                      {m.organisationName}
+                      {m.ownerEmail}
                     </td>
                     <td className="whitespace-nowrap px-4 py-4">
                       <StatusBadge status={m.active ? 'PASS' : 'SKIPPED'} />
@@ -262,8 +279,7 @@ function AdminMonitoringContent() {
                         : '—'}
                     </td>
                   </tr>
-                ))
-              )}
+                ))}
             </tbody>
           </table>
         </div>
@@ -295,7 +311,7 @@ function AdminMonitoringContent() {
                 <div className="min-w-0">
                   <p className="font-semibold text-on-surface">{a.title}</p>
                   <p className="text-[12px] text-on-surface-muted">
-                    {a.organisationName} · {a.category} · {a.severity}
+                    {a.ownerEmail ?? 'System'} · {a.category} · {a.severity}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">

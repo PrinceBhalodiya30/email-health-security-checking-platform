@@ -7,17 +7,11 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import {
-  AuthUser,
-  resolveActiveOrgId,
-  useAuthSession,
-} from '@/features/auth/use-auth';
+import { AuthUser, useAuthSession } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import {
   clearPendingClaimScan,
-  clearPendingInvite,
   getPendingClaimScan,
-  getPendingInvite,
   getScanToken,
   removeScanToken,
 } from '@/lib/auth/scan-token-store';
@@ -26,7 +20,7 @@ import { DashboardSidebar } from './dashboard-sidebar';
 export function DashboardShell({
   children,
 }: Readonly<{
-  children: (ctx: { user: AuthUser; activeOrgId: string }) => ReactNode;
+  children: (ctx: { user: AuthUser }) => ReactNode;
 }>) {
   const router = useRouter();
   const pathname = usePathname();
@@ -35,8 +29,6 @@ export function DashboardShell({
   const processedPostAuthRef = useRef(false);
   const [postAuthNotice, setPostAuthNotice] = useState<string | null>(null);
   const [postAuthError, setPostAuthError] = useState<string | null>(null);
-
-  const activeOrgId = resolveActiveOrgId(user);
 
   useEffect(() => {
     if (!postAuthNotice) return;
@@ -50,44 +42,18 @@ export function DashboardShell({
   }, [pathname]);
 
   useEffect(() => {
-    if (!user || !activeOrgId || processedPostAuthRef.current) {
+    if (!user || processedPostAuthRef.current) {
       return;
     }
 
-    const pendingInvite = getPendingInvite();
     const pendingClaimScanId = getPendingClaimScan();
-    if (!pendingInvite && !pendingClaimScanId) {
+    if (!pendingClaimScanId) {
       return;
     }
 
     processedPostAuthRef.current = true;
 
     const runPostAuth = async () => {
-      if (pendingInvite) {
-        clearPendingInvite();
-        try {
-          const accepted = await apiRequest<{
-            organisationId: string;
-            role: string;
-          }>('/organisations/invitations/accept', {
-            method: 'POST',
-            body: { token: pendingInvite },
-          });
-          await apiRequest(`/organisations/${accepted.organisationId}/switch`, {
-            method: 'POST',
-          });
-          await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-          await queryClient.invalidateQueries({ queryKey: ['scans'] });
-          setPostAuthNotice('Organisation invitation accepted.');
-        } catch (err: unknown) {
-          setPostAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to accept organisation invitation.',
-          );
-        }
-      }
-
       if (pendingClaimScanId) {
         clearPendingClaimScan();
         const capabilityToken = getScanToken(pendingClaimScanId);
@@ -104,7 +70,6 @@ export function DashboardShell({
               method: 'POST',
               body: {
                 capabilityToken,
-                organisationId: activeOrgId,
               },
             },
           );
@@ -122,18 +87,16 @@ export function DashboardShell({
     };
 
     void runPostAuth();
-  }, [user, activeOrgId, queryClient, router]);
+  }, [user, queryClient, router]);
 
-  const isAuthenticated = Boolean(
-    !isLoading && !isError && user && activeOrgId,
-  );
+  const isAuthenticated = Boolean(!isLoading && !isError && user);
 
   useEffect(() => {
-    if (!isLoading && !isFetching && (isError || !user || !activeOrgId)) {
+    if (!isLoading && !isFetching && (isError || !user)) {
       queryClient.removeQueries({ queryKey: ['auth', 'me'] });
       router.replace('/login');
     }
-  }, [isLoading, isFetching, isError, user, activeOrgId, queryClient, router]);
+  }, [isLoading, isFetching, isError, user, queryClient, router]);
 
   let mainContent: ReactNode;
   if (isLoading) {
@@ -142,7 +105,7 @@ export function DashboardShell({
         <Loader2 className="h-7 w-7 animate-spin text-primary" />
       </div>
     );
-  } else if (isError || !user || !activeOrgId) {
+  } else if (isError || !user) {
     mainContent = (
       <Card className="mx-auto max-w-md text-center">
         <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary-container text-primary">
@@ -152,8 +115,8 @@ export function DashboardShell({
           Sign in to access your workspace
         </h1>
         <p className="mt-2 text-[14px] text-on-surface-subtle">
-          Your organisations, claimed scans, managed domains, and monitoring
-          alerts are protected.
+          Your claimed scans, managed domains, and monitoring alerts are
+          protected.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href="/login" className={getButtonClassName('primary', 'md')}>
@@ -166,7 +129,7 @@ export function DashboardShell({
       </Card>
     );
   } else {
-    mainContent = children({ user, activeOrgId });
+    mainContent = children({ user });
   }
 
   return (

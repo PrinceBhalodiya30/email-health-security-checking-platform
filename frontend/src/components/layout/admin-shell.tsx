@@ -3,18 +3,16 @@
 import {
   Activity,
   BellRing,
-  Building2,
   Cpu,
   Loader2,
   LogOut,
-  Radar,
   ShieldAlert,
   ShieldCheck,
   ShieldEllipsis,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, Suspense, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,8 +24,6 @@ import { cn } from '@/lib/utils/cn';
 
 function AdminSidebarNav() {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const activeTab = searchParams.get('tab');
 
   const items = [
     {
@@ -41,18 +37,6 @@ function AdminSidebarNav() {
       label: 'Users & Roles',
       icon: Users,
       active: pathname === '/admin/users',
-    },
-    {
-      href: '/admin/organisations',
-      label: 'Organisations',
-      icon: Building2,
-      active: pathname === '/admin/organisations' && activeTab !== 'scans',
-    },
-    {
-      href: '/admin/organisations?tab=scans',
-      label: 'All Domain Scans',
-      icon: Radar,
-      active: pathname === '/admin/organisations' && activeTab === 'scans',
     },
     {
       href: '/admin/monitoring',
@@ -127,7 +111,7 @@ export function AdminShell({
     }
   }, [isLoading, isError, user, router]);
 
-  const isAdmin = Boolean(user && user.platformRole === 'ADMIN');
+  const isAdmin = user?.platformRole === 'ADMIN';
 
   if (isLoading || !isAdmin || !user) {
     return (

@@ -6,29 +6,25 @@ const mockApiRequest = jest.fn<
   Promise<unknown>,
   [string, { method?: string; body?: unknown }?]
 >();
-const mockFetchDmarcSetup = jest.fn<Promise<unknown>, [string, string]>();
-const mockRotateDmarcSetup = jest.fn<Promise<unknown>, [string, string]>();
+const mockFetchDmarcSetup = jest.fn<Promise<unknown>, [string]>();
+const mockRotateDmarcSetup = jest.fn<Promise<unknown>, [string]>();
 const mockFetchDmarcSources = jest.fn<
   Promise<unknown>,
-  [string, string, number, number?]
+  [string, number, number?]
 >();
 const mockFetchDmarcReports = jest.fn<
   Promise<unknown>,
-  [string, string, number, number?]
+  [string, number, number?]
 >();
 
 jest.mock('@/components/layout/dashboard-shell', () => ({
   DashboardShell: ({
     children,
   }: {
-    children: (context: {
-      user: { id: string };
-      activeOrgId: string;
-    }) => React.ReactNode;
+    children: (context: { user: { id: string } }) => React.ReactNode;
   }) =>
     children({
       user: { id: 'user-1' },
-      activeOrgId: 'org-1',
     }),
 }));
 
@@ -40,22 +36,12 @@ jest.mock('@/lib/api/client', () => ({
 }));
 
 jest.mock('@/features/protection/api/protection.api', () => ({
-  fetchDmarcSetup: (orgId: string, domainId: string) =>
-    mockFetchDmarcSetup(orgId, domainId),
-  rotateDmarcSetup: (orgId: string, domainId: string) =>
-    mockRotateDmarcSetup(orgId, domainId),
-  fetchDmarcSources: (
-    orgId: string,
-    domainId: string,
-    page: number,
-    limit?: number,
-  ) => mockFetchDmarcSources(orgId, domainId, page, limit),
-  fetchDmarcReports: (
-    orgId: string,
-    domainId: string,
-    page: number,
-    limit?: number,
-  ) => mockFetchDmarcReports(orgId, domainId, page, limit),
+  fetchDmarcSetup: (domainId: string) => mockFetchDmarcSetup(domainId),
+  rotateDmarcSetup: (domainId: string) => mockRotateDmarcSetup(domainId),
+  fetchDmarcSources: (domainId: string, page: number, limit?: number) =>
+    mockFetchDmarcSources(domainId, page, limit),
+  fetchDmarcReports: (domainId: string, page: number, limit?: number) =>
+    mockFetchDmarcReports(domainId, page, limit),
 }));
 
 const setup = {
@@ -179,11 +165,13 @@ describe('DMARC reports page', () => {
     mockRotateDmarcSetup
       .mockRejectedValueOnce(new Error('Rotation forbidden'))
       .mockResolvedValueOnce(setup);
-    jest.spyOn(window, 'confirm').mockReturnValue(true);
 
     renderPage();
     await screen.findByText('Reports are ready to be received.');
     fireEvent.click(screen.getByRole('button', { name: 'Rotate' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Rotate Address' }),
+    );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Rotation forbidden',
@@ -295,19 +283,9 @@ describe('DMARC reports page', () => {
     });
 
     await waitFor(() => {
-      expect(mockFetchDmarcSources).toHaveBeenCalledWith(
-        'org-1',
-        'domain-2',
-        1,
-        20,
-      );
+      expect(mockFetchDmarcSources).toHaveBeenCalledWith('domain-2', 1, 20);
     });
-    expect(mockFetchDmarcReports).toHaveBeenCalledWith(
-      'org-1',
-      'domain-2',
-      1,
-      10,
-    );
+    expect(mockFetchDmarcReports).toHaveBeenCalledWith('domain-2', 1, 10);
   });
 
   it('posts the selected report and reports a successful ingestion', async () => {
@@ -329,7 +307,7 @@ describe('DMARC reports page', () => {
       await screen.findByText('Ingested report report-1 (1 messages).'),
     ).toBeVisible();
     expect(mockApiRequest).toHaveBeenCalledWith(
-      '/organisations/org-1/domains/domain-1/dmarc/ingest',
+      '/domains/domain-1/dmarc/ingest',
       {
         method: 'POST',
         body: {

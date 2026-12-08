@@ -47,31 +47,20 @@ export interface AuthUserRecord {
   name: string | null;
   companyName: string | null;
   role: PlatformRole;
-  defaultOrganisationId: string | null;
   emailVerifiedAt: Date | null;
   lastLoginAt: Date | null;
 }
 
-export interface AuthMembershipRecord {
-  organisationId: string;
-  organisationName: string;
-  role: string;
-}
-
-export interface AuthenticatedUserProfileRecord extends AuthUserRecord {
-  memberships: AuthMembershipRecord[];
-}
+export type AuthenticatedUserProfileRecord = AuthUserRecord;
 
 export interface ActiveSessionRecord {
   sessionId: string;
   user: AuthUserRecord;
-  activeOrganisationId: string | null;
   expiresAt: Date;
 }
 
 export interface AuthAuditInput {
   actorUserId?: string | null;
-  organisationId?: string | null;
   actorIpHash?: string | null;
   action: string;
   entityType: string;

@@ -13,7 +13,6 @@ interface AdminAuditItem {
   action: string;
   entityType: string;
   entityId: string | null;
-  organisationId: string | null;
   before: unknown;
   after: unknown;
   actorEmail: string | null;
@@ -56,13 +55,17 @@ function AuditLogsContent() {
   const uniqueActions = useMemo(
     () =>
       auditQuery.data?.availableActions ??
-      Array.from(new Set(items.map((i) => i.action))).sort(),
+      Array.from(new Set(items.map((i) => i.action))).sort((a, b) =>
+        a.localeCompare(b),
+      ),
     [auditQuery.data?.availableActions, items],
   );
   const uniqueEntities = useMemo(
     () =>
       auditQuery.data?.availableEntityTypes ??
-      Array.from(new Set(items.map((i) => i.entityType))).sort(),
+      Array.from(new Set(items.map((i) => i.entityType))).sort((a, b) =>
+        a.localeCompare(b),
+      ),
     [auditQuery.data?.availableEntityTypes, items],
   );
 
@@ -132,6 +135,23 @@ function AuditLogsContent() {
             </option>
           ))}
         </select>
+
+        {(actorSearch || actionFilter !== 'ALL' || entityFilter !== 'ALL') && (
+          <div className="sm:col-span-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setActorSearch('');
+                setActionFilter('ALL');
+                setEntityFilter('ALL');
+                setPage(1);
+              }}
+              className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface cursor-pointer"
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
       </Card>
 
       {/* Security Audit Table */}
@@ -158,7 +178,7 @@ function AuditLogsContent() {
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle text-[13px]">
-              {auditQuery.isLoading ? (
+              {auditQuery.isLoading && (
                 <tr>
                   <td
                     colSpan={5}
@@ -167,7 +187,8 @@ function AuditLogsContent() {
                     Loading audit logs...
                   </td>
                 </tr>
-              ) : items.length === 0 ? (
+              )}
+              {!auditQuery.isLoading && items.length === 0 && (
                 <tr>
                   <td
                     colSpan={5}
@@ -176,7 +197,8 @@ function AuditLogsContent() {
                     No audit events match your filters.
                   </td>
                 </tr>
-              ) : (
+              )}
+              {!auditQuery.isLoading &&
                 items.map((a) => {
                   const hasDiff = a.before !== null || a.after !== null;
                   const isExpanded = expandedId === a.id;
@@ -246,7 +268,6 @@ function AuditLogsContent() {
                               {JSON.stringify(
                                 {
                                   entityId: a.entityId,
-                                  organisationId: a.organisationId,
                                   before: a.before,
                                   after: a.after,
                                 },
@@ -259,8 +280,7 @@ function AuditLogsContent() {
                       )}
                     </Fragment>
                   );
-                })
-              )}
+                })}
             </tbody>
           </table>
         </div>
@@ -281,7 +301,6 @@ const ACTION_LABELS: Record<string, string> = {
   'admin.user_role_updated': 'Changed platform role',
   'admin.user_viewed': 'Viewed user detail',
   'admin.user_sessions_revoked': 'Revoked user sessions',
-  'admin.organisation_viewed': 'Viewed organisation',
   'admin.scan_viewed': 'Viewed scan detail',
   'auth.magic_link_verified': 'Signed in (magic link)',
   'auth.google_oauth_verified': 'Signed in (Google)',

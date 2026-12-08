@@ -1,21 +1,26 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, FileUp, Info, RefreshCw } from 'lucide-react';
+import { Check, Copy, FileUp, Info, RefreshCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
+import { useToast } from '@/components/ui/toast';
 import {
+  deleteDmarcReport,
   DmarcReportListItem,
   DmarcSendingSourceItem,
   DmarcSetupResponse,
+  DmarcSourceClassification,
   fetchDmarcReports,
   fetchDmarcSetup,
   fetchDmarcSources,
   rotateDmarcSetup,
+  updateDmarcSourceClassification,
 } from '@/features/protection/api/protection.api';
 import { apiRequest } from '@/lib/api/client';
 
@@ -81,6 +86,7 @@ function DmarcSetupCard({
 }>) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
 
   const copyField = async (field: string, value: string) => {
     try {
@@ -161,15 +167,7 @@ function DmarcSetupCard({
                   size="sm"
                   variant="secondary"
                   disabled={isRotating}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        'Rotate DMARC reporting address? You will need to update your _dmarc TXT record with the new address.',
-                      )
-                    ) {
-                      onRotate();
-                    }
-                  }}
+                  onClick={() => setConfirmRotateOpen(true)}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Rotate</span>
@@ -226,9 +224,34 @@ function DmarcSetupCard({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmRotateOpen}
+        title="Rotate DMARC reporting address?"
+        description="Rotating generates a new inbound address. You will need to update your _dmarc DNS TXT record with the new address to keep receiving reports."
+        confirmLabel="Rotate Address"
+        variant="danger"
+        isPending={isRotating}
+        onCancel={() => setConfirmRotateOpen(false)}
+        onConfirm={() => {
+          setConfirmRotateOpen(false);
+          onRotate();
+        }}
+      />
     </Card>
   );
 }
+
+const SOURCE_CLASSIFICATION_OPTIONS: {
+  value: DmarcSourceClassification;
+  label: string;
+}[] = [
+  { value: 'KNOWN_LEGITIMATE', label: 'Known Legitimate' },
+  { value: 'NEW_SOURCE', label: 'New Source' },
+  { value: 'AUTHENTICATION_FAILURE', label: 'Auth Failure' },
+  { value: 'SUSPICIOUS_SOURCE', label: 'Suspicious' },
+  { value: 'UNCLASSIFIED', label: 'Unclassified' },
+];
 
 function DmarcSourcesCard({
   sources,
@@ -237,9 +260,11 @@ function DmarcSourcesCard({
   limit,
   total,
   isLoading,
+  isUpdatingClassification,
   error,
   onPageChange,
   onRetry,
+  onUpdateClassification,
 }: Readonly<{
   sources: DmarcSendingSourceItem[];
   summarySources: DmarcSummary['sources']['items'];
@@ -247,15 +272,20 @@ function DmarcSourcesCard({
   limit: number;
   total: number;
   isLoading: boolean;
+  isUpdatingClassification: boolean;
   error: string | null;
   onPageChange: (page: number) => void;
   onRetry: () => void;
+  onUpdateClassification: (
+    sourceId: string,
+    classification: DmarcSourceClassification,
+  ) => void;
 }>) {
   let rows: React.ReactNode;
   if (error) {
     rows = (
       <tr>
-        <td colSpan={5} className="px-5 py-5">
+        <td colSpan={6} className="px-5 py-5">
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 text-error"
@@ -288,10 +318,27 @@ function DmarcSourcesCard({
           {src.dmarcAlignedCount}
         </td>
         <td className="px-5 py-3">
-          <StatusBadge status={getSourceBadgeStatus(src.classification)} />
-          <span className="ml-2 font-mono text-[11px] text-on-surface-subtle">
-            {src.classification}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={getSourceBadgeStatus(src.classification)} />
+            <select
+              aria-label={`Classification for ${src.sourceIp}`}
+              value={src.classification}
+              disabled={isUpdatingClassification}
+              onChange={(e) =>
+                onUpdateClassification(
+                  src.id,
+                  e.target.value as DmarcSourceClassification,
+                )
+              }
+              className="rounded border border-outline bg-surface px-2 py-1 text-[11px] font-medium text-on-surface"
+            >
+              {SOURCE_CLASSIFICATION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </td>
         <td className="px-5 py-3 text-[12px] text-on-surface-muted">
           {new Date(src.lastSeenAt).toLocaleDateString()}
@@ -365,24 +412,28 @@ function DmarcReportsTableCard({
   limit,
   total,
   isLoading,
+  isDeleting,
   error,
   onPageChange,
   onRetry,
+  onDeleteReport,
 }: Readonly<{
   reports: DmarcReportListItem[];
   reportsPage: number;
   limit: number;
   total: number;
   isLoading: boolean;
+  isDeleting: boolean;
   error: string | null;
   onPageChange: (page: number) => void;
   onRetry: () => void;
+  onDeleteReport: (reportId: string, orgName: string) => void;
 }>) {
   let rows: React.ReactNode;
   if (error) {
     rows = (
       <tr>
-        <td colSpan={5} className="px-5 py-5">
+        <td colSpan={6} className="px-5 py-5">
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 text-error"
@@ -398,7 +449,7 @@ function DmarcReportsTableCard({
   } else if (isLoading && reports.length === 0) {
     rows = (
       <tr>
-        <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-5 py-8 text-center text-on-surface-muted">
           Loading DMARC reports...
         </td>
       </tr>
@@ -406,7 +457,7 @@ function DmarcReportsTableCard({
   } else if (reports.length === 0) {
     rows = (
       <tr>
-        <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-5 py-8 text-center text-on-surface-muted">
           No DMARC reports persisted yet.
         </td>
       </tr>
@@ -431,6 +482,19 @@ function DmarcReportsTableCard({
         <td className="px-5 py-3 font-mono text-[12px]">
           p={rep.policy?.p ?? '—'}
         </td>
+        <td className="px-5 py-3 text-right">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={isDeleting}
+            aria-label={`Delete report ${rep.reportId}`}
+            onClick={() => onDeleteReport(rep.id, rep.orgName)}
+            className="text-error hover:bg-error-container hover:text-on-error-container"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Delete</span>
+          </Button>
+        </td>
       </tr>
     ));
   }
@@ -451,6 +515,7 @@ function DmarcReportsTableCard({
               <th className="px-5 py-3">Date Range</th>
               <th className="px-5 py-3">Messages</th>
               <th className="px-5 py-3">Policy</th>
+              <th className="px-5 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-outline-subtle">{rows}</tbody>
@@ -467,68 +532,135 @@ function DmarcReportsTableCard({
   );
 }
 
-function DmarcReportsContent({
-  activeOrgId,
-}: Readonly<{ activeOrgId: string }>) {
+function formatQueryError(err: unknown, fallback: string): string | null {
+  if (!err) return null;
+  return err instanceof Error ? err.message : fallback;
+}
+
+function DmarcUploadCard({
+  isPending,
+  uploadErr,
+  uploadMsg,
+  onSelectFile,
+}: Readonly<{
+  isPending: boolean;
+  uploadErr: string | null;
+  uploadMsg: string | null;
+  onSelectFile: (file: File) => void;
+}>) {
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <FileUp className="h-5 w-5 text-primary" aria-hidden="true" />
+          <div>
+            <h2 className="text-[16px] font-semibold text-on-surface">
+              Upload DMARC Aggregate Report (.xml / .xml.gz / .zip)
+            </h2>
+            <p className="text-[12px] text-on-surface-muted">
+              DTDs, external entities, and decompression bombs are blocked
+              automatically.
+            </p>
+          </div>
+        </div>
+        <label className="cursor-pointer">
+          <input
+            type="file"
+            accept=".xml,.gz,.xml.gz,.zip"
+            className="hidden"
+            disabled={isPending}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                onSelectFile(file);
+              }
+              e.target.value = '';
+            }}
+          />
+          <span className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-[13px] font-semibold text-on-primary hover:bg-primary/90">
+            {isPending ? 'Uploading...' : 'Choose Report File'}
+          </span>
+        </label>
+      </div>
+
+      {uploadErr && (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
+          {uploadErr}
+        </div>
+      )}
+      {uploadMsg && (
+        <output className="mt-3 block rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+          {uploadMsg}
+        </output>
+      )}
+    </Card>
+  );
+}
+
+function DmarcReportsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
   const [selectedDomainId, setSelectedDomainId] = useState<string>('');
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [sourcePage, setSourcePage] = useState(1);
   const [reportsPage, setReportsPage] = useState(1);
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<{
+    id: string;
+    orgName: string;
+  } | null>(null);
 
   const domainsQuery = useQuery({
-    queryKey: ['domains', activeOrgId],
+    queryKey: ['domains', userId],
     queryFn: () =>
-      apiRequest<PaginatedResponse<ManagedDomain>>(
-        `/organisations/${activeOrgId}/domains?page=1&limit=100`,
-      ),
+      apiRequest<PaginatedResponse<ManagedDomain>>('/domains?page=1&limit=100'),
   });
 
   const verifiedDomains = (domainsQuery.data?.items ?? []).filter(
     (d) => d.isVerified,
   );
-  const hasSelectedInOrg = verifiedDomains.some(
+  const hasSelectedInUser = verifiedDomains.some(
     (d) => d.id === selectedDomainId,
   );
-  const effectiveDomainId = hasSelectedInOrg
+  const effectiveDomainId = hasSelectedInUser
     ? selectedDomainId
     : (verifiedDomains[0]?.id ?? '');
 
   const setupQuery = useQuery({
-    queryKey: ['dmarc-setup', activeOrgId, effectiveDomainId],
+    queryKey: ['dmarc-setup', userId, effectiveDomainId],
     enabled: Boolean(effectiveDomainId),
-    queryFn: () => fetchDmarcSetup(activeOrgId, effectiveDomainId),
+    queryFn: () => fetchDmarcSetup(effectiveDomainId),
   });
 
   const summaryQuery = useQuery({
-    queryKey: ['dmarc-summary', activeOrgId, effectiveDomainId, sourcePage],
+    queryKey: ['dmarc-summary', userId, effectiveDomainId, sourcePage],
     enabled: Boolean(effectiveDomainId),
     queryFn: () =>
       apiRequest<DmarcSummary>(
-        `/organisations/${activeOrgId}/domains/${effectiveDomainId}/dmarc/summary?page=${sourcePage}&limit=20`,
+        `/domains/${effectiveDomainId}/dmarc/summary?page=${sourcePage}&limit=20`,
       ),
   });
 
   const sourcesQuery = useQuery({
-    queryKey: ['dmarc-sources', activeOrgId, effectiveDomainId, sourcePage],
+    queryKey: ['dmarc-sources', userId, effectiveDomainId, sourcePage],
     enabled: Boolean(effectiveDomainId),
-    queryFn: () =>
-      fetchDmarcSources(activeOrgId, effectiveDomainId, sourcePage, 20),
+    queryFn: () => fetchDmarcSources(effectiveDomainId, sourcePage, 20),
   });
 
   const reportsQuery = useQuery({
-    queryKey: ['dmarc-reports', activeOrgId, effectiveDomainId, reportsPage],
+    queryKey: ['dmarc-reports', userId, effectiveDomainId, reportsPage],
     enabled: Boolean(effectiveDomainId),
-    queryFn: () =>
-      fetchDmarcReports(activeOrgId, effectiveDomainId, reportsPage, 10),
+    queryFn: () => fetchDmarcReports(effectiveDomainId, reportsPage, 10),
   });
 
   const rotateMutation = useMutation({
-    mutationFn: () => rotateDmarcSetup(activeOrgId, effectiveDomainId),
+    mutationFn: () => rotateDmarcSetup(effectiveDomainId),
     onSuccess: () => {
       void queryClient.invalidateQueries({
-        queryKey: ['dmarc-setup', activeOrgId, effectiveDomainId],
+        queryKey: ['dmarc-setup', userId, effectiveDomainId],
       });
     },
   });
@@ -551,7 +683,7 @@ function DmarcReportsContent({
       const isGzip = file.name.toLowerCase().endsWith('.gz');
 
       return apiRequest<{ reportId: string; recordCount: number }>(
-        `/organisations/${activeOrgId}/domains/${effectiveDomainId}/dmarc/ingest`,
+        `/domains/${effectiveDomainId}/dmarc/ingest`,
         {
           method: 'POST',
           body: { contentBase64, isGzip, filename: file.name },
@@ -564,13 +696,13 @@ function DmarcReportsContent({
         `Ingested report ${res.reportId} (${res.recordCount} messages).`,
       );
       void queryClient.invalidateQueries({
-        queryKey: ['dmarc-summary', activeOrgId, effectiveDomainId],
+        queryKey: ['dmarc-summary', userId, effectiveDomainId],
       });
       void queryClient.invalidateQueries({
-        queryKey: ['dmarc-sources', activeOrgId, effectiveDomainId],
+        queryKey: ['dmarc-sources', userId, effectiveDomainId],
       });
       void queryClient.invalidateQueries({
-        queryKey: ['dmarc-reports', activeOrgId, effectiveDomainId],
+        queryKey: ['dmarc-reports', userId, effectiveDomainId],
       });
     },
     onError: (err: unknown) => {
@@ -580,6 +712,60 @@ function DmarcReportsContent({
       );
     },
   });
+
+  const deleteReportMutation = useMutation({
+    mutationFn: (reportId: string) =>
+      deleteDmarcReport(effectiveDomainId, reportId),
+    onSuccess: () => {
+      setPendingDeleteReport(null);
+      showToast('DMARC report deleted.', 'success');
+      void queryClient.invalidateQueries({
+        queryKey: ['dmarc-summary', userId, effectiveDomainId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['dmarc-reports', userId, effectiveDomainId],
+      });
+    },
+    onError: (err: unknown) => {
+      setPendingDeleteReport(null);
+      showToast(
+        err instanceof Error ? err.message : 'Unable to delete DMARC report.',
+        'error',
+      );
+    },
+  });
+
+  const reclassifySourceMutation = useMutation({
+    mutationFn: ({
+      sourceId,
+      classification,
+    }: {
+      sourceId: string;
+      classification: DmarcSourceClassification;
+    }) =>
+      updateDmarcSourceClassification(
+        effectiveDomainId,
+        sourceId,
+        classification,
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['dmarc-sources', userId, effectiveDomainId],
+      });
+    },
+    onError: (err: unknown) => {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update source classification.',
+        'error',
+      );
+    },
+  });
+
+  const handleDeleteReport = (reportId: string, orgName: string) => {
+    setPendingDeleteReport({ id: reportId, orgName });
+  };
 
   const summary = summaryQuery.data;
 
@@ -659,15 +845,16 @@ function DmarcReportsContent({
           limit={sourcesQuery.data?.limit ?? summary.sources.limit}
           total={sourcesQuery.data?.total ?? summary.sources.total}
           isLoading={sourcesQuery.isLoading}
-          error={
-            sourcesQuery.error instanceof Error
-              ? sourcesQuery.error.message
-              : sourcesQuery.error
-                ? 'Unable to load sending sources.'
-                : null
-          }
+          isUpdatingClassification={reclassifySourceMutation.isPending}
+          error={formatQueryError(
+            sourcesQuery.error,
+            'Unable to load sending sources.',
+          )}
           onPageChange={setSourcePage}
           onRetry={() => void sourcesQuery.refetch()}
+          onUpdateClassification={(sourceId, classification) =>
+            reclassifySourceMutation.mutate({ sourceId, classification })
+          }
         />
 
         <DmarcReportsTableCard
@@ -676,15 +863,14 @@ function DmarcReportsContent({
           limit={reportsQuery.data?.limit ?? 10}
           total={reportsQuery.data?.total ?? 0}
           isLoading={reportsQuery.isLoading}
-          error={
-            reportsQuery.error instanceof Error
-              ? reportsQuery.error.message
-              : reportsQuery.error
-                ? 'Unable to load DMARC reports.'
-                : null
-          }
+          isDeleting={deleteReportMutation.isPending}
+          error={formatQueryError(
+            reportsQuery.error,
+            'Unable to load DMARC reports.',
+          )}
           onPageChange={setReportsPage}
           onRetry={() => void reportsQuery.refetch()}
+          onDeleteReport={handleDeleteReport}
         />
 
         <div className="flex items-start gap-2.5 rounded-xl border border-outline-subtle bg-surface p-4 text-[12px] text-on-surface-muted">
@@ -742,77 +928,24 @@ function DmarcReportsContent({
           reportCount={summary?.reportCount ?? 0}
           isRotating={rotateMutation.isPending}
           isLoading={setupQuery.isLoading}
-          setupError={
-            setupQuery.error instanceof Error
-              ? setupQuery.error.message
-              : setupQuery.error
-                ? 'Unable to load reporting setup.'
-                : null
-          }
-          rotateError={
-            rotateMutation.error instanceof Error
-              ? rotateMutation.error.message
-              : rotateMutation.error
-                ? 'Unable to rotate reporting address.'
-                : null
-          }
+          setupError={formatQueryError(
+            setupQuery.error,
+            'Unable to load reporting setup.',
+          )}
+          rotateError={formatQueryError(
+            rotateMutation.error,
+            'Unable to rotate reporting address.',
+          )}
           onRotate={() => rotateMutation.mutate()}
           onRetrySetup={() => void setupQuery.refetch()}
         />
 
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5">
-              <FileUp className="h-5 w-5 text-primary" aria-hidden="true" />
-              <div>
-                <h2 className="text-[16px] font-semibold text-on-surface">
-                  Upload DMARC Aggregate Report (.xml / .xml.gz / .zip)
-                </h2>
-                <p className="text-[12px] text-on-surface-muted">
-                  DTDs, external entities, and decompression bombs are blocked
-                  automatically.
-                </p>
-              </div>
-            </div>
-            <label className="cursor-pointer">
-              <input
-                type="file"
-                accept=".xml,.gz,.xml.gz,.zip"
-                className="hidden"
-                disabled={ingestMutation.isPending}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    ingestMutation.mutate(file);
-                  }
-                  e.target.value = '';
-                }}
-              />
-              <span className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-[13px] font-semibold text-on-primary hover:bg-primary/90">
-                {ingestMutation.isPending
-                  ? 'Uploading...'
-                  : 'Choose Report File'}
-              </span>
-            </label>
-          </div>
-
-          {uploadErr && (
-            <div
-              role="alert"
-              className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-            >
-              {uploadErr}
-            </div>
-          )}
-          {uploadMsg && (
-            <div
-              role="status"
-              className="mt-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
-            >
-              {uploadMsg}
-            </div>
-          )}
-        </Card>
+        <DmarcUploadCard
+          isPending={ingestMutation.isPending}
+          uploadErr={uploadErr}
+          uploadMsg={uploadMsg}
+          onSelectFile={(file) => ingestMutation.mutate(file)}
+        />
 
         {summarySection}
       </>
@@ -856,6 +989,25 @@ function DmarcReportsContent({
       </div>
 
       {domainContent}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteReport)}
+        title="Delete DMARC report?"
+        description={
+          pendingDeleteReport
+            ? `Delete this DMARC aggregate report from ${pendingDeleteReport.orgName}? Its stored records will be permanently removed.`
+            : ''
+        }
+        confirmLabel="Delete Report"
+        variant="danger"
+        isPending={deleteReportMutation.isPending}
+        onCancel={() => setPendingDeleteReport(null)}
+        onConfirm={() => {
+          if (pendingDeleteReport) {
+            deleteReportMutation.mutate(pendingDeleteReport.id);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -863,9 +1015,7 @@ function DmarcReportsContent({
 export default function DmarcReportsPage() {
   return (
     <DashboardShell>
-      {({ activeOrgId }) => (
-        <DmarcReportsContent key={activeOrgId} activeOrgId={activeOrgId} />
-      )}
+      {({ user }) => <DmarcReportsContent key={user.id} userId={user.id} />}
     </DashboardShell>
   );
 }

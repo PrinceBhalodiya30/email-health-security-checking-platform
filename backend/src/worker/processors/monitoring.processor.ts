@@ -1,6 +1,5 @@
-import { Optional } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import {
   DEFAULT_JOB_TIMEOUT_MS,

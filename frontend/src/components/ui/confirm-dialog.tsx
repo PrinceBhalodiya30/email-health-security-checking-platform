@@ -1,0 +1,113 @@
+'use client';
+
+import { AlertTriangle, X } from 'lucide-react';
+import { useEffect } from 'react';
+import { Button } from './button';
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  variant?: 'danger' | 'primary';
+  isPending?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  variant = 'danger',
+  isPending = false,
+  onConfirm,
+  onCancel,
+}: Readonly<ConfirmDialogProps>) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isPending) {
+        onCancel();
+      }
+    };
+    globalThis.addEventListener('keydown', handleKeyDown);
+    return () => globalThis.removeEventListener('keydown', handleKeyDown);
+  }, [open, isPending, onCancel]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+      role="presentation"
+      onClick={() => {
+        if (!isPending) onCancel();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-description"
+        className="w-full max-w-md rounded-xl border border-outline bg-surface p-6 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            {variant === 'danger' && (
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-error-container text-on-error-container">
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+              </div>
+            )}
+            <div>
+              <h2
+                id="confirm-dialog-title"
+                className="text-[16px] font-semibold text-on-surface"
+              >
+                {title}
+              </h2>
+              <p
+                id="confirm-dialog-description"
+                className="mt-1.5 text-[13px] leading-relaxed text-on-surface-subtle"
+              >
+                {description}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isPending}
+            aria-label="Close dialog"
+            onClick={onCancel}
+            className="rounded-lg p-1 text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface disabled:opacity-50"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="mt-6 flex flex-wrap justify-end gap-2.5">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={isPending}
+            onClick={onCancel}
+          >
+            {cancelLabel}
+          </Button>
+          <Button
+            size="sm"
+            variant={variant}
+            disabled={isPending}
+            onClick={onConfirm}
+          >
+            {isPending ? 'Processing...' : confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

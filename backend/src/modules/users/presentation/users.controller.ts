@@ -46,7 +46,6 @@ export class UsersController {
         name: user.name,
         companyName: user.company_name,
         platformRole: user.role,
-        defaultOrganisationId: user.default_organisation_id,
         marketingOptIn: user.marketing_opt_in,
         emailVerifiedAt: user.email_verified_at?.toISOString() ?? null,
         lastLoginAt: user.last_login_at?.toISOString() ?? null,
@@ -71,7 +70,6 @@ export class UsersController {
         name: updated.name,
         companyName: updated.company_name,
         platformRole: updated.role,
-        defaultOrganisationId: updated.default_organisation_id,
         marketingOptIn: updated.marketing_opt_in,
         emailVerifiedAt: updated.email_verified_at?.toISOString() ?? null,
         lastLoginAt: updated.last_login_at?.toISOString() ?? null,
@@ -93,7 +91,6 @@ export class UsersController {
         {
           id: row.id,
           userAgent: row.user_agent,
-          activeOrganisationId: row.active_organisation_id,
           createdAt: row.created_at.toISOString(),
           lastSeenAt: row.last_seen_at?.toISOString() ?? null,
           expiresAt: row.expires_at.toISOString(),
@@ -102,6 +99,17 @@ export class UsersController {
         { excludeExtraneousValues: true },
       ),
     );
+  }
+
+  @Delete('me/sessions')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Revoke all active sessions except the current session',
+  })
+  async revokeOtherSessions(
+    @CurrentUser() ctx: AuthenticatedContext,
+  ): Promise<{ revokedCount: number }> {
+    return this.usersService.revokeOtherSessions(ctx.userId, ctx.sessionId);
   }
 
   @Delete('me/sessions/:sessionId')

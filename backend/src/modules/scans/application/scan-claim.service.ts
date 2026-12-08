@@ -25,13 +25,12 @@ export interface ClaimScanInput {
   scanId: string;
   capabilityToken: string;
   userId: string;
-  targetOrganisationId: string;
   clientIp: string;
 }
 
 export interface ClaimScanResult {
   scanId: string;
-  organisationId: string;
+  userId: string;
   claimed: true;
   alreadyClaimed: boolean;
 }
@@ -50,21 +49,6 @@ export class ScanClaimService {
       throw new ForbiddenException('Invalid scan capability token.');
     }
 
-    const membership = await this.prisma.organisation_members.findFirst({
-      where: {
-        organisation_id: input.targetOrganisationId,
-        user_id: input.userId,
-        organisations: { deleted_at: null },
-      },
-      select: { role: true },
-    });
-
-    if (!membership || membership.role === 'VIEWER') {
-      throw new ForbiddenException(
-        'You do not have permission to claim scans into this organisation.',
-      );
-    }
-
     const ipSecret = resolveIpHashSecret(this.configService);
     const ipHash = hashIp(input.clientIp, ipSecret);
     const tokenHash = sha256Hex(rawToken);
@@ -79,21 +63,18 @@ export class ScanClaimService {
         throw new NotFoundException('Scan not found.');
       }
 
-      // Idempotent retry if already claimed by the same user & organisation
-      if (
-        scan.organisation_id === input.targetOrganisationId &&
-        scan.user_id === input.userId
-      ) {
+      // Idempotent retry if already claimed by the same user
+      if (scan.user_id === input.userId) {
         return {
           scanId: scan.id,
-          organisationId: input.targetOrganisationId,
+          userId: input.userId,
           claimed: true,
           alreadyClaimed: true,
         };
       }
 
-      // Never allow reassigning a scan already owned by another user/organisation
-      if (scan.organisation_id !== null || scan.user_id !== null) {
+      // Never allow reassigning a scan already owned by another user
+      if (scan.user_id !== null) {
         await tx.audit_logs.create({
           data: {
             actor_user_id: input.userId,
@@ -139,13 +120,11 @@ export class ScanClaimService {
       const claimed = await tx.scans.updateMany({
         where: {
           id: scan.id,
-          organisation_id: null,
           user_id: null,
           access_token_hash: tokenHash,
           access_revoked_at: null,
         },
         data: {
-          organisation_id: input.targetOrganisationId,
           user_id: input.userId,
           expires_at: null,
           access_revoked_at: now,
@@ -161,7 +140,6 @@ export class ScanClaimService {
       await tx.audit_logs.create({
         data: {
           actor_user_id: input.userId,
-          organisation_id: input.targetOrganisationId,
           actor_ip_hash: ipHash,
           action: 'scan.claimed',
           entity_type: 'scan',
@@ -172,35 +150,23 @@ export class ScanClaimService {
 
       return {
         scanId: scan.id,
-        organisationId: input.targetOrganisationId,
+        userId: input.userId,
         claimed: true,
         alreadyClaimed: false,
       };
     });
   }
 
-  async listOrganisationScans(
-    organisationId: string,
-    userId: string,
-    query: ListScanHistoryQueryDto,
-  ) {
-    const member = await this.prisma.organisation_members.findFirst({
-      where: {
-        organisation_id: organisationId,
-        user_id: userId,
-        organisations: { deleted_at: null },
-      },
-      select: { role: true },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('Organisation access denied.');
-    }
-
+  async listUserScans(userId: string, query: ListScanHistoryQueryDto) {
     const where: Prisma.scansWhereInput = {
-      organisation_id: organisationId,
-      ...(query.domain
-        ? { normalized_domain: query.domain.trim().toLowerCase() }
+      user_id: userId,
+      ...(query.domain?.trim()
+        ? {
+            normalized_domain: {
+              contains: query.domain.trim().toLowerCase(),
+              mode: 'insensitive',
+            },
+          }
         : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.grade ? { grade: query.grade } : {}),
@@ -224,6 +190,7 @@ export class ScanClaimService {
           id: true,
           normalized_domain: true,
           domain_id: true,
+          source: true,
           status: true,
           score_total: true,
           score_delivery: true,
@@ -231,6 +198,14 @@ export class ScanClaimService {
           grade: true,
           created_at: true,
           completed_at: true,
+          monitoring_domains: {
+            select: { id: true },
+            take: 1,
+          },
+          monitoring_history: {
+            select: { id: true },
+            take: 1,
+          },
         },
       }),
       this.prisma.scans.count({ where }),
@@ -241,6 +216,11 @@ export class ScanClaimService {
         scanId: s.id,
         domain: s.normalized_domain,
         domainId: s.domain_id,
+        source: s.source,
+        canDelete:
+          s.source !== 'MONITOR' &&
+          s.monitoring_domains.length === 0 &&
+          s.monitoring_history.length === 0,
         status: s.status,
         scoreTotal: s.score_total,
         scoreDelivery: s.score_delivery,
@@ -271,20 +251,11 @@ export class ScanClaimService {
       },
     });
 
-    if (!row || !row.organisation_id) {
+    if (!row?.user_id) {
       throw new NotFoundException('Claimed scan not found.');
     }
 
-    const member = await this.prisma.organisation_members.findFirst({
-      where: {
-        organisation_id: row.organisation_id,
-        user_id: userId,
-        organisations: { deleted_at: null },
-      },
-      select: { role: true },
-    });
-
-    if (!member) {
+    if (row.user_id !== userId) {
       throw new ForbiddenException('You do not have access to this scan.');
     }
 
@@ -324,35 +295,24 @@ export class ScanClaimService {
   ): Promise<{ scanId: string; domainId: string; linked: true }> {
     return this.prisma.$transaction(async (tx) => {
       const scan = await tx.scans.findUnique({ where: { id: scanId } });
-      if (!scan || !scan.organisation_id) {
+      if (!scan?.user_id) {
         throw new NotFoundException('Claimed scan not found.');
       }
 
-      const member = await tx.organisation_members.findFirst({
-        where: {
-          organisation_id: scan.organisation_id,
-          user_id: userId,
-          organisations: { deleted_at: null },
-        },
-        select: { role: true },
-      });
-
-      if (!member || member.role === 'VIEWER') {
+      if (scan.user_id !== userId) {
         throw new ForbiddenException('Insufficient permissions.');
       }
 
       const domain = await tx.domains.findFirst({
         where: {
           id: domainId,
-          organisation_id: scan.organisation_id,
+          user_id: userId,
           deleted_at: null,
         },
       });
 
       if (!domain) {
-        throw new NotFoundException(
-          'Managed domain not found in this organisation.',
-        );
+        throw new NotFoundException('Managed domain not found.');
       }
 
       if (domain.name.toLowerCase() !== scan.normalized_domain.toLowerCase()) {
@@ -375,6 +335,84 @@ export class ScanClaimService {
       });
 
       return { scanId: scan.id, domainId: domain.id, linked: true };
+    });
+  }
+
+  async deleteUserScan(scanId: string, userId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const scan = await tx.scans.findUnique({
+        where: { id: scanId },
+        select: {
+          id: true,
+          user_id: true,
+          normalized_domain: true,
+          source: true,
+          monitoring_domains: { select: { id: true }, take: 1 },
+          monitoring_history: { select: { id: true }, take: 1 },
+          monitoring_findings: { select: { id: true }, take: 1 },
+        },
+      });
+
+      if (!scan || scan.user_id !== userId) {
+        throw new NotFoundException('Scan not found.');
+      }
+
+      if (
+        scan.source === 'MONITOR' ||
+        scan.monitoring_domains.length > 0 ||
+        scan.monitoring_history.length > 0 ||
+        scan.monitoring_findings.length > 0
+      ) {
+        throw new ConflictException(
+          'Monitoring scans and baseline scans cannot be deleted while referenced by continuous monitoring.',
+        );
+      }
+
+      await Promise.all([
+        tx.domains.updateMany({
+          where: { last_scan_id: scanId },
+          data: { last_scan_id: null },
+        }),
+        tx.report_domains.updateMany({
+          where: { scan_id: scanId },
+          data: { scan_id: null },
+        }),
+        tx.test_emails.updateMany({
+          where: { scan_id: scanId },
+          data: { scan_id: null },
+        }),
+        tx.service_jobs.updateMany({
+          where: { before_scan_id: scanId },
+          data: { before_scan_id: null },
+        }),
+        tx.service_jobs.updateMany({
+          where: { after_scan_id: scanId },
+          data: { after_scan_id: null },
+        }),
+        tx.alerts.updateMany({
+          where: { related_scan_id: scanId },
+          data: { related_scan_id: null },
+        }),
+      ]);
+
+      await tx.scans.delete({
+        where: { id: scanId },
+      });
+
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: userId,
+          action: 'scan.deleted',
+          entity_type: 'scan',
+          entity_id: scanId,
+          before: {
+            domain: scan.normalized_domain,
+            source: scan.source,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      return { scanId, deleted: true };
     });
   }
 }

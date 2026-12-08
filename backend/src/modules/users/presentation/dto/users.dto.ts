@@ -46,9 +46,6 @@ export class UserProfileViewDto {
   platformRole!: string;
 
   @Expose()
-  defaultOrganisationId!: string | null;
-
-  @Expose()
   marketingOptIn!: boolean;
 
   @Expose()
@@ -64,9 +61,6 @@ export class UserSessionViewDto {
 
   @Expose()
   userAgent!: string | null;
-
-  @Expose()
-  activeOrganisationId!: string | null;
 
   @Expose()
   createdAt!: string;

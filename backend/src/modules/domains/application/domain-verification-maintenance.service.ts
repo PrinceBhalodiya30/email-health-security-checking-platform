@@ -149,7 +149,7 @@ export class DomainVerificationMaintenanceService {
 
           await tx.audit_logs.create({
             data: {
-              organisation_id: domain.organisation_id,
+              actor_user_id: domain.user_id,
               action: 'domain.verification_lost_suspended',
               entity_type: 'domain',
               entity_id: domain.id,
@@ -163,7 +163,7 @@ export class DomainVerificationMaintenanceService {
 
         await this.notifyVerificationLost(
           domain.id,
-          domain.organisation_id,
+          domain.user_id,
           domain.name,
           true,
         );
@@ -180,7 +180,7 @@ export class DomainVerificationMaintenanceService {
         if (newFailureCount === failureThreshold) {
           await this.notifyVerificationLost(
             domain.id,
-            domain.organisation_id,
+            domain.user_id,
             domain.name,
             false,
           );
@@ -202,11 +202,11 @@ export class DomainVerificationMaintenanceService {
 
   private async notifyVerificationLost(
     domainId: string,
-    organisationId: string,
+    userId: string | null,
     domainName: string,
     suspended: boolean,
   ): Promise<void> {
-    if (!this.prisma.alerts) {
+    if (!this.prisma.alerts || !userId) {
       return;
     }
 
@@ -222,7 +222,7 @@ export class DomainVerificationMaintenanceService {
 
     const alert = await this.prisma.alerts.create({
       data: {
-        organisation_id: organisationId,
+        user_id: userId,
         domain_id: domainId,
         category: 'VERIFICATION',
         type: 'VERIFICATION_LOST',

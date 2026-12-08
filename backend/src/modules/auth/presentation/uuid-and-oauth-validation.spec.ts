@@ -14,9 +14,6 @@ import { AdminController } from '../../admin/presentation/admin.controller';
 import { DomainsService } from '../../domains/application/domains.service';
 import { DomainVerificationService } from '../../domains/application/domain-verification.service';
 import { DomainsController } from '../../domains/presentation/domains.controller';
-import { OrganisationsService } from '../../organisations/application/organisations.service';
-import { OrgMemberGuard } from '../../organisations/presentation/guards/org-member.guard';
-import { OrganisationsController } from '../../organisations/presentation/organisations.controller';
 import { CreatePublicScanUseCase } from '../../public-scans/application/create-public-scan.use-case';
 import { GetPublicScanReportUseCase } from '../../public-scans/application/get-public-scan-report.use-case';
 import { GetPublicScanStatusUseCase } from '../../public-scans/application/get-public-scan-status.use-case';
@@ -41,7 +38,6 @@ class AllowAuthGuard implements CanActivate {
       email: 'admin@example.com',
       platformRole: 'ADMIN',
       sessionId: VALID_UUID,
-      activeOrganisationId: VALID_UUID,
     };
     return true;
   }
@@ -51,7 +47,6 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
   async function createTestApp() {
     const moduleRef = await Test.createTestingModule({
       controllers: [
-        OrganisationsController,
         DomainsController,
         ScansController,
         AdminController,
@@ -59,16 +54,6 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
         AuthController,
       ],
       providers: [
-        {
-          provide: OrganisationsService,
-          useValue: {
-            getOrganisation: jest
-              .fn()
-              .mockRejectedValue(
-                new NotFoundException('Organisation not found'),
-              ),
-          },
-        },
         {
           provide: DomainsService,
           useValue: {
@@ -89,11 +74,9 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
         {
           provide: AdminService,
           useValue: {
-            getOrganisationDetail: jest
+            getUserDetail: jest
               .fn()
-              .mockRejectedValue(
-                new NotFoundException('Organisation not found'),
-              ),
+              .mockRejectedValue(new NotFoundException('User not found')),
           },
         },
         { provide: QueueHealthService, useValue: {} },
@@ -121,8 +104,6 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
       .useClass(AllowAuthGuard)
       .overrideGuard(CsrfGuard)
       .useValue({ canActivate: () => true })
-      .overrideGuard(OrgMemberGuard)
-      .useValue({ canActivate: () => true })
       .overrideGuard(PlatformRoleGuard)
       .useValue({ canActivate: () => true })
       .compile();
@@ -146,26 +127,20 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
     const app = await createTestApp();
     const server = app.getHttpServer() as Parameters<typeof request>[0];
     try {
-      const badOrg = await request(server)
-        .get('/api/organisations/not-a-uuid')
+      const badDomain = await request(server)
+        .get('/api/domains/not-a-uuid')
         .expect(400);
-      expect(badOrg.body).toMatchObject({
+      expect(badDomain.body).toMatchObject({
         statusCode: 400,
         error: 'Bad Request',
-        path: '/api/organisations/not-a-uuid',
+        path: '/api/domains/not-a-uuid',
       });
-
-      await request(server)
-        .get(`/api/organisations/${VALID_UUID}/domains/not-a-uuid`)
-        .expect(400);
 
       await request(server).get('/api/scans/not-a-uuid/report').expect(400);
 
-      await request(server)
-        .get('/api/admin/organisations/not-a-uuid')
-        .expect(400);
+      await request(server).get('/api/admin/users/not-a-uuid').expect(400);
 
-      await request(server).get(`/api/organisations/${VALID_UUID}`).expect(404);
+      await request(server).get(`/api/domains/${VALID_UUID}`).expect(404);
     } finally {
       await app.close();
     }

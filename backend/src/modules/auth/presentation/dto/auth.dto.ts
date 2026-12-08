@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Expose, Type } from 'class-transformer';
+import { Expose } from 'class-transformer';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class RequestMagicLinkDto {
@@ -35,17 +35,6 @@ export class VerifyMagicLinkDto {
   otp?: string;
 }
 
-export class AuthMembershipSummaryDto {
-  @Expose()
-  organisationId!: string;
-
-  @Expose()
-  organisationName!: string;
-
-  @Expose()
-  role!: string;
-}
-
 export class AuthUserViewDto {
   @Expose()
   id!: string;
@@ -63,17 +52,7 @@ export class AuthUserViewDto {
   platformRole!: string;
 
   @Expose()
-  activeOrganisationId!: string | null;
-
-  @Expose()
-  defaultOrganisationId!: string | null;
-
-  @Expose()
   emailVerifiedAt!: string | null;
-
-  @Expose()
-  @Type(() => AuthMembershipSummaryDto)
-  memberships?: AuthMembershipSummaryDto[];
 }
 
 export class GoogleOAuthCallbackQueryDto {

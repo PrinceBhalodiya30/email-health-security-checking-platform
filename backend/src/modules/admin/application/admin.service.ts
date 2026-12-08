@@ -13,7 +13,6 @@ export class AdminService {
   async getOverview(window?: '24h' | '7d' | '30d' | 'all') {
     const [
       totalUsers,
-      totalOrganisations,
       totalDomains,
       verifiedDomains,
       totalScans,
@@ -21,7 +20,6 @@ export class AdminService {
       pendingAlerts,
     ] = await Promise.all([
       this.prisma.users.count({ where: { deleted_at: null } }),
-      this.prisma.organisations.count({ where: { deleted_at: null } }),
       this.prisma.domains.count({ where: { deleted_at: null } }),
       this.prisma.domains.count({
         where: { deleted_at: null, verified_at: { not: null } },
@@ -35,7 +33,6 @@ export class AdminService {
 
     const base = {
       totalUsers,
-      totalOrganisations,
       totalDomains,
       verifiedDomains,
       totalScans,
@@ -128,7 +125,7 @@ export class AdminService {
           last_login_at: true,
           created_at: true,
           _count: {
-            select: { organisation_members: true },
+            select: { domains: { where: { deleted_at: null } } },
           },
         },
       }),
@@ -145,7 +142,7 @@ export class AdminService {
         emailVerifiedAt: u.email_verified_at?.toISOString() ?? null,
         lastLoginAt: u.last_login_at?.toISOString() ?? null,
         createdAt: u.created_at.toISOString(),
-        organisationCount: u._count.organisation_members,
+        domainCount: u._count.domains,
       })),
       total,
       page,
@@ -220,12 +217,15 @@ export class AdminService {
         email_verified_at: true,
         last_login_at: true,
         created_at: true,
-        organisation_members: {
-          where: { organisations: { deleted_at: null } },
+        domains: {
+          where: { deleted_at: null },
+          orderBy: { created_at: 'desc' },
           select: {
             id: true,
-            role: true,
-            organisations: { select: { id: true, name: true } },
+            name: true,
+            verified_at: true,
+            current_score: true,
+            current_grade: true,
           },
         },
         sessions: {
@@ -267,10 +267,12 @@ export class AdminService {
       emailVerifiedAt: user.email_verified_at?.toISOString() ?? null,
       lastLoginAt: user.last_login_at?.toISOString() ?? null,
       createdAt: user.created_at.toISOString(),
-      organisations: user.organisation_members.map((m) => ({
-        organisationId: m.organisations.id,
-        name: m.organisations.name,
-        role: m.role,
+      domains: user.domains.map((d) => ({
+        id: d.id,
+        name: d.name,
+        verifiedAt: d.verified_at?.toISOString() ?? null,
+        currentScore: d.current_score,
+        currentGrade: d.current_grade,
       })),
       activeSessions: user.sessions.map((s) => ({
         id: s.id,
@@ -322,165 +324,21 @@ export class AdminService {
     return { userId, revokedCount };
   }
 
-  async listOrganisations(page = 1, limit = 20, search?: string) {
-    const skip = (page - 1) * limit;
-    const now = new Date();
-    const where: Prisma.organisationsWhereInput = {
-      deleted_at: null,
-      ...(search?.trim()
-        ? { name: { contains: search.trim(), mode: 'insensitive' } }
-        : {}),
-    };
-
-    const [rows, total] = await Promise.all([
-      this.prisma.organisations.findMany({
-        where,
-        orderBy: { created_at: 'desc' },
-        skip,
-        take: limit,
-        select: {
-          id: true,
-          name: true,
-          created_at: true,
-          _count: {
-            select: {
-              organisation_members: {
-                where: { users: { deleted_at: null } },
-              },
-              organisation_invitations: {
-                where: {
-                  accepted_at: null,
-                  revoked_at: null,
-                  expires_at: { gt: now },
-                },
-              },
-              domains: {
-                where: { deleted_at: null },
-              },
-              scans: true,
-            },
-          },
-        },
-      }),
-      this.prisma.organisations.count({ where }),
-    ]);
-
-    return {
-      items: rows.map((o) => ({
-        id: o.id,
-        name: o.name,
-        createdAt: o.created_at.toISOString(),
-        memberCount: o._count.organisation_members,
-        pendingInviteCount: o._count.organisation_invitations,
-        domainCount: o._count.domains,
-        scanCount: o._count.scans,
-      })),
-      total,
-      page,
-      limit,
-    };
-  }
-
-  async getOrganisationDetail(organisationId: string, actorUserId?: string) {
-    const now = new Date();
-    const org = await this.prisma.organisations.findFirst({
-      where: { id: organisationId, deleted_at: null },
-      select: {
-        id: true,
-        name: true,
-        created_at: true,
-        organisation_members: {
-          where: { users: { deleted_at: null } },
-          orderBy: { created_at: 'asc' },
-          select: {
-            id: true,
-            role: true,
-            created_at: true,
-            users: {
-              select: { id: true, email: true, name: true },
-            },
-          },
-        },
-        organisation_invitations: {
-          where: {
-            accepted_at: null,
-            revoked_at: null,
-            expires_at: { gt: now },
-          },
-          orderBy: { created_at: 'desc' },
-          select: {
-            id: true,
-            email: true,
-            role: true,
-            expires_at: true,
-          },
-        },
-        domains: {
-          where: { deleted_at: null },
-          orderBy: { created_at: 'desc' },
-          select: {
-            id: true,
-            name: true,
-            verified_at: true,
-            current_score: true,
-            current_grade: true,
-          },
-        },
-      },
-    });
-
-    if (!org) {
-      throw new NotFoundException('Organisation not found.');
-    }
-
-    if (actorUserId) {
-      await this.prisma.audit_logs.create({
-        data: {
-          actor_user_id: actorUserId,
-          organisation_id: org.id,
-          action: 'admin.organisation_viewed',
-          entity_type: 'organisation',
-          entity_id: org.id,
-        },
-      });
-    }
-
-    return {
-      id: org.id,
-      name: org.name,
-      createdAt: org.created_at.toISOString(),
-      members: org.organisation_members.map((m) => ({
-        id: m.id,
-        userId: m.users.id,
-        email: m.users.email,
-        name: m.users.name,
-        role: m.role,
-        joinedAt: m.created_at.toISOString(),
-      })),
-      pendingInvites: org.organisation_invitations.map((inv) => ({
-        id: inv.id,
-        email: inv.email,
-        role: inv.role,
-        expiresAt: inv.expires_at.toISOString(),
-      })),
-      domains: org.domains.map((d) => ({
-        id: d.id,
-        name: d.name,
-        verifiedAt: d.verified_at?.toISOString() ?? null,
-        currentScore: d.current_score,
-        currentGrade: d.current_grade,
-      })),
-    };
-  }
-
   async listScans(
     page = 1,
     limit = 20,
     search?: string,
     status?: 'QUEUED' | 'RUNNING' | 'COMPLETE' | 'PARTIAL' | 'FAILED',
-    scope?: 'anonymous' | 'organisation',
+    scope?: 'anonymous' | 'user',
   ) {
     const skip = (page - 1) * limit;
+    let scopeFilter: Prisma.scansWhereInput = {};
+    if (scope === 'anonymous') {
+      scopeFilter = { user_id: null };
+    } else if (scope === 'user') {
+      scopeFilter = { user_id: { not: null } };
+    }
+
     const where: Prisma.scansWhereInput = {
       ...(search?.trim()
         ? {
@@ -491,11 +349,7 @@ export class AdminService {
           }
         : {}),
       ...(status ? { status } : {}),
-      ...(scope === 'anonymous'
-        ? { organisation_id: null }
-        : scope === 'organisation'
-          ? { organisation_id: { not: null } }
-          : {}),
+      ...scopeFilter,
     };
 
     const [rows, total] = await Promise.all([
@@ -511,12 +365,12 @@ export class AdminService {
           score_total: true,
           grade: true,
           rules_version: true,
-          organisation_id: true,
+          user_id: true,
           failure_reason: true,
           completed_at: true,
           created_at: true,
-          organisations: {
-            select: { name: true },
+          users: {
+            select: { email: true },
           },
         },
       }),
@@ -531,8 +385,8 @@ export class AdminService {
         scoreTotal: s.score_total,
         grade: s.grade,
         rulesVersion: s.rules_version,
-        isAnonymous: s.organisation_id === null,
-        organisationName: s.organisations?.name ?? null,
+        isAnonymous: s.user_id === null,
+        ownerEmail: s.users?.email ?? null,
         failureReason: s.failure_reason,
         completedAt: s.completed_at?.toISOString() ?? null,
         createdAt: s.created_at.toISOString(),
@@ -556,11 +410,11 @@ export class AdminService {
         grade: true,
         rules_version: true,
         failure_reason: true,
-        organisation_id: true,
+        user_id: true,
         started_at: true,
         completed_at: true,
         created_at: true,
-        organisations: { select: { name: true } },
+        users: { select: { email: true } },
         scan_checks: {
           orderBy: { check_type: 'asc' },
           select: {
@@ -584,7 +438,6 @@ export class AdminService {
       await this.prisma.audit_logs.create({
         data: {
           actor_user_id: actorUserId,
-          organisation_id: scan.organisation_id,
           action: 'admin.scan_viewed',
           entity_type: 'scan',
           entity_id: scan.id,
@@ -602,8 +455,8 @@ export class AdminService {
       grade: scan.grade,
       rulesVersion: scan.rules_version,
       failureReason: scan.failure_reason,
-      organisationId: scan.organisation_id,
-      organisationName: scan.organisations?.name ?? null,
+      userId: scan.user_id,
+      ownerEmail: scan.users?.email ?? null,
       startedAt: scan.started_at?.toISOString() ?? null,
       completedAt: scan.completed_at?.toISOString() ?? null,
       createdAt: scan.created_at.toISOString(),
@@ -654,7 +507,6 @@ export class AdminService {
           action: true,
           entity_type: true,
           entity_id: true,
-          organisation_id: true,
           before: true,
           after: true,
           created_at: true,
@@ -682,7 +534,6 @@ export class AdminService {
         action: a.action,
         entityType: a.entity_type,
         entityId: a.entity_id,
-        organisationId: a.organisation_id,
         before: a.before,
         after: a.after,
         actorEmail: a.users?.email ?? null,
@@ -750,7 +601,8 @@ export class AdminService {
           last_scanned_at: true,
           next_scan_at: true,
           suspended_reason: true,
-          organisation_id: true,
+          user_id: true,
+          users: { select: { email: true } },
         },
       }),
       this.prisma.monitoring_domains.count({ where }),
@@ -766,20 +618,10 @@ export class AdminService {
           lifecycle_status: true,
           category: true,
           created_at: true,
-          organisations: { select: { name: true } },
+          users: { select: { email: true } },
         },
       }),
     ]);
-
-    const orgIds = Array.from(new Set(rows.map((m) => m.organisation_id)));
-    const orgs =
-      orgIds.length > 0
-        ? await this.prisma.organisations.findMany({
-            where: { id: { in: orgIds } },
-            select: { id: true, name: true },
-          })
-        : [];
-    const orgNameById = new Map(orgs.map((o) => [o.id, o.name]));
 
     return {
       summary: {
@@ -792,7 +634,7 @@ export class AdminService {
       items: rows.map((m) => ({
         id: m.id,
         domain: m.name,
-        organisationName: orgNameById.get(m.organisation_id) ?? 'Unknown',
+        ownerEmail: m.users.email,
         active: m.active,
         status: m.status,
         currentScore: m.current_score,
@@ -811,7 +653,7 @@ export class AdminService {
         status: a.status,
         lifecycleStatus: a.lifecycle_status,
         category: a.category,
-        organisationName: a.organisations.name,
+        ownerEmail: a.users?.email ?? null,
         createdAt: a.created_at.toISOString(),
       })),
       total,
@@ -832,11 +674,11 @@ export class AdminService {
       recentSecurityEvents,
     ] = await Promise.all([
       this.prisma.scans.count({
-        where: { organisation_id: null, created_at: { gte: since } },
+        where: { user_id: null, created_at: { gte: since } },
       }),
       this.prisma.scans.count({
         where: {
-          organisation_id: null,
+          user_id: null,
           status: 'FAILED',
           created_at: { gte: since },
         },
@@ -844,7 +686,7 @@ export class AdminService {
       this.prisma.scans.groupBy({
         by: ['requester_ip_hash'],
         where: {
-          organisation_id: null,
+          user_id: null,
           requester_ip_hash: { not: null },
           created_at: { gte: since },
         },
@@ -855,7 +697,7 @@ export class AdminService {
       this.prisma.scans.groupBy({
         by: ['normalized_domain'],
         where: {
-          organisation_id: null,
+          user_id: null,
           created_at: { gte: since },
         },
         _count: { _all: true },

@@ -72,12 +72,6 @@ export function PublicScanReportView({
   const authQuery = useAuthSession();
   const reportQuery = usePublicScanReportQuery(scanId, token ?? null);
 
-  const activeOrgId =
-    authQuery.data?.activeOrganisationId ??
-    authQuery.data?.defaultOrganisationId ??
-    authQuery.data?.memberships?.[0]?.organisationId ??
-    '';
-
   const claimMutation = useMutation({
     mutationFn: () =>
       apiRequest<{ scanId: string; alreadyClaimed: boolean }>(
@@ -86,7 +80,6 @@ export function PublicScanReportView({
           method: 'POST',
           body: {
             capabilityToken: token ?? '',
-            organisationId: activeOrgId,
           },
         },
       ),
@@ -104,7 +97,7 @@ export function PublicScanReportView({
 
   const handleSaveAndClaim = () => {
     setClaimError(null);
-    if (authQuery.data && activeOrgId) {
+    if (authQuery.data) {
       claimMutation.mutate();
       return;
     }

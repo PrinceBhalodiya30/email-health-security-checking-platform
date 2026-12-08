@@ -16,7 +16,6 @@ export class DomainsService {
   ) {}
 
   async addDomain(input: {
-    organisationId: string;
     userId: string;
     rawDomain: string;
     dnsProvider?: string;
@@ -28,14 +27,14 @@ export class DomainsService {
 
     const existing = await this.prisma.domains.findFirst({
       where: {
-        organisation_id: input.organisationId,
+        user_id: input.userId,
         name: normalized,
         deleted_at: null,
       },
     });
     if (existing) {
       throw new ConflictException(
-        `Domain ${normalized} is already managed in this organisation.`,
+        `Domain ${normalized} is already managed in your account.`,
       );
     }
 
@@ -44,19 +43,18 @@ export class DomainsService {
         name: normalized,
         deleted_at: null,
         verified_at: { not: null },
-        organisation_id: { not: input.organisationId },
+        user_id: { not: input.userId },
       },
       select: { id: true },
     });
     if (claimedElsewhere) {
       throw new ConflictException(
-        `Domain ${normalized} is already verified by another organisation.`,
+        `Domain ${normalized} is already verified by another account.`,
       );
     }
 
     const created = await this.prisma.domains.create({
       data: {
-        organisation_id: input.organisationId,
         user_id: input.userId,
         name: normalized,
         dns_provider: input.dnsProvider?.trim() || null,
@@ -67,7 +65,6 @@ export class DomainsService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: input.userId,
-        organisation_id: input.organisationId,
         action: 'domain.added',
         entity_type: 'domain',
         entity_id: created.id,
@@ -82,10 +79,12 @@ export class DomainsService {
   }
 
   async listDomains(
-    organisationId: string,
-    { page, limit }: { page: number; limit: number } = { page: 1, limit: 20 },
+    userId: string,
+    pagination?: { page: number; limit: number },
   ) {
-    const where = { organisation_id: organisationId, deleted_at: null };
+    const page = pagination?.page ?? 1;
+    const limit = pagination?.limit ?? 20;
+    const where = { user_id: userId, deleted_at: null };
     const [rows, total] = await Promise.all([
       this.prisma.domains.findMany({
         where,
@@ -98,15 +97,15 @@ export class DomainsService {
     return { items: rows.map((r) => this.mapDomain(r)), total, page, limit };
   }
 
-  async getDomain(domainId: string, organisationId: string) {
+  async getDomain(domainId: string, userId: string) {
     const row = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
       include: {
-        scans_scans_domain_id_organisation_idTodomains: {
+        scans_scans_domain_idTodomains: {
           orderBy: { created_at: 'desc' },
           take: 10,
           select: {
@@ -126,28 +125,25 @@ export class DomainsService {
 
     return {
       ...this.mapDomain(row),
-      recentScans: row.scans_scans_domain_id_organisation_idTodomains.map(
-        (s) => ({
-          scanId: s.id,
-          status: s.status,
-          scoreTotal: s.score_total,
-          grade: s.grade,
-          createdAt: s.created_at.toISOString(),
-        }),
-      ),
+      recentScans: row.scans_scans_domain_idTodomains.map((s) => ({
+        scanId: s.id,
+        status: s.status,
+        scoreTotal: s.score_total,
+        grade: s.grade,
+        createdAt: s.created_at.toISOString(),
+      })),
     };
   }
 
   async updateDomainMetadata(
     domainId: string,
-    organisationId: string,
     userId: string,
     data: { dnsProvider?: string; mailProvider?: string },
   ) {
     const existing = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -170,7 +166,6 @@ export class DomainsService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'domain.metadata_updated',
         entity_type: 'domain',
         entity_id: updated.id,
@@ -180,11 +175,11 @@ export class DomainsService {
     return this.mapDomain(updated);
   }
 
-  async removeDomain(domainId: string, organisationId: string, userId: string) {
+  async removeDomain(domainId: string, userId: string) {
     const existing = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -200,7 +195,6 @@ export class DomainsService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'domain.removed',
         entity_type: 'domain',
         entity_id: existing.id,
@@ -213,18 +207,15 @@ export class DomainsService {
 
   async checkMonitoringEligibility(
     domainId: string,
-    organisationId: string,
+    userId: string,
   ): Promise<{ eligible: true; domainId: string }> {
-    await this.verificationService.assertDomainVerified(
-      domainId,
-      organisationId,
-    );
+    await this.verificationService.assertDomainVerified(domainId, userId);
     return { eligible: true, domainId };
   }
 
   private mapDomain(row: {
     id: string;
-    organisation_id: string;
+    user_id: string | null;
     name: string;
     verified_at: Date | null;
     verification_status?: string;
@@ -237,7 +228,7 @@ export class DomainsService {
     const isVerified = row.verified_at !== null;
     return {
       id: row.id,
-      organisationId: row.organisation_id,
+      userId: row.user_id,
       name: row.name,
       status: isVerified ? 'VERIFIED' : 'PENDING_VERIFICATION',
       verificationStatus:

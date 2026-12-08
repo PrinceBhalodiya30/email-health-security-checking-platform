@@ -12,8 +12,6 @@ export type SupportedArtifactFormat = 'TXT' | 'CSV' | 'JSON';
 
 export interface AuthenticatedTenantContext {
   userId: string;
-  organisationId: string;
-  role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
 }
 
 export interface FixPlanStepDomain {

@@ -12,13 +12,11 @@ import { PublicFooter } from '@/components/layout/public-footer';
 import { PublicNavbar } from '@/components/layout/public-navbar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { resolveActiveOrgId, useAuthSession } from '@/features/auth/use-auth';
+import { useAuthSession } from '@/features/auth/use-auth';
 import { getApiBaseUrl } from '@/lib/api/client';
 import {
   getPendingClaimScan,
-  getPendingInvite,
   savePendingClaimScan,
-  savePendingInvite,
 } from '@/lib/auth/scan-token-store';
 
 const loginSchema = z.object({
@@ -32,11 +30,9 @@ function LoginContent() {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const tokenParam = searchParams.get('token');
-  const inviteParam = searchParams.get('invite');
   const claimParam = searchParams.get('claim');
   const authQuery = useAuthSession();
 
-  const [hasPendingInvite, setHasPendingInvite] = useState(false);
   const [hasPendingClaim, setHasPendingClaim] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
@@ -45,27 +41,21 @@ function LoginContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (inviteParam) {
-      savePendingInvite(inviteParam);
-    }
     if (claimParam) {
       savePendingClaimScan(claimParam);
     }
-    setHasPendingInvite(Boolean(inviteParam || getPendingInvite()));
     setHasPendingClaim(Boolean(claimParam || getPendingClaimScan()));
-  }, [inviteParam, claimParam]);
+  }, [claimParam]);
 
   useEffect(() => {
-    const activeOrgId = resolveActiveOrgId(authQuery.data);
     if (
       !authQuery.isLoading &&
       !authQuery.isFetching &&
       !authQuery.isError &&
       authQuery.data &&
-      activeOrgId &&
       !tokenParam
     ) {
-      const hasPending = Boolean(getPendingInvite() || getPendingClaimScan());
+      const hasPending = Boolean(getPendingClaimScan());
       const target =
         !hasPending && authQuery.data.platformRole === 'ADMIN'
           ? '/admin'
@@ -115,7 +105,7 @@ function LoginContent() {
         }
         if (!cancelled) {
           await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-          const hasPending = Boolean(getPendingInvite() || getPendingClaimScan());
+          const hasPending = Boolean(getPendingClaimScan());
           const target =
             !hasPending && body.user?.platformRole === 'ADMIN'
               ? '/admin'
@@ -198,7 +188,7 @@ function LoginContent() {
       }
 
       await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-      const hasPending = Boolean(getPendingInvite() || getPendingClaimScan());
+      const hasPending = Boolean(getPendingClaimScan());
       const target =
         !hasPending && body.user?.platformRole === 'ADMIN'
           ? '/admin'
@@ -227,13 +217,11 @@ function LoginContent() {
         </p>
       </div>
 
-      {(hasPendingInvite || hasPendingClaim) && (
+      {hasPendingClaim && (
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-container/60 p-3 text-[13px] text-on-primary-container">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            {hasPendingInvite
-              ? 'Sign in to accept your organisation invitation.'
-              : 'Sign in to save and claim your scan report into your workspace.'}
+            Sign in to save and claim your scan report into your workspace.
           </span>
         </div>
       )}

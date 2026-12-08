@@ -34,14 +34,12 @@ import {
   ListAlertsQueryDto,
   UpdateNotificationPreferencesDto,
 } from '../../notifications/presentation/dto/notifications.dto';
-import { ProtectionContextService } from '../application/protection-context.service';
 
 @ApiTags('protection')
 @Controller('protection')
 @UseGuards(AuthGuard, CsrfGuard)
 export class ProtectionController {
   constructor(
-    private readonly contextService: ProtectionContextService,
     private readonly domainsService: DomainsService,
     private readonly verificationService: DomainVerificationService,
     private readonly monitoringService: MonitoringService,
@@ -60,14 +58,8 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: AddDomainDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
     try {
       return await this.domainsService.addDomain({
-        organisationId: orgId,
         userId: ctx.userId,
         rawDomain: dto.domain,
         dnsProvider: dto.dnsProvider,
@@ -82,13 +74,12 @@ export class ProtectionController {
   }
 
   @Get('domains')
-  @ApiOperation({ summary: 'List protected domains in active organisation' })
+  @ApiOperation({ summary: 'List protected domains for current user' })
   async listDomains(
     @CurrentUser() ctx: AuthenticatedContext,
     @Query() query: PaginationQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.domainsService.listDomains(orgId, {
+    return this.domainsService.listDomains(ctx.userId, {
       page: query.page,
       limit: query.limit,
     });
@@ -100,8 +91,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.domainsService.getDomain(domainId, orgId);
+    return this.domainsService.getDomain(domainId, ctx.userId);
   }
 
   @Delete('domains/:domainId')
@@ -111,11 +101,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-    ]);
-    return this.domainsService.removeDomain(domainId, orgId, ctx.userId);
+    return this.domainsService.removeDomain(domainId, ctx.userId);
   }
 
   // ---- Domain Verification ----
@@ -126,8 +112,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.verificationService.getVerificationStatus(domainId, orgId);
+    return this.verificationService.getVerificationStatus(domainId, ctx.userId);
   }
 
   @Post('domains/:domainId/verify')
@@ -138,15 +123,9 @@ export class ProtectionController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Req() req: Request,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     return this.verificationService.verifyOwnership(
       domainId,
-      orgId,
       ctx.userId,
       clientIp,
     );
@@ -159,16 +138,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
-    return this.verificationService.regenerateChallenge(
-      domainId,
-      orgId,
-      ctx.userId,
-    );
+    return this.verificationService.regenerateChallenge(domainId, ctx.userId);
   }
 
   // ---- Monitoring ----
@@ -182,12 +152,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
-    return this.monitoringService.enableMonitoring(orgId, domainId, ctx.userId);
+    return this.monitoringService.enableMonitoring(domainId, ctx.userId);
   }
 
   @Post('domains/:domainId/pause')
@@ -197,13 +162,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
     return this.monitoringService.pauseOrResumeMonitoring(
-      orgId,
       domainId,
       ctx.userId,
       false,
@@ -217,13 +176,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
     return this.monitoringService.pauseOrResumeMonitoring(
-      orgId,
       domainId,
       ctx.userId,
       true,
@@ -236,8 +189,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.monitoringService.getMonitoringStatus(orgId, domainId);
+    return this.monitoringService.getMonitoringStatus(ctx.userId, domainId);
   }
 
   @Get('domains/:domainId/monitoring/history')
@@ -247,8 +199,7 @@ export class ProtectionController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.monitoringService.getMonitoringHistory(orgId, domainId, {
+    return this.monitoringService.getMonitoringHistory(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -261,8 +212,7 @@ export class ProtectionController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.monitoringService.getMonitoringFindings(orgId, domainId, {
+    return this.monitoringService.getMonitoringFindings(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -276,8 +226,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.dmarcService.getSetup(orgId, domainId);
+    return this.dmarcService.getSetup(ctx.userId, domainId);
   }
 
   @Post('domains/:domainId/dmarc/setup/rotate')
@@ -287,15 +236,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-    ]);
-    return this.dmarcService.rotateReportingAddress(
-      orgId,
-      domainId,
-      ctx.userId,
-    );
+    return this.dmarcService.rotateReportingAddress(domainId, ctx.userId);
   }
 
   @Get('domains/:domainId/dmarc/reports')
@@ -305,8 +246,7 @@ export class ProtectionController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.dmarcService.listReports(orgId, domainId, {
+    return this.dmarcService.listReports(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -319,8 +259,7 @@ export class ProtectionController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.dmarcService.listSources(orgId, domainId, {
+    return this.dmarcService.listSources(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -333,8 +272,7 @@ export class ProtectionController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.dmarcService.getSummary(orgId, domainId, {
+    return this.dmarcService.getSummary(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });
@@ -348,8 +286,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Query() query: ListAlertsQueryDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.notificationsService.listAlerts(orgId, query);
+    return this.notificationsService.listAlerts(ctx.userId, query);
   }
 
   @Get('alerts/:alertId')
@@ -358,8 +295,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('alertId', new ParseUUIDPipe()) alertId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.notificationsService.getAlert(orgId, alertId);
+    return this.notificationsService.getAlert(ctx.userId, alertId);
   }
 
   @Post('alerts/:alertId/acknowledge')
@@ -369,16 +305,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('alertId', new ParseUUIDPipe()) alertId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
-    return this.notificationsService.acknowledgeAlert(
-      orgId,
-      alertId,
-      ctx.userId,
-    );
+    return this.notificationsService.acknowledgeAlert(alertId, ctx.userId);
   }
 
   @Post('alerts/:alertId/resolve')
@@ -388,12 +315,7 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('alertId', new ParseUUIDPipe()) alertId: string,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx, [
-      'OWNER',
-      'ADMIN',
-      'MEMBER',
-    ]);
-    return this.notificationsService.resolveAlert(orgId, alertId, ctx.userId);
+    return this.notificationsService.resolveAlert(alertId, ctx.userId);
   }
 
   // ---- Notification Preferences ----
@@ -401,8 +323,7 @@ export class ProtectionController {
   @Get('notification-preferences')
   @ApiOperation({ summary: 'Get notification preferences' })
   async getNotificationPreferences(@CurrentUser() ctx: AuthenticatedContext) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.notificationsService.getPreferences(orgId, ctx.userId);
+    return this.notificationsService.getPreferences(ctx.userId);
   }
 
   @Patch('notification-preferences')
@@ -411,7 +332,6 @@ export class ProtectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: UpdateNotificationPreferencesDto,
   ) {
-    const orgId = await this.contextService.resolveOrganisationId(ctx);
-    return this.notificationsService.updatePreferences(orgId, ctx.userId, dto);
+    return this.notificationsService.updatePreferences(ctx.userId, dto);
   }
 }

@@ -57,4 +57,20 @@ export class UsersService {
       throw new NotFoundException('Active session not found.');
     }
   }
+
+  async revokeOtherSessions(
+    userId: string,
+    currentSessionId: string,
+  ): Promise<{ revokedCount: number }> {
+    const result = await this.prisma.sessions.updateMany({
+      where: {
+        user_id: userId,
+        id: { not: currentSessionId },
+        revoked_at: null,
+      },
+      data: { revoked_at: new Date() },
+    });
+
+    return { revokedCount: result.count };
+  }
 }

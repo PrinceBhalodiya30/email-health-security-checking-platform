@@ -9,8 +9,9 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
-import { useCreateOrgScanMutation } from '@/features/scanner/hooks/use-public-scan';
+import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { apiRequest } from '@/lib/api/client';
 
 interface ManagedDomain {
@@ -50,7 +51,7 @@ function formatVerificationLabel(dom: ManagedDomain): {
 
 const HOSTED_ADDRESS_ERROR_PREFIX = 'This looks like a hosted address.';
 
-function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) {
+function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [domainInput, setDomainInput] = useState('');
@@ -59,6 +60,10 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
   const [mailProvider, setMailProvider] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [pendingRemoveDomain, setPendingRemoveDomain] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!successMsg) return;
@@ -67,19 +72,19 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
   }, [successMsg]);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
-  const orgScanMutation = useCreateOrgScanMutation(activeOrgId);
+  const orgScanMutation = useCreateUserScanMutation(userId);
 
   const domainsQuery = useQuery({
-    queryKey: ['domains', activeOrgId, page, limit],
+    queryKey: ['domains', userId, page, limit],
     queryFn: () =>
       apiRequest<PaginatedResponse<ManagedDomain>>(
-        `/organisations/${activeOrgId}/domains?page=${page}&limit=${limit}`,
+        `/domains?page=${page}&limit=${limit}`,
       ),
   });
 
   const addMutation = useMutation({
     mutationFn: () =>
-      apiRequest<ManagedDomain>(`/organisations/${activeOrgId}/domains`, {
+      apiRequest<ManagedDomain>('/domains', {
         method: 'POST',
         body: {
           domain: domainInput.trim(),
@@ -105,7 +110,7 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
       setDnsProvider('');
       setMailProvider('');
       setPage(1);
-      void queryClient.invalidateQueries({ queryKey: ['domains', activeOrgId] });
+      void queryClient.invalidateQueries({ queryKey: ['domains', userId] });
     },
     onError: (err: unknown) => {
       setSuccessMsg(null);
@@ -124,7 +129,7 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
 
   const removeMutation = useMutation({
     mutationFn: (domainId: string) =>
-      apiRequest(`/organisations/${activeOrgId}/domains/${domainId}`, {
+      apiRequest(`/domains/${domainId}`, {
         method: 'DELETE',
       }),
     onMutate: () => {
@@ -132,12 +137,14 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
       setSuccessMsg(null);
     },
     onSuccess: () => {
+      setPendingRemoveDomain(null);
       setErrorMsg(null);
       setSuccessMsg('Domain removed.');
       setPage(1);
-      void queryClient.invalidateQueries({ queryKey: ['domains', activeOrgId] });
+      void queryClient.invalidateQueries({ queryKey: ['domains', userId] });
     },
     onError: (err: unknown) => {
+      setPendingRemoveDomain(null);
       setSuccessMsg(null);
       setErrorMsg(
         err instanceof Error ? err.message : 'Unable to remove domain.',
@@ -227,15 +234,9 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
               <button
                 type="button"
                 disabled={removeMutation.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Remove ${dom.name} from this organisation?`,
-                    )
-                  ) {
-                    removeMutation.mutate(dom.id);
-                  }
-                }}
+                onClick={() =>
+                  setPendingRemoveDomain({ id: dom.id, name: dom.name })
+                }
                 aria-label={`Remove ${dom.name}`}
                 className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
               >
@@ -253,8 +254,8 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
       <div>
         <h1 className="text-[28px] font-bold text-on-surface">Managed Domains</h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">
-          Explicitly add domains to your organisation, verify ownership via DNS
-          TXT, and enable continuous monitoring.
+          Explicitly add domains to your account, verify ownership via DNS TXT,
+          and enable continuous monitoring.
         </p>
       </div>
 
@@ -262,7 +263,7 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
         <div className="flex items-center gap-2">
           <Plus className="h-4 w-4 text-primary" aria-hidden="true" />
           <h2 className="text-[16px] font-semibold text-on-surface">
-            Add Domain to Organisation
+            Add Managed Domain
           </h2>
         </div>
 
@@ -366,6 +367,25 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
           isLoading={domainsQuery.isFetching}
         />
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(pendingRemoveDomain)}
+        title="Remove managed domain?"
+        description={
+          pendingRemoveDomain
+            ? `Remove ${pendingRemoveDomain.name} from your managed domains? Scheduled monitoring for this domain will also stop.`
+            : ''
+        }
+        confirmLabel="Remove Domain"
+        variant="danger"
+        isPending={removeMutation.isPending}
+        onCancel={() => setPendingRemoveDomain(null)}
+        onConfirm={() => {
+          if (pendingRemoveDomain) {
+            removeMutation.mutate(pendingRemoveDomain.id);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -373,7 +393,7 @@ function DomainsListContent({ activeOrgId }: Readonly<{ activeOrgId: string }>) 
 export default function DomainsListPage() {
   return (
     <DashboardShell>
-      {({ activeOrgId }) => <DomainsListContent activeOrgId={activeOrgId} />}
+      {({ user }) => <DomainsListContent userId={user.id} />}
     </DashboardShell>
   );
 }

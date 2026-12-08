@@ -12,7 +12,6 @@ import {
 export function mapPrismaScanToDomain(row: PrismaScanRow): PublicScanRecord {
   return {
     id: row.id,
-    organisationId: row.organisation_id,
     userId: row.user_id,
     normalizedDomain: row.normalized_domain,
     status: row.status,

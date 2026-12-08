@@ -13,10 +13,7 @@ describe('Phase 8 ScanClaimService', () => {
   const validToken = 'a'.repeat(32);
   const validHash = sha256Hex(validToken);
 
-  function buildService(
-    txOverrides: Record<string, unknown>,
-    orgRole = 'OWNER',
-  ) {
+  function buildService(txOverrides: Record<string, unknown>) {
     const auditCreate = jest.fn().mockResolvedValue({});
     const tx = {
       scans: {
@@ -27,9 +24,6 @@ describe('Phase 8 ScanClaimService', () => {
       domains: {
         findFirst: jest.fn(),
       },
-      organisation_members: {
-        findFirst: jest.fn().mockResolvedValue({ role: orgRole }),
-      },
       audit_logs: {
         create: auditCreate,
       },
@@ -37,11 +31,6 @@ describe('Phase 8 ScanClaimService', () => {
     };
 
     const prisma = {
-      organisation_members: {
-        findFirst: jest
-          .fn()
-          .mockResolvedValue(orgRole ? { role: orgRole } : null),
-      },
       scans: {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
@@ -68,7 +57,6 @@ describe('Phase 8 ScanClaimService', () => {
         findUnique: jest.fn().mockResolvedValue({
           id: 'scan-1',
           normalized_domain: 'example.com',
-          organisation_id: null,
           user_id: null,
           access_token_hash: validHash,
           access_revoked_at: null,
@@ -82,26 +70,24 @@ describe('Phase 8 ScanClaimService', () => {
       scanId: 'scan-1',
       capabilityToken: validToken,
       userId: 'user-1',
-      targetOrganisationId: 'org-1',
       clientIp: '1.2.3.4',
     });
 
     expect(res).toEqual({
       scanId: 'scan-1',
-      organisationId: 'org-1',
+      userId: 'user-1',
       claimed: true,
       alreadyClaimed: false,
     });
     expect(auditCreate).toHaveBeenCalledTimes(1);
   });
 
-  it('is idempotent when the same user/org retries claiming an already-claimed scan', async () => {
+  it('is idempotent when the same user retries claiming an already-claimed scan', async () => {
     const { service } = buildService({
       scans: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'scan-1',
           normalized_domain: 'example.com',
-          organisation_id: 'org-1',
           user_id: 'user-1',
           access_token_hash: validHash,
           access_revoked_at: new Date(),
@@ -114,7 +100,6 @@ describe('Phase 8 ScanClaimService', () => {
       scanId: 'scan-1',
       capabilityToken: validToken,
       userId: 'user-1',
-      targetOrganisationId: 'org-1',
       clientIp: '1.2.3.4',
     });
 
@@ -127,7 +112,6 @@ describe('Phase 8 ScanClaimService', () => {
         scanId: 'scan-1',
         capabilityToken: 'short',
         userId: 'user-1',
-        targetOrganisationId: 'org-1',
         clientIp: '1.2.3.4',
       }),
     ).rejects.toThrow(ForbiddenException);
@@ -138,7 +122,6 @@ describe('Phase 8 ScanClaimService', () => {
         scans: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'scan-1',
-            organisation_id: null,
             user_id: null,
             access_token_hash: validHash,
             access_revoked_at: null,
@@ -149,7 +132,6 @@ describe('Phase 8 ScanClaimService', () => {
         scanId: 'scan-1',
         capabilityToken: 'b'.repeat(32),
         userId: 'user-1',
-        targetOrganisationId: 'org-1',
         clientIp: '1.2.3.4',
       }),
     ).rejects.toThrow(ForbiddenException);
@@ -160,7 +142,6 @@ describe('Phase 8 ScanClaimService', () => {
         scans: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'scan-1',
-            organisation_id: null,
             user_id: null,
             access_token_hash: validHash,
             access_revoked_at: null,
@@ -171,7 +152,6 @@ describe('Phase 8 ScanClaimService', () => {
         scanId: 'scan-1',
         capabilityToken: validToken,
         userId: 'user-1',
-        targetOrganisationId: 'org-1',
         clientIp: '1.2.3.4',
       }),
     ).rejects.toThrow(ForbiddenException);
@@ -182,7 +162,6 @@ describe('Phase 8 ScanClaimService', () => {
         scans: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'scan-1',
-            organisation_id: null,
             user_id: null,
             access_token_hash: validHash,
             access_revoked_at: new Date(),
@@ -193,20 +172,18 @@ describe('Phase 8 ScanClaimService', () => {
         scanId: 'scan-1',
         capabilityToken: validToken,
         userId: 'user-1',
-        targetOrganisationId: 'org-1',
         clientIp: '1.2.3.4',
       }),
     ).rejects.toThrow(ForbiddenException);
   });
 
-  it('rejects claims by another user/org, concurrent claims, and non-members', async () => {
-    // Already claimed by another org
+  it('rejects claims by another user and concurrent claims', async () => {
+    // Already claimed by another user
     await expect(
       buildService({
         scans: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'scan-1',
-            organisation_id: 'org-other',
             user_id: 'user-other',
           }),
         },
@@ -214,7 +191,6 @@ describe('Phase 8 ScanClaimService', () => {
         scanId: 'scan-1',
         capabilityToken: validToken,
         userId: 'user-1',
-        targetOrganisationId: 'org-1',
         clientIp: '1.2.3.4',
       }),
     ).rejects.toThrow(ConflictException);
@@ -225,7 +201,6 @@ describe('Phase 8 ScanClaimService', () => {
         scans: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'scan-1',
-            organisation_id: null,
             user_id: null,
             access_token_hash: validHash,
             access_revoked_at: null,
@@ -237,34 +212,85 @@ describe('Phase 8 ScanClaimService', () => {
         scanId: 'scan-1',
         capabilityToken: validToken,
         userId: 'user-1',
-        targetOrganisationId: 'org-1',
         clientIp: '1.2.3.4',
       }),
     ).rejects.toThrow(ConflictException);
-
-    // Non-member or VIEWER cannot claim into org
-    await expect(
-      buildService({}, '').service.claimAnonymousScan({
-        scanId: 'scan-1',
-        capabilityToken: validToken,
-        userId: 'user-1',
-        targetOrganisationId: 'org-foreign',
-        clientIp: '1.2.3.4',
-      }),
-    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('enforces tenant isolation on scan history and authenticated reports', async () => {
-    const { service } = buildService({}, '');
-    await expect(
-      service.listOrganisationScans('org-foreign', 'user-1', {
-        page: 1,
-        limit: 20,
-      }),
-    ).rejects.toThrow(ForbiddenException);
-
+  it('enforces user isolation on authenticated reports', async () => {
+    const { service } = buildService({});
     await expect(
       service.getAuthenticatedScanReport('missing', 'user-1'),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it('deletes a non-monitoring scan owned by the user and clears references', async () => {
+    const scansDelete = jest.fn().mockResolvedValue({ id: 'scan-1' });
+    const domainsUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const noopUpdateMany = jest.fn().mockResolvedValue({ count: 0 });
+
+    const { service, auditCreate } = buildService({
+      scans: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'scan-1',
+          user_id: 'user-1',
+          normalized_domain: 'example.com',
+          source: 'WEB',
+          monitoring_domains: [],
+          monitoring_history: [],
+          monitoring_findings: [],
+        }),
+        delete: scansDelete,
+      },
+      domains: { updateMany: domainsUpdateMany },
+      report_domains: { updateMany: noopUpdateMany },
+      test_emails: { updateMany: noopUpdateMany },
+      service_jobs: { updateMany: noopUpdateMany },
+      alerts: { updateMany: noopUpdateMany },
+    });
+
+    const result = await service.deleteUserScan('scan-1', 'user-1');
+
+    expect(result).toEqual({ scanId: 'scan-1', deleted: true });
+    expect(domainsUpdateMany).toHaveBeenCalledWith({
+      where: { last_scan_id: 'scan-1' },
+      data: { last_scan_id: null },
+    });
+    expect(scansDelete).toHaveBeenCalledWith({ where: { id: 'scan-1' } });
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks deleting monitoring scans and baseline scans', async () => {
+    await expect(
+      buildService({
+        scans: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'scan-mon',
+            user_id: 'user-1',
+            normalized_domain: 'example.com',
+            source: 'MONITOR',
+            monitoring_domains: [],
+            monitoring_history: [],
+            monitoring_findings: [],
+          }),
+        },
+      }).service.deleteUserScan('scan-mon', 'user-1'),
+    ).rejects.toThrow(ConflictException);
+
+    await expect(
+      buildService({
+        scans: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'scan-base',
+            user_id: 'user-1',
+            normalized_domain: 'example.com',
+            source: 'WEB',
+            monitoring_domains: [{ id: 'mon-1' }],
+            monitoring_history: [],
+            monitoring_findings: [],
+          }),
+        },
+      }).service.deleteUserScan('scan-base', 'user-1'),
+    ).rejects.toThrow(ConflictException);
   });
 });

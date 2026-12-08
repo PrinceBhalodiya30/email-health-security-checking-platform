@@ -50,7 +50,6 @@ export class AuthGuard implements CanActivate {
       email: session.user.email,
       platformRole: session.user.role,
       sessionId: session.sessionId,
-      activeOrganisationId: session.activeOrganisationId,
     };
     return true;
   }

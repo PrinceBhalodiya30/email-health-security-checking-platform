@@ -18,6 +18,7 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
 import {
   DomainVerificationStatusResponse,
@@ -425,6 +426,8 @@ function MonitoringActionControls({
   mon,
   isMonitorPending,
   isPreflightPending,
+  intervalHours,
+  onIntervalChange,
   onPreflight,
   onMonitorAction,
 }: Readonly<{
@@ -432,9 +435,13 @@ function MonitoringActionControls({
   mon: MonitoringStatus | undefined;
   isMonitorPending: boolean;
   isPreflightPending: boolean;
+  intervalHours: number;
+  onIntervalChange: (hours: number) => void;
   onPreflight: () => void;
   onMonitorAction: (action: 'enable' | 'pause' | 'resume' | 'disable') => void;
 }>) {
+  const [confirmDisableOpen, setConfirmDisableOpen] = useState(false);
+
   if (!isVerified) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-[12px] font-semibold text-on-surface-muted">
@@ -445,7 +452,19 @@ function MonitoringActionControls({
 
   if (!mon?.enabled) {
     return (
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Monitoring check interval"
+          value={intervalHours}
+          onChange={(e) => onIntervalChange(Number(e.target.value))}
+          disabled={isMonitorPending}
+          className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
+        >
+          <option value={12}>Every 12 hours</option>
+          <option value={24}>Every 24 hours</option>
+          <option value={72}>Every 3 days</option>
+          <option value={168}>Weekly (7 days)</option>
+        </select>
         <Button
           size="sm"
           variant="secondary"
@@ -484,19 +503,24 @@ function MonitoringActionControls({
       <Button
         size="sm"
         variant="secondary"
-        onClick={() => {
-          if (
-            window.confirm(
-              'Disable continuous monitoring for this domain? Existing scan history will be preserved.',
-            )
-          ) {
-            onMonitorAction('disable');
-          }
-        }}
+        onClick={() => setConfirmDisableOpen(true)}
         disabled={isMonitorPending}
       >
         Disable
       </Button>
+      <ConfirmDialog
+        open={confirmDisableOpen}
+        title="Disable continuous monitoring?"
+        description="Scheduled checks will stop for this domain. Existing scan history will be preserved."
+        confirmLabel="Disable Monitoring"
+        variant="danger"
+        isPending={isMonitorPending}
+        onCancel={() => setConfirmDisableOpen(false)}
+        onConfirm={() => {
+          setConfirmDisableOpen(false);
+          onMonitorAction('disable');
+        }}
+      />
     </div>
   );
 }
@@ -511,6 +535,8 @@ function MonitoringControlCard({
   isMonitorPending,
   isPreflightPending,
   preflightResult,
+  intervalHours,
+  onIntervalChange,
   onPreflight,
   onMonitorAction,
 }: Readonly<{
@@ -521,6 +547,8 @@ function MonitoringControlCard({
   isMonitorPending: boolean;
   isPreflightPending: boolean;
   preflightResult: Record<string, unknown> | null;
+  intervalHours: number;
+  onIntervalChange: (hours: number) => void;
   onPreflight: () => void;
   onMonitorAction: (action: MonitorAction) => void;
 }>) {
@@ -555,6 +583,8 @@ function MonitoringControlCard({
           mon={mon}
           isMonitorPending={isMonitorPending}
           isPreflightPending={isPreflightPending}
+          intervalHours={intervalHours}
+          onIntervalChange={onIntervalChange}
           onPreflight={onPreflight}
           onMonitorAction={onMonitorAction}
         />
@@ -1028,9 +1058,9 @@ function LookalikeWatchCard({
 }
 
 function DomainDetailContent({
-  activeOrgId,
+  userId,
   domainId,
-}: Readonly<{ activeOrgId: string; domainId: string }>) {
+}: Readonly<{ userId: string; domainId: string }>) {
   const queryClient = useQueryClient();
   const [challenge, setChallenge] = useState<ChallengeResponse | null>(null);
   const [verifyMsg, setVerifyMsg] = useState<VerifyResponse | null>(null);
@@ -1046,6 +1076,7 @@ function DomainDetailContent({
     string,
     unknown
   > | null>(null);
+  const [monitorIntervalHours, setMonitorIntervalHours] = useState(24);
 
   useEffect(() => {
     if (!actionMsg) return;
@@ -1054,11 +1085,8 @@ function DomainDetailContent({
   }, [actionMsg]);
 
   const domainQuery = useQuery({
-    queryKey: ['domain', activeOrgId, domainId],
-    queryFn: () =>
-      apiRequest<DomainDetail>(
-        `/organisations/${activeOrgId}/domains/${domainId}`,
-      ),
+    queryKey: ['domain', userId, domainId],
+    queryFn: () => apiRequest<DomainDetail>(`/domains/${domainId}`),
   });
 
   useEffect(() => {
@@ -1071,50 +1099,46 @@ function DomainDetailContent({
   const relatedScansQuery = useQuery({
     queryKey: [
       'domain-related-scans',
-      activeOrgId,
+      userId,
       domainQuery.data?.name,
       scansPage,
     ],
     enabled: Boolean(domainQuery.data?.name),
     queryFn: () =>
       apiRequest<PaginatedResponse<RelatedScanItem>>(
-        `/scans?organisationId=${activeOrgId}&domain=${encodeURIComponent(
+        `/scans?domain=${encodeURIComponent(
           domainQuery.data?.name ?? '',
         )}&page=${scansPage}&limit=10`,
       ),
   });
 
   const monitoringQuery = useQuery({
-    queryKey: ['monitoring', activeOrgId, domainId],
+    queryKey: ['monitoring', userId, domainId],
     queryFn: () =>
-      apiRequest<MonitoringStatus>(
-        `/organisations/${activeOrgId}/domains/${domainId}/monitoring`,
-      ),
+      apiRequest<MonitoringStatus>(`/domains/${domainId}/monitoring`),
   });
 
   const verificationQuery = useQuery({
-    queryKey: ['domain-verification', activeOrgId, domainId],
-    queryFn: () => fetchDomainVerificationStatus(activeOrgId, domainId),
+    queryKey: ['domain-verification', userId, domainId],
+    queryFn: () => fetchDomainVerificationStatus(domainId),
   });
 
   const historyQuery = useQuery({
-    queryKey: ['monitoring-history', activeOrgId, domainId, historyPage],
+    queryKey: ['monitoring-history', userId, domainId, historyPage],
     queryFn: () =>
       apiRequest<PaginatedResponse<MonitoringHistoryItem>>(
-        `/organisations/${activeOrgId}/domains/${domainId}/monitoring/history?page=${historyPage}&limit=20`,
+        `/domains/${domainId}/monitoring/history?page=${historyPage}&limit=20`,
       ),
   });
 
   const findingsQuery = useQuery({
-    queryKey: ['monitoring-findings', activeOrgId, domainId, findingsPage],
-    queryFn: () =>
-      fetchMonitoringFindings(activeOrgId, domainId, findingsPage, 10),
+    queryKey: ['monitoring-findings', userId, domainId, findingsPage],
+    queryFn: () => fetchMonitoringFindings(domainId, findingsPage, 10),
   });
 
   const lookalikesQuery = useQuery({
-    queryKey: ['monitoring-lookalikes', activeOrgId, domainId, lookalikesPage],
-    queryFn: () =>
-      fetchDomainLookalikes(activeOrgId, domainId, lookalikesPage, 10),
+    queryKey: ['monitoring-lookalikes', userId, domainId, lookalikesPage],
+    queryFn: () => fetchDomainLookalikes(domainId, lookalikesPage, 10),
   });
 
   const lookalikeStatusMutation = useMutation({
@@ -1124,7 +1148,7 @@ function DomainDetailContent({
     }: {
       lookalikeId: string;
       status: LookalikeStatus;
-    }) => updateLookalikeStatus(activeOrgId, domainId, lookalikeId, status),
+    }) => updateLookalikeStatus(domainId, lookalikeId, status),
     onMutate: () => {
       setActionErr(null);
       setActionMsg(null);
@@ -1132,7 +1156,7 @@ function DomainDetailContent({
     onSuccess: (res) => {
       setActionMsg(`Marked ${res.candidateDomain} as ${res.status}.`);
       void queryClient.invalidateQueries({
-        queryKey: ['monitoring-lookalikes', activeOrgId, domainId],
+        queryKey: ['monitoring-lookalikes', userId, domainId],
       });
     },
     onError: (err: unknown) => {
@@ -1148,10 +1172,10 @@ function DomainDetailContent({
   const issueChallenge = useMutation({
     mutationFn: () => {
       if (challenge || verificationQuery.data?.hasActiveChallenge) {
-        return regenerateDomainVerificationChallenge(activeOrgId, domainId);
+        return regenerateDomainVerificationChallenge(domainId);
       }
       return apiRequest<ChallengeResponse>(
-        `/organisations/${activeOrgId}/domains/${domainId}/verify/challenge`,
+        `/domains/${domainId}/verify/challenge`,
         { method: 'POST' },
       );
     },
@@ -1163,7 +1187,7 @@ function DomainDetailContent({
       setActionErr(null);
       setChallenge(res);
       void queryClient.invalidateQueries({
-        queryKey: ['domain-verification', activeOrgId, domainId],
+        queryKey: ['domain-verification', userId, domainId],
       });
     },
     onError: (err: unknown) => {
@@ -1176,10 +1200,9 @@ function DomainDetailContent({
 
   const verifyNow = useMutation({
     mutationFn: () =>
-      apiRequest<VerifyResponse>(
-        `/organisations/${activeOrgId}/domains/${domainId}/verify`,
-        { method: 'POST' },
-      ),
+      apiRequest<VerifyResponse>(`/domains/${domainId}/verify`, {
+        method: 'POST',
+      }),
     onMutate: () => {
       setActionErr(null);
       setActionMsg(null);
@@ -1189,10 +1212,10 @@ function DomainDetailContent({
       setVerifyMsg(res);
       if (res.verified) {
         void queryClient.invalidateQueries({
-          queryKey: ['domain', activeOrgId, domainId],
+          queryKey: ['domain', userId, domainId],
         });
         void queryClient.invalidateQueries({
-          queryKey: ['domain-verification', activeOrgId, domainId],
+          queryKey: ['domain-verification', userId, domainId],
         });
       }
     },
@@ -1205,17 +1228,24 @@ function DomainDetailContent({
   });
 
   const monitorAction = useMutation({
-    mutationFn: (action: MonitorAction) => {
+    mutationFn: ({
+      action,
+      intervalHours,
+    }: {
+      action: MonitorAction;
+      intervalHours?: number;
+    }) => {
       if (action === 'disable') {
-        return apiRequest(
-          `/organisations/${activeOrgId}/domains/${domainId}/monitoring`,
-          { method: 'DELETE' },
-        );
+        return apiRequest(`/domains/${domainId}/monitoring`, {
+          method: 'DELETE',
+        });
       }
-      return apiRequest(
-        `/organisations/${activeOrgId}/domains/${domainId}/monitoring/${action}`,
-        { method: 'POST' },
-      );
+      return apiRequest(`/domains/${domainId}/monitoring/${action}`, {
+        method: 'POST',
+        ...(action === 'enable' && intervalHours
+          ? { body: { intervalHours } }
+          : {}),
+      });
     },
     onMutate: () => {
       setActionErr(null);
@@ -1224,10 +1254,10 @@ function DomainDetailContent({
     onSuccess: () => {
       setActionErr(null);
       void queryClient.invalidateQueries({
-        queryKey: ['monitoring', activeOrgId, domainId],
+        queryKey: ['monitoring', userId, domainId],
       });
       void queryClient.invalidateQueries({
-        queryKey: ['monitoring-history', activeOrgId, domainId],
+        queryKey: ['monitoring-history', userId, domainId],
       });
     },
     onError: (err: unknown) => {
@@ -1240,7 +1270,7 @@ function DomainDetailContent({
 
   const updateMetaMutation = useMutation({
     mutationFn: () =>
-      apiRequest(`/organisations/${activeOrgId}/domains/${domainId}`, {
+      apiRequest(`/domains/${domainId}`, {
         method: 'PATCH',
         body: {
           dnsProvider: dnsProvider.trim() || undefined,
@@ -1255,7 +1285,7 @@ function DomainDetailContent({
       setActionErr(null);
       setActionMsg('Domain provider metadata updated.');
       void queryClient.invalidateQueries({
-        queryKey: ['domain', activeOrgId, domainId],
+        queryKey: ['domain', userId, domainId],
       });
     },
     onError: (err: unknown) => {
@@ -1269,7 +1299,7 @@ function DomainDetailContent({
   const preflightMutation = useMutation({
     mutationFn: () =>
       apiRequest<Record<string, unknown>>(
-        `/organisations/${activeOrgId}/domains/${domainId}/monitoring/preflight`,
+        `/domains/${domainId}/monitoring/preflight`,
         { method: 'POST' },
       ),
     onMutate: () => {
@@ -1383,8 +1413,12 @@ function DomainDetailContent({
         isMonitorPending={monitorAction.isPending}
         isPreflightPending={preflightMutation.isPending}
         preflightResult={preflightResult}
+        intervalHours={monitorIntervalHours}
+        onIntervalChange={setMonitorIntervalHours}
         onPreflight={() => preflightMutation.mutate()}
-        onMonitorAction={(action) => monitorAction.mutate(action)}
+        onMonitorAction={(action) =>
+          monitorAction.mutate({ action, intervalHours: monitorIntervalHours })
+        }
       />
 
       <FindingsCard
@@ -1444,8 +1478,8 @@ export default function DomainDetailPage() {
 
   return (
     <DashboardShell>
-      {({ activeOrgId }) => (
-        <DomainDetailContent activeOrgId={activeOrgId} domainId={domainId} />
+      {({ user }) => (
+        <DomainDetailContent userId={user.id} domainId={domainId} />
       )}
     </DashboardShell>
   );

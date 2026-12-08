@@ -9,8 +9,6 @@ const CURRENT_ADMIN: AuthUser = {
   name: 'Admin',
   companyName: null,
   platformRole: 'ADMIN',
-  activeOrganisationId: 'org-1',
-  defaultOrganisationId: 'org-1',
   emailVerifiedAt: '2026-12-01T10:00:00Z',
 };
 
@@ -47,7 +45,7 @@ describe('AdminUsersManagement detail states & verification badge', () => {
                 emailVerifiedAt: null,
                 lastLoginAt: null,
                 createdAt: '2026-12-01T10:00:00Z',
-                organisationCount: 1,
+                domainCount: 1,
               },
             ],
             total: 1,
@@ -76,8 +74,14 @@ describe('AdminUsersManagement detail states & verification badge', () => {
             emailVerifiedAt: null,
             lastLoginAt: null,
             createdAt: '2026-12-01T10:00:00Z',
-            organisations: [
-              { organisationId: 'org-2', name: 'Acme Shop', role: 'OWNER' },
+            domains: [
+              {
+                id: 'dom-2',
+                name: 'acmeshop.com',
+                verifiedAt: '2026-12-01T10:00:00Z',
+                currentScore: 92,
+                currentGrade: 'A',
+              },
             ],
             activeSessions: [],
           }),
@@ -108,7 +112,7 @@ describe('AdminUsersManagement detail states & verification badge', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Acme Shop')).toBeInTheDocument();
+      expect(screen.getByText('acmeshop.com')).toBeInTheDocument();
     });
     expect(detailCalls).toBe(2);
   });

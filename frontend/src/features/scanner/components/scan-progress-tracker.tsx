@@ -60,11 +60,114 @@ function getCheckStepLabel(state: CheckStepState) {
   return 'Waiting';
 }
 
-export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
+function useAutoClaimOnComplete(
+  scanId: string,
+  status: string | undefined,
+  token: string | null | undefined,
+  hasUser: boolean,
+) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [token, setToken] = useState<string | null | undefined>(undefined);
   const claimingRef = useRef(false);
+
+  useEffect(() => {
+    if (status !== 'COMPLETE' && status !== 'PARTIAL') {
+      return;
+    }
+
+    const pendingClaim = getPendingClaimScan();
+    if (pendingClaim !== scanId || !token || !hasUser || claimingRef.current) {
+      router.replace(`/scans/${scanId}/report`);
+      return;
+    }
+
+    claimingRef.current = true;
+    clearPendingClaimScan();
+    void (async () => {
+      try {
+        await apiRequest(`/scans/${encodeURIComponent(scanId)}/claim`, {
+          method: 'POST',
+          body: { capabilityToken: token },
+        });
+        removeScanToken(scanId);
+        await queryClient.invalidateQueries({ queryKey: ['scans'] });
+        router.replace(`/dashboard/scans/${scanId}`);
+      } catch {
+        router.replace(`/scans/${scanId}/report`);
+      }
+    })();
+  }, [status, hasUser, token, router, queryClient, scanId]);
+}
+
+function computeProgressSummary(
+  data:
+    | {
+        status?: string;
+        completedChecks?: string[];
+        totalChecksCount?: number;
+        progressPercent?: number;
+        failureReason?: string | null;
+      }
+    | undefined,
+) {
+  const isComplete =
+    data?.status === 'COMPLETE' || data?.status === 'PARTIAL';
+  const isFailed = data?.status === 'FAILED';
+  const completedSet = new Set(data?.completedChecks ?? []);
+  const totalChecks = data?.totalChecksCount ?? DIAGNOSTIC_CHECKS.length;
+  const progress = data?.progressPercent ?? 0;
+
+  let statusMessage = 'Waiting for scanner worker...';
+  if (isFailed) {
+    statusMessage = 'Scan failed';
+  } else if (isComplete) {
+    statusMessage = 'All checks complete — loading report...';
+  } else if (data?.status === 'RUNNING') {
+    statusMessage = `Running real DNS, HTTPS MTA-STS, and RDAP checks (${completedSet.size} of ${totalChecks} complete)...`;
+  }
+
+  const activeIndex =
+    !isComplete && !isFailed && data?.status === 'RUNNING'
+      ? DIAGNOSTIC_CHECKS.findIndex((c) => !completedSet.has(c.checkType))
+      : -1;
+  const doneCount = isComplete
+    ? DIAGNOSTIC_CHECKS.length
+    : DIAGNOSTIC_CHECKS.filter((c) => completedSet.has(c.checkType)).length;
+  const inProgressCount = activeIndex >= 0 ? 1 : 0;
+  const waitingCount = Math.max(
+    0,
+    DIAGNOSTIC_CHECKS.length - doneCount - inProgressCount,
+  );
+
+  let progressHeadline =
+    'Inspecting public DNS, mail servers, and security policies';
+  if (isFailed) {
+    progressHeadline = data?.failureReason
+      ?.toLowerCase()
+      .includes("doesn't exist")
+      ? "This domain doesn't exist"
+      : 'Scan could not complete';
+  } else if (isComplete) {
+    progressHeadline = 'All checks complete — opening your audit report';
+  }
+
+  return {
+    isComplete,
+    isFailed,
+    completedSet,
+    totalChecks,
+    progress,
+    statusMessage,
+    activeIndex,
+    doneCount,
+    inProgressCount,
+    waitingCount,
+    progressHeadline,
+  };
+}
+
+export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
+  const [token, setToken] = useState<string | null | undefined>(undefined);
   const authQuery = useAuthSession();
 
   useEffect(() => {
@@ -73,50 +176,12 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
 
   const statusQuery = usePublicScanStatusQuery(scanId, token ?? null);
 
-  useEffect(() => {
-    const status = statusQuery.data?.status;
-    if (status !== 'COMPLETE' && status !== 'PARTIAL') {
-      return;
-    }
-
-    const pendingClaim = getPendingClaimScan();
-    const activeOrgId =
-      authQuery.data?.activeOrganisationId ??
-      authQuery.data?.defaultOrganisationId ??
-      authQuery.data?.memberships?.[0]?.organisationId ??
-      '';
-
-    if (pendingClaim === scanId && token && activeOrgId && !claimingRef.current) {
-      claimingRef.current = true;
-      clearPendingClaimScan();
-      void (async () => {
-        try {
-          await apiRequest(`/scans/${encodeURIComponent(scanId)}/claim`, {
-            method: 'POST',
-            body: {
-              capabilityToken: token,
-              organisationId: activeOrgId,
-            },
-          });
-          removeScanToken(scanId);
-          await queryClient.invalidateQueries({ queryKey: ['scans'] });
-          router.replace(`/dashboard/scans/${scanId}`);
-        } catch {
-          router.replace(`/scans/${scanId}/report`);
-        }
-      })();
-      return;
-    }
-
-    router.replace(`/scans/${scanId}/report`);
-  }, [
-    statusQuery.data?.status,
-    authQuery.data,
-    token,
-    router,
-    queryClient,
+  useAutoClaimOnComplete(
     scanId,
-  ]);
+    statusQuery.data?.status,
+    token,
+    Boolean(authQuery.data),
+  );
 
   if (token === undefined) {
     return (
@@ -177,44 +242,20 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
     );
   }
 
+  const {
+    isComplete,
+    isFailed,
+    completedSet,
+    totalChecks,
+    progress,
+    statusMessage,
+    activeIndex,
+    doneCount,
+    inProgressCount,
+    waitingCount,
+    progressHeadline,
+  } = computeProgressSummary(statusQuery.data);
   const data = statusQuery.data;
-  const isComplete =
-    data?.status === 'COMPLETE' || data?.status === 'PARTIAL';
-  const isFailed = data?.status === 'FAILED';
-  const completedSet = new Set(data?.completedChecks ?? []);
-  const totalChecks = data?.totalChecksCount ?? DIAGNOSTIC_CHECKS.length;
-  const progress = data?.progressPercent ?? 0;
-
-  let statusMessage = 'Waiting for scanner worker...';
-  if (isFailed) {
-    statusMessage = 'Scan failed';
-  } else if (isComplete) {
-    statusMessage = 'All checks complete — loading report...';
-  } else if (data?.status === 'RUNNING') {
-    statusMessage = `Running real DNS, HTTPS MTA-STS, and RDAP checks (${completedSet.size} of ${totalChecks} complete)...`;
-  }
-
-  const activeIndex =
-    !isComplete && !isFailed && data?.status === 'RUNNING'
-      ? DIAGNOSTIC_CHECKS.findIndex((c) => !completedSet.has(c.checkType))
-      : -1;
-  const doneCount = isComplete
-    ? DIAGNOSTIC_CHECKS.length
-    : DIAGNOSTIC_CHECKS.filter((c) => completedSet.has(c.checkType)).length;
-  const inProgressCount = activeIndex >= 0 ? 1 : 0;
-  const waitingCount = Math.max(
-    0,
-    DIAGNOSTIC_CHECKS.length - doneCount - inProgressCount,
-  );
-
-  let progressHeadline = 'Inspecting public DNS, mail servers, and security policies';
-  if (isFailed) {
-    progressHeadline = data?.failureReason?.toLowerCase().includes("doesn't exist")
-      ? "This domain doesn't exist"
-      : 'Scan could not complete';
-  } else if (isComplete) {
-    progressHeadline = 'All checks complete — opening your audit report';
-  }
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-10 sm:px-8">

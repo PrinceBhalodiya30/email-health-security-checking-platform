@@ -16,7 +16,6 @@ import { usePathname } from 'next/navigation';
 import {
   useAuthSession,
   useLogoutMutation,
-  useSwitchOrganisationMutation,
 } from '@/features/auth/use-auth';
 import { cn } from '@/lib/utils/cn';
 
@@ -29,22 +28,14 @@ const NAV_ITEMS = [
     label: 'Alerts & Notifications',
     icon: Bell,
   },
-  { href: '/dashboard/settings', label: 'Team & Settings', icon: Settings },
+  { href: '/dashboard/settings', label: 'Settings', icon: Settings },
   { href: '/', label: 'Public Scanner', icon: Radar },
 ];
 
 export function DashboardSidebar() {
   const pathname = usePathname();
   const { data: user } = useAuthSession();
-  const switchOrg = useSwitchOrganisationMutation();
   const logout = useLogoutMutation();
-
-  const memberships = user?.memberships ?? [];
-  const activeOrgId =
-    user?.activeOrganisationId ??
-    user?.defaultOrganisationId ??
-    memberships[0]?.organisationId ??
-    '';
 
   return (
     <aside className="flex w-full flex-col justify-between border-b border-outline-subtle bg-surface lg:h-full lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
@@ -57,37 +48,6 @@ export function DashboardSidebar() {
         </div>
 
         <div className="p-4">
-          <div className="mb-4 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-              Organisation
-            </p>
-            {memberships.length > 0 ? (
-              <select
-                aria-label="Active organisation"
-                value={activeOrgId}
-                onChange={(e) => switchOrg.mutate(e.target.value)}
-                disabled={switchOrg.isPending}
-                className="mt-1.5 w-full rounded-md border border-outline bg-surface px-2.5 py-1.5 text-[13px] font-semibold text-on-surface focus:border-primary focus:outline-none"
-              >
-                {memberships.map((m) => (
-                  <option key={m.organisationId} value={m.organisationId}>
-                    {m.organisationName} ({m.role})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <p className="mt-1 text-[13px] font-medium text-on-surface-muted">
-                {user ? 'Loading workspace...' : 'Not signed in'}
-              </p>
-            )}
-            {switchOrg.isError && (
-              <p role="alert" className="mt-1.5 text-[11px] font-medium text-error">
-                {switchOrg.error instanceof Error
-                  ? switchOrg.error.message
-                  : 'Unable to switch organisation.'}
-              </p>
-            )}
-          </div>
 
           <nav aria-label="Dashboard navigation" className="space-y-1">
             {NAV_ITEMS.map((item) => {

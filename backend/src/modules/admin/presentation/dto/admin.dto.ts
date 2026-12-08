@@ -56,10 +56,10 @@ export class AdminListQueryDto {
   @IsIn(['QUEUED', 'RUNNING', 'COMPLETE', 'PARTIAL', 'FAILED'])
   status?: 'QUEUED' | 'RUNNING' | 'COMPLETE' | 'PARTIAL' | 'FAILED';
 
-  @ApiPropertyOptional({ enum: ['anonymous', 'organisation'] })
+  @ApiPropertyOptional({ enum: ['anonymous', 'user'] })
   @IsOptional()
-  @IsIn(['anonymous', 'organisation'])
-  scope?: 'anonymous' | 'organisation';
+  @IsIn(['anonymous', 'user'])
+  scope?: 'anonymous' | 'user';
 
   @ApiPropertyOptional({ enum: ['true', 'false'] })
   @IsOptional()

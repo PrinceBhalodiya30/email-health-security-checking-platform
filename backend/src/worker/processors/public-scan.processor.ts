@@ -103,7 +103,7 @@ export class PublicScanProcessor extends WorkerHost {
     const isExpiredAnonymous =
       scan.expiresAt !== null &&
       scan.expiresAt.getTime() <= Date.now() &&
-      scan.organisationId === null;
+      scan.userId === null;
 
     if (isExpiredAnonymous) {
       this.logger.warn(

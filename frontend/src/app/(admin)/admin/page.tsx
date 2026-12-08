@@ -13,7 +13,6 @@ type OverviewWindow = '24h' | '7d' | '30d' | 'all';
 
 interface AdminOverview {
   totalUsers: number;
-  totalOrganisations: number;
   totalDomains: number;
   verifiedDomains: number;
   totalScans: number;
@@ -32,7 +31,7 @@ interface RecentScanRow {
   status: string;
   scoreTotal: number | null;
   grade: string | null;
-  organisationName: string | null;
+  ownerEmail: string | null;
   createdAt: string;
 }
 
@@ -83,7 +82,7 @@ function RecentScansCard({
             {scan.domain}
           </p>
           <p className="text-[12px] text-on-surface-muted">
-            {scan.organisationName ?? 'Anonymous'} ·{' '}
+            {scan.ownerEmail ?? 'Anonymous'} ·{' '}
             {new Date(scan.createdAt).toLocaleString()}
           </p>
         </div>
@@ -106,10 +105,10 @@ function RecentScansCard({
           Latest Domain Scans
         </h2>
         <Link
-          href="/admin/organisations?tab=scans"
+          href="/admin/monitoring"
           className="text-[12px] font-medium text-primary hover:underline"
         >
-          View all →
+          Monitoring →
         </Link>
       </div>
       <div className="divide-y divide-outline-subtle">{content}</div>
@@ -279,18 +278,18 @@ function AdminOverviewContent() {
         <Card className="flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-              Organisations
+              Active Monitors
             </span>
             <span className="text-[11px] text-on-surface-muted">All-time</span>
           </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
-            {overviewQuery.isLoading ? '...' : (ov?.totalOrganisations ?? '—')}
+            {overviewQuery.isLoading ? '...' : (ov?.activeMonitors ?? '—')}
           </span>
           <Link
-            href="/admin/organisations"
+            href="/admin/monitoring"
             className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
           >
-            <span>View workspaces</span>
+            <span>View monitoring</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </Card>
@@ -308,7 +307,7 @@ function AdminOverviewContent() {
             {overviewQuery.isLoading ? '...' : (ov?.windowScans ?? ov?.totalScans ?? '—')}
           </span>
           <Link
-            href="/admin/organisations?tab=scans"
+            href="/admin/abuse"
             className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
           >
             <span>All {ov?.totalScans ?? 0} platform scans</span>
@@ -327,7 +326,7 @@ function AdminOverviewContent() {
             {overviewQuery.isLoading ? '...' : (ov?.verifiedDomains ?? '—')}
           </span>
           <Link
-            href="/admin/organisations"
+            href="/admin/monitoring"
             className="text-[13px] tabular-nums text-primary hover:underline"
           >
             {ov?.totalDomains ?? 0} total · {ov?.activeMonitors ?? 0} monitors ·{' '}

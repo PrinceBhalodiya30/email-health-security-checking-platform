@@ -1,7 +1,7 @@
 import {
-  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -40,7 +40,7 @@ export class ScansController {
   @Post(':scanId/claim')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Claim an anonymous public scan into an authorised organisation',
+    summary: 'Claim an anonymous public scan into the current user account',
   })
   async claimScan(
     @Param('scanId', new ParseUUIDPipe()) scanId: string,
@@ -48,39 +48,25 @@ export class ScansController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Req() req: Request,
   ): Promise<ClaimScanResult> {
-    const targetOrgId = dto.organisationId ?? ctx.activeOrganisationId;
-    if (!targetOrgId) {
-      throw new BadRequestException('Target organisationId is required.');
-    }
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
 
     return this.scanClaimService.claimAnonymousScan({
       scanId,
       capabilityToken: dto.capabilityToken,
       userId: ctx.userId,
-      targetOrganisationId: targetOrgId,
       clientIp,
     });
   }
 
   @Get()
   @ApiOperation({
-    summary: 'List authenticated scan history for an organisation',
+    summary: 'List authenticated scan history for the current user',
   })
   async listScanHistory(
     @Query() query: ListScanHistoryQueryDto,
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
-    const orgId = query.organisationId ?? ctx.activeOrganisationId;
-    if (!orgId) {
-      throw new BadRequestException('organisationId is required.');
-    }
-
-    return this.scanClaimService.listOrganisationScans(
-      orgId,
-      ctx.userId,
-      query,
-    );
+    return this.scanClaimService.listUserScans(ctx.userId, query);
   }
 
   @Get(':scanId/report')
@@ -95,7 +81,7 @@ export class ScansController {
   @Post(':scanId/link-domain')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Explicitly link a claimed scan to a managed organisation domain',
+    summary: 'Explicitly link a claimed scan to a managed domain',
   })
   async linkDomain(
     @Param('scanId', new ParseUUIDPipe()) scanId: string,
@@ -107,5 +93,17 @@ export class ScansController {
       dto.domainId,
       ctx.userId,
     );
+  }
+
+  @Delete(':scanId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Delete a non-monitoring scan from user scan history',
+  })
+  async deleteScan(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.scanClaimService.deleteUserScan(scanId, ctx.userId);
   }
 }

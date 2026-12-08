@@ -10,6 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { dmarc_source_classification, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from '../../domains/application/domain-verification.service';
 import {
@@ -39,11 +40,11 @@ export class DmarcService {
     @Optional() private readonly inboundAdapter?: DmarcInboundAdapter,
   ) {}
 
-  async getSetup(organisationId: string, domainId: string) {
+  async getSetup(userId: string, domainId: string) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -86,15 +87,8 @@ export class DmarcService {
     };
   }
 
-  async rotateReportingAddress(
-    organisationId: string,
-    domainId: string,
-    userId: string,
-  ) {
-    await this.domainVerification.assertDomainVerified(
-      domainId,
-      organisationId,
-    );
+  async rotateReportingAddress(domainId: string, userId: string) {
+    await this.domainVerification.assertDomainVerified(domainId, userId);
 
     const newToken = randomUUID().replaceAll('-', '');
     const now = new Date();
@@ -110,18 +104,16 @@ export class DmarcService {
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,
-        organisation_id: organisationId,
         action: 'dmarc.rua_token_rotated',
         entity_type: 'domain',
         entity_id: domainId,
       },
     });
 
-    return this.getSetup(organisationId, domainId);
+    return this.getSetup(userId, domainId);
   }
 
   async ingestReport(input: {
-    organisationId: string;
     domainId: string;
     userId: string;
     payload: Buffer;
@@ -130,13 +122,13 @@ export class DmarcService {
   }) {
     await this.domainVerification.assertDomainVerified(
       input.domainId,
-      input.organisationId,
+      input.userId,
     );
 
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: input.domainId,
-        organisation_id: input.organisationId,
+        user_id: input.userId,
         deleted_at: null,
       },
     });
@@ -173,7 +165,7 @@ export class DmarcService {
       domainRow: {
         id: domainRow.id,
         name: domainRow.name,
-        organisationId: input.organisationId,
+        userId: input.userId,
       },
       parsed,
       actorUserId: input.userId,
@@ -264,7 +256,7 @@ export class DmarcService {
           domainRow: {
             id: domainRow.id,
             name: domainRow.name,
-            organisationId: domainRow.organisation_id,
+            userId: domainRow.user_id,
           },
           parsed,
           actorUserId: null,
@@ -290,7 +282,7 @@ export class DmarcService {
   }
 
   private async persistParsedReport(input: {
-    domainRow: { id: string; name: string; organisationId: string };
+    domainRow: { id: string; name: string; userId: string | null };
     parsed: ParsedDmarcReport;
     actorUserId: string | null;
   }) {
@@ -364,7 +356,6 @@ export class DmarcService {
       await tx.audit_logs.create({
         data: {
           actor_user_id: input.actorUserId,
-          organisation_id: domainRow.organisationId,
           action: 'dmarc.report_ingested',
           entity_type: 'dmarc_report',
           entity_id: report.id,
@@ -384,7 +375,7 @@ export class DmarcService {
       try {
         await this.sourceAnalysis.analyzeReportSources({
           domainId: domainRow.id,
-          organisationId: domainRow.organisationId,
+          userId: domainRow.userId,
           domainName: domainRow.name,
           dmarcReportId: created.id,
           records: parsed.records,
@@ -434,14 +425,14 @@ export class DmarcService {
   }
 
   async listReports(
-    organisationId: string,
+    userId: string,
     domainId: string,
     { page, limit }: { page: number; limit: number } = DEFAULT_PAGINATION,
   ) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -481,14 +472,14 @@ export class DmarcService {
   }
 
   async listSources(
-    organisationId: string,
+    userId: string,
     domainId: string,
     { page, limit }: { page: number; limit: number } = DEFAULT_PAGINATION,
   ) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -496,7 +487,7 @@ export class DmarcService {
       throw new NotFoundException('Managed domain not found.');
     }
 
-    const where = { domain_id: domainRow.id, organisation_id: organisationId };
+    const where = { domain_id: domainRow.id };
     const [rows, total] = await Promise.all([
       this.prisma.dmarc_sending_sources.findMany({
         where,
@@ -528,14 +519,14 @@ export class DmarcService {
   }
 
   async getSummary(
-    organisationId: string,
+    userId: string,
     domainId: string,
     { page, limit }: { page: number; limit: number } = DEFAULT_PAGINATION,
   ) {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        organisation_id: organisationId,
+        user_id: userId,
         deleted_at: null,
       },
     });
@@ -614,5 +605,109 @@ export class DmarcService {
       limitation:
         'DMARC aggregate statistics reflect only reports submitted by participating receiving providers. Unaligned or unfamiliar source IPs are signals for investigation, not proof of malicious intent.',
     };
+  }
+
+  async deleteReport(userId: string, domainId: string, reportId: string) {
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        user_id: userId,
+        deleted_at: null,
+      },
+      select: { id: true, name: true },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const report = await tx.dmarc_reports.findFirst({
+        where: { id: reportId, domain_id: domainRow.id },
+        select: { id: true, report_id: true, org_name: true },
+      });
+      if (!report) {
+        throw new NotFoundException('DMARC report not found.');
+      }
+
+      await tx.dmarc_reports.delete({
+        where: { id: report.id },
+      });
+
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: userId,
+          action: 'dmarc.report.deleted',
+          entity_type: 'dmarc_report',
+          entity_id: report.id,
+          before: {
+            domainId: domainRow.id,
+            domain: domainRow.name,
+            reportId: report.report_id,
+            orgName: report.org_name,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      return { id: report.id, deleted: true };
+    });
+  }
+
+  async updateSourceClassification(
+    userId: string,
+    domainId: string,
+    sourceId: string,
+    classification: dmarc_source_classification,
+  ) {
+    const domainRow = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        user_id: userId,
+        deleted_at: null,
+      },
+      select: { id: true, name: true },
+    });
+    if (!domainRow) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const source = await tx.dmarc_sending_sources.findFirst({
+        where: { id: sourceId, domain_id: domainRow.id },
+        select: { id: true, source_ip: true, classification: true },
+      });
+      if (!source) {
+        throw new NotFoundException('DMARC sending source not found.');
+      }
+
+      const updated = await tx.dmarc_sending_sources.update({
+        where: { id: source.id },
+        data: { classification },
+        select: { id: true, source_ip: true, classification: true },
+      });
+
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: userId,
+          action: 'dmarc.source.reclassified',
+          entity_type: 'dmarc_sending_source',
+          entity_id: source.id,
+          before: {
+            domainId: domainRow.id,
+            domain: domainRow.name,
+            sourceIp: source.source_ip,
+            classification: source.classification,
+          } as Prisma.InputJsonValue,
+          after: {
+            classification,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      return {
+        id: updated.id,
+        sourceIp: updated.source_ip,
+        classification: updated.classification,
+      };
+    });
   }
 }

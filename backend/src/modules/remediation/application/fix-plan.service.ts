@@ -149,27 +149,12 @@ export class FixPlanService {
       },
     });
 
-    if (!scan || !scan.organisation_id) {
+    if (!scan?.user_id) {
       throw new NotFoundException('Authorised scan not found.');
     }
 
-    const member = await this.prisma.organisation_members.findFirst({
-      where: {
-        organisation_id: scan.organisation_id,
-        user_id: userId,
-        organisations: { deleted_at: null },
-      },
-      select: { role: true },
-    });
-
-    if (!member) {
+    if (scan.user_id !== userId) {
       throw new ForbiddenException('You do not have access to this scan.');
-    }
-
-    if (requireWrite && member.role === 'VIEWER') {
-      throw new ForbiddenException(
-        'Viewers cannot modify Fix Wizard progress.',
-      );
     }
 
     return scan;

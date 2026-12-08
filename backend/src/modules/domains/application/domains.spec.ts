@@ -38,7 +38,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
 
   const domainRow = {
     id: 'dom-1',
-    organisation_id: 'org-1',
+    user_id: 'user-1',
     name: 'mystore.com',
     verified_at: null as Date | null,
     dns_provider: null,
@@ -147,11 +147,10 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     };
   }
 
-  it('prevents duplicate managed domains in an organisation', async () => {
+  it('prevents duplicate managed domains for a user', async () => {
     const { domains } = makeVerificationService();
     await expect(
       domains.addDomain({
-        organisationId: 'org-1',
         userId: 'user-1',
         rawDomain: 'mystore.com',
       }),
@@ -165,14 +164,12 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     });
 
     const added = await domains.addDomain({
-      organisationId: 'org-1',
       userId: 'user-1',
       rawDomain: 'www.x.co.uk',
     });
 
     expect(createDomain).toHaveBeenCalledWith({
       data: {
-        organisation_id: 'org-1',
         user_id: 'user-1',
         name: 'www.x.co.uk',
         dns_provider: null,
@@ -197,13 +194,11 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
         domainName: target,
       });
       const result = await domains.addDomain({
-        organisationId: 'org-1',
         userId: 'user-1',
         rawDomain: target,
       });
       expect(createDomain).toHaveBeenCalledWith({
         data: {
-          organisation_id: 'org-1',
           user_id: 'user-1',
           name: target,
           dns_provider: null,
@@ -222,14 +217,12 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     });
 
     const added = await domains.addDomain({
-      organisationId: 'org-1',
       userId: 'user-1',
       rawDomain: 'shop.myshopify.com',
     });
 
     expect(createDomain).toHaveBeenCalledWith({
       data: {
-        organisation_id: 'org-1',
         user_id: 'user-1',
         name: 'shop.myshopify.com',
         dns_provider: null,
@@ -246,7 +239,6 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
 
     await expect(
       domains.addDomain({
-        organisationId: 'org-1',
         userId: 'user-1',
         rawDomain: 'www.x.co.uk',
       }),
@@ -254,7 +246,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
 
     expect(findDomain).toHaveBeenCalledWith({
       where: {
-        organisation_id: 'org-1',
+        user_id: 'user-1',
         name: 'www.x.co.uk',
         deleted_at: null,
       },
@@ -268,11 +260,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       prisma.domain_verifications,
       'create',
     );
-    const challenge = await verification.issueChallenge(
-      'dom-1',
-      'org-1',
-      'user-1',
-    );
+    const challenge = await verification.issueChallenge('dom-1', 'user-1');
     expect(challenge.txtName).toBe('_emailhealth-verify.mystore.com');
     expect(challenge.txtValue.startsWith(VERIFICATION_TXT_PREFIX)).toBe(true);
     expect(createChallengeSpy).toHaveBeenCalledTimes(1);
@@ -293,12 +281,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       txtImpl: jest.fn().mockResolvedValue([[challenge.txtValue]]),
     });
 
-    const result = await verifier.verifyOwnership(
-      'dom-1',
-      'org-1',
-      'user-1',
-      '1.2.3.4',
-    );
+    const result = await verifier.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(result.verified).toBe(true);
     expect(result.status).toBe('VERIFIED');
   });
@@ -327,7 +310,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
             '_-vdhK-it1p0okSqDZf4Mks',
           ],
         ]),
-    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(splitResult.verified).toBe(true);
     expect(splitResult.status).toBe('VERIFIED');
 
@@ -335,7 +318,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     const quotedResult = await makeVerificationService({
       challenges: active,
       txtImpl: jest.fn().mockResolvedValue([[`"${fullValue}"`]]),
-    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(quotedResult.verified).toBe(true);
     expect(quotedResult.status).toBe('VERIFIED');
 
@@ -345,7 +328,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       txtImpl: jest
         .fn()
         .mockResolvedValue([['qgSwhz2GdE7BASz0k0Me_-vdhK-it1p0okSqDZf4Mks']]),
-    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(bareResult.verified).toBe(false);
     expect(bareResult.status).toBe('RECORD_NOT_FOUND');
   });
@@ -355,11 +338,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       domainName: 'x.co.uk',
     });
 
-    const challenge = await verification.issueChallenge(
-      'dom-1',
-      'org-1',
-      'user-1',
-    );
+    const challenge = await verification.issueChallenge('dom-1', 'user-1');
 
     expect(challenge.txtName).toBe('_emailhealth-verify.x.co.uk');
   });
@@ -384,7 +363,6 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
 
     const result = await verification.verifyOwnership(
       'dom-1',
-      'org-1',
       'user-1',
       '1.2.3.4',
     );
@@ -411,7 +389,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       txtImpl: jest
         .fn()
         .mockRejectedValue(new DnsLookupError('NXDOMAIN', 'not found')),
-    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(missing.verified).toBe(false);
     expect(missing.status).toBe('RECORD_NOT_FOUND');
 
@@ -421,7 +399,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       txtImpl: jest
         .fn()
         .mockResolvedValue([['emailhealth-verify=other-domain-token']]),
-    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(mismatch.verified).toBe(false);
     expect(mismatch.status).toBe('MISMATCH');
 
@@ -431,7 +409,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       txtImpl: jest
         .fn()
         .mockRejectedValue(new DnsLookupError('TIMEOUT', 'timed out')),
-    }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4');
+    }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(timeout.verified).toBe(false);
     expect(timeout.status).toBe('DNS_ERROR');
 
@@ -439,7 +417,6 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     await expect(
       makeVerificationService({ challenges: [] }).verification.verifyOwnership(
         'dom-1',
-        'org-1',
         'user-1',
         '1.2.3.4',
       ),
@@ -453,14 +430,14 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
           .fn()
           .mockResolvedValue([['emailhealth-verify=expected-token']]),
         updateChallengeCount: 0,
-      }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4'),
+      }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4'),
     ).rejects.toThrow(BadRequestException);
 
     // Rate limit
     await expect(
       makeVerificationService({
         rateAllowed: false,
-      }).verification.verifyOwnership('dom-1', 'org-1', 'user-1', '1.2.3.4'),
+      }).verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4'),
     ).rejects.toThrow(HttpException);
   });
 
@@ -469,14 +446,14 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       verifiedAt: null,
     });
     await expect(
-      unverified.checkMonitoringEligibility('dom-1', 'org-1'),
+      unverified.checkMonitoringEligibility('dom-1', 'user-1'),
     ).rejects.toThrow(ForbiddenException);
 
     const { domains: verified } = makeVerificationService({
       verifiedAt: new Date(),
     });
     await expect(
-      verified.checkMonitoringEligibility('dom-1', 'org-1'),
+      verified.checkMonitoringEligibility('dom-1', 'user-1'),
     ).resolves.toEqual({ eligible: true, domainId: 'dom-1' });
   });
 
@@ -484,11 +461,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     const { verification } = makeVerificationService({
       domainName: 'domainpulse.aclclouds.online',
     });
-    const challenge = await verification.issueChallenge(
-      'dom-1',
-      'org-1',
-      'user-1',
-    );
+    const challenge = await verification.issueChallenge('dom-1', 'user-1');
     expect(challenge.txtName).toBe(
       '_emailhealth-verify.domainpulse.aclclouds.online',
     );
@@ -519,7 +492,6 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     });
     const result = await subService.verification.verifyOwnership(
       'dom-1',
-      'org-1',
       'user-1',
       '1.2.3.4',
     );
@@ -536,7 +508,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       verifiedAt: null,
     });
     await expect(
-      verification.assertDomainVerified('dom-sub', 'org-1'),
+      verification.assertDomainVerified('dom-sub', 'user-1'),
     ).rejects.toThrow(ForbiddenException);
   });
 });

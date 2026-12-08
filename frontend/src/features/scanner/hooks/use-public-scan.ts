@@ -26,7 +26,7 @@ export function useCreatePublicScanMutation() {
   });
 }
 
-export function useCreateOrgScanMutation(organisationId: string) {
+export function useCreateUserScanMutation(userId: string) {
   return useMutation({
     mutationFn: async (domain: string) => {
       const created = await submitPublicScan({ domain });
@@ -34,7 +34,7 @@ export function useCreateOrgScanMutation(organisationId: string) {
       if (created.enteredDomain && created.enteredDomain !== created.domain) {
         saveEnteredDomain(created.scanId, created.enteredDomain);
       }
-      if (organisationId) {
+      if (userId) {
         savePendingClaimScan(created.scanId);
       }
       return created;

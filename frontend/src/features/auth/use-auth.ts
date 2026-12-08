@@ -8,31 +8,13 @@ import {
   clearPendingInvite,
 } from '@/lib/auth/scan-token-store';
 
-export interface AuthMembership {
-  organisationId: string;
-  organisationName: string;
-  role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
-}
-
 export interface AuthUser {
   id: string;
   email: string;
   name: string | null;
   companyName: string | null;
   platformRole: 'USER' | 'ADMIN';
-  activeOrganisationId: string | null;
-  defaultOrganisationId: string | null;
   emailVerifiedAt: string | null;
-  memberships?: AuthMembership[];
-}
-
-export function resolveActiveOrgId(user?: AuthUser | null): string {
-  return (
-    user?.activeOrganisationId ??
-    user?.defaultOrganisationId ??
-    user?.memberships?.[0]?.organisationId ??
-    ''
-  );
 }
 
 export function useAuthSession() {
@@ -43,20 +25,6 @@ export function useAuthSession() {
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-  });
-}
-
-export function useSwitchOrganisationMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (orgId: string) =>
-      apiRequest<{ activeOrganisationId: string; role: string }>(
-        `/organisations/${orgId}/switch`,
-        { method: 'POST' },
-      ),
-    onSuccess: () => {
-      void queryClient.invalidateQueries();
-    },
   });
 }
 

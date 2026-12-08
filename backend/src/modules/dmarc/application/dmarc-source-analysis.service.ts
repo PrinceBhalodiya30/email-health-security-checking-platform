@@ -80,17 +80,7 @@ export class DmarcSourceAnalysisService {
     return 'UNCLASSIFIED';
   }
 
-  async analyzeReportSources(input: {
-    domainId: string;
-    organisationId: string;
-    domainName: string;
-    dmarcReportId: string;
-    records: ParsedDmarcRecord[];
-  }): Promise<AnalyzedSourceSummary[]> {
-    if (!this.prisma.dmarc_sending_sources) {
-      return [];
-    }
-
+  private groupRecordsByIp(records: ParsedDmarcRecord[]) {
     const byIp = new Map<
       string,
       {
@@ -104,7 +94,7 @@ export class DmarcSourceAnalysisService {
       }
     >();
 
-    for (const r of input.records) {
+    for (const r of records) {
       const entry = byIp.get(r.sourceIp) ?? {
         total: 0,
         spfPass: 0,
@@ -132,11 +122,28 @@ export class DmarcSourceAnalysisService {
       byIp.set(r.sourceIp, entry);
     }
 
-    const now = new Date();
-    const results: AnalyzedSourceSummary[] = [];
-    const createdAlertIds: string[] = [];
+    return byIp;
+  }
 
-    for (const [sourceIp, stats] of byIp.entries()) {
+  private async processSingleSource(
+    input: {
+      domainId: string;
+      userId: string | null;
+      domainName: string;
+      dmarcReportId: string;
+    },
+    sourceIp: string,
+    stats: {
+      total: number;
+      spfPass: number;
+      dkimPass: number;
+      aligned: number;
+      failed: number;
+      enforcedFail: number;
+      sampleHeaderFrom: string | null;
+    },
+    now: Date,
+  ): Promise<{ summary: AnalyzedSourceSummary; alertId: string | null }> {
       const existing = await this.prisma.dmarc_sending_sources.findUnique({
         where: {
           domain_id_source_ip: {
@@ -181,7 +188,6 @@ export class DmarcSourceAnalysisService {
         },
         create: {
           domain_id: input.domainId,
-          organisation_id: input.organisationId,
           source_ip: sourceIp,
           classification,
           total_messages: totalMessages,
@@ -206,36 +212,62 @@ export class DmarcSourceAnalysisService {
         },
       });
 
-      results.push({
+    const alertId = await this.maybeCreateDmarcAlert({
+      domainId: input.domainId,
+      userId: input.userId,
+      domainName: input.domainName,
+      dmarcReportId: input.dmarcReportId,
+      sourceIp,
+      classification,
+      batchTotal: stats.total,
+      batchFailed: stats.failed,
+      totalFailed: failedCount,
+      isNewSource,
+      previousTotal: existing?.total_messages ?? 0,
+    });
+
+    return {
+      summary: {
         sourceIp,
         classification,
         totalMessages,
         failedCount,
         isNewSource,
-      });
+      },
+      alertId,
+    };
+  }
 
-      const alertId = await this.maybeCreateDmarcAlert({
-        domainId: input.domainId,
-        organisationId: input.organisationId,
-        domainName: input.domainName,
-        dmarcReportId: input.dmarcReportId,
-        sourceIp,
-        classification,
-        batchTotal: stats.total,
-        batchFailed: stats.failed,
-        totalFailed: failedCount,
-        isNewSource,
-        previousTotal: existing?.total_messages ?? 0,
-      });
-      if (alertId) {
-        createdAlertIds.push(alertId);
-      }
+  async analyzeReportSources(input: {
+    domainId: string;
+    userId: string | null;
+    domainName: string;
+    dmarcReportId: string;
+    records: ParsedDmarcRecord[];
+  }): Promise<AnalyzedSourceSummary[]> {
+    if (!this.prisma.dmarc_sending_sources) {
+      return [];
     }
 
-    for (const alertId of createdAlertIds) {
-      if (this.notificationsService) {
-        await this.notificationsService.dispatchAlertNotifications(alertId);
-      }
+    const byIp = this.groupRecordsByIp(input.records);
+    const now = new Date();
+    const outcomes = await Promise.all(
+      Array.from(byIp.entries()).map(([sourceIp, stats]) =>
+        this.processSingleSource(input, sourceIp, stats, now),
+      ),
+    );
+
+    const results = outcomes.map((o) => o.summary);
+    const createdAlertIds = outcomes
+      .map((o) => o.alertId)
+      .filter((id): id is string => id !== null);
+
+    if (this.notificationsService && createdAlertIds.length > 0) {
+      await Promise.all(
+        createdAlertIds.map((alertId) =>
+          this.notificationsService!.dispatchAlertNotifications(alertId),
+        ),
+      );
     }
 
     return results;
@@ -243,7 +275,7 @@ export class DmarcSourceAnalysisService {
 
   private async maybeCreateDmarcAlert(input: {
     domainId: string;
-    organisationId: string;
+    userId: string | null;
     domainName: string;
     dmarcReportId: string;
     sourceIp: string;
@@ -275,7 +307,6 @@ export class DmarcSourceAnalysisService {
       body = `Your domain has received DMARC reports showing ${input.batchTotal} messages from ${input.sourceIp}, of which ${input.batchFailed} failed SPF and DKIM authentication. This could be an unauthorized sender, or an email provider you have not configured correctly.`;
     } else if (input.isNewSource && input.batchFailed > 0) {
       alertType = 'NEW_SENDING_SOURCE';
-      severity = 'MEDIUM';
       title = `New unaligned sending source detected for ${input.domainName}`;
       body = `A newly observed sending IP (${input.sourceIp}) sent ${input.batchTotal} messages claiming to use ${input.domainName} with ${input.batchFailed} authentication failures.`;
     } else if (
@@ -283,12 +314,10 @@ export class DmarcSourceAnalysisService {
       input.batchTotal >= Math.max(100, input.previousTotal * 3)
     ) {
       alertType = 'DMARC_VOLUME_ANOMALY';
-      severity = 'MEDIUM';
       title = `Unusual sending volume spike for ${input.domainName}`;
       body = `Sending IP ${input.sourceIp} reported ${input.batchTotal} messages in a single DMARC report, significantly above its prior volume.`;
     } else if (input.batchFailed >= 10) {
       alertType = 'SENDER_FAILING';
-      severity = 'MEDIUM';
       title = `Repeated email authentication failures for ${input.domainName}`;
       body = `Sending IP ${input.sourceIp} had ${input.batchFailed} SPF/DKIM failures (${input.totalFailed} cumulative failures).`;
     }
@@ -342,7 +371,7 @@ export class DmarcSourceAnalysisService {
         })
       : await this.prisma.alerts.create({
           data: {
-            organisation_id: input.organisationId,
+            user_id: input.userId,
             domain_id: input.domainId,
             category: 'DMARC',
             type: alertType,
