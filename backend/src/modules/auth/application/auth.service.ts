@@ -83,7 +83,7 @@ export class AuthService {
     private readonly emailProvider: EmailProvider,
     @Inject(AUTH_REPOSITORY)
     private readonly authRepository: AuthRepositoryPort,
-  ) {}
+  ) { }
 
   async requestMagicLink(
     input: RequestMagicLinkInput,
@@ -387,9 +387,7 @@ export class AuthService {
     }
 
     if (
-      !input.expectedState ||
-      !input.state ||
-      input.state.length !== input.expectedState.length ||
+      input.state?.length !== input.expectedState?.length ||
       !timingSafeEqual(
         Buffer.from(input.state),
         Buffer.from(input.expectedState),
@@ -474,7 +472,6 @@ export class AuthService {
       currentRefreshHash: sha256Hex(rawRefreshToken),
       newAccessHash: sha256Hex(credentials.accessToken),
       newRefreshHash: sha256Hex(credentials.refreshToken),
-      newExpiresAt: credentials.expiresAt,
     });
 
     if (outcome === 'REUSE_DETECTED') {

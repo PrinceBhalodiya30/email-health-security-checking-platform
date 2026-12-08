@@ -128,7 +128,7 @@ export class AuthController {
         userAgent,
       });
 
-      this.setSessionCookies(res, result.credentials);
+      this.setSessionCookies(res, result.credentials, result.session.expiresAt);
 
       const userView = plainToInstance(
         AuthUserViewDto,
@@ -217,7 +217,7 @@ export class AuthController {
         clientIp,
         userAgent,
       });
-      this.setSessionCookies(res, result.credentials);
+      this.setSessionCookies(res, result.credentials, result.session.expiresAt);
 
       const appUrl = this.configService.get<string>(
         'APP_PUBLIC_URL',
@@ -254,7 +254,7 @@ export class AuthController {
 
     try {
       const result = await this.authService.refreshSession(refreshToken);
-      this.setSessionCookies(res, result.credentials);
+      this.setSessionCookies(res, result.credentials, result.session.expiresAt);
       return { refreshed: true, csrfToken: result.credentials.csrfToken };
     } catch (error) {
       this.clearSessionCookies(res);
@@ -322,6 +322,7 @@ export class AuthController {
   private setSessionCookies(
     res: Response,
     credentials: SessionCredentials,
+    sessionExpiresAt?: Date,
   ): void {
     const accessMinutes = this.configService.get<number>(
       'AUTH_ACCESS_TOKEN_TTL_MINUTES',
@@ -331,6 +332,10 @@ export class AuthController {
       'AUTH_REFRESH_TOKEN_TTL_DAYS',
       30,
     );
+    const maxRefreshMs = refreshDays * 24 * 3600 * 1000;
+    const remainingSessionMs = sessionExpiresAt
+      ? Math.max(0, Math.min(maxRefreshMs, sessionExpiresAt.getTime() - Date.now()))
+      : maxRefreshMs;
 
     res.cookie(ACCESS_COOKIE_NAME, credentials.accessToken, {
       ...this.baseCookieOptions(true),
@@ -341,13 +346,13 @@ export class AuthController {
     res.cookie(REFRESH_COOKIE_NAME, credentials.refreshToken, {
       ...this.baseCookieOptions(true),
       path: '/api/auth',
-      maxAge: refreshDays * 24 * 3600 * 1000,
+      maxAge: remainingSessionMs,
     });
 
     res.cookie(CSRF_COOKIE_NAME, credentials.csrfToken, {
       ...this.baseCookieOptions(false),
       path: '/',
-      maxAge: refreshDays * 24 * 3600 * 1000,
+      maxAge: remainingSessionMs,
     });
   }
 

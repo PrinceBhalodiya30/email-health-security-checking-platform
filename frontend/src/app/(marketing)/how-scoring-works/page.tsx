@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   AlertTriangle,
-  BadgeCheck,
   Calculator,
   CheckCircle2,
   History,
@@ -21,6 +20,7 @@ export const metadata: Metadata = {
 interface WeightRow {
   name: string;
   maxPoints: number | null;
+  countsToward: string;
   rule: string;
 }
 
@@ -28,22 +28,26 @@ const DELIVERY_ROWS: WeightRow[] = [
   {
     name: 'MX',
     maxPoints: 30,
-    rule: 'Full points when valid mail exchanger records are published; 0 if missing.',
+    countsToward: 'Delivery',
+    rule: '30 for valid mail servers that resolve; 18 if a checked mail host does not resolve, points to another name, or uses a private address; 0 if no MX records exist or none of the checked hosts resolve. A domain deliberately configured not to send or receive email with Null MX, SPF -all and DMARC reject gets full points.',
   },
   {
     name: 'Blocklists',
     maxPoints: 10,
-    rule: 'Full points when clean; 0 if listed on checked spam blocklists.',
+    countsToward: 'Delivery',
+    rule: "10 if not listed for abuse; 0 if listed. Addresses only in a range not meant to send mail directly, and provider outages, don't reduce the score. Only configured lists and selected IPv4 addresses are checked.",
   },
   {
     name: 'MTA-STS',
     maxPoints: 5,
-    rule: '0 if missing or invalid, 3 if in testing mode, 5 if enforced.',
+    countsToward: 'Delivery',
+    rule: '5 for a valid policy in enforce mode; 3 in testing mode or for a retrieved policy with a non-blocking warning; 0 if missing, switched off, invalid or listing different mail servers. Transient DNS/HTTP errors are not scored.',
   },
   {
     name: 'TLS-RPT',
     maxPoints: null,
-    rule: 'Recommendation only — excluded from the score denominator.',
+    countsToward: 'Not scored',
+    rule: 'Recommendation only.',
   },
 ];
 
@@ -51,42 +55,50 @@ const SECURITY_ROWS: WeightRow[] = [
   {
     name: 'DMARC',
     maxPoints: 30,
-    rule: '0 if missing, 15 in monitoring mode (p=none), 30 for quarantine or reject.',
+    countsToward: 'Both',
+    rule: '30 for quarantine or reject; 15 for monitoring only (p=none); 0 if missing, invalid or duplicated. The older percentage setting is ignored.',
   },
   {
     name: 'SPF',
     maxPoints: 25,
-    rule: 'Full points for a valid single record within the 10-lookup limit; 0 if missing.',
+    countsToward: 'Both',
+    rule: '25 for one valid record that ends with ~all or -all and stays within 10 lookups; 15 if valid but with problems (no all rule or nested lookup trouble); 0 if missing, invalid, duplicated, over the limit or +all.',
   },
   {
     name: 'DKIM',
     maxPoints: 20,
-    rule: 'Full points when a valid key is found; excluded as Not Assessed if custom selector is unconfirmed.',
+    countsToward: 'Both',
+    rule: '20 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 10 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key.',
   },
   {
     name: 'Domain Expiry',
     maxPoints: 5,
-    rule: 'Full points when registration has healthy renewal headroom.',
+    countsToward: 'Security',
+    rule: '5 with more than 30 days left; 2 with 1 to 30 days; 0 if expired or less than one full day remains.',
   },
   {
     name: 'Forgotten Services',
     maxPoints: 5,
-    rule: 'Full points when no dangling subdomain CNAME records are detected.',
+    countsToward: 'Security',
+    rule: '5 if no broken records are found in the sample of common and discovered subdomain names we check; 2 if one or more are suspected.',
   },
   {
     name: 'Lookalike Domains',
     maxPoints: 5,
-    rule: '5 if clear; when INFO is shown, treated as Not scored.',
+    countsToward: 'Security',
+    rule: '5 if no active DNS signals are found in the bounded sample; not scored when similar domains show active signals.',
   },
   {
     name: 'DNSSEC',
     maxPoints: 3,
-    rule: '0 if unsigned, 3 if signed and validated; 0 if broken (FAIL).',
+    countsToward: 'Security',
+    rule: '3 if signed and valid; 0 if unsigned or broken.',
   },
   {
     name: 'CAA',
     maxPoints: 2,
-    rule: '0 if missing, 2 if valid CAA records are published.',
+    countsToward: 'Security',
+    rule: '2 if issue or issuewild records limit which companies can issue certificates; 0 otherwise.',
   },
 ];
 
@@ -112,17 +124,12 @@ export default function HowScoringWorksPage() {
             className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12"
           >
             <div className="flex flex-col gap-4 lg:col-span-7">
-              <div className="inline-flex items-center gap-1.5 self-start rounded-full bg-primary-container px-3 py-1 font-mono text-[12px] font-medium text-on-primary-container">
-                <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Scoring Rules v1.1.0</span>
-              </div>
               <h1 className="text-balance font-display text-[32px] font-bold leading-[40px] tracking-[-0.25px] text-on-surface sm:text-[48px] sm:leading-[56px] sm:tracking-[-0.5px]">
                 How Domain Scoring Works
               </h1>
               <p className="max-w-prose text-pretty text-[15px] leading-[22px] text-on-surface-subtle sm:text-[18px] sm:leading-[28px]">
-                We separate finding severity from points earned so missing
-                optional controls never look like partial protection, and
-                unassessed checks never count against you.
+                Your score shows how much of your email protection we could
+                confirm. Checks we couldn&apos;t assess never count against you.
               </p>
             </div>
 
@@ -137,14 +144,16 @@ export default function HowScoringWorksPage() {
                 </span>
               </div>
               <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-4 font-mono text-[14px] font-medium leading-[20px] text-on-surface">
-                Total Score = Points Earned ÷ Max Points of Assessed Checks
+                Score = points earned ÷ points available from the checks we
+                could score × 100. The points available change from scan to
+                scan.
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[13px] text-on-surface-muted">
-                  Example scan result
+                  Example, not your result:
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-primary-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-primary-container">
-                  89/100 • 10 of 12 checks assessed
+                  89/100, 10 of 12 checks completed.
                 </span>
               </div>
             </div>
@@ -160,8 +169,8 @@ export default function HowScoringWorksPage() {
                 Status vs. Points Earned
               </h2>
               <p className="text-[15px] leading-[22px] text-on-surface-muted">
-                Every check reports a clear status badge alongside the exact
-                points it contributes to your score.
+                Checks completed = checks that returned Pass, Warning or
+                Fail. TLS-RPT is completed but not scored.
               </p>
             </div>
 
@@ -177,8 +186,7 @@ export default function HowScoringWorksPage() {
                   Full points
                 </h3>
                 <p className="text-pretty text-[13px] leading-[18px] text-on-surface-subtle">
-                  Confirmed working protection (e.g., DMARC reject, MTA-STS
-                  enforce).
+                  Pass = full points.
                 </p>
               </article>
 
@@ -186,18 +194,14 @@ export default function HowScoringWorksPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-container px-2.5 py-0.5 font-mono text-[12px] font-medium text-on-warn-container">
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>WARN</span>
+                    <span>WARNING</span>
                   </span>
                 </div>
                 <h3 className="text-[15px] font-semibold text-on-surface">
-                  0 or partial points
+                  Partial or zero points
                 </h3>
                 <p className="text-pretty text-[13px] leading-[18px] text-on-surface-subtle">
-                  Only earns partial credit when real partial protection exists
-                  (e.g., DMARC <span className="font-mono">p=none</span> 15/30,
-                  MTA-STS testing 3/5). Confirmed missing records (missing
-                  MTA-STS, unsigned DNSSEC, missing CAA) keep WARN status but
-                  earn 0 points.
+                  Warning = partial or zero points, depending on the finding.
                 </p>
               </article>
 
@@ -212,8 +216,7 @@ export default function HowScoringWorksPage() {
                   0 points
                 </h3>
                 <p className="text-pretty text-[13px] leading-[18px] text-on-surface-subtle">
-                  Missing core control or broken configuration (e.g., no MX,
-                  broken DNSSEC).
+                  Fail = 0 points.
                 </p>
               </article>
 
@@ -230,12 +233,10 @@ export default function HowScoringWorksPage() {
                   </span>
                 </div>
                 <h3 className="text-[15px] font-semibold text-on-surface">
-                  Excluded from denominator
+                  Not scored
                 </h3>
                 <p className="text-pretty text-[13px] leading-[18px] text-on-surface-subtle">
-                  Timeouts, skipped checks, or informational/reporting checks
-                  (like TLS-RPT and Lookalike Domains) are shown as &ldquo;Not
-                  scored&rdquo; and never penalize your score.
+                  Not assessed, Error and Info = not scored.
                 </p>
               </article>
             </div>
@@ -278,14 +279,20 @@ export default function HowScoringWorksPage() {
                         scope="col"
                         className="px-6 py-3 text-[13px] font-semibold text-on-surface-muted"
                       >
-                        Scoring Rule
+                        Counts Toward
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-6 py-3 text-[13px] font-semibold text-on-surface-muted"
+                      >
+                        How Points Work
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-subtle">
                     <tr className="bg-surface-subtle">
                       <td
-                        colSpan={3}
+                        colSpan={4}
                         className="px-6 py-2.5 text-[13px] font-semibold text-on-surface"
                       >
                         Email Delivery
@@ -307,6 +314,9 @@ export default function HowScoringWorksPage() {
                             </span>
                           )}
                         </td>
+                        <td className="px-6 py-3.5 text-[13px] text-on-surface-subtle">
+                          {row.countsToward}
+                        </td>
                         <td className="px-6 py-3.5 text-[13px] leading-[18px] text-on-surface-subtle">
                           {row.rule}
                         </td>
@@ -315,7 +325,7 @@ export default function HowScoringWorksPage() {
 
                     <tr className="bg-surface-subtle">
                       <td
-                        colSpan={3}
+                        colSpan={4}
                         className="px-6 py-2.5 text-[13px] font-semibold text-on-surface"
                       >
                         Domain &amp; Email Security
@@ -328,6 +338,9 @@ export default function HowScoringWorksPage() {
                         </td>
                         <td className="px-6 py-3.5 font-mono text-[14px] font-medium tabular-nums text-on-surface">
                           {row.maxPoints}
+                        </td>
+                        <td className="px-6 py-3.5 text-[13px] text-on-surface-subtle">
+                          {row.countsToward}
                         </td>
                         <td className="px-6 py-3.5 text-[13px] leading-[18px] text-on-surface-subtle">
                           {row.rule}
@@ -344,13 +357,9 @@ export default function HowScoringWorksPage() {
                   aria-hidden="true"
                 />
                 <p className="text-[13px] leading-[18px] text-on-surface-subtle">
-                  <strong className="font-semibold text-on-surface">
-                    Note on sub-scores:
-                  </strong>{' '}
-                  SPF, DKIM, and DMARC contribute to both the Delivery and
-                  Security sub-scores because they protect inbox placement and
-                  prevent spoofing, without ever double-counting your Total
-                  score.
+                  The weights add up to 140 points. Delivery is out of 120 and
+                  Security out of 95. SPF, DKIM and DMARC count toward both but
+                  only once toward the total.
                 </p>
               </div>
             </div>
@@ -392,23 +401,19 @@ export default function HowScoringWorksPage() {
                   aria-hidden="true"
                 />
                 <h2 className="font-display text-[18px] font-semibold leading-[26px] text-on-surface">
-                  Incomplete Assessments &amp; Rules Versioning
+                  Incomplete Assessments
                 </h2>
               </div>
               <p className="text-pretty text-[15px] leading-[22px] text-on-surface-subtle">
-                If core checks (<span className="font-mono">MX</span>,{' '}
-                <span className="font-mono">SPF</span>, or{' '}
-                <span className="font-mono">DMARC</span>) encounter a DNS error
-                or timeout, the overall score is withheld rather than guessed so
-                you never receive a misleading grade.
+                If fewer than two core checks (<span className="font-mono">MX</span>,{' '}
+                <span className="font-mono">SPF</span> or{' '}
+                <span className="font-mono">DMARC</span>) can be scored, or any
+                core check returns an error, we hold back the overall score
+                instead of guessing. A score covers only the checks we could
+                assess, so check the &ldquo;completed&rdquo; count.
               </p>
               <p className="text-pretty text-[15px] leading-[22px] text-on-surface-subtle">
-                Every saved report records its{' '}
-                <span className="font-mono">rulesVersion</span> (currently{' '}
-                <span className="font-mono">v1.1.0</span>). Historical scans
-                keep their original{' '}
-                <span className="font-mono">rulesVersion</span> score so past
-                results never shift unexpectedly when scoring weights evolve.
+                Older reports keep their original scores.
               </p>
             </div>
           </section>
@@ -423,8 +428,7 @@ export default function HowScoringWorksPage() {
                 Ready to check your store&apos;s domain?
               </h2>
               <p className="text-[15px] leading-[22px] text-on-surface-muted">
-                No account required. Get your full 12-check report in 15
-                seconds.
+                Run a scan to see your domain&apos;s email protection checks.
               </p>
             </div>
 

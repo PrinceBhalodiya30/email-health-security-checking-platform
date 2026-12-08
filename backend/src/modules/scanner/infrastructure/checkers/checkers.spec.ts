@@ -887,9 +887,11 @@ describe('Scanner Checkers', () => {
         finalUrl: 'https://mta-sts.example.com/.well-known/mta-sts.txt',
       }),
     } as unknown as SafeHttpClientService;
-    expect(
-      (await new MtaStsChecker(dns, modeNone).execute(ctx)).logicalStatus,
-    ).toBe('PASS');
+    const modeNoneResult = await new MtaStsChecker(dns, modeNone).execute(ctx);
+    expect(modeNoneResult.logicalStatus).toBe('WARNING');
+    expect(modeNoneResult.explanation).toBe(
+      "Your MTA-STS policy is switched off (mode: none), so it doesn't protect your mail.",
+    );
 
     const missingAge = {
       get: jest.fn().mockResolvedValue({
@@ -1047,8 +1049,9 @@ describe('Scanner Checkers', () => {
       }),
     ).execute(ctx);
     expect(iodefOnly.evidence.iodefOnly).toBe(true);
-    expect(iodefOnly.explanation).toContain(
-      'no certificate issuance restriction',
+    expect(iodefOnly.logicalStatus).toBe('WARNING');
+    expect(iodefOnly.explanation).toBe(
+      "Your CAA record only gives a reporting address. It doesn't limit which companies can issue certificates for your domain.",
     );
 
     const issuewild = await new CaaChecker(

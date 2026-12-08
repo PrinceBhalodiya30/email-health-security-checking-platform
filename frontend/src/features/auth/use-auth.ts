@@ -42,6 +42,7 @@ export function useAuthSession() {
     retry: false,
     staleTime: 0,
     refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 }
 

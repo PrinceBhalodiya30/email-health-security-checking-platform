@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  FileText,
   Loader2,
   Lock,
 } from 'lucide-react';
@@ -193,29 +194,72 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
     statusMessage = `Running real DNS, HTTPS MTA-STS, and RDAP checks (${completedSet.size} of ${totalChecks} complete)...`;
   }
 
+  const activeIndex =
+    !isComplete && !isFailed && data?.status === 'RUNNING'
+      ? DIAGNOSTIC_CHECKS.findIndex((c) => !completedSet.has(c.checkType))
+      : -1;
+  const doneCount = isComplete
+    ? DIAGNOSTIC_CHECKS.length
+    : DIAGNOSTIC_CHECKS.filter((c) => completedSet.has(c.checkType)).length;
+  const inProgressCount = activeIndex >= 0 ? 1 : 0;
+  const waitingCount = Math.max(
+    0,
+    DIAGNOSTIC_CHECKS.length - doneCount - inProgressCount,
+  );
+
+  let progressHeadline = 'Inspecting public DNS, mail servers, and security policies';
+  if (isFailed) {
+    progressHeadline = data?.failureReason?.toLowerCase().includes("doesn't exist")
+      ? "This domain doesn't exist"
+      : 'Scan could not complete';
+  } else if (isComplete) {
+    progressHeadline = 'All checks complete — opening your audit report';
+  }
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8">
-      <Card variant="elevated">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div className="min-w-0">
-            <p className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
+    <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-10 sm:px-8">
+      {/* 1. Cover Header Strip (matches ScanReportBody) */}
+      <section
+        aria-label="Live scan metadata"
+        className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start"
+      >
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="inline-flex items-center gap-1.5 text-on-surface-muted">
+            <FileText className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.3px]">
               Live Domain Diagnostics
-            </p>
-            <h1 className="mt-1 min-w-0 break-all font-mono text-[24px] font-semibold text-on-surface">
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="min-w-0 break-all font-mono text-[26px] font-bold leading-[34px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
               {data?.domain ?? 'Loading domain...'}
             </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
             {data && <StatusBadge status={data.status} />}
           </div>
-        </div>
 
-        <div className="mt-6">
-          <div className="flex items-center justify-between text-[13px] font-medium text-on-surface-subtle">
-            <span>{statusMessage}</span>
-            <span className="font-mono">{progress}%</span>
+          <p className="text-[13px] tabular-nums text-on-surface-muted">
+            {statusMessage}
+          </p>
+        </div>
+      </section>
+
+      {/* 2. Live Progress & Session Card (matches Executive Scorecard layout) */}
+      <section
+        aria-label="Scan progress summary"
+        className="grid grid-cols-1 items-center gap-6 rounded-xl border border-outline-subtle bg-surface p-6 shadow-sm sm:p-7 lg:grid-cols-12 lg:gap-8"
+      >
+        <div className="flex flex-col gap-4 lg:col-span-5 lg:border-r lg:border-outline-subtle lg:pr-6">
+          <div className="flex items-baseline justify-between gap-4">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+              Scan Progress
+            </span>
+            <span className="font-mono text-[32px] font-bold leading-none tabular-nums text-on-surface">
+              {progress}%
+            </span>
           </div>
-          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-surface-muted">
+
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-muted">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
                 isFailed ? 'bg-error' : 'bg-primary'
@@ -223,57 +267,84 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
               style={{ width: `${Math.max(4, progress)}%` }}
             />
           </div>
+
+          <p className="border-t border-outline-subtle pt-2.5 text-[12px] tabular-nums text-on-surface-muted">
+            {completedSet.size} of {totalChecks} checks complete
+          </p>
         </div>
 
-        {isFailed && (
-          <div className="mt-5 rounded-lg border border-error/30 bg-error-container p-4 text-[14px] text-on-error-container">
-            <p className="font-semibold">
-              {data?.failureReason?.toLowerCase().includes("doesn't exist")
-                ? "This domain doesn't exist"
-                : 'Scan could not complete'}
-            </p>
-            <p className="mt-1">
-              {data?.failureReason ??
-                'The background scanner encountered an error.'}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2.5">
-              <Link
-                href={`/scans/${scanId}/report`}
-                className={getButtonClassName('secondary', 'sm')}
-              >
-                View Report Details
-              </Link>
-              <Link href="/" className={getButtonClassName('primary', 'sm')}>
-                Try Another Scan
-              </Link>
-            </div>
+        <div className="flex flex-col gap-4 lg:col-span-7">
+          <h2 className="text-[20px] font-semibold leading-[28px] tracking-[-0.15px] text-on-surface">
+            {progressHeadline}
+          </h2>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-pass-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-pass-container">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Done: {doneCount}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-primary-container">
+              <Loader2
+                className={`h-3.5 w-3.5 ${inProgressCount > 0 ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Checking: {inProgressCount}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-unassessed-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-unassessed-container">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Waiting: {waitingCount}</span>
+            </span>
           </div>
-        )}
 
-        <div className="mt-5 flex items-start gap-2.5 rounded-lg border border-outline-subtle bg-surface-subtle p-3.5 text-[13px] text-on-surface-subtle">
-          <Lock
-            className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-            aria-hidden="true"
-          />
-          <span>
-            This scan is protected by a private access token stored only in your
-            current browser session and expires automatically.
-          </span>
+          <div className="flex items-start gap-2.5 rounded-lg border border-outline-subtle bg-surface-subtle px-3.5 py-2.5 text-[13px] text-on-surface-subtle">
+            <Lock
+              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+              aria-hidden="true"
+            />
+            <span>
+              This scan is protected by a private access token stored only in
+              your current browser session and expires automatically.
+            </span>
+          </div>
         </div>
-      </Card>
+      </section>
 
-      <div className="mt-8 flex flex-col gap-3">
-        {(() => {
-          const activeIndex =
-            !isComplete && !isFailed && data?.status === 'RUNNING'
-              ? DIAGNOSTIC_CHECKS.findIndex(
-                  (c) => !completedSet.has(c.checkType),
-                )
-              : -1;
+      {isFailed && (
+        <div
+          role="alert"
+          className="rounded-xl border border-error/30 bg-error-container p-5 text-[14px] text-on-error-container"
+        >
+          <p className="text-[16px] font-semibold">{progressHeadline}</p>
+          <p className="mt-1">
+            {data?.failureReason ??
+              'The background scanner encountered an error.'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2.5">
+            <Link
+              href={`/scans/${scanId}/report`}
+              className={getButtonClassName('secondary', 'sm')}
+            >
+              View Report Details
+            </Link>
+            <Link href="/" className={getButtonClassName('primary', 'sm')}>
+              Try Another Scan
+            </Link>
+          </div>
+        </div>
+      )}
 
-          return DIAGNOSTIC_CHECKS.map((check, index) => {
-            const isCheckDone =
-              isComplete || completedSet.has(check.checkType);
+      {/* 3. Unified Diagnostic Checks List (matches ScanReportBody) */}
+      <section aria-labelledby="live-checks-heading" className="flex flex-col gap-3">
+        <h2
+          id="live-checks-heading"
+          className="text-[18px] font-semibold leading-[26px] text-on-surface"
+        >
+          Diagnostic Checks ({DIAGNOSTIC_CHECKS.length})
+        </h2>
+
+        <div className="divide-y divide-outline-subtle overflow-hidden rounded-xl border border-outline-subtle bg-surface">
+          {DIAGNOSTIC_CHECKS.map((check, index) => {
+            const isCheckDone = isComplete || completedSet.has(check.checkType);
             let stepState: CheckStepState = 'waiting';
             if (isCheckDone) {
               stepState = 'done';
@@ -281,47 +352,49 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
               stepState = 'active';
             }
 
-            let cardClassName = 'p-4 transition-colors';
+            let rowClassName =
+              'flex items-center justify-between gap-4 px-6 py-4 transition-colors';
             if (stepState === 'active') {
-              cardClassName =
-                'p-4 border-primary/40 bg-primary/5 transition-colors';
+              rowClassName += ' bg-primary-container/40';
             } else if (stepState === 'waiting') {
-              cardClassName = 'p-4 opacity-75 transition-colors';
+              rowClassName += ' opacity-70';
             }
 
-            let labelClassName = 'text-[12px] font-medium text-on-surface-muted';
+            let pillClassName =
+              'bg-surface-muted text-on-surface-muted';
             if (stepState === 'done') {
-              labelClassName = 'text-[12px] font-medium text-pass';
+              pillClassName = 'bg-pass-container text-on-pass-container';
             } else if (stepState === 'active') {
-              labelClassName = 'text-[12px] font-medium text-primary';
+              pillClassName = 'bg-primary-container text-on-primary-container';
             }
 
             return (
-              <Card key={check.checkType} className={cardClassName}>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    {renderCheckStepIcon(stepState)}
-                    <div className="min-w-0">
-                      <h2 className="text-[15px] font-semibold text-on-surface">
-                        {check.label}
-                      </h2>
-                      <p className="font-mono text-[12px] text-on-surface-muted">
-                        {check.recordHint}
-                      </p>
+              <div key={check.checkType} className={rowClassName}>
+                <div className="flex min-w-0 items-center gap-3.5">
+                  {renderCheckStepIcon(stepState)}
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-semibold text-on-surface">
+                      {check.label}
                     </div>
+                    <p className="font-mono text-[12px] text-on-surface-muted">
+                      {check.recordHint}
+                    </p>
                   </div>
-                  <span className={`shrink-0 ${labelClassName}`}>
-                    {getCheckStepLabel(stepState)}
-                  </span>
                 </div>
-              </Card>
+                <span
+                  className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-[0.3px] ${pillClassName}`}
+                >
+                  {getCheckStepLabel(stepState)}
+                </span>
+              </div>
             );
-          });
-        })()}
-      </div>
+          })}
+        </div>
+      </section>
 
-      <p className="mt-4 text-center text-[12px] text-on-surface-muted">
-        Your report will also include Domain Basics (web IPv4/IPv6 and nameserver hosting details) for quick context.
+      <p className="text-center text-[12px] text-on-surface-muted">
+        Your report will also include Domain Basics (web IPv4/IPv6 and
+        nameserver hosting details) for quick context.
       </p>
     </div>
   );

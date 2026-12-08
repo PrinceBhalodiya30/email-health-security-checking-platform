@@ -7,7 +7,6 @@ import {
   Loader2,
   Lock,
   RotateCcw,
-  ShieldOff,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -16,10 +15,7 @@ import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useAuthSession } from '@/features/auth/use-auth';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
-import {
-  usePublicScanReportQuery,
-  useRevokePublicScanMutation,
-} from '@/features/scanner/hooks/use-public-scan';
+import { usePublicScanReportQuery } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import {
   getEnteredDomain,
@@ -75,7 +71,6 @@ export function PublicScanReportView({
 
   const authQuery = useAuthSession();
   const reportQuery = usePublicScanReportQuery(scanId, token ?? null);
-  const revokeMutation = useRevokePublicScanMutation(scanId, token ?? null);
 
   const activeOrgId =
     authQuery.data?.activeOrganisationId ??
@@ -147,21 +142,6 @@ export function PublicScanReportView({
     );
   }
 
-  if (revokeMutation.isSuccess) {
-    return (
-      <ReportNoticeCard
-        icon={
-          <ShieldOff
-            className="mx-auto h-10 w-10 text-on-surface-muted"
-            aria-hidden="true"
-          />
-        }
-        title="Report Access Revoked"
-        message="This report token has been permanently revoked."
-      />
-    );
-  }
-
   if (reportQuery.error) {
     const err = reportQuery.error;
     const isDenied = err instanceof ApiError && err.statusCode === 403;
@@ -223,14 +203,6 @@ export function PublicScanReportView({
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>Run New Scan</span>
             </Link>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={revokeMutation.isPending}
-              onClick={() => revokeMutation.mutate()}
-            >
-              Revoke Access
-            </Button>
           </>
         }
       />

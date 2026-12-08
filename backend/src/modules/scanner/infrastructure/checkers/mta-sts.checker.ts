@@ -336,6 +336,7 @@ export class MtaStsChecker implements DomainChecker {
         };
       }
 
+      const isDisabled = policy.mode === 'none';
       const isTesting = policy.mode === 'testing';
       const mismatchedMxHosts = mxHosts.filter(
         (host) =>
@@ -343,11 +344,13 @@ export class MtaStsChecker implements DomainChecker {
           !policy.mx.some((pattern) => this.matchesMxPattern(host, pattern)),
       );
       const hasWarning =
+        isDisabled ||
         isTesting ||
         contentTypeWarning !== null ||
         mismatchedMxHosts.length > 0;
-      const explanation =
-        mismatchedMxHosts.length > 0
+      const explanation = isDisabled
+        ? "Your MTA-STS policy is switched off (mode: none), so it doesn't protect your mail."
+        : mismatchedMxHosts.length > 0
           ? 'Your policy lists different mail servers from your real ones.'
           : (contentTypeWarning ??
             `A valid MTA-STS policy file was found (mode: ${policy.mode}).`);

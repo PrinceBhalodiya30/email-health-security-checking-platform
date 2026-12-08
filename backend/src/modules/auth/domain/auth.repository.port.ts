@@ -39,7 +39,6 @@ export interface RotateRefreshInput {
   currentRefreshHash: string;
   newAccessHash: string;
   newRefreshHash: string;
-  newExpiresAt: Date;
 }
 
 export interface AuthUserRecord {

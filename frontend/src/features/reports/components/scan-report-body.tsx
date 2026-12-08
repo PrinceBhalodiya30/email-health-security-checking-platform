@@ -4,13 +4,18 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
+  FileText,
   Globe,
+  HelpCircle,
   Info,
   Printer,
   Server,
+  ShieldCheck,
 } from 'lucide-react';
 import Link from 'next/link';
 import { ReactNode, useState } from 'react';
@@ -461,35 +466,40 @@ function CheckRow({
               </p>
             )}
 
-            {check.status !== 'PASS' && check.expectedCondition && (
-              <div className="border-t border-outline-subtle pt-3">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
-                  What good looks like
-                </h3>
-                <p className="mt-1 break-words text-[13px] text-on-surface-subtle">
-                  {check.expectedCondition}
-                </p>
-              </div>
-            )}
+            {check.status !== 'PASS' &&
+              (check.expectedCondition || unconfirmedNotes.length > 0) && (
+                <div className="grid grid-cols-1 gap-3 pt-1 md:grid-cols-2">
+                  {check.expectedCondition && (
+                    <div className="flex flex-col gap-1 rounded-lg border border-outline-subtle bg-surface p-3.5">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface">
+                        What good looks like
+                      </h3>
+                      <p className="break-words text-[13px] text-on-surface-subtle">
+                        {check.expectedCondition}
+                      </p>
+                    </div>
+                  )}
 
-            {check.status !== 'PASS' && unconfirmedNotes.length > 0 && (
-              <div className="border-t border-outline-subtle pt-3">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
-                  What we couldn&apos;t confirm
-                </h3>
-                <ul className="mt-1.5 space-y-1 text-[13px] text-on-surface-subtle">
-                  {unconfirmedNotes.map((note) => (
-                    <li key={note} className="flex items-start gap-2">
-                      <Info
-                        className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-muted"
-                        aria-hidden="true"
-                      />
-                      <span className="break-words">{note}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+                  {unconfirmedNotes.length > 0 && (
+                    <div className="flex flex-col gap-1 rounded-lg border border-outline-subtle bg-surface p-3.5">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface">
+                        What we couldn&apos;t confirm
+                      </h3>
+                      <ul className="space-y-1 text-[13px] text-on-surface-subtle">
+                        {unconfirmedNotes.map((note) => (
+                          <li key={note} className="flex items-start gap-2">
+                            <Info
+                              className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-muted"
+                              aria-hidden="true"
+                            />
+                            <span className="break-words">{note}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </div>
@@ -540,7 +550,7 @@ function RecommendedFixesSection({
         )}
       </div>
 
-      <div className="divide-y divide-outline-subtle overflow-hidden rounded-xl border border-outline-subtle bg-surface">
+      <div className="flex flex-col gap-4">
         {recommendations.map((rec, index) => {
           const fixKey = `${rec.affectedCheck}-${rec.title}`;
           const isOpen = expandedFixes.has(fixKey);
@@ -554,19 +564,22 @@ function RecommendedFixesSection({
             : '';
 
           return (
-            <div key={fixKey}>
+            <article
+              key={fixKey}
+              className="overflow-hidden rounded-xl border border-outline-subtle bg-surface print:break-inside-avoid"
+            >
               <button
                 type="button"
                 aria-expanded={isOpen}
                 onClick={() => onToggleFix(fixKey)}
                 className="flex w-full cursor-pointer items-center justify-between gap-4 px-6 py-4 text-left transition-colors hover:bg-surface-subtle"
               >
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 sm:flex-nowrap">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5 sm:flex-nowrap">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-muted font-mono text-[12px] font-medium text-on-surface">
                     {index + 1}
                   </span>
                   <RecommendationSeverityBadge severity={rec.severity} />
-                  <span className="shrink-0 font-mono text-[12px] text-on-surface-muted">
+                  <span className="shrink-0 rounded bg-surface-muted px-2 py-0.5 font-mono text-[12px] text-on-surface-subtle">
                     {rec.affectedCheck}
                   </span>
                   <span className="truncate text-[15px] font-semibold text-on-surface">
@@ -579,8 +592,8 @@ function RecommendedFixesSection({
               <div
                 className={
                   isOpen
-                    ? 'flex flex-col gap-4 bg-surface px-6 pb-6 pt-1'
-                    : 'hidden flex-col gap-4 bg-surface px-6 pb-6 pt-1 print:flex'
+                    ? 'flex flex-col gap-4 border-t border-outline-subtle bg-surface px-6 pb-6 pt-4'
+                    : 'hidden flex-col gap-4 border-t border-outline-subtle bg-surface px-6 pb-6 pt-4 print:flex'
                 }
               >
                 <p className="text-[15px] leading-[22px] text-on-surface-subtle">
@@ -589,7 +602,7 @@ function RecommendedFixesSection({
 
                 {dnsRecord && (
                   <div className="overflow-hidden rounded-lg border border-outline-subtle bg-surface-subtle">
-                    <div className="flex items-center justify-between gap-4 border-b border-outline-subtle px-4 py-2.5">
+                    <div className="flex flex-col justify-between gap-3 border-b border-outline-subtle px-4 py-3 sm:flex-row sm:items-center">
                       <div className="min-w-0">
                         <span className="text-[13px] font-semibold text-on-surface">
                           Add {dnsRecord.recordType} record{providerTitle}
@@ -604,37 +617,46 @@ function RecommendedFixesSection({
                         buttonText="Copy value"
                       />
                     </div>
-                    <div className="grid grid-cols-12 items-center gap-x-4 gap-y-2 px-4 py-3">
-                      <span className="col-span-3 text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
-                        Type
-                      </span>
-                      <code className="col-span-9 font-mono text-[12px] text-on-surface sm:col-span-10">
-                        {dnsRecord.recordType}
-                      </code>
-                      <span className="col-span-3 text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
-                        Host
-                      </span>
-                      <code className="col-span-9 font-mono text-[12px] text-on-surface sm:col-span-10">
-                        {dnsRecord.host}
-                      </code>
-                      <span className="col-span-3 text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
-                        Value
-                      </span>
-                      <code className="col-span-9 break-all font-mono text-[12px] text-on-surface sm:col-span-10">
-                        {dnsRecord.value}
-                      </code>
+                    <div className="divide-y divide-outline-subtle">
+                      <div className="grid grid-cols-12 items-center gap-4 px-4 py-2.5">
+                        <span className="col-span-3 text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
+                          Type
+                        </span>
+                        <code className="col-span-9 font-mono text-[12px] text-on-surface sm:col-span-10">
+                          {dnsRecord.recordType}
+                        </code>
+                      </div>
+                      <div className="grid grid-cols-12 items-center gap-4 px-4 py-2.5">
+                        <span className="col-span-3 text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
+                          Host
+                        </span>
+                        <code className="col-span-9 font-mono text-[12px] text-on-surface sm:col-span-10">
+                          {dnsRecord.host}
+                        </code>
+                      </div>
+                      <div className="grid grid-cols-12 items-center gap-4 px-4 py-2.5">
+                        <span className="col-span-3 text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
+                          Value
+                        </span>
+                        <code className="col-span-9 break-all font-mono text-[12px] text-on-surface sm:col-span-10">
+                          {dnsRecord.value}
+                        </code>
+                      </div>
                     </div>
                   </div>
                 )}
 
-                <p className="text-[12px] text-on-surface-muted">
-                  <strong className="text-on-surface-subtle">
-                    Safety note:
-                  </strong>{' '}
-                  {rec.limitationsOrPrerequisites}
-                </p>
+                <div className="flex items-start gap-2.5 rounded-lg bg-primary-container px-4 py-3 text-on-primary-container">
+                  <ShieldCheck
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p className="text-[13px] leading-[18px]">
+                    <strong>Safety note:</strong> {rec.limitationsOrPrerequisites}
+                  </p>
+                </div>
               </div>
-            </div>
+            </article>
           );
         })}
       </div>
@@ -805,15 +827,27 @@ function DomainBasicsPanel({
       <div
         className={
           showDetails
-            ? 'grid grid-cols-1 gap-3 border-t border-outline-subtle bg-surface-subtle px-6 py-3 font-mono text-[12px] text-on-surface-muted md:grid-cols-2'
-            : 'hidden grid-cols-1 gap-3 border-t border-outline-subtle bg-surface-subtle px-6 py-3 font-mono text-[12px] text-on-surface-muted md:grid-cols-2 print:grid'
+            ? 'grid grid-cols-1 gap-4 border-t border-outline-subtle bg-surface-subtle px-6 py-4 md:grid-cols-2'
+            : 'hidden grid-cols-1 gap-4 border-t border-outline-subtle bg-surface-subtle px-6 py-4 md:grid-cols-2 print:grid'
         }
       >
-        <div>{formatIpDetails(basics)}</div>
-        <div className="break-all">
-          {basics.nameservers.length > 0
-            ? basics.nameservers.join(', ')
-            : 'No nameservers'}
+        <div className="flex flex-col gap-1 rounded-lg border border-outline-subtle bg-surface p-3.5">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+            A / AAAA Records
+          </span>
+          <code className="font-mono text-[12px] text-on-surface">
+            {formatIpDetails(basics)}
+          </code>
+        </div>
+        <div className="flex flex-col gap-1 rounded-lg border border-outline-subtle bg-surface p-3.5">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+            Authoritative Nameservers
+          </span>
+          <code className="break-all font-mono text-[12px] text-on-surface">
+            {basics.nameservers.length > 0
+              ? basics.nameservers.join(', ')
+              : 'No nameservers'}
+          </code>
         </div>
       </div>
     </div>
@@ -883,31 +917,36 @@ function OptionalContextPanel({
         }
       >
         {optionalExtraRecommendations.length > 0 && (
-          <ul className="space-y-2 text-[13px] text-on-surface-subtle">
-            {optionalExtraRecommendations.map((rec) => (
-              <li
-                key={`${rec.affectedCheck}-${rec.title}`}
-                className="flex items-start justify-between gap-3"
-              >
-                <span>
-                  <strong className="font-mono text-[12px] text-primary">
-                    {rec.affectedCheck}
-                  </strong>{' '}
-                  <strong className="text-on-surface">{rec.title}:</strong>{' '}
-                  {rec.suggestedAction}
-                </span>
-                <CopyTextButton
-                  text={rec.suggestedAction}
-                  label={`Copy ${rec.title}`}
-                  compact
-                />
-              </li>
-            ))}
-          </ul>
+          <div className="flex flex-col gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+              Optional Hardening Recommendations
+            </span>
+            <ul className="space-y-2 text-[13px] text-on-surface-subtle">
+              {optionalExtraRecommendations.map((rec) => (
+                <li
+                  key={`${rec.affectedCheck}-${rec.title}`}
+                  className="flex items-start justify-between gap-3 rounded-lg border border-outline-subtle bg-surface px-3.5 py-2.5"
+                >
+                  <span>
+                    <strong className="font-mono text-[12px] text-primary">
+                      {rec.affectedCheck}
+                    </strong>{' '}
+                    <strong className="text-on-surface">{rec.title}:</strong>{' '}
+                    {rec.suggestedAction}
+                  </span>
+                  <CopyTextButton
+                    text={rec.suggestedAction}
+                    label={`Copy ${rec.title}`}
+                    compact
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {spoofExample && showContextSection && (
-          <div className="flex flex-col gap-1.5 rounded-lg bg-warn-container p-3.5">
+          <div className="flex flex-col gap-2 rounded-lg bg-warn-container p-4">
             <div className="flex items-center gap-1.5 text-on-warn-container">
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="text-[11px] font-semibold uppercase tracking-[0.3px]">
@@ -917,23 +956,28 @@ function OptionalContextPanel({
             <p className="text-[13px] text-on-warn-container/90">
               {spoofExample.reason}
             </p>
-            <p className="font-mono text-[12px] text-on-surface">
+            <p className="rounded bg-surface p-3 font-mono text-[12px] text-on-surface">
               From: {spoofExample.fromAddress} — Subject: {spoofExample.subject}
             </p>
           </div>
         )}
 
         {showNotes && (
-          <ul className="list-disc space-y-1 pl-5 text-[12px] text-on-surface-muted">
-            {dkimUnassessed && limitations.length === 0 && (
-              <li>
-                {DKIM_UNASSESSED_MESSAGE} {DKIM_UNASSESSED_DETAIL}
-              </li>
-            )}
-            {limitations.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+              Scan Notes / Limitations
+            </span>
+            <ul className="list-disc space-y-1 pl-5 text-[12px] text-on-surface-muted">
+              {dkimUnassessed && limitations.length === 0 && (
+                <li>
+                  {DKIM_UNASSESSED_MESSAGE} {DKIM_UNASSESSED_DETAIL}
+                </li>
+              )}
+              {limitations.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </div>
@@ -965,20 +1009,28 @@ function DomainBasicsAndContextStrip({
 
   return (
     <section
-      aria-label="Domain basics and context"
-      className="divide-y divide-outline-subtle overflow-hidden rounded-xl border border-outline-subtle bg-surface"
+      aria-labelledby="appendix-heading"
+      className="flex flex-col gap-3 print:break-inside-avoid"
     >
-      {basics && <DomainBasicsPanel basics={basics} />}
-      {hasContext && (
-        <OptionalContextPanel
-          optionalExtraRecommendations={optionalExtraRecommendations}
-          spoofExample={spoofExample}
-          limitations={limitations}
-          dkimUnassessed={dkimUnassessed}
-          showContextSection={showContextSection}
-          scanNotesCount={scanNotesCount}
-        />
-      )}
+      <h2
+        id="appendix-heading"
+        className="text-[18px] font-semibold leading-[26px] text-on-surface"
+      >
+        Appendix: Domain Infrastructure &amp; Scan Context
+      </h2>
+      <div className="divide-y divide-outline-subtle overflow-hidden rounded-xl border border-outline-subtle bg-surface">
+        {basics && <DomainBasicsPanel basics={basics} />}
+        {hasContext && (
+          <OptionalContextPanel
+            optionalExtraRecommendations={optionalExtraRecommendations}
+            spoofExample={spoofExample}
+            limitations={limitations}
+            dkimUnassessed={dkimUnassessed}
+            showContextSection={showContextSection}
+            scanNotesCount={scanNotesCount}
+          />
+        )}
+      </div>
     </section>
   );
 }
@@ -1126,35 +1178,67 @@ export function ScanReportBody({
     setExpandedFixes(allOpen ? new Set() : new Set(allKeys));
   };
 
+  const unassessedCount = report.checks.filter(
+    (c) =>
+      c.status === 'SKIPPED' ||
+      c.status === 'NOT_ASSESSED' ||
+      c.status === 'INFO',
+  ).length;
+  const actionRequiredCount = report.checks.filter(
+    (c) => c.status === 'FAIL' || c.status === 'WARNING' || c.status === 'ERROR',
+  ).length;
+
+  function scoreBarColor(value: number | null): string {
+    if (value === null) return 'bg-surface-muted';
+    if (value >= 85) return 'bg-pass';
+    if (value >= 60) return 'bg-warn';
+    return 'bg-error';
+  }
+
   return (
     <div className="flex flex-col gap-8">
-      {/* 1. Top Meta Strip */}
+      {/* 1. Report Cover Header Strip */}
       <section
         aria-label="Report metadata"
-        className="flex flex-col justify-between gap-4 md:flex-row md:items-center"
+        className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start"
       >
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="inline-flex items-center gap-1.5 text-on-surface-muted">
+            <FileText className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.3px]">
+              Domain Email Health &amp; Security Report
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="min-w-0 break-all font-mono text-[24px] font-semibold leading-[32px] tracking-[-0.15px] text-on-surface">
+            <h1 className="min-w-0 break-all font-mono text-[26px] font-bold leading-[34px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
               {report.domain}
             </h1>
             <StatusBadge status={report.status} />
           </div>
-          <p className="text-[13px] tabular-nums text-on-surface-muted">
-            Scanned {new Date(scannedAt).toLocaleString('en-GB')}
-            {report.expiresAt
-              ? ` • Expires ${new Date(report.expiresAt).toLocaleDateString('en-GB')}`
-              : ''}
-          </p>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] tabular-nums text-on-surface-muted">
+            <span>Scanned {new Date(scannedAt).toLocaleString('en-GB')}</span>
+            {report.expiresAt && (
+              <span>
+                Report expires{' '}
+                {new Date(report.expiresAt).toLocaleDateString('en-GB')}
+              </span>
+            )}
+          </div>
+
           {enteredDomain && enteredDomain !== report.domain && (
-            <p className="text-[13px] text-on-surface-subtle">
-              You entered {enteredDomain}. We checked {report.domain}, because
-              email security is set for the main domain.
+            <p className="self-start rounded-md border border-outline-subtle bg-surface px-3 py-2 text-[13px] text-on-surface-subtle">
+              You entered{' '}
+              <span className="font-mono text-on-surface">{enteredDomain}</span>{' '}
+              — we checked{' '}
+              <span className="font-mono text-on-surface">{report.domain}</span>{' '}
+              because email security is set for the main domain.
             </p>
           )}
         </div>
 
-        <div className="flex flex-col items-start gap-1 md:items-end print:hidden">
+        <div className="flex shrink-0 flex-col items-start gap-1 lg:items-end print:hidden">
           <div className="flex flex-wrap items-center gap-2.5">
             {report.recommendations.length > 0 && (
               <Button
@@ -1207,78 +1291,156 @@ export function ScanReportBody({
         </div>
       </section>
 
-      {/* 2. Hero Score & Plain-English Verdict Card */}
+      {/* 2. Executive Scorecard & Verdict Card */}
       {report.status !== 'FAILED' ? (
         <section
           aria-label="Overall score and verdict"
-          className="flex flex-col gap-6 rounded-xl border border-outline-subtle bg-surface p-6 shadow-sm md:flex-row md:items-center md:gap-8 md:p-7"
+          className="grid grid-cols-1 items-center gap-6 rounded-xl border border-outline-subtle bg-surface p-6 shadow-sm sm:p-7 lg:grid-cols-12 lg:gap-8 print:break-inside-avoid print:shadow-none"
         >
-          <div className="flex shrink-0 items-center gap-5">
-            <div
-              className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-xl ${gradeBadgeClasses(
-                report.scores.grade,
-              )}`}
-            >
-              <span className="text-[32px] font-bold leading-none">
-                {report.scores.grade ?? '—'}
-              </span>
-            </div>
-            <div className="flex flex-col gap-1">
-              <div className="flex items-baseline gap-1 tabular-nums">
-                <span className="text-[32px] font-bold leading-none text-on-surface">
-                  {report.scores.total ?? '—'}
+          {/* Left (5 cols): Overall Scorecard */}
+          <div className="flex flex-col gap-4 lg:col-span-5 lg:border-r lg:border-outline-subtle lg:pr-6">
+            <div className="flex items-center gap-5">
+              <div
+                className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-xl ${gradeBadgeClasses(
+                  report.scores.grade,
+                )}`}
+              >
+                <span className="text-[40px] font-bold leading-none">
+                  {report.scores.grade ?? '—'}
                 </span>
-                <span className="text-[15px] text-on-surface-muted">/100</span>
               </div>
-              <p className="whitespace-nowrap text-[13px] tabular-nums text-on-surface-muted">
-                Delivery{' '}
-                {report.scores.delivery !== null
-                  ? `${report.scores.delivery}/100`
-                  : deliveryFallback}{' '}
-                • Security{' '}
-                {report.scores.security !== null
-                  ? `${report.scores.security}/100`
-                  : 'Unavailable'}
-              </p>
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+                  Overall Audit Score
+                </span>
+                <div className="flex items-baseline gap-1.5 tabular-nums">
+                  <span className="font-mono text-[32px] font-bold leading-none text-on-surface">
+                    {report.scores.total !== null
+                      ? `${report.scores.total}/100`
+                      : '—/100'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Sub-score Progress Meters */}
+            <div className="flex flex-col gap-2.5 pt-1">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[13px]">
+                  <span className="font-semibold text-on-surface-subtle">
+                    Email Delivery
+                  </span>
+                  <span className="font-mono text-[12px] font-medium tabular-nums text-on-surface">
+                    {report.scores.delivery !== null
+                      ? `${report.scores.delivery}/100`
+                      : deliveryFallback}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+                  <div
+                    className={`h-full rounded-full transition-all ${scoreBarColor(
+                      report.scores.delivery,
+                    )}`}
+                    style={{
+                      width: `${report.scores.delivery !== null ? Math.max(0, Math.min(100, report.scores.delivery)) : 0}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[13px]">
+                  <span className="font-semibold text-on-surface-subtle">
+                    Domain Security
+                  </span>
+                  <span className="font-mono text-[12px] font-medium tabular-nums text-on-surface">
+                    {report.scores.security !== null
+                      ? `${report.scores.security}/100`
+                      : 'Unavailable'}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+                  <div
+                    className={`h-full rounded-full transition-all ${scoreBarColor(
+                      report.scores.security,
+                    )}`}
+                    style={{
+                      width: `${report.scores.security !== null ? Math.max(0, Math.min(100, report.scores.security)) : 0}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Assessment Coverage Line */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-subtle pt-2.5">
               {typeof report.summary?.assessedCount === 'number' &&
-                typeof report.summary?.totalChecksCount === 'number' &&
-                report.summary.totalChecksCount > 0 && (
-                  <p className="text-[12px] tabular-nums text-on-surface-muted">
-                    {report.summary.assessedCount} of{' '}
-                    {report.summary.totalChecksCount} checks assessed
-                    {report.status === 'PARTIAL'
-                      ? ' · Incomplete assessment (unassessed checks excluded from score)'
-                      : ''}
-                  </p>
-                )}
-              <p className="text-[13px] text-on-surface-subtle">
-                DNS changes can take a while to appear. If you just fixed
-                something, wait a little and scan again.{' '}
-                <Link
-                  href="/how-scoring-works"
-                  className="font-medium text-primary hover:underline print:hidden"
-                >
-                  How scoring works
-                </Link>
-              </p>
+              typeof report.summary?.totalChecksCount === 'number' &&
+              report.summary.totalChecksCount > 0 ? (
+                <p className="text-[12px] tabular-nums text-on-surface-muted">
+                  {report.summary.assessedCount} of{' '}
+                  {report.summary.totalChecksCount} checks assessed
+                  {report.status === 'PARTIAL'
+                    ? ' · Incomplete assessment (unassessed checks excluded from score)'
+                    : ''}
+                </p>
+              ) : (
+                <p className="text-[12px] text-on-surface-muted">
+                  Evidence-based DNS &amp; RDAP audit
+                </p>
+              )}
+              <Link
+                href="/how-scoring-works"
+                className="whitespace-nowrap text-[12px] font-semibold text-primary hover:underline print:hidden"
+              >
+                How scoring works
+              </Link>
             </div>
           </div>
 
-          <div
-            className="hidden h-14 w-px shrink-0 bg-outline-subtle md:block"
-            aria-hidden="true"
-          />
+          {/* Right (7 cols): Executive Verdict & Check Summary */}
+          <div className="flex flex-col gap-4 lg:col-span-7">
+            {plainSummary && (
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[22px] font-semibold leading-[30px] tracking-[-0.15px] text-on-surface">
+                  {plainSummary.headline}
+                </h2>
+                <p className="text-[15px] leading-[22px] text-on-surface-subtle">
+                  {plainSummary.detail}
+                </p>
+              </div>
+            )}
 
-          {plainSummary && (
-            <div className="flex flex-col gap-1.5">
-              <h2 className="text-[18px] font-semibold leading-[26px] text-on-surface">
-                {plainSummary.headline}
-              </h2>
-              <p className="text-[15px] leading-[22px] text-on-surface-subtle">
-                {plainSummary.detail}
+            {/* Compact 3-pill Check Breakdown */}
+            {report.checks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-pass-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-pass-container">
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Passed: {passedChecks.length}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-warn-container">
+                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Needs Attention: {actionRequiredCount}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-unassessed-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-unassessed-container">
+                  <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Unassessed: {unassessedCount}</span>
+                </span>
+              </div>
+            )}
+
+            {/* Subtle DNS Propagation Notice */}
+            <div className="flex items-center gap-2 rounded-lg border border-outline-subtle bg-surface-subtle px-3.5 py-2.5">
+              <Clock
+                className="h-4 w-4 shrink-0 text-on-surface-muted"
+                aria-hidden="true"
+              />
+              <p className="text-[13px] text-on-surface-muted">
+                DNS changes can take a while to appear. If you just fixed
+                something, wait a little and scan again.
               </p>
             </div>
-          )}
+          </div>
         </section>
       ) : (
         <div

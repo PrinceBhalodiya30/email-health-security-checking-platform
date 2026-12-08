@@ -183,4 +183,23 @@ describe('Item 2: Server-side 15-minute access token TTL without schema change',
     await service.logout('sess-1', 'user-1');
     expect(await service.authenticateAccessToken(rawAccess)).toBeNull();
   });
+
+  it('enforces an absolute 30-day session cap without extending expiry on refresh', async () => {
+    const { service, sessionRow } = setupWithStatefulRepo();
+    const initialExpiresAt = sessionRow.expires_at.getTime();
+    let currentRefresh = 'initial_refresh_token_12345678901234567890';
+
+    // Refresh after 20 days of use
+    jest.advanceTimersByTime(20 * 24 * 3600 * 1000);
+    const refreshed = await service.refreshSession(currentRefresh);
+    expect(refreshed.session.expiresAt.getTime()).toBe(initialExpiresAt);
+    expect(sessionRow.expires_at.getTime()).toBe(initialExpiresAt);
+    currentRefresh = refreshed.credentials.refreshToken;
+
+    // 10 more days + 1 second passes (30 days + 1s total since login): refresh must fail
+    jest.advanceTimersByTime(10 * 24 * 3600 * 1000 + 1000);
+    await expect(service.refreshSession(currentRefresh)).rejects.toThrow(
+      'Refresh session expired or revoked.',
+    );
+  });
 });

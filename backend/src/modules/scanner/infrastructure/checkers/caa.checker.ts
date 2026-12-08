@@ -95,7 +95,7 @@ export class CaaChecker implements DomainChecker {
       return {
         checkType: this.checkType,
         category: 'SECURITY',
-        logicalStatus: 'PASS',
+        logicalStatus: iodefOnly ? 'WARNING' : 'PASS',
         severity: 'LOW',
         observedValue: issuers.join(', ') || `${records.length} CAA record(s)`,
         expectedCondition: 'CAA records restricting certificate issuance',
@@ -110,7 +110,9 @@ export class CaaChecker implements DomainChecker {
         },
         source: 'dns-caa',
         observedAt,
-        explanation: plainExplanation,
+        explanation: iodefOnly
+          ? "Your CAA record only gives a reporting address. It doesn't limit which companies can issue certificates for your domain."
+          : plainExplanation,
         recommendationCode: null,
         errorReason: null,
         checkerVersion: DOMAIN_CHECKER_VERSION,

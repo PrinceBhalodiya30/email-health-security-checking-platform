@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common/decorators/core/injectable.decorator';
 import {
   CheckerResult,
   CheckScoreEntry,
@@ -10,7 +10,13 @@ import {
   ScanGrade,
 } from '../domain/scanner.types';
 
-export const CURRENT_SCORING_RULES_VERSION = 'v1.1.0';
+export const CURRENT_SCORING_RULES_VERSION = 'v1.1.1';
+
+export function resolveScoringRulesVersion(configuredVersion?: string): string {
+  return !configuredVersion || configuredVersion === 'v1.1.0'
+    ? CURRENT_SCORING_RULES_VERSION
+    : configuredVersion;
+}
 
 function isLegacyV1Rules(rulesVersion: string): boolean {
   return rulesVersion === 'v1.0.0';
@@ -196,6 +202,14 @@ function evaluateMtaStsWarning(
   }
 
   const mode = getRecordPolicyMode(evidence);
+  if (mode === 'none') {
+    return {
+      score: 0,
+      scoreReason:
+        'MTA-STS policy is switched off (mode: none) — no points awarded for this check.',
+    };
+  }
+
   if (rec === 'ENFORCE_MTA_STS' || mode === 'testing') {
     return {
       score: Math.round(maxScore * warnRatio),
@@ -279,8 +293,7 @@ function evaluateV1_1OutcomeScore(
         includedInScore: true,
         score: 0,
         maxScore: weight.maxScore,
-        scoreReason:
-          'No CAA records found — no points awarded for this check.',
+        scoreReason: 'No CAA records found — no points awarded for this check.',
       };
     case 'DMARC':
       if (result.recommendationCode === 'ADD_DMARC_RECORD') {
@@ -348,13 +361,13 @@ function resolveFinalScanStatus(
   return 'COMPLETE';
 }
 
-@Injectable()
 export class ScoringService {
   calculate(
     results: CheckerResult[],
     rulesVersion: string,
     now: Date = new Date(),
   ): NormalizedScoreReport {
+    const effectiveRulesVersion = resolveScoringRulesVersion(rulesVersion);
     const mxResult = results.find((r) => r.checkType === 'MX');
     const isNoOrNullMx =
       mxResult !== undefined &&
@@ -381,7 +394,7 @@ export class ScoringService {
       errorCount,
       blockingNotAssessedCount,
       blockingErrorCount,
-    } = this.evaluateResults(results, isNoOrNullMx, rulesVersion);
+    } = this.evaluateResults(results, isNoOrNullMx, effectiveRulesVersion);
 
     const scoreDelivery =
       !allCoreFourErrored && !isIntentionalNoEmailDomain && deliveryMax > 0
@@ -436,7 +449,7 @@ export class ScoringService {
         : 0;
 
     return {
-      rulesVersion,
+      rulesVersion: effectiveRulesVersion,
       calculatedAt: now,
       scoreTotal,
       scoreDelivery,
@@ -659,4 +672,12 @@ export class ScoringService {
     }
     return !(isNoOrNullMx && MX_DEPENDENT_CHECKS.has(checkType));
   }
+}
+
+// The frontend imports the shared version resolver without loading reflect-metadata.
+const defineMetadata = (
+  Reflect as typeof Reflect & { defineMetadata?: unknown }
+).defineMetadata;
+if (typeof defineMetadata === 'function') {
+  Injectable()(ScoringService);
 }

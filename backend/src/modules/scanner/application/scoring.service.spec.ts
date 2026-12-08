@@ -1,5 +1,10 @@
 import { CheckerResult, ScannerCheckType } from '../domain/scanner.types';
-import { gradeForScore, ScoringService } from './scoring.service';
+import {
+  CURRENT_SCORING_RULES_VERSION,
+  gradeForScore,
+  resolveScoringRulesVersion,
+  ScoringService,
+} from './scoring.service';
 
 function makeResult(
   checkType: ScannerCheckType,
@@ -33,6 +38,25 @@ function makeResult(
 }
 
 describe('ScoringService', () => {
+  it('uses the current version for the old default and preserves explicit overrides', () => {
+    expect(resolveScoringRulesVersion()).toBe(CURRENT_SCORING_RULES_VERSION);
+    expect(resolveScoringRulesVersion('v1.1.0')).toBe(
+      CURRENT_SCORING_RULES_VERSION,
+    );
+    expect(resolveScoringRulesVersion('v1.0.0')).toBe('v1.0.0');
+    expect(resolveScoringRulesVersion('custom-version')).toBe('custom-version');
+
+    const report = new ScoringService().calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        makeResult('DMARC', 'PASS'),
+      ],
+      'v1.1.0',
+    );
+    expect(report.rulesVersion).toBe(CURRENT_SCORING_RULES_VERSION);
+  });
+
   const service = new ScoringService();
 
   it('produces identical deterministic scores for identical inputs and version', () => {
@@ -313,7 +337,83 @@ describe('ScoringService', () => {
     expect(report.limitations).toContain("This domain doesn't exist");
   });
 
-  describe('v1.1.0 outcome-specific scoring rules', () => {
+  describe('v1.1.x outcome-specific scoring rules', () => {
+    it('awards no MTA-STS points when policy mode is none', () => {
+      const report = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          {
+            ...makeResult('MTA_STS', 'WARNING'),
+            evidence: {
+              dnsTxt: 'v=STSv1; id=123',
+              policyFetched: true,
+              policy: { version: 'STSv1', mode: 'none' },
+            },
+            explanation:
+              "Your MTA-STS policy is switched off (mode: none), so it doesn't protect your mail.",
+          },
+        ],
+        CURRENT_SCORING_RULES_VERSION,
+      );
+
+      expect(
+        report.perCheckScores.find((c) => c.checkType === 'MTA_STS'),
+      ).toMatchObject({
+        dbStatus: 'WARN',
+        score: 0,
+        maxScore: 5,
+        includedInScore: true,
+      });
+    });
+
+    it('scores CAA reporting-only records at zero and issuer restrictions at two', () => {
+      const iodefOnlyReport = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          {
+            ...makeResult('CAA', 'WARNING'),
+            evidence: { iodefOnly: true },
+            explanation:
+              "Your CAA record only gives a reporting address. It doesn't limit which companies can issue certificates for your domain.",
+          },
+        ],
+        CURRENT_SCORING_RULES_VERSION,
+      );
+      expect(
+        iodefOnlyReport.perCheckScores.find((c) => c.checkType === 'CAA'),
+      ).toMatchObject({
+        dbStatus: 'WARN',
+        score: 0,
+        maxScore: 2,
+        includedInScore: true,
+      });
+
+      const restrictedReport = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          {
+            ...makeResult('CAA', 'PASS'),
+            evidence: { records: [{ issue: 'letsencrypt.org' }] },
+          },
+        ],
+        CURRENT_SCORING_RULES_VERSION,
+      );
+      expect(
+        restrictedReport.perCheckScores.find((c) => c.checkType === 'CAA'),
+      ).toMatchObject({
+        dbStatus: 'PASS',
+        score: 2,
+        maxScore: 2,
+        includedInScore: true,
+      });
+    });
+
     it('awards 0 points for missing MTA_STS, unsigned DNSSEC, and missing CAA while preserving WARN status', () => {
       const mtaMissing: CheckerResult = {
         ...makeResult('MTA_STS', 'WARNING'),

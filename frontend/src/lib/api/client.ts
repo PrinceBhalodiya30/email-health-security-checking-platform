@@ -44,9 +44,27 @@ export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const url = `${getApiBaseUrl()}${normalizedPath}`;
-  const method = options.method ?? 'GET';
+  let response = await sendApiRequest(path, options);
+  const refreshedResponse = await retryAfterAuthRefresh(
+    response,
+    path,
+    options,
+  );
+  if (refreshedResponse) {
+    response = refreshedResponse;
+  }
+
+  if (!response.ok) {
+    throw await createApiError(response);
+  }
+
+  return (await response.json()) as T;
+}
+
+function buildRequestHeaders(
+  options: RequestOptions,
+  method: NonNullable<RequestOptions['method']>,
+): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
@@ -66,67 +84,98 @@ export async function apiRequest<T>(
     }
   }
 
-  const response = await fetch(url, {
+  return headers;
+}
+
+async function sendApiRequest(
+  path: string,
+  options: RequestOptions,
+): Promise<Response> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const method = options.method ?? 'GET';
+
+  return fetch(`${getApiBaseUrl()}${normalizedPath}`, {
     method,
-    headers,
+    headers: buildRequestHeaders(options, method),
     credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
     cache: 'no-store',
   });
-
-  if (
-    response.status === 401 &&
-    !options.skipAuthRefresh &&
-    normalizedPath !== '/auth/refresh'
-  ) {
-    const refreshed = await tryRefreshSession();
-    if (refreshed) {
-      return apiRequest<T>(path, { ...options, skipAuthRefresh: true });
-    }
-  }
-
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    let retryAfterSeconds: number | undefined;
-
-    try {
-      const errBody = (await response.json()) as {
-        message?: string | string[];
-        retryAfterSeconds?: number;
-      };
-      if (Array.isArray(errBody.message)) {
-        message = errBody.message.join(', ');
-      } else if (typeof errBody.message === 'string') {
-        message = errBody.message;
-      }
-      if (typeof errBody.retryAfterSeconds === 'number') {
-        retryAfterSeconds = errBody.retryAfterSeconds;
-      }
-    } catch {
-      // Non-JSON error body
-    }
-
-    throw new ApiError(response.status, message, retryAfterSeconds);
-  }
-
-  return (await response.json()) as T;
 }
 
-async function tryRefreshSession(): Promise<boolean> {
-  try {
-    const csrf = getCsrfTokenFromCookie();
-    const res = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        Accept: 'application/json',
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
-      cache: 'no-store',
-    });
-    return res.ok;
-  } catch {
-    return false;
+async function retryAfterAuthRefresh(
+  response: Response,
+  path: string,
+  options: RequestOptions,
+): Promise<Response | null> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (
+    response.status !== 401 ||
+    options.skipAuthRefresh ||
+    normalizedPath === '/auth/refresh'
+  ) {
+    return null;
   }
+
+  const refreshed = await tryRefreshSession();
+  if (!refreshed) {
+    return null;
+  }
+
+  return sendApiRequest(path, { ...options, skipAuthRefresh: true });
+}
+
+async function createApiError(response: Response): Promise<ApiError> {
+  let message = `Request failed (${response.status})`;
+  let retryAfterSeconds: number | undefined;
+
+  try {
+    const errBody = (await response.json()) as {
+      message?: string | string[];
+      retryAfterSeconds?: number;
+    };
+    if (Array.isArray(errBody.message)) {
+      message = errBody.message.join(', ');
+    } else if (typeof errBody.message === 'string') {
+      message = errBody.message;
+    }
+    if (typeof errBody.retryAfterSeconds === 'number') {
+      retryAfterSeconds = errBody.retryAfterSeconds;
+    }
+  } catch {
+    // Non-JSON error body
+  }
+
+  return new ApiError(response.status, message, retryAfterSeconds);
+}
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      const csrf = getCsrfTokenFromCookie();
+      const res = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+        },
+        cache: 'no-store',
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
 }

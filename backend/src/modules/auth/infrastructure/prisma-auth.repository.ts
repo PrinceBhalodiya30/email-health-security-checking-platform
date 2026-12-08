@@ -70,7 +70,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly configService?: ConfigService,
-  ) {}
+  ) { }
 
   private isAllowlistedAdminEmail(email: string): boolean {
     const raw = this.configService?.get<string>('ADMIN_EMAILS', '') ?? '';
@@ -130,22 +130,21 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     return this.prisma.$transaction(async (tx) => {
       const tokenRow = input.tokenHash
         ? await tx.magic_link_tokens.findUnique({
-            where: { token_hash: input.tokenHash },
-          })
+          where: { token_hash: input.tokenHash },
+        })
         : await tx.magic_link_tokens.findFirst({
-            where: {
-              email: input.email,
-              otp_hash: input.otpHash,
-              purpose: input.purpose,
-              used_at: null,
-              expires_at: { gt: now },
-            },
-            orderBy: { created_at: 'desc' },
-          });
+          where: {
+            email: input.email,
+            otp_hash: input.otpHash,
+            purpose: input.purpose,
+            used_at: null,
+            expires_at: { gt: now },
+          },
+          orderBy: { created_at: 'desc' },
+        });
 
       if (
-        !tokenRow ||
-        tokenRow.purpose !== input.purpose ||
+        tokenRow?.purpose !== input.purpose ||
         tokenRow.used_at !== null ||
         tokenRow.expires_at.getTime() <= now.getTime()
       ) {
@@ -357,7 +356,6 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           token_hash: input.newAccessHash,
           previous_refresh_token_hash: input.currentRefreshHash,
           refresh_token_hash: input.newRefreshHash,
-          expires_at: input.newExpiresAt,
           last_seen_at: now,
         },
       });
@@ -370,7 +368,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         sessionId: current.id,
         user: mapUserRow(current.users),
         activeOrganisationId: current.active_organisation_id,
-        expiresAt: input.newExpiresAt,
+        expiresAt: current.expires_at,
       };
     });
   }
@@ -388,11 +386,11 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         users: { deleted_at: null },
         ...(minIssuedAt
           ? {
-              OR: [
-                { last_seen_at: { gt: minIssuedAt } },
-                { last_seen_at: null, created_at: { gt: minIssuedAt } },
-              ],
-            }
+            OR: [
+              { last_seen_at: { gt: minIssuedAt } },
+              { last_seen_at: null, created_at: { gt: minIssuedAt } },
+            ],
+          }
           : {}),
       },
       include: { users: true },
