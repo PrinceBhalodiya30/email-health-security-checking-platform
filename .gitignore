@@ -58,3 +58,7 @@ desktop.ini
 
 # Docs
 /docs/
+
+.agents/skills/graphify/
+.cursor/rules/
+graphify-out/
