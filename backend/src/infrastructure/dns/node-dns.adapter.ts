@@ -75,9 +75,6 @@ export class NodeDnsAdapter implements DnsResolver {
           perAttemptTimeout,
         );
       } catch (error) {
-        if (this.isAuthoritativeNegative(error)) {
-          throw error;
-        }
         if (this.dohFallbackUrl) {
           return this.resolveTxtViaDoh(
             hostname,
@@ -108,21 +105,11 @@ export class NodeDnsAdapter implements DnsResolver {
       );
       return { records, resolver: candidate.label };
     } catch (error) {
-      if (
-        this.isAuthoritativeNegative(error) ||
-        index + 1 >= candidates.length
-      ) {
+      if (index + 1 >= candidates.length) {
         throw error;
       }
       return this.tryTxtCandidates(hostname, candidates, index + 1, timeoutMs);
     }
-  }
-
-  private isAuthoritativeNegative(error: unknown): boolean {
-    return (
-      error instanceof DnsLookupError &&
-      (error.code === 'NXDOMAIN' || error.code === 'NODATA')
-    );
   }
 
   private async resolveTxtViaDoh(

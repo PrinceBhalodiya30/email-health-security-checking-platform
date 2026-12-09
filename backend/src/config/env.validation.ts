@@ -301,32 +301,6 @@ export class EnvironmentVariables {
   @IsOptional()
   MONITORING_INTERVAL_HOURS: number = 24;
 
-  @IsString()
-  @IsOptional()
-  DMARC_REPORTING_DOMAIN: string = '';
-
-  @IsString()
-  @IsOptional()
-  DMARC_INBOUND_PROVIDER: string = 'none';
-
-  @IsString()
-  @IsOptional()
-  DMARC_INBOUND_WEBHOOK_SECRET: string = '';
-
-  @Type(() => Number)
-  @IsInt()
-  @Min(1024)
-  @Max(10485760)
-  @IsOptional()
-  DMARC_MAX_ATTACHMENT_BYTES: number = 524288;
-
-  @Type(() => Number)
-  @IsInt()
-  @Min(1024)
-  @Max(20971520)
-  @IsOptional()
-  DMARC_MAX_UNCOMPRESSED_BYTES: number = 2097152;
-
   @Type(() => Number)
   @IsInt()
   @Min(1)

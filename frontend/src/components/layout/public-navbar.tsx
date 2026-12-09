@@ -3,7 +3,7 @@
 import { Menu, ShieldCheck, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getButtonClassName } from '@/components/ui/button';
 import { ThemeSelector } from '@/components/theme/theme-provider';
 import { useAuthSession } from '@/features/auth/use-auth';
@@ -12,7 +12,33 @@ export function PublicNavbar() {
   const pathname = usePathname();
   const { data: user } = useAuthSession();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const toggleButtonRef = useRef<HTMLButtonElement>(null);
   const isLoginPage = pathname === '/login';
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        toggleButtonRef.current?.focus();
+      }
+    };
+    const handleResize = () => {
+      if (window.innerWidth >= 768) {
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [mobileOpen]);
 
   return (
     <header className="sticky top-0 z-30 border-b border-outline-subtle bg-surface/95 backdrop-blur">
@@ -82,9 +108,11 @@ export function PublicNavbar() {
           )}
 
           <button
+            ref={toggleButtonRef}
             type="button"
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={mobileOpen}
+            aria-controls="mobile-public-nav"
             onClick={() => setMobileOpen((prev) => !prev)}
             className="flex h-11 w-11 items-center justify-center rounded-lg border border-outline-subtle text-on-surface md:hidden"
           >
@@ -99,6 +127,7 @@ export function PublicNavbar() {
 
       {mobileOpen && (
         <nav
+          id="mobile-public-nav"
           aria-label="Mobile"
           className="space-y-2 border-t border-outline-subtle bg-surface px-4 py-3 text-[14px] font-medium md:hidden"
         >

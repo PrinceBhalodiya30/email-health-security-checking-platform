@@ -1,7 +1,9 @@
 'use client';
 
 import { AlertTriangle, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useDialogFocusTrap } from '@/lib/hooks/use-dialog-focus-trap';
 import { Button } from './button';
 
 export interface ConfirmDialogProps {
@@ -27,21 +29,26 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: Readonly<ConfirmDialogProps>) {
+  const [mounted, setMounted] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isPending) {
-        onCancel();
-      }
-    };
-    globalThis.addEventListener('keydown', handleKeyDown);
-    return () => globalThis.removeEventListener('keydown', handleKeyDown);
-  }, [open, isPending, onCancel]);
+    setMounted(true);
+  }, []);
 
-  if (!open) return null;
+  const handleEscape = useCallback(() => {
+    if (!isPending) {
+      onCancel();
+    }
+  }, [isPending, onCancel]);
 
-  return (
+  useDialogFocusTrap(open && mounted, dialogRef, handleEscape);
+
+  if (!open || !mounted) return null;
+
+  return createPortal(
     <div
+      data-modal-portal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
       role="presentation"
       onClick={() => {
@@ -49,11 +56,13 @@ export function ConfirmDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-description"
-        className="w-full max-w-md rounded-xl border border-outline bg-surface p-6 shadow-xl"
+        className="w-full max-w-md rounded-xl border border-outline bg-surface p-6 shadow-xl outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -108,6 +117,7 @@ export function ConfirmDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

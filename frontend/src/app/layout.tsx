@@ -15,9 +15,14 @@ const themeInitializationScript = `
     const savedPreference = localStorage.getItem('domainpulse-theme');
     if (savedPreference === 'light' || savedPreference === 'dark') {
       preference = savedPreference;
+    } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      preference = 'dark';
     }
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      preference = 'dark';
+    }
   }
   document.documentElement.dataset.theme = preference;
 })();

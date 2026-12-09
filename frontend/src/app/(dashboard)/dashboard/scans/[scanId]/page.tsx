@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, Loader2, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
-import { Button } from '@/components/ui/button';
+import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { apiRequest } from '@/lib/api/client';
@@ -43,8 +43,11 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
             : 'Scan report not found or you do not have access.'}
         </p>
         <div className="mt-6 flex justify-center">
-          <Link href="/dashboard">
-            <Button variant="secondary">Back to Dashboard</Button>
+          <Link
+            href="/dashboard"
+            className={getButtonClassName('secondary', 'md')}
+          >
+            Back to Dashboard
           </Link>
         </div>
       </Card>
@@ -56,17 +59,19 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
       report={reportQuery.data}
       actions={
         <>
-          <Link href="/dashboard">
-            <Button variant="secondary" size="sm">
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Dashboard</span>
-            </Button>
+          <Link
+            href="/dashboard"
+            className={getButtonClassName('secondary', 'sm')}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Dashboard</span>
           </Link>
-          <Link href={`/dashboard/fix-wizard/${scanId}`}>
-            <Button variant="primary" size="sm">
-              <Wrench className="h-4 w-4" aria-hidden="true" />
-              <span>Guided Fix Wizard</span>
-            </Button>
+          <Link
+            href={`/dashboard/fix-wizard/${scanId}`}
+            className={getButtonClassName('primary', 'sm')}
+          >
+            <Wrench className="h-4 w-4" aria-hidden="true" />
+            <span>Guided Fix Wizard</span>
           </Link>
         </>
       }

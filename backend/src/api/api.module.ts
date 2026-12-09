@@ -14,7 +14,6 @@ import { SecurityModule } from '../infrastructure/security/security.module';
 import { AdminModule } from '../modules/admin/admin.module';
 import { AuthModule } from '../modules/auth/auth.module';
 import { DiagnosticsExampleModule } from '../modules/diagnostics-example/diagnostics-example.module';
-import { DmarcModule } from '../modules/dmarc/dmarc.module';
 import { DomainsModule } from '../modules/domains/domains.module';
 import { MonitoringModule } from '../modules/monitoring/monitoring.module';
 import { NotificationsModule } from '../modules/notifications/notifications.module';
@@ -43,7 +42,6 @@ import { UsersModule } from '../modules/users/users.module';
     UsersModule,
     DomainsModule,
     MonitoringModule,
-    DmarcModule,
     NotificationsModule,
     ProtectionModule,
     ScansModule,

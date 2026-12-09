@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  GitCompareArrows,
   Lock,
   Pause,
   Play,
@@ -16,10 +17,11 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
+import { ScanComparisonDrawer } from '@/features/scanner/components/scan-comparison-drawer';
 import {
   DomainVerificationStatusResponse,
   LookalikeDomainItem,
@@ -197,11 +199,20 @@ function VerificationCard({
   onVerifyNow: () => void;
 }>) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
-  const copyValue = (key: string, val: string) => {
-    void navigator.clipboard.writeText(val);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1500);
+  const copyValue = async (key: string, val: string) => {
+    setCopyError(null);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(val);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1500);
+    } catch {
+      setCopyError('Unable to copy to clipboard. Copy the value manually.');
+    }
   };
 
   return (
@@ -223,6 +234,11 @@ function VerificationCard({
         )}
       </div>
 
+      {copyError && (
+        <p role="alert" className="mt-2 text-[12px] text-error">
+          {copyError}
+        </p>
+      )}
       <VerificationStatusContent
         isVerified={Boolean(dom?.isVerified)}
         verifiedAt={dom?.verifiedAt ?? null}
@@ -739,6 +755,108 @@ function FindingsCard({
   );
 }
 
+function DomainHealthTimelineCard({
+  scans,
+  isLoading,
+  onCompareWithPrevious,
+}: Readonly<{
+  scans: RelatedScanItem[];
+  isLoading: boolean;
+  onCompareWithPrevious: (baselineScanId: string, targetScanId: string) => void;
+}>) {
+  const scoredScans = scans.filter((s) => typeof s.scoreTotal === 'number');
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[16px] font-semibold text-on-surface">
+            Domain Health Timeline
+          </h2>
+          <p className="mt-0.5 text-[12px] text-on-surface-muted">
+            Score and grade changes across recent scans, with one-click
+            comparison against the previous scan.
+          </p>
+        </div>
+      </div>
+
+      {isLoading && (
+        <p className="mt-3 text-[13px] text-on-surface-muted">
+          Loading health timeline...
+        </p>
+      )}
+      {!isLoading && scoredScans.length === 0 && (
+        <p className="mt-3 text-[13px] text-on-surface-muted">
+          No scored scans recorded yet for this domain.
+        </p>
+      )}
+      {!isLoading && scoredScans.length > 0 && (
+        <ol className="mt-4 space-y-2.5">
+          {scoredScans.map((scan, index) => {
+            const prevScan = scoredScans[index + 1];
+            const delta =
+              prevScan &&
+              scan.scoreTotal !== null &&
+              prevScan.scoreTotal !== null
+                ? scan.scoreTotal - prevScan.scoreTotal
+                : null;
+
+            let deltaBadge: React.ReactNode = null;
+            if (delta !== null && delta > 0) {
+              deltaBadge = (
+                <span className="rounded-full bg-pass-container px-2 py-0.5 font-mono text-[11px] font-semibold text-on-pass-container">
+                  +{delta} pts
+                </span>
+              );
+            } else if (delta !== null && delta < 0) {
+              deltaBadge = (
+                <span className="rounded-full bg-error-container px-2 py-0.5 font-mono text-[11px] font-semibold text-on-error-container">
+                  {delta} pts
+                </span>
+              );
+            } else if (delta === 0) {
+              deltaBadge = (
+                <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold text-on-surface-muted">
+                  0 pts
+                </span>
+              );
+            }
+
+            return (
+              <li
+                key={scan.scanId}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle px-4 py-2.5 text-[13px]"
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-mono font-bold text-on-surface">
+                    {scan.scoreTotal}/100 ({scan.grade ?? '—'})
+                  </span>
+                  {deltaBadge}
+                  <span className="text-[12px] text-on-surface-muted">
+                    {new Date(scan.createdAt).toLocaleString()}
+                  </span>
+                </div>
+                {prevScan && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      onCompareWithPrevious(prevScan.scanId, scan.scanId)
+                    }
+                  >
+                    <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Compare with previous</span>
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </Card>
+  );
+}
+
 function RelatedScansCard({
   scans,
   isLoading,
@@ -799,15 +917,17 @@ function RelatedScansCard({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <Link href={`/dashboard/scans/${scan.scanId}`}>
-                <Button size="sm" variant="secondary">
-                  View Report
-                </Button>
+              <Link
+                href={`/dashboard/scans/${scan.scanId}`}
+                className={getButtonClassName('secondary', 'sm')}
+              >
+                View Report
               </Link>
-              <Link href={`/dashboard/fix-wizard/${scan.scanId}`}>
-                <Button size="sm" variant="secondary">
-                  Fix Wizard
-                </Button>
+              <Link
+                href={`/dashboard/fix-wizard/${scan.scanId}`}
+                className={getButtonClassName('secondary', 'sm')}
+              >
+                Fix Wizard
               </Link>
             </div>
           </div>
@@ -1057,11 +1177,18 @@ function LookalikeWatchCard({
   );
 }
 
+type DomainDetailTab = 'overview' | 'monitoring' | 'scans';
+
 function DomainDetailContent({
   userId,
   domainId,
 }: Readonly<{ userId: string; domainId: string }>) {
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<DomainDetailTab>('overview');
+  const [comparePair, setComparePair] = useState<{
+    baselineScanId: string;
+    targetScanId: string;
+  } | null>(null);
   const [challenge, setChallenge] = useState<ChallengeResponse | null>(null);
   const [verifyMsg, setVerifyMsg] = useState<VerifyResponse | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
@@ -1321,6 +1448,34 @@ function DomainDetailContent({
   const dom = domainQuery.data;
   const history = historyQuery.data?.items ?? [];
 
+  const detailTabs = [
+    ['overview', 'Overview'],
+    ['monitoring', 'Monitoring'],
+    ['scans', 'Scans'],
+  ] as const;
+
+  const handleDetailTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    let nextIndex = index;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % detailTabs.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + detailTabs.length) % detailTabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = detailTabs.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const [nextKey] = detailTabs[nextIndex];
+    setActiveTab(nextKey);
+    document.getElementById(`domain-tab-${nextKey}`)?.focus();
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1353,120 +1508,214 @@ function DomainDetailContent({
       )}
 
       {actionErr && (
-        <div className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container">
+        <div
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
           {actionErr}
         </div>
       )}
       {actionMsg && (
-        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+        >
           {actionMsg}
         </div>
       )}
 
-      <Card>
-        <h2 className="text-[16px] font-semibold text-on-surface">
-          Domain Provider Metadata
-        </h2>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            updateMetaMutation.mutate();
-          }}
-          className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"
+      <div
+        role="tablist"
+        aria-label="Domain detail sections"
+        className="flex flex-wrap gap-2 border-b border-outline-subtle pb-2"
+      >
+        {detailTabs.map(([key, label], index) => (
+          <button
+            key={key}
+            id={`domain-tab-${key}`}
+            role="tab"
+            type="button"
+            aria-selected={activeTab === key}
+            aria-controls={`domain-panel-${key}`}
+            tabIndex={activeTab === key ? 0 : -1}
+            onClick={() => setActiveTab(key)}
+            onKeyDown={(e) => handleDetailTabKeyDown(e, index)}
+            className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold cursor-pointer ${
+              activeTab === key
+                ? 'bg-primary-container text-on-primary-container'
+                : 'text-on-surface-subtle hover:bg-surface-muted'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'overview' && (
+        <div
+          id="domain-panel-overview"
+          role="tabpanel"
+          aria-labelledby="domain-tab-overview"
+          className="space-y-6"
         >
-          <input
-            type="text"
-            value={dnsProvider}
-            onChange={(e) => setDnsProvider(e.target.value)}
-            placeholder="DNS Provider (e.g. Cloudflare)"
-            className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px]"
+          <Card>
+            <h2 className="text-[16px] font-semibold text-on-surface">
+              Domain Provider Metadata
+            </h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateMetaMutation.mutate();
+              }}
+              className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end"
+            >
+              <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+                <span>DNS Provider</span>
+                <input
+                  id="domain-detail-dns-provider"
+                  type="text"
+                  value={dnsProvider}
+                  onChange={(e) => setDnsProvider(e.target.value)}
+                  placeholder="DNS Provider (e.g. Cloudflare)"
+                  className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+                <span>Mail Provider</span>
+                <input
+                  id="domain-detail-mail-provider"
+                  type="text"
+                  value={mailProvider}
+                  onChange={(e) => setMailProvider(e.target.value)}
+                  placeholder="Mail Provider (e.g. Google Workspace)"
+                  className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
+                />
+              </label>
+              <Button type="submit" disabled={updateMetaMutation.isPending}>
+                {updateMetaMutation.isPending ? 'Saving...' : 'Save Metadata'}
+              </Button>
+            </form>
+          </Card>
+
+          <VerificationCard
+            dom={dom}
+            ver={verificationQuery.data}
+            challenge={challenge}
+            verifyMsg={verifyMsg}
+            isIssuing={issueChallenge.isPending}
+            isVerifying={verifyNow.isPending}
+            onIssueChallenge={() => issueChallenge.mutate()}
+            onVerifyNow={() => verifyNow.mutate()}
           />
-          <input
-            type="text"
-            value={mailProvider}
-            onChange={(e) => setMailProvider(e.target.value)}
-            placeholder="Mail Provider (e.g. Google Workspace)"
-            className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px]"
+
+          <FindingsCard
+            findings={findingsQuery.data?.items ?? []}
+            isLoading={findingsQuery.isLoading}
+            error={findingsQuery.error}
+            isFetching={findingsQuery.isFetching}
+            page={findingsPage}
+            limit={findingsQuery.data?.limit ?? 10}
+            total={findingsQuery.data?.total ?? 0}
+            onPageChange={setFindingsPage}
           />
-          <Button type="submit" disabled={updateMetaMutation.isPending}>
-            {updateMetaMutation.isPending ? 'Saving...' : 'Save Metadata'}
-          </Button>
-        </form>
-      </Card>
+        </div>
+      )}
 
-      <VerificationCard
-        dom={dom}
-        ver={verificationQuery.data}
-        challenge={challenge}
-        verifyMsg={verifyMsg}
-        isIssuing={issueChallenge.isPending}
-        isVerifying={verifyNow.isPending}
-        onIssueChallenge={() => issueChallenge.mutate()}
-        onVerifyNow={() => verifyNow.mutate()}
-      />
+      {activeTab === 'monitoring' && (
+        <div
+          id="domain-panel-monitoring"
+          role="tabpanel"
+          aria-labelledby="domain-tab-monitoring"
+          className="space-y-6"
+        >
+          <MonitoringControlCard
+            isVerified={Boolean(dom?.isVerified)}
+            mon={monitoringQuery.data}
+            isLoading={monitoringQuery.isLoading}
+            error={monitoringQuery.error}
+            isMonitorPending={monitorAction.isPending}
+            isPreflightPending={preflightMutation.isPending}
+            preflightResult={preflightResult}
+            intervalHours={monitorIntervalHours}
+            onIntervalChange={setMonitorIntervalHours}
+            onPreflight={() => preflightMutation.mutate()}
+            onMonitorAction={(action) =>
+              monitorAction.mutate({ action, intervalHours: monitorIntervalHours })
+            }
+          />
 
-      <MonitoringControlCard
-        isVerified={Boolean(dom?.isVerified)}
-        mon={monitoringQuery.data}
-        isLoading={monitoringQuery.isLoading}
-        error={monitoringQuery.error}
-        isMonitorPending={monitorAction.isPending}
-        isPreflightPending={preflightMutation.isPending}
-        preflightResult={preflightResult}
-        intervalHours={monitorIntervalHours}
-        onIntervalChange={setMonitorIntervalHours}
-        onPreflight={() => preflightMutation.mutate()}
-        onMonitorAction={(action) =>
-          monitorAction.mutate({ action, intervalHours: monitorIntervalHours })
+          <LookalikeWatchCard
+            items={lookalikesQuery.data?.items ?? []}
+            isLoading={lookalikesQuery.isLoading}
+            error={lookalikesQuery.error}
+            isFetching={lookalikesQuery.isFetching}
+            page={lookalikesPage}
+            limit={lookalikesQuery.data?.limit ?? 10}
+            total={lookalikesQuery.data?.total ?? 0}
+            isUpdating={lookalikeStatusMutation.isPending}
+            onPageChange={setLookalikesPage}
+            onStatusChange={(lookalikeId, status) =>
+              lookalikeStatusMutation.mutate({ lookalikeId, status })
+            }
+          />
+
+          <MonitoringHistoryCard
+            history={history}
+            error={historyQuery.error}
+            isLoading={historyQuery.isLoading}
+            isFetching={historyQuery.isFetching}
+            page={historyPage}
+            limit={historyQuery.data?.limit ?? 20}
+            total={historyQuery.data?.total ?? 0}
+            onPageChange={setHistoryPage}
+          />
+        </div>
+      )}
+
+      {activeTab === 'scans' && (
+        <div
+          id="domain-panel-scans"
+          role="tabpanel"
+          aria-labelledby="domain-tab-scans"
+          className="space-y-6"
+        >
+          <DomainHealthTimelineCard
+            scans={relatedScansQuery.data?.items ?? []}
+            isLoading={relatedScansQuery.isLoading}
+            onCompareWithPrevious={(baselineScanId, targetScanId) =>
+              setComparePair({ baselineScanId, targetScanId })
+            }
+          />
+
+          <RelatedScansCard
+            scans={relatedScansQuery.data?.items ?? []}
+            isLoading={relatedScansQuery.isLoading}
+            error={relatedScansQuery.error}
+            isFetching={relatedScansQuery.isFetching}
+            page={scansPage}
+            limit={relatedScansQuery.data?.limit ?? 10}
+            total={relatedScansQuery.data?.total ?? 0}
+            onPageChange={setScansPage}
+          />
+        </div>
+      )}
+
+      <ScanComparisonDrawer
+        open={Boolean(comparePair)}
+        baselineScanId={comparePair?.baselineScanId ?? null}
+        targetScanId={comparePair?.targetScanId ?? null}
+        onSwap={() =>
+          setComparePair((prev) =>
+            prev
+              ? {
+                  baselineScanId: prev.targetScanId,
+                  targetScanId: prev.baselineScanId,
+                }
+              : null,
+          )
         }
-      />
-
-      <FindingsCard
-        findings={findingsQuery.data?.items ?? []}
-        isLoading={findingsQuery.isLoading}
-        error={findingsQuery.error}
-        isFetching={findingsQuery.isFetching}
-        page={findingsPage}
-        limit={findingsQuery.data?.limit ?? 10}
-        total={findingsQuery.data?.total ?? 0}
-        onPageChange={setFindingsPage}
-      />
-
-      <LookalikeWatchCard
-        items={lookalikesQuery.data?.items ?? []}
-        isLoading={lookalikesQuery.isLoading}
-        error={lookalikesQuery.error}
-        isFetching={lookalikesQuery.isFetching}
-        page={lookalikesPage}
-        limit={lookalikesQuery.data?.limit ?? 10}
-        total={lookalikesQuery.data?.total ?? 0}
-        isUpdating={lookalikeStatusMutation.isPending}
-        onPageChange={setLookalikesPage}
-        onStatusChange={(lookalikeId, status) =>
-          lookalikeStatusMutation.mutate({ lookalikeId, status })
-        }
-      />
-
-      <MonitoringHistoryCard
-        history={history}
-        error={historyQuery.error}
-        isLoading={historyQuery.isLoading}
-        isFetching={historyQuery.isFetching}
-        page={historyPage}
-        limit={historyQuery.data?.limit ?? 20}
-        total={historyQuery.data?.total ?? 0}
-        onPageChange={setHistoryPage}
-      />
-
-      <RelatedScansCard
-        scans={relatedScansQuery.data?.items ?? []}
-        isLoading={relatedScansQuery.isLoading}
-        error={relatedScansQuery.error}
-        isFetching={relatedScansQuery.isFetching}
-        page={scansPage}
-        limit={relatedScansQuery.data?.limit ?? 10}
-        total={relatedScansQuery.data?.total ?? 0}
-        onPageChange={setScansPage}
+        onClose={() => setComparePair(null)}
       />
     </div>
   );

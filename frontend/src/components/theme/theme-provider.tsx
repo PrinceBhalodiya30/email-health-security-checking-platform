@@ -30,18 +30,32 @@ function applyTheme(preference: ThemePreference): void {
   document.documentElement.dataset.theme = preference;
 }
 
+function getSystemPreference(): ThemePreference {
+  if (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  ) {
+    return 'dark';
+  }
+  return 'light';
+}
+
 export function ThemeProvider({
   children,
 }: Readonly<{ children: ReactNode }>) {
-  const [preference, setPreference] = useState<ThemePreference>('light');
+  const [preference, setPreferenceState] = useState<ThemePreference>('light');
   const [isReady, setIsReady] = useState(false);
+  const [hasSavedPreference, setHasSavedPreference] = useState(false);
   const [persistenceUnavailable, setPersistenceUnavailable] = useState(false);
 
   useEffect(() => {
+    let initial: ThemePreference = getSystemPreference();
+    let saved = false;
     try {
       const savedPreference = window.localStorage.getItem(THEME_STORAGE_KEY);
       if (isThemePreference(savedPreference)) {
-        setPreference(savedPreference);
+        initial = savedPreference;
+        saved = true;
       }
     } catch (error) {
       if (!(error instanceof DOMException)) {
@@ -50,40 +64,71 @@ export function ThemeProvider({
       setPersistenceUnavailable(true);
     }
 
+    setPreferenceState(initial);
+    setHasSavedPreference(saved);
+    applyTheme(initial);
     setIsReady(true);
+
+    const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const handleMediaChange = (event: MediaQueryListEvent) => {
+      try {
+        const currentSaved = window.localStorage.getItem(THEME_STORAGE_KEY);
+        if (isThemePreference(currentSaved)) return;
+      } catch {
+        // Ignore storage read failures and follow system change
+      }
+      const next: ThemePreference = event.matches ? 'dark' : 'light';
+      setPreferenceState(next);
+      applyTheme(next);
+    };
 
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== THEME_STORAGE_KEY && event.key !== null) {
         return;
       }
-      setPreference(
-        isThemePreference(event.newValue) ? event.newValue : 'light',
-      );
+      if (isThemePreference(event.newValue)) {
+        setHasSavedPreference(true);
+        setPreferenceState(event.newValue);
+        applyTheme(event.newValue);
+      } else {
+        setHasSavedPreference(false);
+        const sys = getSystemPreference();
+        setPreferenceState(sys);
+        applyTheme(sys);
+      }
     };
 
+    mediaQuery?.addEventListener('change', handleMediaChange);
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    return () => {
+      mediaQuery?.removeEventListener('change', handleMediaChange);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
-  useEffect(() => {
-    if (!isReady) {
-      return;
-    }
-
-    applyTheme(preference);
+  const setPreference = (next: ThemePreference) => {
+    setPreferenceState(next);
+    setHasSavedPreference(true);
+    applyTheme(next);
     if (persistenceUnavailable) {
       return;
     }
-
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, preference);
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch (error) {
       if (!(error instanceof DOMException)) {
         throw error;
       }
       setPersistenceUnavailable(true);
     }
-  }, [isReady, persistenceUnavailable, preference]);
+  };
+
+  useEffect(() => {
+    if (!isReady || !hasSavedPreference) {
+      return;
+    }
+    applyTheme(preference);
+  }, [isReady, hasSavedPreference, preference]);
 
   return (
     <ThemeContext.Provider

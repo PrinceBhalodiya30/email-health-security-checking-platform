@@ -69,7 +69,6 @@ CREATE TYPE mailbox_placement  AS ENUM ('INBOX', 'SPAM', 'UNKNOWN');
 CREATE TYPE lookalike_kind     AS ENUM ('TYPO', 'HOMOGLYPH', 'HYPHEN', 'TLD_SWAP', 'KEYWORD', 'OTHER');
 CREATE TYPE lookalike_status   AS ENUM ('NEW', 'REVIEWED', 'DISMISSED', 'REPORTED', 'TAKEN_DOWN');
 CREATE TYPE job_status         AS ENUM ('QUEUED', 'AWAITING_ACCESS', 'IN_PROGRESS', 'AWAITING_CUSTOMER', 'DONE', 'CANCELED');
-CREATE TYPE dmarc_disposition  AS ENUM ('NONE', 'QUARANTINE', 'REJECT');
 CREATE TYPE artifact_type      AS ENUM ('DNS_RECORDS_TXT', 'ZONE_FILE', 'PDF_GUIDE', 'CSV_RECORDS', 'JSON_EXPORT', 'PLATFORM_GUIDE', 'OTHER');
 CREATE TYPE artifact_status    AS ENUM ('PENDING', 'GENERATING', 'READY', 'FAILED', 'EXPIRED', 'DELETED');
 CREATE TYPE retention_action   AS ENUM ('NONE', 'REDACT', 'ANONYMISE', 'DELETE');
@@ -276,8 +275,6 @@ CREATE TABLE domains (
   verified_at       TIMESTAMPTZ,
   dns_provider      TEXT,                        -- e.g. Krystal, Cloudflare, GoDaddy
   mail_provider     TEXT,                        -- e.g. Microsoft 365, Google Workspace
-  dmarc_rua_token   TEXT NOT NULL UNIQUE DEFAULT replace(gen_random_uuid()::text, '-', ''),
-                                                 -- NOT a secret: it is published in the DNS rua= address
   current_score     SMALLINT CHECK (current_score BETWEEN 0 AND 100),
   current_grade     grade,
   last_scan_id      TEXT,                        -- FK added after scans exists
@@ -1284,59 +1281,6 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- =====================================================================
--- 12. DMARC REPORTS (aggregate reports from Gmail, Outlook, Yahoo ...)
--- =====================================================================
-CREATE TABLE dmarc_reports (
-  id             TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  domain_id      TEXT,
-  domain         fqdn NOT NULL,
-  org_name       TEXT NOT NULL DEFAULT '',
-  report_id      TEXT NOT NULL,
-  date_begin     TIMESTAMPTZ NOT NULL,
-  date_end       TIMESTAMPTZ NOT NULL,
-  policy         JSONB,
-  record_count   INTEGER NOT NULL DEFAULT 0 CHECK (record_count  >= 0),
-  aligned_count  INTEGER NOT NULL DEFAULT 0 CHECK (aligned_count >= 0),
-  failed_count   INTEGER NOT NULL DEFAULT 0 CHECK (failed_count  >= 0),
-  raw_xml        TEXT,                               -- blanked by purge_expired_data()
-  raw_purged_at  TIMESTAMPTZ,
-  processed_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CHECK (date_end >= date_begin),
-  UNIQUE (domain, org_name, report_id),
-  -- when matched to a registered domain, the name must match; reports go when the domain goes
-  FOREIGN KEY (domain_id, domain) REFERENCES domains (id, name) ON DELETE CASCADE
-);
-CREATE INDEX dmarc_reports_domain_id_idx ON dmarc_reports (domain_id);
-CREATE INDEX dmarc_reports_begin_idx     ON dmarc_reports (domain, date_begin DESC);
-CREATE INDEX dmarc_reports_unmatched_idx ON dmarc_reports (created_at) WHERE domain_id IS NULL;
-CREATE INDEX dmarc_reports_unpurged_idx  ON dmarc_reports (created_at) WHERE raw_xml IS NOT NULL;
-
-CREATE TABLE dmarc_report_records (
-  id                 TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  dmarc_report_id    TEXT NOT NULL REFERENCES dmarc_reports (id) ON DELETE CASCADE,
-  source_ip          INET NOT NULL,
-  count              INTEGER NOT NULL CHECK (count > 0),
-  disposition        dmarc_disposition NOT NULL,
-  dkim_aligned       BOOLEAN NOT NULL,
-  spf_aligned        BOOLEAN NOT NULL,
-  dkim_result        TEXT,
-  spf_result         TEXT,
-  dkim_domain        fqdn,
-  dkim_selector      TEXT,
-  spf_domain         fqdn,
-  header_from        fqdn,
-  envelope_from      fqdn,
-  reverse_dns        TEXT,
-  sender_service_id  TEXT REFERENCES sender_services (id) ON DELETE SET NULL,
-  is_suspicious      BOOLEAN NOT NULL DEFAULT false
-);
-CREATE INDEX dmarc_report_records_report_idx  ON dmarc_report_records (dmarc_report_id);
-CREATE INDEX dmarc_report_records_ip_idx      ON dmarc_report_records (source_ip);
-CREATE INDEX dmarc_report_records_service_idx ON dmarc_report_records (sender_service_id);
-CREATE INDEX dmarc_report_records_suspect_idx ON dmarc_report_records (dmarc_report_id) WHERE is_suspicious;
-
--- =====================================================================
 -- 13. CACHES, AUDIT, STATISTICS
 -- =====================================================================
 CREATE TABLE rdap_cache (
@@ -1469,7 +1413,7 @@ CREATE TRIGGER audit_logs_no_delete BEFORE DELETE ON audit_logs FOR EACH ROW EXE
 -- =====================================================================
 CREATE TABLE retention_policies (
   data_class   TEXT PRIMARY KEY CHECK (data_class IN (
-                 'TEST_EMAIL_RAW_HEADERS', 'DMARC_RAW_XML', 'STRIPE_WEBHOOK_PAYLOAD',
+                 'TEST_EMAIL_RAW_HEADERS', 'STRIPE_WEBHOOK_PAYLOAD',
                  'NOTIFICATION_LOGS', 'SERVICE_JOB_ACCESS_NOTES', 'AUDIT_LOGS', 'FINANCIAL_RECORDS')),
   action       retention_action NOT NULL DEFAULT 'NONE',
   retain_days  INTEGER CHECK (retain_days > 0),
@@ -1592,11 +1536,6 @@ BEGIN
   DELETE FROM blocklist_cache c USING x WHERE c.id = x.id;
   GET DIAGNOSTICS n = ROW_COUNT;  item := 'blocklist cache';              rows_affected := n; RETURN NEXT;
 
-  WITH x AS (SELECT id FROM dmarc_reports WHERE domain_id IS NULL AND created_at < now() - interval '30 days'
-              LIMIT p_batch_size FOR UPDATE SKIP LOCKED)
-  DELETE FROM dmarc_reports r USING x WHERE r.id = x.id;
-  GET DIAGNOSTICS n = ROW_COUNT;  item := 'unmatched DMARC reports';      rows_affected := n; RETURN NEXT;
-
   UPDATE reports SET status = 'EXPIRED'
    WHERE id IN (SELECT id FROM reports WHERE status = 'READY' AND expires_at < now() LIMIT p_batch_size FOR UPDATE SKIP LOCKED);
   GET DIAGNOSTICS n = ROW_COUNT;  item := 'reports expired';              rows_affected := n; RETURN NEXT;
@@ -1620,16 +1559,6 @@ BEGIN
                    LIMIT p_batch_size FOR UPDATE SKIP LOCKED);
   END IF;
   item := 'raw email headers redacted'; rows_affected := n; RETURN NEXT;
-
-  n := 0;  d := retention_days('DMARC_RAW_XML');
-  IF d IS NOT NULL THEN
-    UPDATE dmarc_reports SET raw_xml = NULL, raw_purged_at = now()
-     WHERE id IN (SELECT id FROM dmarc_reports
-                   WHERE raw_xml IS NOT NULL AND created_at < now() - make_interval(days => d)
-                   ORDER BY created_at LIMIT p_batch_size FOR UPDATE SKIP LOCKED);
-    GET DIAGNOSTICS n = ROW_COUNT;
-  END IF;
-  item := 'raw DMARC XML redacted'; rows_affected := n; RETURN NEXT;
 
   n := 0;  d := retention_days('STRIPE_WEBHOOK_PAYLOAD');
   IF d IS NOT NULL THEN
@@ -1768,7 +1697,7 @@ END $$;
 INSERT INTO plans (code, name, features, monitoring_enabled) VALUES
   ('FREE',         'Free check',   '{"scan":true,"test_email":true,"score":true,"fix_plan":true}', false),
   ('DONE_FOR_YOU', 'Done for you', '{"we_make_the_fixes":true}', false),
-  ('PROTECT',      'Protect',      '{"daily_checks":true,"dmarc_reports":true,"lookalike_watch":true,"alerts":true}', true)
+  ('PROTECT',      'Protect',      '{"daily_checks":true,"lookalike_watch":true,"alerts":true}', true)
 ON CONFLICT (code) DO NOTHING;
 
 -- Prices are still to be decided, so these are inactive until a price is set:
@@ -1802,8 +1731,6 @@ ON CONFLICT (service_key) DO NOTHING;
 INSERT INTO retention_policies (data_class, action, retain_days, enabled, legal_basis, notes) VALUES
   ('TEST_EMAIL_RAW_HEADERS',   'REDACT',    14,   true,  'Data minimisation',
      'Raw headers of test emails can contain order details; verdict columns are kept.'),
-  ('DMARC_RAW_XML',            'REDACT',    90,   true,  'Data minimisation',
-     'Parsed rows stay; the raw XML is only needed for debugging.'),
   ('STRIPE_WEBHOOK_PAYLOAD',   'REDACT',    90,   true,  'Data minimisation',
      'Payload may hold customer emails. payments/orders keep the financial facts.'),
   ('SERVICE_JOB_ACCESS_NOTES', 'REDACT',    30,   true,  'Security',

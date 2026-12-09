@@ -35,7 +35,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
   const [name, setName] = useState(user.name ?? '');
   const [companyName, setCompanyName] = useState(user.companyName ?? '');
   const [marketingOptIn, setMarketingOptIn] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deactivateConfirm, setDeactivateConfirm] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -44,7 +44,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
     queryFn: () => apiRequest<UserProfileResponse>('/users/me'),
   });
 
-  const deleteAccount = useMutation({
+  const deactivateAccount = useMutation({
     mutationFn: () =>
       apiRequest<{ deleted: true }>('/auth/me', {
         method: 'DELETE',
@@ -211,7 +211,11 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+        >
           {statusMsg}
         </div>
       )}
@@ -224,22 +228,30 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
             e.preventDefault();
             saveProfile.mutate();
           }}
-          className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3"
+          className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3 sm:items-end"
         >
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Full Name"
-            className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px]"
-          />
-          <input
-            type="text"
-            value={companyName}
-            onChange={(e) => setCompanyName(e.target.value)}
-            placeholder="Store / Company Name"
-            className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px]"
-          />
+          <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+            <span>Full Name</span>
+            <input
+              id="settings-full-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Full Name"
+              className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+            <span>Store / Company Name</span>
+            <input
+              id="settings-company-name"
+              type="text"
+              value={companyName}
+              onChange={(e) => setCompanyName(e.target.value)}
+              placeholder="Store / Company Name"
+              className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
+            />
+          </label>
           <Button type="submit" disabled={saveProfile.isPending}>
             {saveProfile.isPending ? 'Saving...' : 'Save Profile'}
           </Button>
@@ -277,40 +289,45 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
         <div className="mt-3 space-y-2">{sessionsBody}</div>
       </Card>
 
-      {/* Danger Zone — Delete Account */}
+      {/* Danger Zone — Deactivate Account */}
       <Card className="border-error/30 bg-error-container/20">
         <h2 className="text-[16px] font-semibold text-on-error-container">
-          Danger Zone — Delete Account
+          Danger Zone — Deactivate Account
         </h2>
         <p className="mt-1 text-[13px] text-on-surface-subtle">
-          Soft-delete your user account, clear your personal profile, and
-          immediately sign out of all active sessions.
+          This permanently disables your sign-in and clears your personal
+          profile details. Your saved domains, scans, and alerts will remain in
+          the system.
         </p>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (deleteConfirm === 'DELETE') {
+            if (deactivateConfirm === 'DEACTIVATE') {
               setErrMsg(null);
-              deleteAccount.mutate();
+              deactivateAccount.mutate();
             }
           }}
           className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"
         >
           <input
             type="text"
-            aria-label="Type DELETE to confirm account deletion"
-            value={deleteConfirm}
-            onChange={(e) => setDeleteConfirm(e.target.value)}
-            placeholder="Type DELETE to confirm"
+            aria-label="Type DEACTIVATE to confirm account deactivation"
+            value={deactivateConfirm}
+            onChange={(e) => setDeactivateConfirm(e.target.value)}
+            placeholder="Type DEACTIVATE to confirm"
             className="flex-1 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] text-on-surface"
           />
           <Button
             type="submit"
             variant="secondary"
-            disabled={deleteConfirm !== 'DELETE' || deleteAccount.isPending}
+            disabled={
+              deactivateConfirm !== 'DEACTIVATE' || deactivateAccount.isPending
+            }
             className="border-error bg-error text-on-error hover:bg-error/90"
           >
-            {deleteAccount.isPending ? 'Deleting...' : 'Delete Account'}
+            {deactivateAccount.isPending
+              ? 'Deactivating...'
+              : 'Deactivate Account'}
           </Button>
         </form>
       </Card>

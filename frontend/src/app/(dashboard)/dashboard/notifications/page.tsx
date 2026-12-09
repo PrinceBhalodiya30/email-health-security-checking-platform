@@ -1,10 +1,11 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
@@ -13,6 +14,7 @@ import { apiRequest } from '@/lib/api/client';
 interface AlertItem {
   id: string;
   domainId?: string | null;
+  relatedScanId?: string | null;
   category?: string;
   type: string;
   severity: string;
@@ -216,7 +218,53 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   const alerts = alertsQuery.data?.items ?? [];
   const prefs = prefsQuery.data;
   const logs = logsQuery.data?.items ?? [];
-  const activeQueryErr = alertsQuery.error ?? prefsQuery.error ?? logsQuery.error;
+
+  let activeQueryErr: Error | null = null;
+  let retryActiveQuery: (() => void) | null = null;
+  if (tab === 'alerts') {
+    activeQueryErr = alertsQuery.error;
+    retryActiveQuery = () => {
+      void alertsQuery.refetch();
+    };
+  } else if (tab === 'preferences') {
+    activeQueryErr = prefsQuery.error;
+    retryActiveQuery = () => {
+      void prefsQuery.refetch();
+    };
+  } else {
+    activeQueryErr = logsQuery.error;
+    retryActiveQuery = () => {
+      void logsQuery.refetch();
+    };
+  }
+
+  const tabs = [
+    ['alerts', 'Alerts Feed'],
+    ['preferences', 'Preferences'],
+    ['logs', 'Email Delivery History'],
+  ] as const;
+
+  const handleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    let nextIndex = index;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % tabs.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + tabs.length) % tabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = tabs.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const [nextKey] = tabs[nextIndex];
+    setTab(nextKey);
+    document.getElementById(`notifications-tab-${nextKey}`)?.focus();
+  };
 
   let preferencesBody: React.ReactNode = null;
   if (prefsQuery.isLoading) {
@@ -299,27 +347,42 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
       {(actionError || activeQueryErr) && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
         >
-          {actionError ??
-            (activeQueryErr instanceof Error
-              ? activeQueryErr.message
-              : 'Unable to load notifications data.')}
+          <span>
+            {actionError ??
+              (activeQueryErr instanceof Error
+                ? activeQueryErr.message
+                : 'Unable to load notifications data.')}
+          </span>
+          {activeQueryErr && retryActiveQuery && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={retryActiveQuery}
+            >
+              Retry
+            </Button>
+          )}
         </div>
       )}
 
-      <div className="flex gap-2 border-b border-outline-subtle pb-2">
-        {(
-          [
-            ['alerts', 'Alerts Feed'],
-            ['preferences', 'Preferences'],
-            ['logs', 'Email Delivery History'],
-          ] as const
-        ).map(([key, label]) => (
+      <div
+        role="tablist"
+        aria-label="Notification sections"
+        className="flex flex-wrap gap-2 border-b border-outline-subtle pb-2"
+      >
+        {tabs.map(([key, label], index) => (
           <button
             key={key}
+            id={`notifications-tab-${key}`}
+            role="tab"
             type="button"
+            aria-selected={tab === key}
+            aria-controls={`notifications-panel-${key}`}
+            tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
+            onKeyDown={(e) => handleTabKeyDown(e, index)}
             className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold cursor-pointer ${
               tab === key
                 ? 'bg-primary-container text-on-primary-container'
@@ -332,7 +395,12 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
       </div>
 
       {tab === 'alerts' && (
-        <div className="space-y-3">
+        <div
+          id="notifications-panel-alerts"
+          role="tabpanel"
+          aria-labelledby="notifications-tab-alerts"
+          className="space-y-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -427,6 +495,34 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                       <p className="mt-1 text-[11px] text-on-surface-muted">
                         {new Date(a.createdAt).toLocaleString()}
                       </p>
+                      {(a.relatedScanId || a.domainId) && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          {a.relatedScanId && (
+                            <>
+                              <Link
+                                href={`/dashboard/fix-wizard/${a.relatedScanId}`}
+                                className={getButtonClassName('primary', 'sm')}
+                              >
+                                Fix Wizard
+                              </Link>
+                              <Link
+                                href={`/dashboard/scans/${a.relatedScanId}`}
+                                className={getButtonClassName('secondary', 'sm')}
+                              >
+                                View Report
+                              </Link>
+                            </>
+                          )}
+                          {a.domainId && (
+                            <Link
+                              href={`/dashboard/domains/${a.domainId}`}
+                              className={getButtonClassName('secondary', 'sm')}
+                            >
+                              Domain Details
+                            </Link>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -504,43 +600,61 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
       )}
 
       {tab === 'preferences' && (
-        <Card className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[16px] font-semibold text-on-surface">
-              Email Alert Preferences
-            </h2>
-            {prefsSavedMsg && (
-              <span className="text-[12px] font-semibold text-on-pass-container">
-                {prefsSavedMsg}
-              </span>
-            )}
-          </div>
-          {preferencesBody}
-        </Card>
+        <div
+          id="notifications-panel-preferences"
+          role="tabpanel"
+          aria-labelledby="notifications-tab-preferences"
+        >
+          <Card className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[16px] font-semibold text-on-surface">
+                Email Alert Preferences
+              </h2>
+              {prefsSavedMsg && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="text-[12px] font-semibold text-on-pass-container"
+                >
+                  {prefsSavedMsg}
+                </span>
+              )}
+            </div>
+            {preferencesBody}
+          </Card>
+        </div>
       )}
 
       {tab === 'logs' && (
-        <Card className="p-0 overflow-hidden">
-          <table className="w-full text-left text-[13px]">
-            <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-              <tr>
-                <th className="px-5 py-3">Subject</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Timestamp</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {logsTableBody}
-            </tbody>
-          </table>
-          <Pagination
-            page={logPage}
-            limit={20}
-            total={logsQuery.data?.total ?? 0}
-            onPageChange={setLogPage}
-            isLoading={logsQuery.isFetching}
-          />
-        </Card>
+        <div
+          id="notifications-panel-logs"
+          role="tabpanel"
+          aria-labelledby="notifications-tab-logs"
+        >
+          <Card className="p-0 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[13px]">
+                <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
+                  <tr>
+                    <th className="px-5 py-3">Subject</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-subtle">
+                  {logsTableBody}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              page={logPage}
+              limit={20}
+              total={logsQuery.data?.total ?? 0}
+              onPageChange={setLogPage}
+              isLoading={logsQuery.isFetching}
+            />
+          </Card>
+        </div>
       )}
     </div>
   );

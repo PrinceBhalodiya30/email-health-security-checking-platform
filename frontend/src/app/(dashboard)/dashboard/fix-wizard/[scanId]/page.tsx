@@ -7,7 +7,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { ReactNode, useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -39,7 +39,9 @@ function FixWizardContent({
   const router = useRouter();
   const queryClient = useQueryClient();
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyErr, setCopyErr] = useState<string | null>(null);
   const [rescanErr, setRescanErr] = useState<string | null>(null);
+  const [stepStatusMsg, setStepStatusMsg] = useState<string | null>(null);
   const [stepErr, setStepErr] = useState<string | null>(null);
   const rescanMutation = useCreateUserScanMutation(userId);
 
@@ -71,8 +73,13 @@ function FixWizardContent({
         method: 'PATCH',
         body: { userConfirmed },
       }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       setStepErr(null);
+      setStepStatusMsg(
+        variables.userConfirmed
+          ? 'Step marked as applied.'
+          : 'Step confirmation undone.',
+      );
       void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
     },
     onError: (err: unknown) => {
@@ -167,10 +174,21 @@ function FixWizardContent({
                 </code>
                 <button
                   type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(step.recordText ?? '');
-                    setCopiedId(step.id);
-                    setTimeout(() => setCopiedId(null), 1500);
+                  onClick={async () => {
+                    setCopyErr(null);
+                    try {
+                      if (!navigator.clipboard?.writeText) {
+                        throw new Error('Clipboard unavailable');
+                      }
+                      await navigator.clipboard.writeText(step.recordText ?? '');
+                      setCopiedId(step.id);
+                      setStepStatusMsg('DNS record copied to clipboard.');
+                      setTimeout(() => setCopiedId(null), 1500);
+                    } catch {
+                      setCopyErr(
+                        'Unable to copy to clipboard. Copy the DNS record manually.',
+                      );
+                    }
                   }}
                   className="shrink-0 rounded border border-outline bg-surface p-1.5 text-on-surface-muted hover:text-on-surface cursor-pointer"
                   aria-label="Copy DNS record"
@@ -205,11 +223,12 @@ function FixWizardContent({
             </p>
           )}
         </div>
-        <div className="flex gap-2.5">
-          <Link href="/dashboard">
-            <Button variant="secondary" size="sm">
-              Back to Dashboard
-            </Button>
+        <div className="flex flex-wrap gap-2.5">
+          <Link
+            href="/dashboard"
+            className={getButtonClassName('secondary', 'sm')}
+          >
+            Back to Dashboard
           </Link>
           {plan?.domain ? (
             <Button
@@ -237,20 +256,26 @@ function FixWizardContent({
               </span>
             </Button>
           ) : (
-            <Link href="/">
-              <Button size="sm">Run Verification Rescan</Button>
+            <Link href="/" className={getButtonClassName('primary', 'sm')}>
+              Run Verification Rescan
             </Link>
           )}
         </div>
       </div>
 
-      {rescanErr && (
+      {(rescanErr || copyErr) && (
         <div
           role="alert"
           className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
         >
-          {rescanErr}
+          {rescanErr ?? copyErr}
         </div>
+      )}
+
+      {stepStatusMsg && (
+        <p className="sr-only" role="status" aria-live="polite">
+          {stepStatusMsg}
+        </p>
       )}
 
       {stepErr && (

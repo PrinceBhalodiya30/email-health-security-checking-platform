@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle2, Info, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { PublicFooter } from '@/components/layout/public-footer';
@@ -36,9 +36,11 @@ function LoginContent() {
   const [hasPendingClaim, setHasPendingClaim] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
+  const [otpFormatError, setOtpFormatError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const otpInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (claimParam) {
@@ -163,11 +165,15 @@ function LoginContent() {
 
   const onVerifyOtp = async (e: React.SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!submittedEmail || otp.trim().length !== 6) {
+    const cleanedOtp = otp.replaceAll(/\D/g, '');
+    if (!submittedEmail || cleanedOtp.length !== 6) {
+      setOtpFormatError('Enter a valid 6-digit numeric verification code.');
       setErrorMessage('Enter the 6-digit verification code from your email.');
+      otpInputRef.current?.focus();
       return;
     }
 
+    setOtpFormatError(null);
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -176,7 +182,7 @@ function LoginContent() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: submittedEmail, otp: otp.trim() }),
+        body: JSON.stringify({ email: submittedEmail, otp: cleanedOtp }),
       });
 
       const body = (await res.json().catch(() => ({}))) as {
@@ -199,6 +205,7 @@ function LoginContent() {
         err instanceof Error ? err.message : 'Verification failed.',
       );
       setIsSubmitting(false);
+      otpInputRef.current?.focus();
     }
   };
 
@@ -304,16 +311,43 @@ function LoginContent() {
               6-Digit Verification Code
             </span>
             <input
+              ref={otpInputRef}
               type="text"
               inputMode="numeric"
+              pattern="[0-9]{6}"
+              autoComplete="one-time-code"
               maxLength={6}
               value={otp}
-              onChange={(e) => setOtp(e.target.value)}
+              aria-invalid={Boolean(otpFormatError)}
+              aria-describedby={otpFormatError ? 'otp-format-error' : undefined}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const digitsOnly = raw.replaceAll(/\D/g, '').slice(0, 6);
+                if (raw !== digitsOnly) {
+                  setOtpFormatError('Only digits (0–9) are allowed.');
+                } else {
+                  setOtpFormatError(null);
+                }
+                setOtp(digitsOnly);
+              }}
               placeholder="123456"
               className="w-full rounded-lg border border-outline bg-surface px-4 py-2.5 text-center font-mono text-[18px] tracking-widest text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
+            {otpFormatError && (
+              <span
+                id="otp-format-error"
+                role="alert"
+                className="text-[12px] font-medium text-error"
+              >
+                {otpFormatError}
+              </span>
+            )}
           </label>
-          <Button type="submit" disabled={isSubmitting} className="w-full">
+          <Button
+            type="submit"
+            disabled={isSubmitting || otp.length !== 6}
+            className="w-full"
+          >
             {isSubmitting ? 'Verifying...' : 'Verify Code & Sign In'}
           </Button>
           <button

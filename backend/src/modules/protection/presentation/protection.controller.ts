@@ -24,7 +24,6 @@ import {
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
-import { DmarcService } from '../../dmarc/application/dmarc.service';
 import { DomainVerificationService } from '../../domains/application/domain-verification.service';
 import { DomainsService } from '../../domains/application/domains.service';
 import { AddDomainDto } from '../../domains/presentation/dto/domains.dto';
@@ -43,7 +42,6 @@ export class ProtectionController {
     private readonly domainsService: DomainsService,
     private readonly verificationService: DomainVerificationService,
     private readonly monitoringService: MonitoringService,
-    private readonly dmarcService: DmarcService,
     private readonly notificationsService: NotificationsService,
   ) {}
 
@@ -213,66 +211,6 @@ export class ProtectionController {
     @Query() query: PaginationQueryDto,
   ) {
     return this.monitoringService.getMonitoringFindings(ctx.userId, domainId, {
-      page: query.page,
-      limit: query.limit,
-    });
-  }
-
-  // ---- DMARC ----
-
-  @Get('domains/:domainId/dmarc/setup')
-  @ApiOperation({ summary: 'Get DMARC reporting address setup' })
-  async getDmarcSetup(
-    @CurrentUser() ctx: AuthenticatedContext,
-    @Param('domainId', new ParseUUIDPipe()) domainId: string,
-  ) {
-    return this.dmarcService.getSetup(ctx.userId, domainId);
-  }
-
-  @Post('domains/:domainId/dmarc/setup/rotate')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Rotate DMARC reporting address token' })
-  async rotateDmarcSetup(
-    @CurrentUser() ctx: AuthenticatedContext,
-    @Param('domainId', new ParseUUIDPipe()) domainId: string,
-  ) {
-    return this.dmarcService.rotateReportingAddress(domainId, ctx.userId);
-  }
-
-  @Get('domains/:domainId/dmarc/reports')
-  @ApiOperation({ summary: 'List DMARC aggregate reports for domain' })
-  async getDmarcReports(
-    @CurrentUser() ctx: AuthenticatedContext,
-    @Param('domainId', new ParseUUIDPipe()) domainId: string,
-    @Query() query: PaginationQueryDto,
-  ) {
-    return this.dmarcService.listReports(ctx.userId, domainId, {
-      page: query.page,
-      limit: query.limit,
-    });
-  }
-
-  @Get('domains/:domainId/dmarc/sources')
-  @ApiOperation({ summary: 'List classified DMARC sending sources for domain' })
-  async getDmarcSources(
-    @CurrentUser() ctx: AuthenticatedContext,
-    @Param('domainId', new ParseUUIDPipe()) domainId: string,
-    @Query() query: PaginationQueryDto,
-  ) {
-    return this.dmarcService.listSources(ctx.userId, domainId, {
-      page: query.page,
-      limit: query.limit,
-    });
-  }
-
-  @Get('domains/:domainId/dmarc/summary')
-  @ApiOperation({ summary: 'Get DMARC aggregate summary for domain' })
-  async getDmarcSummary(
-    @CurrentUser() ctx: AuthenticatedContext,
-    @Param('domainId', new ParseUUIDPipe()) domainId: string,
-    @Query() query: PaginationQueryDto,
-  ) {
-    return this.dmarcService.getSummary(ctx.userId, domainId, {
       page: query.page,
       limit: query.limit,
     });

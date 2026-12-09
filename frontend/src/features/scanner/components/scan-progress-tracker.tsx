@@ -318,6 +318,9 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
           <h2 className="text-[20px] font-semibold leading-[28px] tracking-[-0.15px] text-on-surface">
             {progressHeadline}
           </h2>
+          <p className="sr-only" role="status" aria-live="polite">
+            {statusMessage}
+          </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-pass-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-pass-container">

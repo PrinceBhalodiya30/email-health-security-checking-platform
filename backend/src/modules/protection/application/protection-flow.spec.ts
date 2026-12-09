@@ -1,6 +1,4 @@
-import { createHmac } from 'node:crypto';
-import { deflateRawSync } from 'node:zlib';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
@@ -16,10 +14,6 @@ import {
 import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { RedisService } from '../../../infrastructure/redis/redis.service';
 import { sha256Hex } from '../../auth/domain/auth.types';
-import { DmarcSourceAnalysisService } from '../../dmarc/application/dmarc-source-analysis.service';
-import { DmarcXmlParserService } from '../../dmarc/application/dmarc-xml-parser.service';
-import { DmarcService } from '../../dmarc/application/dmarc.service';
-import { DmarcInboundAdapter } from '../../dmarc/infrastructure/dmarc-inbound.adapter';
 import { DomainVerificationMaintenanceService } from '../../domains/application/domain-verification-maintenance.service';
 import { DomainVerificationService } from '../../domains/application/domain-verification.service';
 import { DomainsService } from '../../domains/application/domains.service';
@@ -27,22 +21,6 @@ import { MonitoringChangeDetectorService } from '../../monitoring/application/mo
 import { MonitoringService } from '../../monitoring/application/monitoring.service';
 import { NotificationsService } from '../../notifications/application/notifications.service';
 import { ScanOrchestratorService } from '../../scanner/application/scan-orchestrator.service';
-
-function makeMinimalZip(filename: string, content: Buffer): Buffer {
-  const compressed = deflateRawSync(content);
-  const nameBuf = Buffer.from(filename, 'utf8');
-  const header = Buffer.alloc(30 + nameBuf.length);
-  header.writeUInt32LE(0x04034b50, 0);
-  header.writeUInt16LE(20, 4);
-  header.writeUInt16LE(0, 6);
-  header.writeUInt16LE(8, 8);
-  header.writeUInt32LE(compressed.length, 18);
-  header.writeUInt32LE(content.length, 22);
-  header.writeUInt16LE(nameBuf.length, 26);
-  header.writeUInt16LE(0, 28);
-  nameBuf.copy(header, 30);
-  return Buffer.concat([header, compressed]);
-}
 
 describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
   it('prevents cross-org claim on already verified domain and supports challenge regeneration', async () => {
@@ -241,109 +219,6 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
     await expect(monitoring.executeMonitoringRun('mon-1')).resolves.toEqual({
       outcome: 'skipped_concurrent_lock',
     });
-  });
-
-  it('parses ZIP DMARC attachments, rejects unconfigured inbound webhooks, and classifies suspicious sources', async () => {
-    const xml = `<?xml version="1.0"?><feedback><report_metadata><org_name>google.com</org_name><report_id>zip-1</report_id><date_range><begin>1730000000</begin><end>1730086400</end></date_range></report_metadata><policy_published><domain>mystore.com</domain><p>reject</p></policy_published><record><row><source_ip>198.51.100.77</source_ip><count>25</count><policy_evaluated><disposition>reject</disposition><dkim>fail</dkim><spf>fail</spf></policy_evaluated></row><identifiers><header_from>mystore.com</header_from></identifiers></record></feedback>`;
-    const zipBuf = makeMinimalZip('report.xml', Buffer.from(xml, 'utf8'));
-
-    const parser = new DmarcXmlParserService();
-    const parsed = parser.parseAttachment(zipBuf, 'google!mystore.com!1!2.zip');
-    expect(parsed.reportId).toBe('zip-1');
-    expect(parsed.records[0].sourceIp).toBe('198.51.100.77');
-
-    // Rejects non-xml inside zip
-    const badZip = makeMinimalZip('malware.exe', Buffer.from('MZ', 'utf8'));
-    expect(() => parser.parseAttachment(badZip, 'bad.zip')).toThrow(
-      BadRequestException,
-    );
-
-    // Inbound adapter verification
-    const secret = 'super-secret-webhook-key';
-    const config = {
-      get: jest.fn((key: string, def?: unknown) => {
-        const map: Record<string, string> = {
-          DMARC_INBOUND_PROVIDER: 'webhook',
-          DMARC_REPORTING_DOMAIN: 'dmarc.emailhealth.test',
-          DMARC_INBOUND_WEBHOOK_SECRET: secret,
-        };
-        return map[key] ?? def;
-      }),
-    } as unknown as ConfigService;
-
-    const adapter = new DmarcInboundAdapter(config);
-    expect(adapter.isConfigured()).toBe(true);
-    expect(
-      adapter.extractTokenFromRecipient(
-        'dmarc+0123456789abcdef0123456789abcdef@dmarc.emailhealth.test',
-      ),
-    ).toBe('0123456789abcdef0123456789abcdef');
-
-    const body = '{"recipient":"x"}';
-    const sig = createHmac('sha256', secret).update(body).digest('hex');
-    expect(adapter.verifyWebhookSignature(sig, body)).toBe(true);
-    expect(adapter.verifyWebhookSignature('bad-sig', body)).toBe(false);
-
-    // Unconfigured setup check
-    const unconfiguredAdapter = new DmarcInboundAdapter({
-      get: jest.fn((_k: string, def?: unknown) => def),
-    } as unknown as ConfigService);
-    const dmarcService = new DmarcService(
-      {
-        domains: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'dom-1',
-            name: 'mystore.com',
-            verified_at: new Date(),
-            dmarc_rua_token: 'abc123',
-            dmarc_rua_rotated_at: null,
-          }),
-        },
-      } as unknown as PrismaService,
-      parser,
-      {} as DomainVerificationService,
-      {
-        get: jest.fn((_k: string, def?: unknown) => def),
-      } as unknown as ConfigService,
-      undefined,
-      unconfiguredAdapter,
-    );
-
-    const setup = await dmarcService.getSetup('u-1', 'dom-1');
-    expect(setup.inboundConfigured).toBe(false);
-    expect(setup.operationalStatus).toBe('NOT_CONFIGURED');
-
-    // Source analysis
-    const createAlert = jest.fn().mockResolvedValue({ id: 'alert-dmarc-1' });
-    const dispatchAlertMock = jest.fn().mockResolvedValue(1);
-    const notify = {
-      dispatchAlertNotifications: dispatchAlertMock,
-    } as unknown as NotificationsService;
-    const analysis = new DmarcSourceAnalysisService(
-      {
-        dmarc_sending_sources: {
-          findUnique: jest.fn().mockResolvedValue(null),
-          upsert: jest.fn().mockResolvedValue({}),
-        },
-        alerts: {
-          findUnique: jest.fn().mockResolvedValue(null),
-          create: createAlert,
-        },
-      } as unknown as PrismaService,
-      config,
-      notify,
-    );
-
-    const analyzed = await analysis.analyzeReportSources({
-      domainId: 'dom-1',
-      userId: 'u-1',
-      domainName: 'mystore.com',
-      dmarcReportId: 'rep-1',
-      records: parsed.records,
-    });
-    expect(analyzed[0].classification).toBe('SUSPICIOUS_SOURCE');
-    expect(createAlert).toHaveBeenCalled();
-    expect(dispatchAlertMock).toHaveBeenCalledWith('alert-dmarc-1');
   });
 
   it('handles verification maintenance: ignores transient DNS errors and suspends after grace period', async () => {

@@ -44,57 +44,6 @@ export interface MonitoringFindingItem {
   createdAt: string;
 }
 
-export interface DmarcSetupResponse {
-  domainId: string;
-  domain: string;
-  isVerified: boolean;
-  ruaAddress: string | null;
-  ruaValue: string | null;
-  suggestedDmarcRecord: string | null;
-  rotatedAt: string | null;
-  inboundConfigured: boolean;
-  inboundProvider: string;
-  operationalStatus: 'OPERATIONAL' | 'NOT_CONFIGURED';
-  statusNote: string;
-}
-
-export interface DmarcReportListItem {
-  id: string;
-  domain: string;
-  orgName: string;
-  reportId: string;
-  dateBegin: string;
-  dateEnd: string;
-  policy: {
-    p?: string | null;
-    sp?: string | null;
-    pct?: number | null;
-  } | null;
-  recordCount: number;
-  alignedCount: number;
-  failedCount: number;
-  processedAt: string;
-}
-
-export interface DmarcSendingSourceItem {
-  id: string;
-  sourceIp: string;
-  classification:
-    | 'KNOWN_LEGITIMATE'
-    | 'NEW_SOURCE'
-    | 'AUTHENTICATION_FAILURE'
-    | 'SUSPICIOUS_SOURCE'
-    | 'UNCLASSIFIED';
-  totalMessages: number;
-  spfPassCount: number;
-  dkimPassCount: number;
-  dmarcAlignedCount: number;
-  failedCount: number;
-  firstSeenAt: string;
-  lastSeenAt: string;
-  evidence: Record<string, unknown> | null;
-}
-
 export function fetchDomainVerificationStatus(
   domainId: string,
 ): Promise<DomainVerificationStatusResponse> {
@@ -125,68 +74,6 @@ export function fetchMonitoringFindings(
   return apiRequest<PaginatedResponse<MonitoringFindingItem>>(
     `/domains/${domainId}/monitoring/findings?page=${page}&limit=${limit}`,
   );
-}
-
-export function fetchDmarcSetup(domainId: string): Promise<DmarcSetupResponse> {
-  return apiRequest<DmarcSetupResponse>(`/domains/${domainId}/dmarc/setup`);
-}
-
-export function rotateDmarcSetup(
-  domainId: string,
-): Promise<DmarcSetupResponse> {
-  return apiRequest<DmarcSetupResponse>(
-    `/domains/${domainId}/dmarc/setup/rotate`,
-    { method: 'POST' },
-  );
-}
-
-export function fetchDmarcReports(
-  domainId: string,
-  page: number,
-  limit = 10,
-): Promise<PaginatedResponse<DmarcReportListItem>> {
-  return apiRequest<PaginatedResponse<DmarcReportListItem>>(
-    `/domains/${domainId}/dmarc/reports?page=${page}&limit=${limit}`,
-  );
-}
-
-export function fetchDmarcSources(
-  domainId: string,
-  page: number,
-  limit = 20,
-): Promise<PaginatedResponse<DmarcSendingSourceItem>> {
-  return apiRequest<PaginatedResponse<DmarcSendingSourceItem>>(
-    `/domains/${domainId}/dmarc/sources?page=${page}&limit=${limit}`,
-  );
-}
-
-export type DmarcSourceClassification =
-  | 'KNOWN_LEGITIMATE'
-  | 'NEW_SOURCE'
-  | 'AUTHENTICATION_FAILURE'
-  | 'SUSPICIOUS_SOURCE'
-  | 'UNCLASSIFIED';
-
-export function deleteDmarcReport(domainId: string, reportId: string) {
-  return apiRequest<{ id: string; deleted: boolean }>(
-    `/domains/${domainId}/dmarc/reports/${reportId}`,
-    { method: 'DELETE' },
-  );
-}
-
-export function updateDmarcSourceClassification(
-  domainId: string,
-  sourceId: string,
-  classification: DmarcSourceClassification,
-) {
-  return apiRequest<{
-    id: string;
-    sourceIp: string;
-    classification: DmarcSourceClassification;
-  }>(`/domains/${domainId}/dmarc/sources/${sourceId}`, {
-    method: 'PATCH',
-    body: { classification },
-  });
 }
 
 export type LookalikeStatus =

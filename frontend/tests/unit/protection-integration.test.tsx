@@ -1,11 +1,7 @@
 import {
-  fetchDmarcReports,
-  fetchDmarcSetup,
-  fetchDmarcSources,
   fetchDomainVerificationStatus,
   fetchMonitoringFindings,
   regenerateDomainVerificationChallenge,
-  rotateDmarcSetup,
 } from '@/features/protection/api/protection.api';
 import { ApiError } from '@/lib/api/client';
 
@@ -65,62 +61,16 @@ describe('Protection API Integration', () => {
     );
   });
 
-  it('fetches monitoring findings, DMARC setup/reports/sources, and rotates DMARC token', async () => {
-    (global.fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ items: [], total: 0, page: 1, limit: 10 }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          domainId: 'dom-1',
-          domain: 'mystore.com',
-          isVerified: true,
-          ruaAddress: null,
-          ruaValue: null,
-          suggestedDmarcRecord: null,
-          rotatedAt: null,
-          inboundConfigured: false,
-          inboundProvider: 'none',
-          operationalStatus: 'NOT_CONFIGURED',
-          statusNote: 'Not configured',
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          domainId: 'dom-1',
-          domain: 'mystore.com',
-          isVerified: true,
-          ruaAddress: 'dmarc+new@dmarc.test',
-          ruaValue: 'mailto:dmarc+new@dmarc.test',
-          suggestedDmarcRecord: 'v=DMARC1; p=none; rua=mailto:dmarc+new@dmarc.test',
-          rotatedAt: '2026-12-07T00:00:00Z',
-          inboundConfigured: true,
-          inboundProvider: 'webhook',
-          operationalStatus: 'OPERATIONAL',
-          statusNote: 'Configured',
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ items: [], total: 0, page: 1, limit: 10 }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ items: [], total: 0, page: 1, limit: 20 }),
-      });
-
+  it('fetches monitoring findings', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ items: [], total: 0, page: 1, limit: 10 }),
+    });
     await fetchMonitoringFindings('dom-1', 1, 10);
-    const setup = await fetchDmarcSetup('dom-1');
-    expect(setup.operationalStatus).toBe('NOT_CONFIGURED');
-
-    const rotated = await rotateDmarcSetup('dom-1');
-    expect(rotated.ruaAddress).toBe('dmarc+new@dmarc.test');
-
-    await fetchDmarcReports('dom-1', 1, 10);
-    await fetchDmarcSources('dom-1', 1, 20);
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/domains/dom-1/monitoring/findings?page=1&limit=10'),
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('propagates ApiError on forbidden or rate-limited responses', async () => {

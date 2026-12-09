@@ -26,7 +26,6 @@ model alerts {
   lifecycle_status                            alert_lifecycle_status @default(OPEN)
   recommended_action                          String?
   related_scan_id                             String?
-  related_dmarc_report_id                     String?
   cooldown_until                              DateTime?              @db.Timestamptz(6)
   acknowledged_at                             DateTime?              @db.Timestamptz(6)
   acknowledged_by_user_id                     String?
@@ -73,58 +72,6 @@ model blocklist_cache {
   expires_at DateTime @db.Timestamptz(6)
 
   @@index([expires_at], map: "blocklist_cache_expires_idx")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model dmarc_report_records {
-  id                String            @id @default(dbgenerated("(gen_random_uuid())::text"))
-  dmarc_report_id   String
-  source_ip         String            @db.Inet
-  count             Int
-  disposition       dmarc_disposition
-  dkim_aligned      Boolean
-  spf_aligned       Boolean
-  dkim_result       String?
-  spf_result        String?
-  dkim_domain       String?           @db.Citext
-  dkim_selector     String?
-  spf_domain        String?           @db.Citext
-  header_from       String?           @db.Citext
-  envelope_from     String?           @db.Citext
-  reverse_dns       String?
-  sender_service_id String?
-  is_suspicious     Boolean           @default(false)
-  dmarc_reports     dmarc_reports     @relation(fields: [dmarc_report_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  sender_services   sender_services?  @relation(fields: [sender_service_id], references: [id], onUpdate: NoAction)
-
-  @@index([source_ip], map: "dmarc_report_records_ip_idx")
-  @@index([dmarc_report_id], map: "dmarc_report_records_report_idx")
-  @@index([sender_service_id], map: "dmarc_report_records_service_idx")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model dmarc_reports {
-  id                   String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
-  domain_id            String?
-  domain               String                 @db.Citext
-  org_name             String                 @default("")
-  report_id            String
-  date_begin           DateTime               @db.Timestamptz(6)
-  date_end             DateTime               @db.Timestamptz(6)
-  policy               Json?
-  record_count         Int                    @default(0)
-  aligned_count        Int                    @default(0)
-  failed_count         Int                    @default(0)
-  raw_xml              String?
-  raw_purged_at        DateTime?              @db.Timestamptz(6)
-  processed_at         DateTime               @default(now()) @db.Timestamptz(6)
-  created_at           DateTime               @default(now()) @db.Timestamptz(6)
-  dmarc_report_records dmarc_report_records[]
-  domains              domains?               @relation(fields: [domain_id, domain], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
-
-  @@unique([domain, org_name, report_id])
-  @@index([domain, date_begin(sort: Desc)], map: "dmarc_reports_begin_idx")
-  @@index([domain_id])
 }
 
 model dns_records {
@@ -174,7 +121,6 @@ model domains {
   verified_at                                                   DateTime?                  @db.Timestamptz(6)
   dns_provider                                                  String?
   mail_provider                                                 String?
-  dmarc_rua_token                                               String                     @unique @default(dbgenerated("replace((gen_random_uuid())::text, '-'::text, ''::text)"))
   current_score                                                 Int?                       @db.SmallInt
   current_grade                                                 grade?
   last_scan_id                                                  String?
@@ -187,11 +133,7 @@ model domains {
   verification_failure_count                                    Int                        @default(0)
   verification_grace_until                                      DateTime?                  @db.Timestamptz(6)
   last_verification_checked_at                                  DateTime?                  @db.Timestamptz(6)
-  dmarc_rua_rotated_at                                          DateTime?                  @db.Timestamptz(6)
   alerts                                                        alerts[]
-  dmarc_report_ingestions                                       dmarc_report_ingestions[]
-  dmarc_reports                                                 dmarc_reports[]
-  dmarc_sending_sources                                         dmarc_sending_sources[]
   domain_verifications                                          domain_verifications[]
   scans_domains_last_scan_idToscans                             scans?                     @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
   users                                                         users?                     @relation(fields: [user_id], references: [id], onUpdate: NoAction)
@@ -802,8 +744,6 @@ model sender_services {
   active                Boolean                 @default(true)
   created_at            DateTime                @default(now()) @db.Timestamptz(6)
   updated_at            DateTime                @default(now()) @db.Timestamptz(6)
-  dmarc_report_records  dmarc_report_records[]
-  dmarc_sending_sources dmarc_sending_sources[]
   sending_sources       sending_sources[]
 }
 
@@ -1006,44 +946,6 @@ model users {
   @@index([role])
 }
 
-model dmarc_report_ingestions {
-  id                String    @id @default(dbgenerated("(gen_random_uuid())::text"))
-  domain_id         String?
-  provider          String
-  recipient_address String?
-  status            String
-  attachment_count  Int       @default(0)
-  error             String?
-  received_at       DateTime  @default(now()) @db.Timestamptz(6)
-  processed_at      DateTime? @db.Timestamptz(6)
-  domains           domains?  @relation(fields: [domain_id], references: [id], onUpdate: NoAction)
-
-  @@index([domain_id, received_at(sort: Desc)], map: "dmarc_report_ingestions_domain_idx")
-}
-
-model dmarc_sending_sources {
-  id                  String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
-  domain_id           String
-  source_ip           String                      @db.Inet
-  classification      dmarc_source_classification @default(UNCLASSIFIED)
-  sender_service_id   String?
-  total_messages      Int                         @default(0)
-  spf_pass_count      Int                         @default(0)
-  dkim_pass_count     Int                         @default(0)
-  dmarc_aligned_count Int                         @default(0)
-  failed_count        Int                         @default(0)
-  first_seen_at       DateTime                    @default(now()) @db.Timestamptz(6)
-  last_seen_at        DateTime                    @default(now()) @db.Timestamptz(6)
-  evidence            Json?
-  created_at          DateTime                    @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime                    @default(now()) @db.Timestamptz(6)
-  domains             domains                     @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  sender_services     sender_services?            @relation(fields: [sender_service_id], references: [id], onUpdate: NoAction)
-
-  @@unique([domain_id, source_ip], map: "dmarc_sending_sources_domain_ip_key")
-  @@index([domain_id, classification], map: "dmarc_sending_sources_classification_idx")
-}
-
 model monitoring_findings {
   id                    String                            @id @default(dbgenerated("(gen_random_uuid())::text"))
   monitoring_domain_id  String
@@ -1087,8 +989,6 @@ enum alert_type {
   FORGOTTEN_SERVICE
   RECOVERED
   VERIFICATION_LOST
-  DMARC_VOLUME_ANOMALY
-  NEW_SENDING_SOURCE
 }
 
 enum artifact_status {
@@ -1144,12 +1044,6 @@ enum check_type {
   CAA
   DOMAIN_EXPIRY
   FORGOTTEN_SERVICES
-}
-
-enum dmarc_disposition {
-  NONE
-  QUARANTINE
-  REJECT
 }
 
 enum fix_timing {
@@ -1307,14 +1201,6 @@ enum alert_lifecycle_status {
   ACKNOWLEDGED
   RESOLVED
   DISMISSED
-}
-
-enum dmarc_source_classification {
-  KNOWN_LEGITIMATE
-  NEW_SOURCE
-  AUTHENTICATION_FAILURE
-  SUSPICIOUS_SOURCE
-  UNCLASSIFIED
 }
 
 enum domain_verification_status {

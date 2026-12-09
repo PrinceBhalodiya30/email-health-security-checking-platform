@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
@@ -223,13 +223,14 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                 <Radar className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Scan</span>
               </Button>
-              <Link href={`/dashboard/domains/${dom.id}`}>
-                <Button size="sm" variant="secondary">
-                  <span>
-                    {dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
+              <Link
+                href={`/dashboard/domains/${dom.id}`}
+                className={getButtonClassName('secondary', 'sm')}
+              >
+                <span>
+                  {dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
               <button
                 type="button"
@@ -287,10 +288,17 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             setErrorMsg(null);
             addMutation.mutate();
           }}
-          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4"
+          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4 sm:items-end"
         >
           <div className="min-w-0">
+            <label
+              htmlFor="managed-domain-input"
+              className="mb-1.5 block text-[12px] font-semibold text-on-surface-subtle"
+            >
+              Domain
+            </label>
             <input
+              id="managed-domain-input"
               type="text"
               required
               value={domainInput}
@@ -314,20 +322,28 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               </p>
             )}
           </div>
-          <input
-            type="text"
-            value={dnsProvider}
-            onChange={(e) => setDnsProvider(e.target.value)}
-            placeholder="DNS Host (e.g. Cloudflare)"
-            className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-          />
-          <input
-            type="text"
-            value={mailProvider}
-            onChange={(e) => setMailProvider(e.target.value)}
-            placeholder="Mail Host (e.g. Google)"
-            className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-          />
+          <label className="min-w-0 flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+            <span>DNS Provider</span>
+            <input
+              id="managed-domain-dns-provider"
+              type="text"
+              value={dnsProvider}
+              onChange={(e) => setDnsProvider(e.target.value)}
+              placeholder="DNS Host (e.g. Cloudflare)"
+              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface focus:border-primary focus:outline-none"
+            />
+          </label>
+          <label className="min-w-0 flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+            <span>Mail Provider</span>
+            <input
+              id="managed-domain-mail-provider"
+              type="text"
+              value={mailProvider}
+              onChange={(e) => setMailProvider(e.target.value)}
+              placeholder="Mail Host (e.g. Google)"
+              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface focus:border-primary focus:outline-none"
+            />
+          </label>
           <Button type="submit" disabled={addMutation.isPending}>
             {addMutation.isPending ? 'Adding...' : 'Add Domain'}
           </Button>

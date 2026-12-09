@@ -10,10 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { StatusBadge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';
+import { useDialogFocusTrap } from '@/lib/hooks/use-dialog-focus-trap';
 
 export interface ScanComparisonSummary {
   scanId: string;
@@ -194,15 +196,14 @@ export function ScanComparisonDrawer({
   onClose: () => void;
 }>) {
   const [activeTab, setActiveTab] = useState<DiffTab>('resolved');
+  const [mounted, setMounted] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    globalThis.addEventListener('keydown', onKey);
-    return () => globalThis.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    setMounted(true);
+  }, []);
+
+  useDialogFocusTrap(open && mounted, drawerRef, onClose);
 
   const compareQuery = useQuery({
     queryKey: ['scan-compare', baselineScanId, targetScanId],
@@ -215,24 +216,27 @@ export function ScanComparisonDrawer({
       ),
   });
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   const data = compareQuery.data;
   const resolvedCount = data?.findingsDiff.resolved.length ?? 0;
   const addedCount = data?.findingsDiff.added.length ?? 0;
   const unchangedCount = data?.findingsDiff.unchanged.length ?? 0;
 
-  return (
+  return createPortal(
     <div
+      data-modal-portal="true"
       className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[1px]"
       role="presentation"
       onClick={onClose}
     >
       <div
+        ref={drawerRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="compare-drawer-title"
-        className="flex h-full w-full max-w-2xl flex-col border-l border-outline-subtle bg-surface shadow-2xl"
+        className="flex h-full w-full max-w-2xl flex-col border-l border-outline-subtle bg-surface shadow-2xl outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
@@ -458,11 +462,12 @@ export function ScanComparisonDrawer({
         {/* Sticky Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-outline-subtle bg-surface px-6 py-4">
           {targetScanId ? (
-            <Link href={`/dashboard/fix-wizard/${targetScanId}`}>
-              <Button size="sm">
-                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Open Fix Wizard</span>
-              </Button>
+            <Link
+              href={`/dashboard/fix-wizard/${targetScanId}`}
+              className={getButtonClassName('primary', 'sm')}
+            >
+              <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Open Fix Wizard</span>
             </Link>
           ) : (
             <span />
@@ -472,6 +477,7 @@ export function ScanComparisonDrawer({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
