@@ -18,9 +18,42 @@ import {
   isDnsNotFoundError,
 } from './checker.constants';
 
-const MAX_DKIM_SELECTORS = 20;
+const MAX_DKIM_SELECTORS = 40;
 const MAX_SPF_INCLUDE_DEPTH = 6;
 const MAX_SPF_INCLUDE_LOOKUPS = 15;
+
+export const DEFAULT_DKIM_SELECTORS = [
+  'default',
+  'google',
+  'selector1',
+  'selector2',
+  'k1',
+  'k2',
+  'k3',
+  'kl',
+  'kl2',
+  's1',
+  's2',
+  'smtpapi',
+  'dkim',
+  'dkim1',
+  'mail',
+  'zoho',
+  'sig1',
+  'cm',
+  'mandrill',
+  'everlytickey1',
+  'mxvault',
+  'protonmail',
+  'protonmail2',
+  'protonmail3',
+  'scph0118',
+  'mimecast',
+  'pp',
+  'hubspot',
+  'hs1',
+  'hs2',
+] as const;
 
 const SPF_SENDER_SELECTOR_MAP = SENDER_PLATFORMS;
 
@@ -69,7 +102,7 @@ export class DkimChecker implements DomainChecker {
     const observedAt = new Date();
     const rawSelectors = this.configService.get<string>(
       'DKIM_SELECTORS',
-      'default,google,selector1,selector2,k1,s1,s2,dkim,mail,zoho',
+      DEFAULT_DKIM_SELECTORS.join(','),
     );
     const defaultSelectors = rawSelectors
       .split(',')
@@ -104,6 +137,85 @@ export class DkimChecker implements DomainChecker {
     return summary.foundSelectors.length === 0
       ? this.buildNoSelectorResult(resultContext, summary)
       : this.buildFoundSelectorResult(resultContext, summary);
+  }
+
+  async checkCustomSelector(
+    domain: string,
+    rawSelector: string,
+  ): Promise<{
+    selector: string;
+    fqdn: string;
+    status: 'VALID' | 'INVALID_KEY' | 'REVOKED' | 'NOT_FOUND' | 'DNS_ERROR';
+    validKey: boolean;
+    keyType: string | null;
+    keyBits: number | null;
+    record: string | null;
+    detail: string;
+  }> {
+    const selector = rawSelector.trim().toLowerCase();
+    const fqdn = `${selector}._domainkey.${domain}`;
+    const outcome = await this.lookupSelector(selector, domain);
+    if (outcome.transientError) {
+      return {
+        selector,
+        fqdn,
+        status: 'DNS_ERROR',
+        validKey: false,
+        keyType: null,
+        keyBits: null,
+        record: null,
+        detail: `DNS lookup failed (${outcome.transientError}). Could not verify selector.`,
+      };
+    }
+    if (!outcome.found) {
+      return {
+        selector,
+        fqdn,
+        status: 'NOT_FOUND',
+        validKey: false,
+        keyType: null,
+        keyBits: null,
+        record: null,
+        detail: `No DKIM public key TXT record found at ${fqdn}.`,
+      };
+    }
+    const found = outcome.found;
+    if (found.revoked) {
+      return {
+        selector,
+        fqdn,
+        status: 'REVOKED',
+        validKey: false,
+        keyType: found.keyType,
+        keyBits: found.keyBits,
+        record: found.record,
+        detail: `DKIM selector ${selector} has an empty public key (p=), which revokes it.`,
+      };
+    }
+    if (!found.validKey) {
+      return {
+        selector,
+        fqdn,
+        status: 'INVALID_KEY',
+        validKey: false,
+        keyType: found.keyType,
+        keyBits: found.keyBits,
+        record: found.record,
+        detail:
+          found.keyNote ??
+          `DKIM record found at ${fqdn}, but the public key is invalid.`,
+      };
+    }
+    return {
+      selector,
+      fqdn,
+      status: 'VALID',
+      validKey: true,
+      keyType: found.keyType,
+      keyBits: found.keyBits,
+      record: found.record,
+      detail: `Valid ${found.keyType?.toUpperCase() ?? 'DKIM'}${found.keyBits ? ` (${found.keyBits}-bit)` : ''} public key found at ${fqdn}.`,
+    };
   }
 
   private buildNoSelectorResult(

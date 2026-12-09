@@ -215,6 +215,15 @@ export class NodeDnsAdapter implements DnsResolver {
     );
   }
 
+  async resolvePtr(
+    ip: string,
+    timeoutMs = this.defaultTimeoutMs,
+  ): Promise<string[]> {
+    return this.withTransientRetry(() =>
+      this.execute(dns.reverse(ip), timeoutMs),
+    );
+  }
+
   async resolveA(
     hostname: string,
     timeoutMs = this.defaultTimeoutMs,

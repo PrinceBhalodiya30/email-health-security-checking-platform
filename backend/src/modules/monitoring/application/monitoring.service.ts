@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
-  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -69,16 +68,6 @@ export class MonitoringService {
       where: { domain_id: domainRow.id, user_id: userId },
     });
 
-    if (
-      existing?.active &&
-      (existing.status === 'ACTIVE' ||
-        existing.status === 'PENDING_INITIAL_SCAN')
-    ) {
-      throw new ConflictException(
-        `Monitoring is already active for ${domainRow.name}.`,
-      );
-    }
-
     const effectiveInterval =
       intervalHours ??
       this.configService?.get<number>('MONITORING_INTERVAL_HOURS', 24) ??
@@ -128,7 +117,12 @@ export class MonitoringService {
     });
 
     // Enqueue initial baseline scan asynchronously via BullMQ Worker
-    if (typeof this.monitoringQueue?.add === 'function') {
+    const alreadyActive =
+      existing?.active &&
+      (existing.status === 'ACTIVE' ||
+        existing.status === 'PENDING_INITIAL_SCAN');
+
+    if (!alreadyActive && typeof this.monitoringQueue?.add === 'function') {
       const idempotencyKey = `monitor-init-${record.id}-${now.getTime()}`;
       try {
         await this.monitoringQueue.add(
@@ -272,6 +266,15 @@ export class MonitoringService {
         orderBy: { created_at: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
+        include: {
+          scans: {
+            select: {
+              score_delivery: true,
+              score_security: true,
+              completed_at: true,
+            },
+          },
+        },
       }),
       this.prisma.monitoring_history.count({ where }),
     ]);
@@ -284,6 +287,8 @@ export class MonitoringService {
         grade: h.grade,
         state: h.state,
         changes: h.changes,
+        deliveryScore: h.scans?.score_delivery ?? null,
+        securityScore: h.scans?.score_security ?? null,
         createdAt: h.created_at.toISOString(),
       })),
       total,
@@ -404,8 +409,7 @@ export class MonitoringService {
         },
       });
 
-      const domainRow =
-        monitor?.domains_monitoring_domains_domain_idTodomains;
+      const domainRow = monitor?.domains_monitoring_domains_domain_idTodomains;
       if (
         !monitor?.active ||
         monitor.status === 'PAUSED' ||
@@ -469,6 +473,20 @@ export class MonitoringService {
       const previousSnapshot =
         (monitor.last_good_state as MonitoredObservationSnapshot | null) ??
         null;
+      const nameserverRows = await this.prisma.dns_records.findMany({
+        where: {
+          scan_id: scan.id,
+          record_type: 'NS',
+        },
+        select: { answers: true },
+      });
+      const nameservers = nameserverRows
+        .flatMap((row) => row.answers as unknown[])
+        .filter((answer): answer is string => typeof answer === 'string')
+        .map((answer) => answer.toLowerCase().replace(/\.$/, '').trim())
+        .filter((answer) => answer.length > 0)
+        .filter((answer, index, all) => all.indexOf(answer) === index)
+        .sort();
 
       // Never overwrite a valid baseline with an incomplete/failed scan
       const changes = isScanFailed
@@ -477,6 +495,15 @@ export class MonitoringService {
       const nextSnapshot = isScanFailed
         ? previousSnapshot
         : this.changeDetector.buildSnapshot(checkerResults, previousSnapshot);
+      if (!isScanFailed && nameservers.length > 0) {
+        if (!nextSnapshot) {
+          throw new Error('Monitoring snapshot could not be initialized.');
+        }
+        nextSnapshot.NAMESERVERS = {
+          status: 'PASS',
+          normalizedValue: nameservers.join(', '),
+        };
+      }
       const availabilityGaps =
         this.changeDetector.detectAvailabilityGaps(checkerResults);
 
@@ -553,7 +580,10 @@ export class MonitoringService {
 
       if (
         !isScanFailed &&
-        (changes.length > 0 || newlyObservedLookalikes.length > 0)
+        (changes.length > 0 ||
+          newlyObservedLookalikes.length > 0 ||
+          monitor.current_score !== null ||
+          nameservers.length > 0)
       ) {
         const changeAlertIds =
           changes.length > 0
@@ -577,10 +607,51 @@ export class MonitoringService {
                 newlyObservedLookalikes,
               )
             : [];
+        const scoreAlertIds =
+          typeof score === 'number' && monitor.current_score !== null
+            ? await this.createScoreChangeAlerts(
+                monitor.id,
+                monitor.domain_id,
+                monitor.user_id,
+                monitor.name,
+                scan.id,
+                monitor.current_score,
+                score,
+              )
+            : [];
+        const nameserverAlertIds =
+          nameservers.length > 0
+            ? await this.createNameserverChangeAlert(
+                monitor.id,
+                monitor.domain_id,
+                monitor.user_id,
+                monitor.name,
+                scan.id,
+                previousSnapshot?.NAMESERVERS?.normalizedValue ?? null,
+                nameservers.join(', '),
+              )
+            : [];
+        const expiryAlertIds = await this.createExpiryThresholdAlerts(
+          monitor.id,
+          monitor.domain_id,
+          monitor.user_id,
+          monitor.name,
+          scan.id,
+          checkerResults,
+        );
 
         await Promise.all(
-          [...changeAlertIds, ...lookalikeAlertIds].map((alertId) =>
-            this.notificationsService.dispatchAlertNotifications(alertId),
+          [
+            ...changeAlertIds,
+            ...lookalikeAlertIds,
+            ...scoreAlertIds,
+            ...nameserverAlertIds,
+            ...expiryAlertIds,
+          ].map((alertId) =>
+            Promise.all([
+              this.notificationsService.dispatchAlertNotifications(alertId),
+              this.notificationsService.dispatchWebhookNotifications(alertId),
+            ]),
           ),
         );
       }
@@ -804,6 +875,211 @@ export class MonitoringService {
     return alert.id;
   }
 
+  private async createCustomMonitoringAlert(input: {
+    monitoringDomainId: string;
+    domainId: string;
+    userId: string;
+    domainName: string;
+    scanId: string;
+    dedupeKey: string;
+    type:
+      'SCORE_DROPPED' | 'RECOVERED' | 'DNS_RECORD_CHANGED' | 'DOMAIN_EXPIRING';
+    severity: 'LOW' | 'MEDIUM' | 'HIGH';
+    title: string;
+    body: string;
+    recommendedAction: string;
+    payload: Record<string, unknown>;
+  }): Promise<string | null> {
+    const cooldownMinutes =
+      this.configService?.get<number>('ALERT_COOLDOWN_MINUTES', 1440) ?? 1440;
+    const now = new Date();
+    const cooldownUntil = new Date(now.getTime() + cooldownMinutes * 60 * 1000);
+    const dedupeKey = sha256Hex(
+      `${input.monitoringDomainId}:${input.dedupeKey}`,
+    );
+    const existing = await this.prisma.alerts.findUnique({
+      where: { dedupe_key: dedupeKey },
+    });
+    if (
+      existing &&
+      (!existing.cooldown_until || existing.cooldown_until > now)
+    ) {
+      return null;
+    }
+
+    const alert = existing
+      ? await this.prisma.alerts.update({
+          where: { id: existing.id },
+          data: {
+            lifecycle_status: 'OPEN',
+            status: 'PENDING',
+            title: input.title,
+            body: input.body,
+            recommended_action: input.recommendedAction,
+            related_scan_id: input.scanId,
+            cooldown_until: cooldownUntil,
+            payload: input.payload as Prisma.InputJsonValue,
+          },
+        })
+      : await this.prisma.alerts.create({
+          data: {
+            user_id: input.userId,
+            domain_id: input.domainId,
+            monitoring_domain_id: input.monitoringDomainId,
+            category: 'MONITORING',
+            type: input.type,
+            severity: input.severity,
+            lifecycle_status: 'OPEN',
+            title: input.title,
+            body: input.body,
+            recommended_action: input.recommendedAction,
+            related_scan_id: input.scanId,
+            cooldown_until: cooldownUntil,
+            payload: input.payload as Prisma.InputJsonValue,
+            dedupe_key: dedupeKey,
+          },
+        });
+    return alert.id;
+  }
+
+  private async createScoreChangeAlerts(
+    monitoringDomainId: string,
+    domainId: string,
+    userId: string,
+    domainName: string,
+    scanId: string,
+    previousScore: number,
+    newScore: number,
+  ): Promise<string[]> {
+    const delta = newScore - previousScore;
+    if (Math.abs(delta) < 5) {
+      return [];
+    }
+    const improved = delta >= 5;
+    const alertId = await this.createCustomMonitoringAlert({
+      monitoringDomainId,
+      domainId,
+      userId,
+      domainName,
+      scanId,
+      dedupeKey: `score:${improved ? 'improved' : 'dropped'}:${previousScore}:${newScore}`,
+      type: improved ? 'RECOVERED' : 'SCORE_DROPPED',
+      severity: improved ? 'LOW' : newScore < 70 ? 'HIGH' : 'MEDIUM',
+      title: improved
+        ? `${domainName}: overall score improved`
+        : `${domainName}: overall score dropped`,
+      body: `${domainName} overall score changed from ${previousScore} to ${newScore} (${delta > 0 ? '+' : ''}${delta} points).`,
+      recommendedAction: improved
+        ? 'No action required. Continue monitoring.'
+        : 'Review urgent findings and remediate the checks that caused the score drop.',
+      payload: {
+        previousScore,
+        newScore,
+        delta,
+        change: improved ? 'IMPROVED' : 'DROPPED',
+      },
+    });
+    return alertId ? [alertId] : [];
+  }
+
+  private async createNameserverChangeAlert(
+    monitoringDomainId: string,
+    domainId: string,
+    userId: string,
+    domainName: string,
+    scanId: string,
+    previousNameservers: string | null,
+    newNameservers: string,
+  ): Promise<string[]> {
+    if (!previousNameservers || previousNameservers === newNameservers) {
+      return [];
+    }
+    const alertId = await this.createCustomMonitoringAlert({
+      monitoringDomainId,
+      domainId,
+      userId,
+      domainName,
+      scanId,
+      dedupeKey: `nameservers:${previousNameservers}:${newNameservers}`,
+      type: 'DNS_RECORD_CHANGED',
+      severity: 'MEDIUM',
+      title: `${domainName}: nameserver records changed`,
+      body: `Nameservers for ${domainName} changed from ${previousNameservers} to ${newNameservers}.`,
+      recommendedAction:
+        'Verify that the nameserver change was authorized with your DNS provider or registrar.',
+      payload: {
+        checkType: 'NAMESERVERS',
+        previousValue: previousNameservers,
+        newValue: newNameservers,
+      },
+    });
+    return alertId ? [alertId] : [];
+  }
+
+  private async createExpiryThresholdAlerts(
+    monitoringDomainId: string,
+    domainId: string,
+    userId: string,
+    domainName: string,
+    scanId: string,
+    checkerResults: CheckerResult[],
+  ): Promise<string[]> {
+    const alertIds: string[] = [];
+    for (const checkType of ['DOMAIN_EXPIRY', 'TLS_CERTIFICATE'] as const) {
+      const expiryResult = checkerResults.find(
+        (result) => result.checkType === checkType,
+      );
+      if (!expiryResult) {
+        continue;
+      }
+      const evidence =
+        expiryResult.evidence && typeof expiryResult.evidence === 'object'
+          ? expiryResult.evidence
+          : null;
+      const expiresAt =
+        typeof evidence?.expiresAt === 'string' ? evidence.expiresAt : null;
+      const daysRemaining =
+        typeof evidence?.daysRemaining === 'number'
+          ? evidence.daysRemaining
+          : null;
+      if (
+        !expiresAt ||
+        daysRemaining === null ||
+        expiryResult.logicalStatus === 'NOT_ASSESSED' ||
+        expiryResult.logicalStatus === 'ERROR'
+      ) {
+        continue;
+      }
+
+      for (const threshold of [30, 14, 7, 1]) {
+        if (daysRemaining > threshold) {
+          continue;
+        }
+        const isTls = checkType === 'TLS_CERTIFICATE';
+        const alertId = await this.createCustomMonitoringAlert({
+          monitoringDomainId,
+          domainId,
+          userId,
+          domainName,
+          scanId,
+          dedupeKey: `${checkType.toLowerCase()}:${expiresAt}:${threshold}`,
+          type: 'DOMAIN_EXPIRING',
+          severity: threshold <= 7 ? 'HIGH' : 'MEDIUM',
+          title: `${domainName}: ${isTls ? 'TLS certificate' : 'domain'} expires in ${threshold} days or less`,
+          body: `${domainName} ${isTls ? 'TLS certificate' : 'domain registration'} expires ${expiresAt}; ${daysRemaining} day(s) remain.`,
+          recommendedAction: isTls
+            ? 'Renew or replace the HTTPS certificate and deploy it to the serving host.'
+            : 'Enable or verify domain auto-renewal with the registrar.',
+          payload: { checkType, expiresAt, daysRemaining, threshold },
+        });
+        if (alertId) {
+          alertIds.push(alertId);
+        }
+      }
+    }
+    return alertIds;
+  }
+
   private getMonitoringAlertType(change: DetectedMonitoringChange) {
     if (change.kind === 'RECOVERED') {
       return 'RECOVERED';
@@ -814,6 +1090,8 @@ export class MonitoringService {
       case 'BLOCKLISTS':
         return 'BLOCKLISTED';
       case 'DOMAIN_EXPIRY':
+        return 'DOMAIN_EXPIRING';
+      case 'TLS_CERTIFICATE':
         return 'DOMAIN_EXPIRING';
       case 'FORGOTTEN_SERVICES':
         return 'FORGOTTEN_SERVICE';

@@ -52,6 +52,34 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     return allowlist.includes(email.trim().toLowerCase());
   }
 
+  private async ensurePersonalWorkspace(
+    tx: Prisma.TransactionClient,
+    user: {
+      id: string;
+      name: string | null;
+      active_workspace_id: string | null;
+    },
+  ): Promise<void> {
+    if (user.active_workspace_id) return;
+    const workspace = await tx.workspaces.create({
+      data: {
+        name: user.name?.trim() || 'Personal workspace',
+        workspace_type: 'PERSONAL',
+        created_by_user_id: user.id,
+        members: {
+          create: {
+            user_id: user.id,
+            role: 'OWNER',
+          },
+        },
+      },
+    });
+    await tx.users.update({
+      where: { id: user.id },
+      data: { active_workspace_id: workspace.id },
+    });
+  }
+
   async findUserIdByEmail(email: string): Promise<string | null> {
     const user = await this.prisma.users.findFirst({
       where: { email, deleted_at: null },
@@ -153,6 +181,8 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         });
       }
 
+      await this.ensurePersonalWorkspace(tx, user);
+
       const session = await tx.sessions.create({
         data: {
           user_id: user.id,
@@ -223,6 +253,8 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           },
         });
       }
+
+      await this.ensurePersonalWorkspace(tx, user);
 
       const session = await tx.sessions.create({
         data: {

@@ -177,6 +177,7 @@ export function PublicScanReportView({
       <ScanReportBody
         report={report}
         enteredDomain={enteredDomain}
+        scanToken={token ?? null}
         actions={
           <>
             <Button

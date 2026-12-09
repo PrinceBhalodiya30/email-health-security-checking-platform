@@ -107,9 +107,168 @@ describe('Phase 10 Monitoring', () => {
         'RECOVERED',
       );
     });
+
+    it('detects a new blocklist listing and ignores an unchanged listing', () => {
+      const previous = {
+        BLOCKLISTS: {
+          status: 'PASS',
+          normalizedValue: '0 of 10 checks listed',
+        },
+      };
+
+      const changed = detector.detectChanges(
+        [makeCheckerResult('BLOCKLISTS', 'FAIL', '1 of 10 checks listed')],
+        previous,
+      );
+      expect(changed).toHaveLength(1);
+      expect(changed[0].kind).toBe('DEGRADED');
+
+      const unchanged = detector.detectChanges(
+        [makeCheckerResult('BLOCKLISTS', 'FAIL', '1 of 10 checks listed')],
+        {
+          BLOCKLISTS: {
+            status: 'FAIL',
+            normalizedValue: '1 of 10 checks listed',
+          },
+        },
+      );
+      expect(unchanged).toHaveLength(0);
+    });
   });
 
   describe('MonitoringService', () => {
+    it('returns stored overall, delivery and security scores for score history', async () => {
+      const now = new Date('2026-12-09T12:00:00.000Z');
+      const prisma = {
+        monitoring_domains: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'mon-1' }),
+        },
+        monitoring_history: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'history-1',
+              scan_id: 'scan-1',
+              score: 82,
+              grade: 'B',
+              state: 'HEALTHY',
+              changes: [],
+              created_at: now,
+              scans: {
+                score_delivery: 88,
+                score_security: 76,
+                completed_at: now,
+              },
+            },
+          ]),
+          count: jest.fn().mockResolvedValue(1),
+        },
+      } as unknown as PrismaService;
+      const service = new MonitoringService(
+        prisma,
+        {} as DomainVerificationService,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        {} as Queue<RunMonitoringDomainPayload>,
+      );
+
+      const result = await service.getMonitoringHistory('user-1', 'dom-1', {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(result.items[0]).toEqual(
+        expect.objectContaining({
+          score: 82,
+          deliveryScore: 88,
+          securityScore: 76,
+        }),
+      );
+    });
+
+    it('updates an active schedule to daily or weekly intervals without re-enqueuing a baseline', async () => {
+      const updateMonitoring = jest.fn().mockResolvedValue({
+        id: 'mon-1',
+        domain_id: 'dom-1',
+        name: 'mystore.com',
+        user_id: 'user-1',
+        active: true,
+        status: 'ACTIVE',
+        interval_hours: 168,
+        baseline_scan_id: 'scan-1',
+      });
+      const addQueue = jest.fn();
+      const prisma = {
+        domains: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'dom-1',
+            name: 'mystore.com',
+            user_id: 'user-1',
+            deleted_at: null,
+          }),
+        },
+        monitoring_domains: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'mon-1',
+            domain_id: 'dom-1',
+            name: 'mystore.com',
+            user_id: 'user-1',
+            active: true,
+            status: 'ACTIVE',
+            baseline_scan_id: 'scan-1',
+          }),
+          update: updateMonitoring,
+        },
+        audit_logs: { create: jest.fn().mockResolvedValue({}) },
+      } as unknown as PrismaService;
+      const domainVerification = {
+        assertDomainVerified: jest.fn().mockResolvedValue(undefined),
+      } as unknown as DomainVerificationService;
+
+      const service = new MonitoringService(
+        prisma,
+        domainVerification,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        { add: addQueue } as unknown as Queue<RunMonitoringDomainPayload>,
+      );
+
+      await service.enableMonitoring('dom-1', 'user-1', 168);
+
+      expect(updateMonitoring).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ interval_hours: 168 }),
+        }),
+      );
+      expect(addQueue).not.toHaveBeenCalled();
+    });
+
+    it('selects only active, verified, non-paused domains for due scan ticks', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const prisma = {
+        monitoring_domains: { findMany },
+      } as unknown as PrismaService;
+      const service = new MonitoringService(
+        prisma,
+        {} as DomainVerificationService,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        {} as Queue<RunMonitoringDomainPayload>,
+      );
+
+      await expect(service.enqueueDueMonitoringScans(25)).resolves.toBe(0);
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            active: true,
+            status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
+          }),
+        }),
+      );
+    });
+
     it('blocks enabling monitoring for unverified domains and skips disabled monitoring runs', async () => {
       const domainVerification = {
         assertDomainVerified: jest

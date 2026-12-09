@@ -12,6 +12,8 @@ import { apiRequest } from '@/lib/api/client';
 import {
   clearPendingClaimScan,
   getPendingClaimScan,
+  getPendingInvite,
+  clearPendingInvite,
   getScanToken,
   removeScanToken,
 } from '@/lib/auth/scan-token-store';
@@ -47,11 +49,32 @@ export function DashboardShell({
     }
 
     const pendingClaimScanId = getPendingClaimScan();
-    if (!pendingClaimScanId) {
+    const pendingInviteToken = getPendingInvite();
+    if (!pendingClaimScanId && !pendingInviteToken) return;
+    processedPostAuthRef.current = true;
+
+    if (pendingInviteToken) {
+      clearPendingInvite();
+      void apiRequest<{ workspaceName: string; role: string }>(
+        '/workspaces/invitations/accept',
+        { method: 'POST', body: { token: pendingInviteToken } },
+      )
+        .then((result) => {
+          setPostAuthNotice(
+            `Joined ${result.workspaceName} as ${result.role}.`,
+          );
+          void queryClient.invalidateQueries();
+          router.replace('/dashboard/clients');
+        })
+        .catch((error) => {
+          setPostAuthError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to accept the workspace invitation.',
+          );
+        });
       return;
     }
-
-    processedPostAuthRef.current = true;
 
     const runPostAuth = async () => {
       if (pendingClaimScanId) {

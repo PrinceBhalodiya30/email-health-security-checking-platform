@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DomainValidatorService } from '../../common/domain/domain-validator.service';
 import { RemediationModule } from '../remediation/remediation.module';
+import { ScannerModule } from '../scanner/scanner.module';
 import { CreatePublicScanUseCase } from './application/create-public-scan.use-case';
 import { GetPublicScanReportUseCase } from './application/get-public-scan-report.use-case';
 import { GetPublicScanStatusUseCase } from './application/get-public-scan-status.use-case';
@@ -12,7 +13,7 @@ import { PrismaPublicScanRepository } from './infrastructure/prisma-public-scan.
 import { PublicScansController } from './presentation/public-scans.controller';
 
 @Module({
-  imports: [RemediationModule],
+  imports: [RemediationModule, ScannerModule],
   controllers: [PublicScansController],
   providers: [
     DomainValidatorService,

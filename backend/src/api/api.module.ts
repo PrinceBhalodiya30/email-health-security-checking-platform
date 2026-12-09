@@ -22,6 +22,8 @@ import { PublicScansModule } from '../modules/public-scans/public-scans.module';
 import { RemediationModule } from '../modules/remediation/remediation.module';
 import { ScansModule } from '../modules/scans/scans.module';
 import { UsersModule } from '../modules/users/users.module';
+import { DmarcModule } from '../modules/dmarc/dmarc.module';
+import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
 
 @Module({
   imports: [
@@ -48,6 +50,8 @@ import { UsersModule } from '../modules/users/users.module';
     RemediationModule,
     DiagnosticsExampleModule,
     PublicScansModule,
+    DmarcModule,
+    WorkspacesModule,
   ],
   providers: [
     {

@@ -157,6 +157,105 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
+  it('enforces the 25-domain limit before creating another managed domain', async () => {
+    const prisma = {
+      domains: {
+        count: jest.fn().mockResolvedValue(25),
+        findFirst: jest.fn(),
+        create: jest.fn(),
+      },
+      audit_logs: { create: jest.fn() },
+    } as unknown as PrismaService;
+    const domains = new DomainsService(
+      prisma,
+      new DomainValidatorService(),
+      {} as DomainVerificationService,
+    );
+
+    await expect(
+      domains.addDomain({
+        userId: 'user-1',
+        rawDomain: 'new-store.com',
+      }),
+    ).rejects.toThrow('You can manage up to 25 domains per account.');
+    expect(prisma.domains.create).not.toHaveBeenCalled();
+  });
+
+  it('returns score trends, DMARC policy, urgent fixes and unread alerts for the multi-domain dashboard', async () => {
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    const prisma = {
+      domains: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'dom-1',
+            user_id: 'user-1',
+            name: 'mystore.com',
+            verified_at: now,
+            verification_status: 'VERIFIED',
+            dns_provider: null,
+            mail_provider: null,
+            current_score: 82,
+            current_grade: 'B',
+            created_at: now,
+            alerts: [{ id: 'alert-1' }, { id: 'alert-2' }],
+            scans_scans_domain_idTodomains: [
+              {
+                id: 'scan-2',
+                score_total: 82,
+                grade: 'B',
+                created_at: now,
+                findings: [{ id: 'finding-1' }],
+                scan_checks: [
+                  {
+                    status: 'PASS',
+                    details: {
+                      evidence: {
+                        policy: 'reject',
+                        tags: { p: 'reject' },
+                      },
+                    },
+                  },
+                ],
+              },
+              {
+                id: 'scan-1',
+                score_total: 75,
+                grade: 'C',
+                created_at: new Date('2026-12-08T12:00:00.000Z'),
+                findings: [],
+                scan_checks: [],
+              },
+            ],
+          },
+        ]),
+        count: jest.fn().mockResolvedValue(1),
+      },
+    } as unknown as PrismaService;
+    const domains = new DomainsService(
+      prisma,
+      new DomainValidatorService(),
+      {} as DomainVerificationService,
+    );
+
+    const result = await domains.listDomains('user-1', {
+      page: 1,
+      limit: 25,
+    });
+
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        currentScore: 82,
+        dmarcPolicy: 'reject',
+        urgentFixes: 1,
+        unreadAlerts: 2,
+        scoreTrend: [
+          expect.objectContaining({ score: 75 }),
+          expect.objectContaining({ score: 82 }),
+        ],
+      }),
+    );
+  });
+
   it('preserves full FQDN www.x.co.uk instead of stripping to x.co.uk', async () => {
     const { domains, createDomain } = makeVerificationService({
       domainExists: false,

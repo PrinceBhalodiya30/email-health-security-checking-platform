@@ -10,7 +10,8 @@ export type ScannerCheckType =
   | 'BLOCKLISTS'
   | 'LOOKALIKE_DOMAINS'
   | 'FORGOTTEN_SERVICES'
-  | 'DOMAIN_EXPIRY';
+  | 'DOMAIN_EXPIRY'
+  | 'TLS_CERTIFICATE';
 
 export type ScannerCheckCategory = 'DELIVERY' | 'SECURITY';
 

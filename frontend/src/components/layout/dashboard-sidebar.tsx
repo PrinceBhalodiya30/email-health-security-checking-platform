@@ -12,7 +12,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   X,
+  Users,
 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -22,11 +24,13 @@ import {
 } from '@/features/auth/use-auth';
 import { ThemeSelector } from '@/components/theme/theme-provider';
 import { cn } from '@/lib/utils/cn';
+import { apiRequest } from '@/lib/api/client';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
   { href: '/dashboard/scans', label: 'Scans', icon: History },
   { href: '/dashboard/domains', label: 'Managed Domains', icon: Globe },
+  { href: '/dashboard/clients', label: 'Clients', icon: Users },
   {
     href: '/dashboard/notifications',
     label: 'Alerts & Notifications',
@@ -40,6 +44,31 @@ export function DashboardSidebar() {
   const pathname = usePathname();
   const { data: user } = useAuthSession();
   const logout = useLogoutMutation();
+  const queryClient = useQueryClient();
+  const workspacesQuery = useQuery({
+    queryKey: ['workspaces'],
+    queryFn: () =>
+      apiRequest<{
+        activeWorkspaceId: string | null;
+        workspaces: Array<{
+          id: string;
+          name: string;
+          workspaceType: 'PERSONAL' | 'CLIENT';
+          role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
+          isActive: boolean;
+        }>;
+      }>('/workspaces'),
+  });
+  const activateWorkspace = useMutation({
+    mutationFn: (workspaceId: string) =>
+      apiRequest<{ activeWorkspaceId: string }>(
+        `/workspaces/${workspaceId}/activate`,
+        { method: 'POST' },
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileToggleRef = useRef<HTMLButtonElement>(null);
 
@@ -98,6 +127,26 @@ export function DashboardSidebar() {
         )}
       >
         <div className="p-4">
+          {workspacesQuery.data && (
+            <div className="mb-3">
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-on-surface-muted" htmlFor="workspace-switcher">
+                Workspace
+              </label>
+              <select
+                id="workspace-switcher"
+                value={workspacesQuery.data.activeWorkspaceId ?? ''}
+                disabled={activateWorkspace.isPending}
+                onChange={(event) => activateWorkspace.mutate(event.target.value)}
+                className="h-11 w-full rounded-lg border border-outline bg-surface px-3 text-[13px] font-medium text-on-surface"
+              >
+                {workspacesQuery.data.workspaces.map((workspace) => (
+                  <option key={workspace.id} value={workspace.id}>
+                    {workspace.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <nav aria-label="Dashboard navigation" className="space-y-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;

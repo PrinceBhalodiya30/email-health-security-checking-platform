@@ -8,6 +8,7 @@ import {
   MONITORING_QUEUE,
   NOTIFICATIONS_QUEUE,
   PUBLIC_SCANS_QUEUE,
+  DMARC_REPORTS_QUEUE,
 } from './queue.constants';
 import { QueueHealthService } from './queue-health.service';
 
@@ -40,6 +41,10 @@ import { QueueHealthService } from './queue-health.service';
       },
       {
         name: NOTIFICATIONS_QUEUE,
+        defaultJobOptions: DEFAULT_QUEUE_JOB_OPTIONS,
+      },
+      {
+        name: DMARC_REPORTS_QUEUE,
         defaultJobOptions: DEFAULT_QUEUE_JOB_OPTIONS,
       },
     ),

@@ -42,6 +42,7 @@ export interface TxtLookupWithMeta {
 
 export interface DnsResolver {
   resolveTxt(hostname: string, timeoutMs?: number): Promise<string[][]>;
+  resolvePtr?(ip: string, timeoutMs?: number): Promise<string[]>;
   resolveTxtWithMeta?(
     hostname: string,
     timeoutMs?: number,

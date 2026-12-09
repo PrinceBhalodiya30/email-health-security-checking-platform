@@ -1,18 +1,18 @@
-'use client';
+"use client";
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Globe, Plus, Radar, Trash2 } from 'lucide-react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
-import { StatusBadge } from '@/components/ui/badge';
-import { Button, getButtonClassName } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
-import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
-import { apiRequest } from '@/lib/api/client';
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, Globe, Plus, Radar, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { StatusBadge } from "@/components/ui/badge";
+import { Button, getButtonClassName } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
+import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
+import { apiRequest } from "@/lib/api/client";
 
 interface ManagedDomain {
   id: string;
@@ -27,7 +27,53 @@ interface ManagedDomain {
   mailProvider: string | null;
   currentScore: number | null;
   currentGrade: string | null;
+  scoreTrend: Array<{
+    score: number;
+    grade: string | null;
+    scannedAt: string;
+  }>;
+  dmarcPolicy: string | null;
+  urgentFixes: number;
+  unreadAlerts: number;
   createdAt: string;
+}
+
+function TrendSparkline({
+  values,
+}: Readonly<{ values: Array<{ score: number }> }>) {
+  if (values.length < 2) {
+    return <span className="text-[12px] text-on-surface-muted">—</span>;
+  }
+  const scores = values.map((item) => item.score);
+  const width = 92;
+  const height = 28;
+  const min = Math.min(...scores);
+  const max = Math.max(...scores);
+  const range = max - min || 1;
+  const points = scores
+    .map((score, index) => {
+      const x = (index / (scores.length - 1)) * width;
+      const y = height - ((score - min) / range) * (height - 4) - 2;
+      return `${x},${y}`;
+    })
+    .join(" ");
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={`Score trend from ${scores[0]} to ${scores.at(-1)}`}
+    >
+      <polyline
+        points={points}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        className="text-primary"
+      />
+    </svg>
+  );
 }
 
 function formatVerificationLabel(dom: ManagedDomain): {
@@ -35,29 +81,29 @@ function formatVerificationLabel(dom: ManagedDomain): {
   text: string;
 } {
   if (dom.isVerified) {
-    return { badge: 'PASS', text: 'Verified' };
+    return { badge: "PASS", text: "Verified" };
   }
   switch (dom.verificationStatus) {
-    case 'EXPIRED':
-      return { badge: 'FAIL', text: 'Challenge Expired' };
-    case 'FAILED':
-      return { badge: 'FAIL', text: 'Verification Failed' };
-    case 'TEMPORARILY_UNAVAILABLE':
-      return { badge: 'WARN', text: 'Temporarily Unavailable' };
+    case "EXPIRED":
+      return { badge: "FAIL", text: "Challenge Expired" };
+    case "FAILED":
+      return { badge: "FAIL", text: "Verification Failed" };
+    case "TEMPORARILY_UNAVAILABLE":
+      return { badge: "WARN", text: "Temporarily Unavailable" };
     default:
-      return { badge: 'WARN', text: 'Pending Verification' };
+      return { badge: "WARN", text: "Pending Verification" };
   }
 }
 
-const HOSTED_ADDRESS_ERROR_PREFIX = 'This looks like a hosted address.';
+const HOSTED_ADDRESS_ERROR_PREFIX = "This looks like a hosted address.";
 
 function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [domainInput, setDomainInput] = useState('');
+  const [domainInput, setDomainInput] = useState("");
   const [domainFieldError, setDomainFieldError] = useState<string | null>(null);
-  const [dnsProvider, setDnsProvider] = useState('');
-  const [mailProvider, setMailProvider] = useState('');
+  const [dnsProvider, setDnsProvider] = useState("");
+  const [mailProvider, setMailProvider] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [pendingRemoveDomain, setPendingRemoveDomain] = useState<{
@@ -75,7 +121,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const orgScanMutation = useCreateUserScanMutation(userId);
 
   const domainsQuery = useQuery({
-    queryKey: ['domains', userId, page, limit],
+    queryKey: ["domains", userId, page, limit],
     queryFn: () =>
       apiRequest<PaginatedResponse<ManagedDomain>>(
         `/domains?page=${page}&limit=${limit}`,
@@ -84,8 +130,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
 
   const addMutation = useMutation({
     mutationFn: () =>
-      apiRequest<ManagedDomain>('/domains', {
-        method: 'POST',
+      apiRequest<ManagedDomain>("/domains", {
+        method: "POST",
         body: {
           domain: domainInput.trim(),
           ...(dnsProvider.trim() ? { dnsProvider: dnsProvider.trim() } : {}),
@@ -106,11 +152,11 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           ? `You entered ${addedDomain.enteredDomain}. We added ${addedDomain.name}, because email security is set for the main domain.`
           : null,
       );
-      setDomainInput('');
-      setDnsProvider('');
-      setMailProvider('');
+      setDomainInput("");
+      setDnsProvider("");
+      setMailProvider("");
       setPage(1);
-      void queryClient.invalidateQueries({ queryKey: ['domains', userId] });
+      void queryClient.invalidateQueries({ queryKey: ["domains", userId] });
     },
     onError: (err: unknown) => {
       setSuccessMsg(null);
@@ -123,14 +169,14 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         return;
       }
       setDomainFieldError(null);
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to add domain.');
+      setErrorMsg(err instanceof Error ? err.message : "Unable to add domain.");
     },
   });
 
   const removeMutation = useMutation({
     mutationFn: (domainId: string) =>
       apiRequest(`/domains/${domainId}`, {
-        method: 'DELETE',
+        method: "DELETE",
       }),
     onMutate: () => {
       setErrorMsg(null);
@@ -139,26 +185,50 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     onSuccess: () => {
       setPendingRemoveDomain(null);
       setErrorMsg(null);
-      setSuccessMsg('Domain removed.');
+      setSuccessMsg("Domain removed.");
       setPage(1);
-      void queryClient.invalidateQueries({ queryKey: ['domains', userId] });
+      void queryClient.invalidateQueries({ queryKey: ["domains", userId] });
     },
     onError: (err: unknown) => {
       setPendingRemoveDomain(null);
       setSuccessMsg(null);
       setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to remove domain.',
+        err instanceof Error ? err.message : "Unable to remove domain.",
       );
     },
   });
 
   const domains = domainsQuery.data?.items ?? [];
+  const verifiedCount = domains.filter((domain) => domain.isVerified).length;
+  const scoredDomains = domains.filter(
+    (domain) => domain.currentScore !== null,
+  );
+  const averageScore =
+    scoredDomains.length > 0
+      ? Math.round(
+          scoredDomains.reduce(
+            (total, domain) => total + (domain.currentScore ?? 0),
+            0,
+          ) / scoredDomains.length,
+        )
+      : null;
+  const urgentFixCount = domains.reduce(
+    (total, domain) => total + (domain.urgentFixes ?? 0),
+    0,
+  );
+  const unreadAlertCount = domains.reduce(
+    (total, domain) => total + (domain.unreadAlerts ?? 0),
+    0,
+  );
 
   let tableBody: React.ReactNode;
   if (domainsQuery.isLoading) {
     tableBody = (
       <tr>
-        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+        <td
+          colSpan={8}
+          className="px-5 py-10 text-center text-on-surface-muted"
+        >
           Loading managed domains...
         </td>
       </tr>
@@ -166,7 +236,10 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   } else if (domains.length === 0) {
     tableBody = (
       <tr>
-        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+        <td
+          colSpan={8}
+          className="px-5 py-10 text-center text-on-surface-muted"
+        >
           No managed domains yet. Add your storefront domain above.
         </td>
       </tr>
@@ -193,12 +266,24 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </td>
           <td className="px-5 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
             {dom.currentScore !== null
-              ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
-              : '—'}
+              ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
+              : "—"}
+          </td>
+          <td className="px-5 py-3.5">
+            <TrendSparkline values={dom.scoreTrend ?? []} />
+          </td>
+          <td className="px-5 py-3.5 font-mono text-[12px] capitalize text-on-surface">
+            {dom.dmarcPolicy ?? "—"}
+          </td>
+          <td className="px-5 py-3.5 tabular-nums text-on-surface">
+            {dom.urgentFixes ?? 0}
+          </td>
+          <td className="px-5 py-3.5 tabular-nums text-on-surface">
+            {dom.unreadAlerts ?? 0}
           </td>
           <td className="px-5 py-3.5 text-on-surface-subtle">
-            {[dom.dnsProvider, dom.mailProvider].filter(Boolean).join(' · ') ||
-              '—'}
+            {[dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") ||
+              "—"}
           </td>
           <td className="px-5 py-3.5">
             <div className="flex items-center justify-end gap-2">
@@ -215,7 +300,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                     setErrorMsg(
                       err instanceof Error
                         ? err.message
-                        : 'Unable to start scan.',
+                        : "Unable to start scan.",
                     );
                   }
                 }}
@@ -225,10 +310,10 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               </Button>
               <Link
                 href={`/dashboard/domains/${dom.id}`}
-                className={getButtonClassName('secondary', 'sm')}
+                className={getButtonClassName("secondary", "sm")}
               >
                 <span>
-                  {dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}
+                  {dom.isVerified ? "Monitoring & Details" : "Verify Ownership"}
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
@@ -253,11 +338,51 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-[28px] font-bold text-on-surface">Managed Domains</h1>
+        <h1 className="text-[28px] font-bold text-on-surface">
+          Managed Domains
+        </h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">
           Explicitly add domains to your account, verify ownership via DNS TXT,
           and enable continuous monitoring.
         </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+            Managed Domains
+          </p>
+          <p className="mt-2 text-[28px] font-bold text-on-surface">
+            {domains.length} / 25
+          </p>
+          <p className="mt-1 text-[12px] text-on-surface-subtle">
+            {verifiedCount} DNS-verified
+          </p>
+        </Card>
+        <Card>
+          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+            Average Health
+          </p>
+          <p className="mt-2 text-[28px] font-bold text-on-surface">
+            {averageScore === null ? "—" : `${averageScore}/100`}
+          </p>
+        </Card>
+        <Card>
+          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+            Urgent Fixes
+          </p>
+          <p className="mt-2 text-[28px] font-bold text-on-surface">
+            {urgentFixCount}
+          </p>
+        </Card>
+        <Card>
+          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+            Unread Alerts
+          </p>
+          <p className="mt-2 text-[28px] font-bold text-on-surface">
+            {unreadAlertCount}
+          </p>
+        </Card>
       </div>
 
       <Card>
@@ -276,7 +401,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             {errorMsg ??
               (domainsQuery.error instanceof Error
                 ? domainsQuery.error.message
-                : 'Unable to load domains.')}
+                : "Unable to load domains.")}
           </div>
         )}
 
@@ -309,7 +434,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               placeholder="mystore.com"
               aria-invalid={Boolean(domainFieldError)}
               aria-describedby={
-                domainFieldError ? 'managed-domain-input-error' : undefined
+                domainFieldError ? "managed-domain-input-error" : undefined
               }
               className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] text-on-surface focus:border-primary focus:outline-none"
             />
@@ -345,11 +470,15 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             />
           </label>
           <Button type="submit" disabled={addMutation.isPending}>
-            {addMutation.isPending ? 'Adding...' : 'Add Domain'}
+            {addMutation.isPending ? "Adding..." : "Add Domain"}
           </Button>
         </form>
         {successMsg && (
-          <p role="status" aria-live="polite" className="mt-3 text-[13px] text-on-surface-subtle">
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-3 text-[13px] text-on-surface-subtle"
+          >
             {successMsg}
           </p>
         )}
@@ -363,11 +492,16 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                 <th className="px-5 py-3">Domain</th>
                 <th className="px-5 py-3">DNS Ownership</th>
                 <th className="px-5 py-3">Score / Grade</th>
-                <th className="px-5 py-3">Providers</th>
+                <th className="px-5 py-3">Trend</th>
+                <th className="px-5 py-3">DMARC</th>
+                <th className="px-5 py-3">Urgent Fixes</th>
+                <th className="px-5 py-3">Unread Alerts</th>
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-outline-subtle">{tableBody}</tbody>
+            <tbody className="divide-y divide-outline-subtle">
+              {tableBody}
+            </tbody>
           </table>
         </div>
         <Pagination
@@ -390,7 +524,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         description={
           pendingRemoveDomain
             ? `Remove ${pendingRemoveDomain.name} from your managed domains? Scheduled monitoring for this domain will also stop.`
-            : ''
+            : ""
         }
         confirmLabel="Remove Domain"
         variant="danger"

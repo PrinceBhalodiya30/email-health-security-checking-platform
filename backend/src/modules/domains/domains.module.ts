@@ -6,9 +6,10 @@ import { DomainVerificationMaintenanceService } from './application/domain-verif
 import { DomainVerificationService } from './application/domain-verification.service';
 import { DomainsService } from './application/domains.service';
 import { DomainsController } from './presentation/domains.controller';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
 
 @Module({
-  imports: [RateLimitModule, NotificationsModule],
+  imports: [RateLimitModule, NotificationsModule, WorkspacesModule],
   controllers: [DomainsController],
   providers: [
     DomainValidatorService,

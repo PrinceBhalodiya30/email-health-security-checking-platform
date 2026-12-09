@@ -42,7 +42,18 @@ import {
   ScanAccessDeniedError,
   ScanReportNotReadyError,
 } from '../domain/public-scan.errors';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { assertValidPublicScanAccess } from '../../public-scans/domain/public-scan.entity';
+import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
+import {
+  PUBLIC_SCAN_REPOSITORY,
+  PublicScanRepositoryPort,
+} from '../../public-scans/domain/public-scan.repository.port';
 import { CreatePublicScanDto } from './dto/create-public-scan.dto';
+import {
+  CheckDkimSelectorDto,
+  RecheckCheckDto,
+} from './dto/recheck-scan.dto';
 
 @ApiTags('public-scans')
 @Controller('public/scans')
@@ -52,6 +63,11 @@ export class PublicScansController {
     private readonly getPublicScanStatusUseCase: GetPublicScanStatusUseCase,
     private readonly getPublicScanReportUseCase: GetPublicScanReportUseCase,
     private readonly revokePublicScanAccessUseCase: RevokePublicScanAccessUseCase,
+    @Optional()
+    @Inject(PUBLIC_SCAN_REPOSITORY)
+    private readonly publicScanRepository?: PublicScanRepositoryPort,
+    @Optional()
+    private readonly scanRecheckService?: ScanRecheckService,
   ) {}
 
   @Post()
@@ -140,6 +156,94 @@ export class PublicScansController {
       }
       if (error instanceof ScanReportNotReadyError) {
         throw new ConflictException(error.message);
+      }
+      throw error;
+    }
+  }
+
+  @Post(':scanId/dkim-selector')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Check a custom DKIM selector for a public scan' })
+  @ApiHeader({
+    name: 'x-scan-token',
+    required: true,
+    description: 'Capability token returned when creating the public scan',
+  })
+  async checkCustomDkimSelector(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @Headers('x-scan-token') scanToken: string | undefined,
+    @Body() dto: CheckDkimSelectorDto,
+  ) {
+    if (!this.publicScanRepository || !this.scanRecheckService) {
+      throw new ServiceUnavailableException('Recheck service unavailable.');
+    }
+    try {
+      const record = await this.publicScanRepository.findWithReportById(scanId);
+      const verified = assertValidPublicScanAccess(
+        record ? record.scan : null,
+        scanToken,
+      );
+      return await this.scanRecheckService.checkCustomDkimSelector(
+        verified.normalizedDomain,
+        dto.selector,
+      );
+    } catch (error) {
+      if (error instanceof ScanAccessDeniedError) {
+        throw new ForbiddenException(error.message);
+      }
+      throw error;
+    }
+  }
+
+  @Post(':scanId/recheck-check')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Re-run a single DNS check for a public scan and compare with previous result',
+  })
+  @ApiHeader({
+    name: 'x-scan-token',
+    required: true,
+    description: 'Capability token returned when creating the public scan',
+  })
+  async recheckCheck(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @Headers('x-scan-token') scanToken: string | undefined,
+    @Body() dto: RecheckCheckDto,
+  ) {
+    if (!this.publicScanRepository || !this.scanRecheckService) {
+      throw new ServiceUnavailableException('Recheck service unavailable.');
+    }
+    try {
+      const record = await this.publicScanRepository.findWithReportById(scanId);
+      const verified = assertValidPublicScanAccess(
+        record ? record.scan : null,
+        scanToken,
+      );
+      if (verified.status === 'QUEUED' || verified.status === 'RUNNING') {
+        throw new ConflictException(
+          'Scan is still running; wait for completion before rechecking.',
+        );
+      }
+      return await this.scanRecheckService.recheckSingleCheck({
+        scanId: verified.id,
+        domain: verified.normalizedDomain,
+        checkType: dto.checkType,
+        rulesVersion: verified.rulesVersion ?? 'v1.1.1',
+        previousScoreTotal: verified.scoreTotal,
+        previousChecks: (record?.checks ?? []).map((c) => ({
+          checkType: c.checkType,
+          category: c.category,
+          status: c.status,
+          observedValue: c.observedValue,
+          expectedCondition: c.expectedCondition,
+          recommendationCode: c.recommendationCode,
+          errorReason: c.errorReason,
+          evidenceSummary: c.evidenceSummary,
+        })),
+      });
+    } catch (error) {
+      if (error instanceof ScanAccessDeniedError) {
+        throw new ForbiddenException(error.message);
       }
       throw error;
     }

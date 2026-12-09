@@ -34,7 +34,7 @@ export function getCsrfTokenFromCookie(): string | null {
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
-  body?: unknown;
+  body?: unknown | FormData;
   scanToken?: string;
   signal?: AbortSignal;
   skipAuthRefresh?: boolean;
@@ -69,7 +69,7 @@ function buildRequestHeaders(
     Accept: 'application/json',
   };
 
-  if (options.body !== undefined) {
+  if (options.body !== undefined && !(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -98,7 +98,12 @@ async function sendApiRequest(
     method,
     headers: buildRequestHeaders(options, method),
     credentials: 'include',
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    body:
+      options.body instanceof FormData
+        ? options.body
+        : options.body !== undefined
+          ? JSON.stringify(options.body)
+          : undefined,
     signal: options.signal,
     cache: 'no-store',
   });

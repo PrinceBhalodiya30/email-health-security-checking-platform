@@ -47,6 +47,10 @@ const KNOWN_DNS_PROVIDERS: Array<{ pattern: RegExp; name: string }> = [
   { pattern: /(?:^|\.)123-reg\.co\.uk$/i, name: "123 Reg" },
   { pattern: /(?:^|\.)fasthosts\.net\.uk$/i, name: "Fasthosts" },
   { pattern: /(?:^|\.)ui-dns\.(?:com|org|de|biz)$/i, name: "IONOS" },
+  { pattern: /(?:^|\.)squarespacedns\.com$/i, name: "Squarespace" },
+  { pattern: /(?:^|\.)wixdns\.net$/i, name: "Wix" },
+  { pattern: /(?:^|\.)dns-parking\.com$/i, name: "Hostinger" },
+  { pattern: /(?:^|\.)shopify\.com$/i, name: "Shopify" },
 ];
 
 function trimTrailingDots(value: string): string {
@@ -1094,27 +1098,61 @@ export function getSpoofRiskExample(
   };
 }
 
-const DNS_HOST_STEPS: Record<string, string> = {
-  CSC: "Log in to your CSC DomainManager portal → open DNS Zone for this domain → Add Record (or request the update through your CSC administrator).",
-  Cloudflare:
-    "Log in to Cloudflare → select your domain → go to DNS → Records → click Add record.",
-  "Amazon Route 53":
-    "Open AWS Route 53 → Hosted zones → select your domain → click Create record.",
-  "Google Cloud DNS":
-    "Open Google Cloud Console → Network Services → Cloud DNS → select your zone → click Add standard.",
-  "Microsoft Azure DNS":
-    "Open Azure Portal → DNS zones → select your domain → click + Record set.",
+export const DNS_HOST_STEPS: Record<string, string> = {
   GoDaddy:
-    "Log in to GoDaddy → My Products → select DNS next to your domain → click Add New Record.",
-  Namecheap:
-    "Log in to Namecheap → Domain List → Manage → Advanced DNS → click Add New Record.",
+    "Log in to GoDaddy → My Products → Domain → Manage DNS → DNS Records → click Add New Record. Set Type, Name/Host, Value, and TTL (1 Hour / 3600s), then Save.",
+  Cloudflare:
+    "Log in to Cloudflare → select your domain → DNS → Records → click Add record. Choose Type, enter Name and Content/Value, set TTL to Auto, and click Save (keep DNS-only / grey cloud for TXT/MX).",
   "123 Reg":
-    "Log in to 123 Reg → Control Panel → Manage DNS → Advanced DNS → add a new record.",
+    "Log in to 123 Reg → Control Panel → Manage Domain → Manage DNS → Advanced DNS → Add New Entry. Enter Hostname, Type, Destination/Value, and TTL, then Update DNS.",
+  Namecheap:
+    "Log in to Namecheap → Domain List → Manage → Advanced DNS → Host Records → Add New Record. Choose Type, enter Host and Value, set TTL to Automatic, and click the green checkmark.",
+  "Amazon Route 53":
+    "Open AWS Route 53 → Hosted zones → select your domain → click Create record. Enter Record name, select Record type, paste Value (wrap TXT values in quotes if needed), set TTL (300s), and click Create records.",
+  Squarespace:
+    "Log in to Squarespace → Domains → select your domain → DNS → Custom Records → click Add record. Enter Host, Type, Priority (if MX), Data/Value, and Save.",
+  Wix:
+    "Log in to Wix → Account Settings → Domains → click the three-dot menu next to your domain → Manage DNS Records → click + Add Record under the matching record type, fill Host Name, Value, and TTL, then Save.",
+  Hostinger:
+    "Log in to Hostinger hPanel → Domains → select your domain → DNS / Nameservers → Manage DNS records. Select Type, enter Name, TXT/Target Value, and TTL (3600), then click Add Record.",
   Fasthosts:
-    "Log in to Fasthosts → Domains → select your domain → Configure Advanced DNS → Add Record.",
+    "Log in to Fasthosts → Domains → select your domain → Configure Advanced DNS → Add Record. Enter Hostname, Type, Value/Target, and TTL, then Save.",
+  Shopify:
+    "Log in to Shopify Admin → Settings → Domains → select your Shopify-managed domain → Domain settings → Edit DNS settings → Add custom record. Choose Type, enter Name and Value, and Confirm.",
   IONOS:
-    "Log in to IONOS → Domains & SSL → select your domain → DNS → click Add Record.",
+    "Log in to IONOS → Domains & SSL → select your domain → DNS → click Add Record. Select the record Type, enter Host Name and Value, set TTL (1 Hour), and click Save.",
+  CSC: "Log in to your CSC DomainManager portal → open DNS Zone for this domain → Add Record (or request the update through your CSC administrator).",
+  "Google Cloud DNS":
+    "Open Google Cloud Console → Network Services → Cloud DNS → select your zone → click Add standard. Set DNS name, Resource record type, TTL, and Data, then Create.",
+  "Microsoft Azure DNS":
+    "Open Azure Portal → DNS zones → select your domain → click + Record set. Enter Name, Type, TTL, and Value, then click OK.",
 };
+
+export const SELECTABLE_DNS_PROVIDERS = [
+  "GoDaddy",
+  "Cloudflare",
+  "123 Reg",
+  "Namecheap",
+  "Amazon Route 53",
+  "Squarespace",
+  "Wix",
+  "Hostinger",
+  "Fasthosts",
+  "Shopify",
+  "IONOS",
+] as const;
+
+export function getDnsHostInstructionsForProvider(provider: string): {
+  provider: string;
+  steps: string;
+} {
+  return {
+    provider,
+    steps:
+      DNS_HOST_STEPS[provider] ??
+      `Log in to ${provider} → open DNS records for this domain → add the record below (Type, Host/Name, Value, TTL).`,
+  };
+}
 
 export function getDnsHostInstructions(nameservers: string[]): {
   provider: string | null;
@@ -1147,12 +1185,15 @@ export function getDnsHostInstructions(nameservers: string[]): {
 export interface SuggestedDnsRecord {
   recordType: string;
   host: string;
+  currentValue?: string | null;
   value: string;
+  ttl?: string;
 }
 
 function suggestDmarcRecord(
   check: {
     status: string;
+    observedValue?: string | null;
     evidenceSummary: Record<string, unknown> | null;
   },
   domain: string,
@@ -1162,19 +1203,32 @@ function suggestDmarcRecord(
     typeof check.evidenceSummary.tags === "object"
       ? (check.evidenceSummary.tags as Record<string, unknown>)
       : null;
+  const dmarcRecords = asStringList(check.evidenceSummary?.dmarcRecords);
+  const currentRaw =
+    dmarcRecords[0] ??
+    (typeof check.observedValue === "string" && check.observedValue.trim()
+      ? check.observedValue.trim()
+      : null);
   const policy = typeof tags?.p === "string" ? tags.p.toLowerCase() : null;
   if (check.status === "FAIL" || !policy) {
     return {
       recordType: "TXT",
       host: "_dmarc",
+      currentValue: currentRaw,
       value: `v=DMARC1; p=none; rua=mailto:dmarc@${domain}`,
+      ttl: "3600 (1 hour)",
     };
   }
   if (policy === "none") {
+    const upgraded = currentRaw
+      ? currentRaw.replace(/\bp\s*=\s*none\b/i, "p=quarantine")
+      : `v=DMARC1; p=quarantine; rua=mailto:dmarc@${domain}`;
     return {
       recordType: "TXT",
       host: "_dmarc",
-      value: `v=DMARC1; p=quarantine; rua=mailto:dmarc@${domain}`,
+      currentValue: currentRaw,
+      value: upgraded,
+      ttl: "3600 (1 hour)",
     };
   }
   return null;
@@ -1185,13 +1239,34 @@ function suggestSpfRecord(
 ): SuggestedDnsRecord | null {
   const spfRecords = asStringList(evidenceSummary?.spfRecords);
   if (spfRecords.length === 0) {
-    return { recordType: "TXT", host: "@", value: "v=spf1 ~all" };
+    return {
+      recordType: "TXT",
+      host: "@",
+      currentValue: null,
+      value: "v=spf1 ~all",
+      ttl: "3600 (1 hour)",
+    };
   }
   if (spfRecords.length === 1 && /\s[+?~-]?all\b/i.test(spfRecords[0])) {
     const updated = spfRecords[0].replace(/\s[+?]?all\b/i, " ~all");
     if (updated !== spfRecords[0]) {
-      return { recordType: "TXT", host: "@", value: updated };
+      return {
+        recordType: "TXT",
+        host: "@",
+        currentValue: spfRecords[0],
+        value: updated,
+        ttl: "3600 (1 hour)",
+      };
     }
+  }
+  if (spfRecords.length >= 1) {
+    return {
+      recordType: "TXT",
+      host: "@",
+      currentValue: spfRecords[0],
+      value: spfRecords[0],
+      ttl: "3600 (1 hour)",
+    };
   }
   return null;
 }
@@ -1202,6 +1277,7 @@ export function getSuggestedDnsRecord(
   checks: Array<{
     checkType: string;
     status: string;
+    observedValue?: string | null;
     evidenceSummary: Record<string, unknown> | null;
   }>,
 ): SuggestedDnsRecord | null {
@@ -1212,21 +1288,53 @@ export function getSuggestedDnsRecord(
   if (affectedCheck === "SPF") return suggestSpfRecord(check.evidenceSummary);
   if (check.status === "PASS") return null;
 
+  const currentObserved =
+    typeof check.observedValue === "string" && check.observedValue.trim()
+      ? check.observedValue.trim()
+      : null;
+
   const staticSuggestions: Record<string, SuggestedDnsRecord> = {
+    MX: {
+      recordType: "MX",
+      host: "@",
+      currentValue: currentObserved,
+      value: `10 mail.${domain}`,
+      ttl: "3600 (1 hour)",
+    },
+    DKIM: {
+      recordType: "TXT / CNAME",
+      host: "<selector>._domainkey",
+      currentValue: currentObserved,
+      value: "v=DKIM1; k=rsa; p=<public-key-from-your-email-provider>",
+      ttl: "3600 (1 hour)",
+    },
     TLS_RPT: {
       recordType: "TXT",
       host: "_smtp._tls",
+      currentValue: currentObserved,
       value: `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`,
+      ttl: "3600 (1 hour)",
     },
     MTA_STS: {
       recordType: "TXT",
       host: "_mta-sts",
+      currentValue: currentObserved,
       value: "v=STSv1; id=20260101T000000",
+      ttl: "3600 (1 hour)",
     },
     CAA: {
       recordType: "CAA",
       host: "@",
+      currentValue: currentObserved,
       value: '0 issue "letsencrypt.org"',
+      ttl: "3600 (1 hour)",
+    },
+    FORGOTTEN_SERVICES: {
+      recordType: "CNAME",
+      host: "<dangling-subdomain>",
+      currentValue: currentObserved,
+      value: "Remove unused CNAME record or re-point to active target",
+      ttl: "3600 (1 hour)",
     },
   };
   return staticSuggestions[affectedCheck] ?? null;

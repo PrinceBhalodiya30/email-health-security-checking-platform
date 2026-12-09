@@ -4,6 +4,7 @@ export const DIAGNOSTICS_QUEUE = 'diagnostics';
 export const PUBLIC_SCANS_QUEUE = 'public-scans';
 export const MONITORING_QUEUE = 'monitoring';
 export const NOTIFICATIONS_QUEUE = 'notifications';
+export const DMARC_REPORTS_QUEUE = 'dmarc-reports';
 
 export const DIAGNOSTICS_JOBS = {
   PING: 'diagnostics.ping',
@@ -24,6 +25,13 @@ export const MONITORING_JOBS = {
 
 export const NOTIFICATION_JOBS = {
   SEND_ALERT_EMAIL: 'notifications.send-alert-email',
+  SEND_WEEKLY_SUMMARY: 'notifications.send-weekly-summary',
+  SEND_WORKSPACE_INVITATION: 'notifications.send-workspace-invitation',
+} as const;
+
+export const DMARC_REPORT_JOBS = {
+  PROCESS_IMPORT: 'dmarc-reports.process-import',
+  PURGE_EXPIRED: 'dmarc-reports.purge-expired',
 } as const;
 
 export const DEFAULT_WORKER_CONCURRENCY = 5;

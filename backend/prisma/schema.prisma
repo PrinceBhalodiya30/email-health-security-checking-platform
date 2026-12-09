@@ -115,41 +115,202 @@ model domain_verifications {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model domains {
-  id                                                            String                     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                                                            String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
   user_id                                                       String?
-  name                                                          String                     @db.Citext
-  verified_at                                                   DateTime?                  @db.Timestamptz(6)
+  workspace_id                                                  String?
+  name                                                          String                      @db.Citext
+  verified_at                                                   DateTime?                   @db.Timestamptz(6)
   dns_provider                                                  String?
   mail_provider                                                 String?
-  current_score                                                 Int?                       @db.SmallInt
+  current_score                                                 Int?                        @db.SmallInt
   current_grade                                                 grade?
   last_scan_id                                                  String?
-  last_scanned_at                                               DateTime?                  @db.Timestamptz(6)
-  created_at                                                    DateTime                   @default(now()) @db.Timestamptz(6)
-  updated_at                                                    DateTime                   @default(now()) @db.Timestamptz(6)
-  deleted_at                                                    DateTime?                  @db.Timestamptz(6)
-  verification_status                                           domain_verification_status @default(PENDING)
-  verification_method                                           verify_method?             @default(DNS_TXT)
-  verification_failure_count                                    Int                        @default(0)
-  verification_grace_until                                      DateTime?                  @db.Timestamptz(6)
-  last_verification_checked_at                                  DateTime?                  @db.Timestamptz(6)
+  last_scanned_at                                               DateTime?                   @db.Timestamptz(6)
+  created_at                                                    DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at                                                    DateTime                    @default(now()) @db.Timestamptz(6)
+  deleted_at                                                    DateTime?                   @db.Timestamptz(6)
+  verification_status                                           domain_verification_status  @default(PENDING)
+  verification_method                                           verify_method?              @default(DNS_TXT)
+  verification_failure_count                                    Int                         @default(0)
+  verification_grace_until                                      DateTime?                   @db.Timestamptz(6)
+  last_verification_checked_at                                  DateTime?                   @db.Timestamptz(6)
   alerts                                                        alerts[]
   domain_verifications                                          domain_verifications[]
-  scans_domains_last_scan_idToscans                             scans?                     @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
-  users                                                         users?                     @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  scans_domains_last_scan_idToscans                             scans?                      @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
+  users                                                         users?                      @relation(fields: [user_id], references: [id], onUpdate: NoAction)
   lookalike_domains                                             lookalike_domains[]
-  monitoring_domains_monitoring_domains_domain_idTodomains      monitoring_domains[]       @relation("monitoring_domains_domain_idTodomains")
-  monitoring_domains_monitoring_domains_domain_id_nameTodomains monitoring_domains[]       @relation("monitoring_domains_domain_id_nameTodomains")
+  monitoring_domains_monitoring_domains_domain_idTodomains      monitoring_domains[]        @relation("monitoring_domains_domain_idTodomains")
+  monitoring_domains_monitoring_domains_domain_id_nameTodomains monitoring_domains[]        @relation("monitoring_domains_domain_id_nameTodomains")
   orders                                                        orders[]
-  scans_scans_domain_idTodomains                                scans[]                    @relation("scans_domain_idTodomains")
-  scans_scans_domain_id_normalized_domainTodomains              scans[]                    @relation("scans_domain_id_normalized_domainTodomains")
+  scans_scans_domain_idTodomains                                scans[]                     @relation("scans_domain_idTodomains")
+  scans_scans_domain_id_normalized_domainTodomains              scans[]                     @relation("scans_domain_id_normalized_domainTodomains")
   service_jobs                                                  service_jobs[]
   test_emails                                                   test_emails[]
+  dmarc_reporting_addresses                                     dmarc_reporting_addresses[]
+  dmarc_report_imports                                          dmarc_report_imports[]
+  dmarc_reports                                                 dmarc_reports[]
+  dmarc_report_records                                          dmarc_report_records[]
+  dmarc_senders                                                 dmarc_senders[]
+  dmarc_sender_decisions                                        dmarc_sender_decisions[]
+  dmarc_readiness_snapshots                                     dmarc_readiness_snapshots[]
+  workspaces                                                    workspaces?                 @relation(fields: [workspace_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@unique([id, name])
   @@index([last_scan_id], map: "domains_last_scan_idx")
   @@index([last_scanned_at], map: "domains_last_scanned_idx")
   @@index([user_id], map: "domains_user_idx")
+}
+
+model dmarc_reporting_addresses {
+  id                String   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id         String   @unique
+  user_id           String
+  local_part        String
+  reporting_address String   @unique
+  active            Boolean  @default(true)
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime @default(now()) @db.Timestamptz(6)
+  domains           domains  @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users             users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "dmarc_reporting_addresses_user_idx")
+}
+
+model dmarc_report_imports {
+  id              String              @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id       String
+  user_id         String
+  source          dmarc_report_source
+  original_name   String
+  mime_type       String
+  size_bytes      BigInt
+  sha256          String
+  storage_key     String              @unique
+  status          dmarc_import_status @default(RECEIVED)
+  error_code      String?
+  error_detail    String?
+  duplicate_of_id String?
+  received_at     DateTime            @default(now()) @db.Timestamptz(6)
+  processed_at    DateTime?           @db.Timestamptz(6)
+  expires_at      DateTime            @default(dbgenerated("(now() + '120 days'::interval)")) @db.Timestamptz(6)
+  domains         domains             @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users           users               @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  dmarc_reports   dmarc_reports?
+
+  @@unique([domain_id, sha256])
+  @@index([domain_id, received_at(sort: Desc)], map: "dmarc_report_imports_domain_idx")
+  @@index([user_id, received_at(sort: Desc)], map: "dmarc_report_imports_user_idx")
+  @@index([status], map: "dmarc_report_imports_status_idx")
+  @@index([expires_at], map: "dmarc_report_imports_expires_idx")
+}
+
+model dmarc_reports {
+  id                   String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  import_id            String                 @unique
+  domain_id            String
+  org_name             String
+  report_id            String
+  begin_date           DateTime               @db.Timestamptz(6)
+  end_date             DateTime               @db.Timestamptz(6)
+  published_policy     Json
+  header_from_domain   String                 @db.Citext
+  report_xml_sha256    String
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  domains              domains                @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  dmarc_report_imports dmarc_report_imports   @relation(fields: [import_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  dmarc_report_records dmarc_report_records[]
+
+  @@unique([domain_id, report_id, begin_date, end_date])
+  @@index([domain_id, begin_date(sort: Desc)], map: "dmarc_reports_domain_date_idx")
+  @@index([report_xml_sha256], map: "dmarc_reports_xml_hash_idx")
+}
+
+model dmarc_report_records {
+  id            String            @id @default(dbgenerated("(gen_random_uuid())::text"))
+  report_id     String
+  domain_id     String
+  source_ip     String            @db.Inet
+  message_count Int
+  disposition   dmarc_disposition
+  spf_domain    String?           @db.Citext
+  spf_result    dmarc_auth_result
+  spf_aligned   Boolean
+  dkim_domains  Json              @default("[]")
+  dkim_result   dmarc_auth_result
+  dkim_aligned  Boolean
+  dmarc_pass    Boolean
+  envelope_from String?           @db.Citext
+  header_from   String            @db.Citext
+  reverse_dns   String?
+  provider_hint String?
+  created_at    DateTime          @default(now()) @db.Timestamptz(6)
+  dmarc_reports dmarc_reports     @relation(fields: [report_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domains       domains           @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([domain_id, source_ip], map: "dmarc_report_records_domain_ip_idx")
+  @@index([report_id], map: "dmarc_report_records_report_idx")
+  @@index([provider_hint], map: "dmarc_report_records_provider_idx")
+}
+
+model dmarc_senders {
+  id                     String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id              String
+  provider_key           String?
+  provider_name          String
+  source_ips             String[]                    @default([]) @db.Inet
+  classification         dmarc_sender_classification @default(UNKNOWN)
+  total_messages         Int                         @default(0)
+  passing_messages       Int                         @default(0)
+  failing_messages       Int                         @default(0)
+  spf_pass_count         Int                         @default(0)
+  dkim_pass_count        Int                         @default(0)
+  dmarc_pass_count       Int                         @default(0)
+  evidence               Json                        @default("{}")
+  first_seen_at          DateTime                    @default(now()) @db.Timestamptz(6)
+  last_seen_at           DateTime                    @default(now()) @db.Timestamptz(6)
+  created_at             DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                    @default(now()) @db.Timestamptz(6)
+  domains                domains                     @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  dmarc_sender_decisions dmarc_sender_decisions?
+
+  @@unique([domain_id, provider_key])
+  @@index([domain_id, classification], map: "dmarc_senders_domain_idx")
+  @@index([provider_name], map: "dmarc_senders_provider_idx")
+}
+
+model dmarc_sender_decisions {
+  id            String              @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id     String
+  sender_id     String              @unique
+  user_id       String
+  status        dmarc_sender_status
+  reason        String?
+  decided_at    DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime            @default(now()) @db.Timestamptz(6)
+  domains       domains             @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  dmarc_senders dmarc_senders       @relation(fields: [sender_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users         users               @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([domain_id, sender_id])
+  @@index([domain_id, status], map: "dmarc_sender_decisions_domain_idx")
+  @@index([user_id], map: "dmarc_sender_decisions_user_idx")
+}
+
+model dmarc_readiness_snapshots {
+  id                 String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id          String
+  status             dmarc_readiness_status
+  coverage_start     DateTime?              @db.Timestamptz(6)
+  coverage_end       DateTime?              @db.Timestamptz(6)
+  identified_senders Int                    @default(0)
+  passing_senders    Int                    @default(0)
+  failing_senders    Int                    @default(0)
+  unknown_senders    Int                    @default(0)
+  details            Json                   @default("{}")
+  computed_at        DateTime               @default(now()) @db.Timestamptz(6)
+  domains            domains                @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([domain_id, computed_at(sort: Desc)], map: "dmarc_readiness_domain_idx")
 }
 
 model email_headers {
@@ -355,6 +516,8 @@ model notification_logs {
   id                  String        @id @default(dbgenerated("(gen_random_uuid())::text"))
   user_id             String?
   alert_id            String?
+  channel             String        @default("EMAIL")
+  destination_hash    String?
   email               String        @db.Citext
   template            String
   subject             String
@@ -374,16 +537,20 @@ model notification_logs {
 }
 
 model notification_preferences {
-  id              String   @id @default(dbgenerated("(gen_random_uuid())::text"))
-  user_id         String   @unique
-  email_enabled   Boolean  @default(true)
-  critical_alerts Boolean  @default(true)
-  warning_alerts  Boolean  @default(true)
-  daily_summary   Boolean  @default(false)
-  weekly_summary  Boolean  @default(true)
-  created_at      DateTime @default(now()) @db.Timestamptz(6)
-  updated_at      DateTime @default(now()) @db.Timestamptz(6)
-  users           users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id                          String   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  user_id                     String   @unique
+  email_enabled               Boolean  @default(true)
+  critical_alerts             Boolean  @default(true)
+  warning_alerts              Boolean  @default(true)
+  daily_summary               Boolean  @default(false)
+  weekly_summary              Boolean  @default(true)
+  slack_enabled               Boolean  @default(false)
+  teams_enabled               Boolean  @default(false)
+  slack_webhook_url_encrypted String?
+  teams_webhook_url_encrypted String?
+  created_at                  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at                  DateTime @default(now()) @db.Timestamptz(6)
+  users                       users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([user_id], map: "notification_preferences_user_idx")
 }
@@ -733,18 +900,18 @@ model security_rules {
 }
 
 model sender_services {
-  id                    String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
-  service_key           String                  @unique
-  display_name          String
-  spf_includes          String[]                @default([])
-  dkim_selectors        String[]                @default([])
-  ip_ranges             Unsupported("_cidr")[]  @default(dbgenerated("'{}'::cidr[]"))
-  help_url              String?
-  fix_guidance          Json?
-  active                Boolean                 @default(true)
-  created_at            DateTime                @default(now()) @db.Timestamptz(6)
-  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
-  sending_sources       sending_sources[]
+  id              String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  service_key     String                 @unique
+  display_name    String
+  spf_includes    String[]               @default([])
+  dkim_selectors  String[]               @default([])
+  ip_ranges       Unsupported("_cidr")[] @default(dbgenerated("'{}'::cidr[]"))
+  help_url        String?
+  fix_guidance    Json?
+  active          Boolean                @default(true)
+  created_at      DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime               @default(now()) @db.Timestamptz(6)
+  sending_sources sending_sources[]
 }
 
 model sending_sources {
@@ -907,23 +1074,24 @@ model test_emails {
 }
 
 model users {
-  id                                                   String                    @id @default(dbgenerated("(gen_random_uuid())::text"))
-  email                                                String                    @unique @db.Citext
+  id                                                   String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  email                                                String                      @unique @db.Citext
   name                                                 String?
   company_name                                         String?
-  role                                                 user_role                 @default(USER)
-  is_linnworks_client                                  Boolean                   @default(false)
+  role                                                 user_role                   @default(USER)
+  is_linnworks_client                                  Boolean                     @default(false)
   linnworks_account_ref                                String?
-  stripe_customer_id                                   String?                   @unique
-  marketing_opt_in                                     Boolean                   @default(false)
-  email_verified_at                                    DateTime?                 @db.Timestamptz(6)
-  last_login_at                                        DateTime?                 @db.Timestamptz(6)
-  created_at                                           DateTime                  @default(now()) @db.Timestamptz(6)
-  updated_at                                           DateTime                  @default(now()) @db.Timestamptz(6)
-  deleted_at                                           DateTime?                 @db.Timestamptz(6)
-  google_sub                                           String?                   @unique
-  alerts_alerts_acknowledged_by_user_idTousers         alerts[]                  @relation("alerts_acknowledged_by_user_idTousers")
-  alerts_alerts_resolved_by_user_idTousers             alerts[]                  @relation("alerts_resolved_by_user_idTousers")
+  stripe_customer_id                                   String?                     @unique
+  marketing_opt_in                                     Boolean                     @default(false)
+  email_verified_at                                    DateTime?                   @db.Timestamptz(6)
+  last_login_at                                        DateTime?                   @db.Timestamptz(6)
+  created_at                                           DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at                                           DateTime                    @default(now()) @db.Timestamptz(6)
+  deleted_at                                           DateTime?                   @db.Timestamptz(6)
+  google_sub                                           String?                     @unique
+  active_workspace_id                                  String?
+  alerts_alerts_acknowledged_by_user_idTousers         alerts[]                    @relation("alerts_acknowledged_by_user_idTousers")
+  alerts_alerts_resolved_by_user_idTousers             alerts[]                    @relation("alerts_resolved_by_user_idTousers")
   alerts                                               alerts[]
   audit_logs                                           audit_logs[]
   domains                                              domains[]
@@ -936,14 +1104,78 @@ model users {
   partners                                             partners[]
   reports                                              reports[]
   scans                                                scans[]
-  service_jobs_service_jobs_assigned_to_user_idTousers service_jobs[]            @relation("service_jobs_assigned_to_user_idTousers")
-  service_jobs_service_jobs_user_idTousers             service_jobs[]            @relation("service_jobs_user_idTousers")
+  service_jobs_service_jobs_assigned_to_user_idTousers service_jobs[]              @relation("service_jobs_assigned_to_user_idTousers")
+  service_jobs_service_jobs_user_idTousers             service_jobs[]              @relation("service_jobs_user_idTousers")
   sessions                                             sessions[]
   subscriptions                                        subscriptions[]
   test_emails                                          test_emails[]
+  dmarc_reporting_addresses                            dmarc_reporting_addresses[]
+  dmarc_report_imports                                 dmarc_report_imports[]
+  dmarc_sender_decisions                               dmarc_sender_decisions[]
+  active_workspace                                     workspaces?                 @relation("users_active_workspace", fields: [active_workspace_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  workspace_memberships                                workspace_memberships[]
+  workspace_invitations_invited_by                     workspace_invitations[]     @relation("workspace_invitation_invited_by")
+  workspace_invitations_accepted_by                    workspace_invitations[]     @relation("workspace_invitation_accepted_by")
+  created_workspaces                                   workspaces[]                @relation("workspace_created_by")
 
   @@index([created_at])
   @@index([role])
+}
+
+model workspaces {
+  id                 String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
+  name               String
+  workspace_type     workspace_type          @default(CLIENT)
+  created_by_user_id String
+  created_at         DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at         DateTime?
+  created_by         users                   @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  active_users       users[]                 @relation("users_active_workspace")
+  members            workspace_memberships[]
+  invitations        workspace_invitations[]
+  domains            domains[]
+
+  @@index([created_by_user_id], map: "workspaces_created_by_idx")
+  @@index([deleted_at], map: "workspaces_deleted_idx")
+}
+
+model workspace_memberships {
+  id           String         @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id String
+  user_id      String
+  role         workspace_role @default(MEMBER)
+  joined_at    DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime       @default(now()) @db.Timestamptz(6)
+  workspace    workspaces     @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users        users          @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([workspace_id, user_id])
+  @@index([user_id], map: "workspace_memberships_user_idx")
+  @@index([workspace_id, role], map: "workspace_memberships_role_idx")
+}
+
+model workspace_invitations {
+  id                  String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id        String
+  invited_email       String                      @db.Citext
+  role                workspace_role
+  token_hash          String                      @unique
+  status              workspace_invitation_status @default(PENDING)
+  invited_by_user_id  String
+  accepted_by_user_id String?
+  expires_at          DateTime                    @db.Timestamptz(6)
+  accepted_at         DateTime?                   @db.Timestamptz(6)
+  revoked_at          DateTime?                   @db.Timestamptz(6)
+  created_at          DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime                    @default(now()) @db.Timestamptz(6)
+  workspace           workspaces                  @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  invited_by          users                       @relation("workspace_invitation_invited_by", fields: [invited_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  accepted_by         users?                      @relation("workspace_invitation_accepted_by", fields: [accepted_by_user_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([workspace_id, status], map: "workspace_invitations_workspace_status_idx")
+  @@index([invited_email], map: "workspace_invitations_email_idx")
+  @@index([expires_at], map: "workspace_invitations_expires_idx")
 }
 
 model monitoring_findings {
@@ -969,6 +1201,25 @@ model monitoring_findings {
   @@index([monitoring_domain_id, created_at(sort: Desc)], map: "monitoring_findings_domain_idx")
 }
 
+enum workspace_type {
+  PERSONAL
+  CLIENT
+}
+
+enum workspace_role {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum workspace_invitation_status {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
 enum alert_status {
   PENDING
   SENT
@@ -989,6 +1240,55 @@ enum alert_type {
   FORGOTTEN_SERVICE
   RECOVERED
   VERIFICATION_LOST
+}
+
+enum dmarc_report_source {
+  MANUAL_UPLOAD
+  INBOUND_EMAIL
+}
+
+enum dmarc_import_status {
+  RECEIVED
+  QUEUED
+  PROCESSING
+  PROCESSED
+  DUPLICATE
+  FAILED
+}
+
+enum dmarc_disposition {
+  NONE
+  QUARANTINE
+  REJECT
+}
+
+enum dmarc_auth_result {
+  PASS
+  FAIL
+  NEUTRAL
+  TEMPERROR
+  PERMERROR
+  NONE
+}
+
+enum dmarc_sender_classification {
+  IDENTIFIED
+  UNKNOWN
+  UNVERIFIED
+}
+
+enum dmarc_sender_status {
+  UNREVIEWED
+  APPROVED
+  BLOCKED
+  IGNORED
+}
+
+enum dmarc_readiness_status {
+  INSUFFICIENT_DATA
+  ACTION_REQUIRED
+  READY_FOR_QUARANTINE
+  READY_FOR_REJECT
 }
 
 enum artifact_status {
@@ -1043,6 +1343,7 @@ enum check_type {
   DNSSEC
   CAA
   DOMAIN_EXPIRY
+  TLS_CERTIFICATE
   FORGOTTEN_SERVICES
 }
 

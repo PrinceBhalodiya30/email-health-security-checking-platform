@@ -124,3 +124,69 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## Local email testing with Mailpit
+
+Mailpit captures messages locally and does not send them to real recipients.
+The backend already uses Nodemailer, so no additional package is needed.
+
+From the repository root, start Mailpit:
+
+```powershell
+docker compose -f docker-compose.mailpit.yml up -d
+docker compose -f docker-compose.mailpit.yml ps
+```
+
+Open the inbox at <http://localhost:8025>. The SMTP listener is bound only to
+`127.0.0.1:1025` on the host.
+
+Merge these local-only values into `backend\.env`; do not overwrite an existing
+`.env` file:
+
+```dotenv
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+SMTP_FROM=DomainPulse Local <no-reply@domainpulse.local>
+```
+
+The same defaults are provided in `backend\.env.example`. Keep
+`NODE_ENV=development`. The API and worker both load this environment and use
+the same SMTP email provider. Keep production SMTP settings in the production
+environment/secret store; do not copy these local values into production.
+
+From `backend`, run the API and worker in separate terminals:
+
+```powershell
+npm run start:api:dev
+```
+
+```powershell
+npm run start:worker:dev
+```
+
+With the API running, request a development magic-link email using an address
+you control:
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri http://localhost:3000/auth/magic-link `
+  -ContentType 'application/json' `
+  -Body '{"email":"you@example.com"}'
+```
+
+Confirm the message appears in <http://localhost:8025>. Alert emails and weekly
+summaries are sent by the BullMQ worker through the same provider; they require
+their normal queued jobs and database records. Weekly-summary capture also
+requires the database schema expected by the worker.
+
+Stop Mailpit from the repository root with:
+
+```powershell
+docker compose -f docker-compose.mailpit.yml down
+```
+
+Captured messages are not persisted, so stopping/removing the service clears
+the local inbox.

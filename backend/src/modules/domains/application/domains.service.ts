@@ -3,9 +3,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Optional } from '@nestjs/common';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from './domain-verification.service';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
 @Injectable()
 export class DomainsService {
@@ -13,6 +15,8 @@ export class DomainsService {
     private readonly prisma: PrismaService,
     private readonly domainValidator: DomainValidatorService,
     private readonly verificationService: DomainVerificationService,
+    @Optional()
+    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
   async addDomain(input: {
@@ -24,12 +28,39 @@ export class DomainsService {
     const normalized = this.domainValidator.validateAndNormalize(
       input.rawDomain,
     );
+    let workspaceId: string | null = null;
+    if (this.workspaceAccess) {
+      workspaceId = await this.workspaceAccess.getActiveWorkspaceId(input.userId);
+      if (!workspaceId) {
+        workspaceId = await this.workspaceAccess.ensurePersonalWorkspace(input.userId);
+      }
+      const membership = await this.workspaceAccess.assertMembership(
+        input.userId,
+        workspaceId,
+      );
+      this.workspaceAccess.assertRoles(membership, ['OWNER', 'ADMIN']);
+    }
+
+    if (typeof this.prisma.domains.count === 'function') {
+      const activeDomainCount = await this.prisma.domains.count({
+        where: {
+          user_id: input.userId,
+          deleted_at: null,
+        },
+      });
+      if (activeDomainCount >= 25) {
+        throw new ConflictException(
+          'You can manage up to 25 domains per account.',
+        );
+      }
+    }
 
     const existing = await this.prisma.domains.findFirst({
       where: {
         user_id: input.userId,
         name: normalized,
         deleted_at: null,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       },
     });
     if (existing) {
@@ -56,6 +87,7 @@ export class DomainsService {
     const created = await this.prisma.domains.create({
       data: {
         user_id: input.userId,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
         name: normalized,
         dns_provider: input.dnsProvider?.trim() || null,
         mail_provider: input.mailProvider?.trim() || null,
@@ -84,25 +116,81 @@ export class DomainsService {
   ) {
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
-    const where = { user_id: userId, deleted_at: null };
+    let workspaceId: string | null = null;
+    if (this.workspaceAccess) {
+      workspaceId =
+        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
+        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+      await this.workspaceAccess.assertMembership(userId, workspaceId);
+    }
+    const where = {
+      deleted_at: null,
+      ...(workspaceId
+        ? { workspace_id: workspaceId }
+        : { user_id: userId }),
+    };
     const [rows, total] = await Promise.all([
       this.prisma.domains.findMany({
         where,
         orderBy: { created_at: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
+        include: {
+          scans_scans_domain_idTodomains: {
+            orderBy: { created_at: 'desc' },
+            take: 14,
+            select: {
+              id: true,
+              score_total: true,
+              grade: true,
+              created_at: true,
+              findings: {
+                where: {
+                  severity: { in: ['HIGH', 'CRITICAL'] },
+                },
+                select: { id: true },
+              },
+              scan_checks: {
+                where: { check_type: 'DMARC' },
+                take: 1,
+                select: {
+                  status: true,
+                  details: true,
+                },
+              },
+            },
+          },
+          alerts: {
+            where: { lifecycle_status: 'OPEN' },
+            select: { id: true },
+          },
+        },
       }),
       this.prisma.domains.count({ where }),
     ]);
-    return { items: rows.map((r) => this.mapDomain(r)), total, page, limit };
+    return {
+      items: rows.map((r) =>
+        this.mapDomain(r, r.scans_scans_domain_idTodomains, r.alerts),
+      ),
+      total,
+      page,
+      limit,
+    };
   }
 
   async getDomain(domainId: string, userId: string) {
+    let workspaceId: string | null = null;
+    if (this.workspaceAccess) {
+      workspaceId =
+        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
+        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+      await this.workspaceAccess.assertMembership(userId, workspaceId);
+    }
     const row = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        user_id: userId,
         deleted_at: null,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       },
       include: {
         scans_scans_domain_idTodomains: {
@@ -140,11 +228,22 @@ export class DomainsService {
     userId: string,
     data: { dnsProvider?: string; mailProvider?: string },
   ) {
+    let workspaceId: string | null = null;
+    if (this.workspaceAccess) {
+      workspaceId =
+        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
+        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+      const membership = await this.workspaceAccess.assertMembership(
+        userId,
+        workspaceId,
+      );
+      this.workspaceAccess.assertRoles(membership, ['OWNER', 'ADMIN']);
+    }
     const existing = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        user_id: userId,
         deleted_at: null,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       },
     });
     if (!existing) {
@@ -176,11 +275,22 @@ export class DomainsService {
   }
 
   async removeDomain(domainId: string, userId: string) {
+    let workspaceId: string | null = null;
+    if (this.workspaceAccess) {
+      workspaceId =
+        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
+        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+      const membership = await this.workspaceAccess.assertMembership(
+        userId,
+        workspaceId,
+      );
+      this.workspaceAccess.assertRoles(membership, ['OWNER', 'ADMIN']);
+    }
     const existing = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        user_id: userId,
         deleted_at: null,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       },
     });
     if (!existing) {
@@ -213,19 +323,54 @@ export class DomainsService {
     return { eligible: true, domainId };
   }
 
-  private mapDomain(row: {
-    id: string;
-    user_id: string | null;
-    name: string;
-    verified_at: Date | null;
-    verification_status?: string;
-    dns_provider: string | null;
-    mail_provider: string | null;
-    current_score: number | null;
-    current_grade: string | null;
-    created_at: Date;
-  }) {
+  private mapDomain(
+    row: {
+      id: string;
+      user_id: string | null;
+      name: string;
+      verified_at: Date | null;
+      verification_status?: string;
+      dns_provider: string | null;
+      mail_provider: string | null;
+      current_score: number | null;
+      current_grade: string | null;
+      created_at: Date;
+    },
+    recentScans?: Array<{
+      id: string;
+      score_total: number | null;
+      grade: string | null;
+      created_at: Date;
+      findings: Array<{ id: string }>;
+      scan_checks: Array<{ status: string; details: unknown }>;
+    }>,
+    unreadAlerts?: Array<{ id: string }>,
+  ) {
     const isVerified = row.verified_at !== null;
+    const orderedScans = [...(recentScans ?? [])].reverse();
+    const latestScan = (recentScans ?? []).at(0);
+    const dmarcCheck = latestScan?.scan_checks.at(0);
+    const dmarcDetails =
+      dmarcCheck?.details && typeof dmarcCheck.details === 'object'
+        ? (dmarcCheck.details as Record<string, unknown>)
+        : null;
+    const dmarcEvidence =
+      dmarcDetails?.evidence && typeof dmarcDetails.evidence === 'object'
+        ? (dmarcDetails.evidence as Record<string, unknown>)
+        : null;
+    const dmarcTags =
+      dmarcEvidence?.tags && typeof dmarcEvidence.tags === 'object'
+        ? (dmarcEvidence.tags as Record<string, unknown>)
+        : null;
+    const dmarcPolicy =
+      typeof dmarcEvidence?.policy === 'string'
+        ? dmarcEvidence.policy
+        : typeof dmarcTags?.p === 'string'
+          ? dmarcTags.p
+          : dmarcCheck
+            ? dmarcCheck.status
+            : null;
+
     return {
       id: row.id,
       userId: row.user_id,
@@ -239,6 +384,16 @@ export class DomainsService {
       mailProvider: row.mail_provider,
       currentScore: row.current_score,
       currentGrade: row.current_grade,
+      scoreTrend: orderedScans
+        .filter((scan) => scan.score_total !== null)
+        .map((scan) => ({
+          score: scan.score_total,
+          grade: scan.grade,
+          scannedAt: scan.created_at.toISOString(),
+        })),
+      dmarcPolicy,
+      urgentFixes: latestScan?.findings.length ?? 0,
+      unreadAlerts: unreadAlerts?.length ?? 0,
       createdAt: row.created_at.toISOString(),
     };
   }

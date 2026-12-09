@@ -19,6 +19,9 @@ import { MonitoringProcessor } from './processors/monitoring.processor';
 import { NotificationsProcessor } from './processors/notifications.processor';
 import { PublicScanProcessor } from './processors/public-scan.processor';
 import { RecurringJobsScheduler } from './schedulers/recurring-jobs.scheduler';
+import { DmarcModule } from '../modules/dmarc/dmarc.module';
+import { DmarcReportProcessor } from './processors/dmarc-report.processor';
+import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
 
 /**
  * WorkerModule hosts background job processors and schedulers (BullMQ)
@@ -41,6 +44,8 @@ import { RecurringJobsScheduler } from './schedulers/recurring-jobs.scheduler';
     DomainsModule,
     NotificationsModule,
     MonitoringModule,
+    DmarcModule,
+    WorkspacesModule,
   ],
   providers: [
     {
@@ -52,6 +57,7 @@ import { RecurringJobsScheduler } from './schedulers/recurring-jobs.scheduler';
     MonitoringProcessor,
     NotificationsProcessor,
     RecurringJobsScheduler,
+    DmarcReportProcessor,
   ],
 })
 export class WorkerModule {}

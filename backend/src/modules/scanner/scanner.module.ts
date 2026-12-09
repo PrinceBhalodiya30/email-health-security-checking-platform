@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { FindingGeneratorService } from './application/finding-generator.service';
 import { ScanOrchestratorService } from './application/scan-orchestrator.service';
 import { ScoringService } from './application/scoring.service';
+import { ScanRecheckService } from './application/scan-recheck.service';
+import { SenderComplianceService } from './application/sender-compliance.service';
 import { BLOCKLIST_PROVIDER } from './domain/blocklist-provider.interface';
 import { DomainChecker, SCANNER_CHECKERS } from './domain/checker.interface';
 import { DNSSEC_PROVIDER } from './domain/dnssec-provider.interface';
@@ -19,6 +21,7 @@ import { MtaStsChecker } from './infrastructure/checkers/mta-sts.checker';
 import { MxChecker } from './infrastructure/checkers/mx.checker';
 import { SpfChecker } from './infrastructure/checkers/spf.checker';
 import { TlsRptChecker } from './infrastructure/checkers/tls-rpt.checker';
+import { TlsCertificateChecker } from './infrastructure/checkers/tls-certificate.checker';
 import { PrismaScannerRepository } from './infrastructure/prisma-scanner.repository';
 import { ConfigurableBlocklistProvider } from './infrastructure/providers/configurable-blocklist.provider';
 import { DnsOverHttpsDnssecAdapter } from './infrastructure/providers/dns-over-https-dnssec.adapter';
@@ -31,6 +34,7 @@ const CHECKER_CLASSES = [
   DmarcChecker,
   MtaStsChecker,
   TlsRptChecker,
+  TlsCertificateChecker,
   DnssecChecker,
   CaaChecker,
   BlocklistsChecker,
@@ -66,7 +70,16 @@ const CHECKER_CLASSES = [
     ScoringService,
     FindingGeneratorService,
     ScanOrchestratorService,
+    SenderComplianceService,
+    ScanRecheckService,
   ],
-  exports: [ScanOrchestratorService, ScoringService],
+  exports: [
+    ScanOrchestratorService,
+    ScoringService,
+    SenderComplianceService,
+    ScanRecheckService,
+    DkimChecker,
+    SCANNER_CHECKERS,
+  ],
 })
 export class ScannerModule {}

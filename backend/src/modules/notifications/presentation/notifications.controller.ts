@@ -22,6 +22,7 @@ import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { NotificationsService } from '../application/notifications.service';
 import {
   ListAlertsQueryDto,
+  SendTestAlertDto,
   UpdateNotificationPreferencesDto,
 } from './dto/notifications.dto';
 
@@ -96,6 +97,18 @@ export class NotificationsController {
     @Body() dto: UpdateNotificationPreferencesDto,
   ) {
     return this.notificationsService.updatePreferences(ctx.userId, dto);
+  }
+
+  @Post('test-alert')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Send a test alert to a configured webhook channel',
+  })
+  async sendTestAlert(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: SendTestAlertDto,
+  ) {
+    return this.notificationsService.sendTestAlert(ctx.userId, dto);
   }
 
   @Get('delivery-logs')

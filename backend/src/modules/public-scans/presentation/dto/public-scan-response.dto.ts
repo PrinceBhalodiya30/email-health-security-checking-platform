@@ -1,5 +1,10 @@
 import { Expose, plainToInstance, Type } from 'class-transformer';
 import {
+  DetectedPlatformAssessment,
+  SenderComplianceService,
+  SenderRuleChecklistItem,
+} from '../../../scanner/application/sender-compliance.service';
+import {
   computeScanProgressPercent,
   PublicScanCheckView,
   PublicScanFindingView,
@@ -205,6 +210,12 @@ export class PublicScanReportResponseDto implements PublicScanReportView {
   recommendations!: PublicScanRecommendationResponseDto[];
 
   @Expose()
+  detectedPlatforms?: DetectedPlatformAssessment[];
+
+  @Expose()
+  senderRules?: SenderRuleChecklistItem[];
+
+  @Expose()
   summary!: Record<string, unknown> | null;
 
   @Expose()
@@ -232,7 +243,27 @@ export class PublicScanReportResponseDto implements PublicScanReportView {
         scan.status === 'FAILED'
           ? 'Overall score could not be calculated because the scan failed before completing DNS checks.'
           : 'Overall score could not be calculated due to insufficient core DNS check evidence (MX, SPF, DMARC).';
+    } else if (summary && Array.isArray(summary.limitations)) {
+      const capReason = summary.limitations.find(
+        (item): item is string =>
+          typeof item === 'string' && item.startsWith('Score capped at '),
+      );
+      if (capReason) {
+        scoreExplanation = capReason;
+      }
     }
+
+    const senderCompliance = new SenderComplianceService();
+    const complianceInput = checks.map((c) => ({
+      checkType: c.checkType,
+      status: c.status,
+      observedValue: c.observedValue,
+      evidenceSummary: c.evidenceSummary,
+    }));
+    const detectedPlatforms =
+      senderCompliance.detectSendingPlatforms(complianceInput);
+    const senderRules =
+      senderCompliance.evaluateBulkSenderRules(complianceInput);
 
     return plainToInstance(
       PublicScanReportResponseDto,
@@ -251,6 +282,8 @@ export class PublicScanReportResponseDto implements PublicScanReportView {
         checks,
         findings,
         recommendations,
+        detectedPlatforms,
+        senderRules,
         summary,
         requestedAt: scan.createdAt.toISOString(),
         completedAt: scan.completedAt ? scan.completedAt.toISOString() : null,

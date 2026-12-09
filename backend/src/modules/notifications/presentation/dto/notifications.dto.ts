@@ -1,6 +1,16 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class UpdateNotificationPreferencesDto {
   @ApiPropertyOptional()
@@ -27,9 +37,44 @@ export class UpdateNotificationPreferencesDto {
   @IsOptional()
   @IsBoolean()
   weeklySummary?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  slackEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  teamsEnabled?: boolean;
+
+  @ApiPropertyOptional({ description: 'Slack incoming webhook HTTPS URL' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  slackWebhookUrl?: string;
+
+  @ApiPropertyOptional({
+    description: 'Microsoft Teams incoming webhook HTTPS URL',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  teamsWebhookUrl?: string;
+}
+
+export class SendTestAlertDto {
+  @ApiPropertyOptional({ enum: ['SLACK', 'TEAMS'] })
+  @IsIn(['SLACK', 'TEAMS'])
+  channel!: 'SLACK' | 'TEAMS';
 }
 
 export class ListAlertsQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  domainId?: string;
+
   @ApiPropertyOptional({ enum: ['PENDING', 'SENT', 'FAILED', 'SUPPRESSED'] })
   @IsOptional()
   @IsIn(['PENDING', 'SENT', 'FAILED', 'SUPPRESSED'])

@@ -55,6 +55,30 @@ function extractDirectSpfIpv4s(txtRecords: string[][]): string[] {
   return ips;
 }
 
+function extractDirectSpfIp6s(txtRecords: string[][]): string[] {
+  const spfRecords = txtRecords
+    .map((parts) => parts.join('').trim())
+    .filter((record) => /^v=spf1(?:\s|$)/i.test(record));
+  if (spfRecords.length === 0) return [];
+
+  const ips: string[] = [];
+  const tokens = spfRecords[0].split(/\s+/).slice(1);
+  for (const token of tokens) {
+    const match = /^\+?ip6:(.+)$/i.exec(token);
+    if (!match) continue;
+    const raw = match[1].trim();
+    let candidate = raw;
+    if (raw.includes('/')) {
+      if (!raw.endsWith('/128')) continue;
+      candidate = raw.slice(0, -4);
+    }
+    if (candidate.includes(':')) {
+      ips.push(candidate);
+    }
+  }
+  return ips;
+}
+
 @Injectable()
 export class BlocklistsChecker implements DomainChecker {
   readonly checkType = 'BLOCKLISTS' as const;
@@ -76,14 +100,30 @@ export class BlocklistsChecker implements DomainChecker {
         .map((r) => r.exchange)
         .filter((ex) => Boolean(ex) && ex !== '.');
       hasMxRecords = exchanges.length > 0;
-      const v4Lists = await Promise.all(
-        exchanges.map((ex) =>
-          this.dnsResolver.resolveA(ex).catch(() => [] as string[]),
+      const [v4Lists, v6Lists] = await Promise.all([
+        Promise.all(
+          exchanges.map((ex) =>
+            this.dnsResolver.resolveA(ex).catch(() => [] as string[]),
+          ),
         ),
-      );
+        Promise.all(
+          exchanges.map((ex) =>
+            (
+              this.dnsResolver.resolveAaaa?.(ex) ?? Promise.resolve([] as string[])
+            ).catch(() => [] as string[]),
+          ),
+        ),
+      ]);
       for (const v4 of v4Lists) {
         for (const ip of v4) {
           if (isValidIpv4(ip) && !targetSources.has(ip)) {
+            targetSources.set(ip, 'MX');
+          }
+        }
+      }
+      for (const v6 of v6Lists) {
+        for (const ip of v6) {
+          if (ip.includes(':') && !targetSources.has(ip)) {
             targetSources.set(ip, 'MX');
           }
         }
@@ -120,6 +160,11 @@ export class BlocklistsChecker implements DomainChecker {
     for (const spfIp of extractDirectSpfIpv4s(txtRecords)) {
       if (!targetSources.has(spfIp)) {
         targetSources.set(spfIp, 'SPF');
+      }
+    }
+    for (const spfIp6 of extractDirectSpfIp6s(txtRecords)) {
+      if (!targetSources.has(spfIp6)) {
+        targetSources.set(spfIp6, 'SPF');
       }
     }
 
@@ -214,7 +259,7 @@ export class BlocklistsChecker implements DomainChecker {
     );
     const notListed = lookup.results.filter((r) => r.status === 'NOT_LISTED');
 
-    const scopeLimitation = `Checks up to ${MAX_MX_EXCHANGES} of your MX servers' IPv4 addresses and up to ${MAX_BLOCKLIST_TARGETS - MAX_MX_EXCHANGES} sending IPv4 addresses written directly in your SPF record, on the lists we use; IPv6 is not checked.`;
+    const scopeLimitation = `Checks up to ${MAX_MX_EXCHANGES} MX server IPs (IPv4/IPv6), direct SPF IPs, and domain-based blocklists; unavailable or refused queries are reported as Unknown, never Clean.`;
 
     if (abuseListed.length > 0) {
       const limitationWithScope = `${lookup.limitationNote} ${scopeLimitation}`;

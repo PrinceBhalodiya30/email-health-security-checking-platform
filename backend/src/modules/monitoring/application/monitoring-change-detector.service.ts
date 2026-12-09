@@ -48,6 +48,7 @@ const MONITORED_CHECKS = new Set<ScannerCheckType>([
   'LOOKALIKE_DOMAINS',
   'FORGOTTEN_SERVICES',
   'DOMAIN_EXPIRY',
+  'TLS_CERTIFICATE',
 ]);
 
 @Injectable()

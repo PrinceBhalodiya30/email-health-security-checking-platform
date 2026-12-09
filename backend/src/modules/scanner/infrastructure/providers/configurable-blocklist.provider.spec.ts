@@ -74,4 +74,33 @@ describe('ConfigurableBlocklistProvider', () => {
     ).checkDomain('example.com', ['93.184.216.34']);
     expect(missing.results[0].status).toBe('NOT_LISTED');
   });
+
+  it('supports default 10+ IP and 3+ domain blocklist providers', async () => {
+    const config = {
+      get: jest.fn((_key: string, fallback: unknown) => fallback),
+    } as unknown as ConfigService;
+    const dns = {
+      resolveA: jest.fn(() =>
+        Promise.reject(new DnsLookupError('NXDOMAIN', 'not found')),
+      ),
+    } as unknown as DnsResolver;
+    const prisma = {
+      blocklist_cache: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+    } as unknown as PrismaService;
+    const provider = new ConfigurableBlocklistProvider(config, dns, prisma);
+    const result = await provider.checkDomain('example.com', [
+      '93.184.216.34',
+      '2606:2800:220:1:248:1893:25c8:1946',
+    ]);
+    expect(result.configuredProviders.length).toBeGreaterThanOrEqual(13);
+    expect(result.results.some((r) => r.target === 'example.com')).toBe(true);
+    expect(
+      result.results.some(
+        (r) => r.target === '2606:2800:220:1:248:1893:25c8:1946',
+      ),
+    ).toBe(true);
+  });
 });

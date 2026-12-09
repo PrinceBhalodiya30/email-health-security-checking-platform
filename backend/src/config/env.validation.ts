@@ -166,6 +166,10 @@ export class EnvironmentVariables {
   @IsOptional()
   DOH_DNSSEC_URL: string = '';
 
+  @IsString()
+  @IsOptional()
+  NOTIFICATION_WEBHOOK_ENCRYPTION_KEY?: string;
+
   // Phase 7: Authentication, OAuth, Email Delivery & Disposable Email Policy
   @Type(() => Number)
   @IsInt()
@@ -273,6 +277,9 @@ export class EnvironmentVariables {
   ADMIN_EMAILS: string = '';
 
   // PROTECT: Continuous Domain Monitoring & DMARC Ingestion
+  @IsString()
+  @IsOptional()
+  DMARC_INBOUND_DOMAIN: string = '';
   @Type(() => Number)
   @IsInt()
   @Min(1)

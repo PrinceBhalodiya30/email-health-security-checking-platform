@@ -101,6 +101,13 @@ export const CHECK_WEIGHT_TABLE: Record<ScannerCheckType, CheckWeightConfig> = {
     countsTowardDelivery: false,
     countsTowardSecurity: true,
   },
+  TLS_CERTIFICATE: {
+    category: 'SECURITY',
+    maxScore: 5,
+    warnRatio: 0.4,
+    countsTowardDelivery: false,
+    countsTowardSecurity: true,
+  },
   FORGOTTEN_SERVICES: {
     category: 'SECURITY',
     maxScore: 5,
@@ -415,9 +422,47 @@ export class ScoringService {
     // Require at least 2 core checks (MX, SPF, DMARC) AND no core check errors to present a reliable grade
     const hasSufficientCoreEvidence =
       assessedCoreCount >= 2 && totalMax > 0 && !hasCoreError;
-    const scoreTotal = hasSufficientCoreEvidence
+    let scoreTotal = hasSufficientCoreEvidence
       ? Math.round((totalEarned / totalMax) * 100)
       : null;
+    let grade = gradeForScore(scoreTotal);
+
+    if (scoreTotal !== null) {
+      const dmarcResult = results.find((r) => r.checkType === 'DMARC');
+      const rawPolicy =
+        dmarcResult?.evidence && typeof dmarcResult.evidence.policy === 'string'
+          ? dmarcResult.evidence.policy.toLowerCase()
+          : null;
+      const tagsPolicy =
+        dmarcResult?.evidence?.tags &&
+        typeof dmarcResult.evidence.tags === 'object' &&
+        !Array.isArray(dmarcResult.evidence.tags) &&
+        typeof (dmarcResult.evidence.tags as Record<string, unknown>).p ===
+          'string'
+          ? String(
+              (dmarcResult.evidence.tags as Record<string, unknown>).p,
+            ).toLowerCase()
+          : null;
+      const effectiveDmarcPolicy = rawPolicy ?? tagsPolicy;
+
+      if (dmarcResult?.logicalStatus === 'FAIL') {
+        if (scoreTotal > 59) {
+          scoreTotal = 59;
+        }
+        grade = 'F';
+        limitations.push(
+          'Score capped at 59 (Grade F) because no DMARC record is published — anyone can spoof this domain.',
+        );
+      } else if (effectiveDmarcPolicy === 'none') {
+        if (scoreTotal > 79) {
+          scoreTotal = 79;
+        }
+        grade = gradeForScore(scoreTotal);
+        limitations.push(
+          'Score capped at 79 (Grade C) because DMARC policy is p=none (monitoring only) — unauthorized senders are not blocked yet.',
+        );
+      }
+    }
 
     if (assessedCount === 0) {
       limitations.push(
@@ -454,7 +499,7 @@ export class ScoringService {
       scoreTotal,
       scoreDelivery,
       scoreSecurity,
-      grade: gradeForScore(scoreTotal),
+      grade,
       finalScanStatus,
       assessedCount,
       totalChecksCount: results.length,

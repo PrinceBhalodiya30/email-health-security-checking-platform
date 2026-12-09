@@ -6,8 +6,12 @@ import {
   DIAGNOSTICS_QUEUE,
   MONITORING_JOBS,
   MONITORING_QUEUE,
+  NOTIFICATION_JOBS,
+  NOTIFICATIONS_QUEUE,
   PUBLIC_SCAN_JOBS,
   PUBLIC_SCANS_QUEUE,
+  DMARC_REPORT_JOBS,
+  DMARC_REPORTS_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
 import {
   CleanupExpiredScansPayload,
@@ -15,6 +19,8 @@ import {
   RecoverStaleRunsPayload,
   RecurringHeartbeatPayload,
   VerificationRecheckPayload,
+  SendWeeklySummaryPayload,
+  PurgeExpiredDmarcReportsPayload,
 } from '../../infrastructure/queue/queue.types';
 import { RedisService } from '../../infrastructure/redis/redis.service';
 
@@ -27,6 +33,8 @@ export const MONITORING_SCAN_TICK_SCHEDULER_ID =
 export const VERIFICATION_RECHECK_SCHEDULER_ID =
   'verification-recheck-scheduler';
 export const MONITORING_RECOVERY_SCHEDULER_ID = 'monitoring-recovery-scheduler';
+export const WEEKLY_SUMMARY_SCHEDULER_ID = 'weekly-summary-scheduler';
+export const DMARC_PURGE_SCHEDULER_ID = 'dmarc-purge-scheduler';
 
 /**
  * Worker-only recurring job scheduler.
@@ -45,6 +53,12 @@ export class RecurringJobsScheduler implements OnModuleInit {
     @Optional()
     @InjectQueue(MONITORING_QUEUE)
     private readonly monitoringQueue?: Queue,
+    @Optional()
+    @InjectQueue(NOTIFICATIONS_QUEUE)
+    private readonly notificationsQueue?: Queue,
+    @Optional()
+    @InjectQueue(DMARC_REPORTS_QUEUE)
+    private readonly dmarcReportsQueue?: Queue,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -135,6 +149,40 @@ export class RecurringJobsScheduler implements OnModuleInit {
         {
           name: MONITORING_JOBS.RECOVER_STALE_RUNS,
           data: recoveryPayload,
+        },
+      );
+    }
+
+    if (this.dmarcReportsQueue) {
+      const purgePayload: PurgeExpiredDmarcReportsPayload = {
+        correlationId: 'scheduled-dmarc-purge',
+        idempotencyKey: DMARC_PURGE_SCHEDULER_ID,
+        requestedAt: new Date().toISOString(),
+        batchSize: 500,
+      };
+      await this.dmarcReportsQueue.upsertJobScheduler(
+        DMARC_PURGE_SCHEDULER_ID,
+        { every: 24 * 60 * 60 * 1_000 },
+        {
+          name: DMARC_REPORT_JOBS.PURGE_EXPIRED,
+          data: purgePayload,
+        },
+      );
+    }
+
+    if (this.notificationsQueue) {
+      const summaryPayload: SendWeeklySummaryPayload = {
+        correlationId: 'scheduled-weekly-summary',
+        idempotencyKey: WEEKLY_SUMMARY_SCHEDULER_ID,
+        requestedAt: new Date().toISOString(),
+        batchSize: 100,
+      };
+      await this.notificationsQueue.upsertJobScheduler(
+        WEEKLY_SUMMARY_SCHEDULER_ID,
+        { every: 7 * 24 * 60 * 60 * 1_000 },
+        {
+          name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY,
+          data: summaryPayload,
         },
       );
     }

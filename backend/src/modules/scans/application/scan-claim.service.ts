@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -20,6 +21,7 @@ import {
 import { PublicScanReportResponseDto } from '../../public-scans/presentation/dto/public-scan-response.dto';
 import { BasicRecommendationEngine } from '../../remediation/application/basic-recommendation.engine';
 import { ListScanHistoryQueryDto } from '../presentation/dto/scans.dto';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
 export interface ClaimScanInput {
   scanId: string;
@@ -41,6 +43,8 @@ export class ScanClaimService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly recommendationEngine: BasicRecommendationEngine,
+    @Optional()
+    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
   async claimAnonymousScan(input: ClaimScanInput): Promise<ClaimScanResult> {
@@ -158,8 +162,22 @@ export class ScanClaimService {
   }
 
   async listUserScans(userId: string, query: ListScanHistoryQueryDto) {
+    let workspaceId: string | null = null;
+    if (this.workspaceAccess) {
+      workspaceId =
+        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
+        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+      await this.workspaceAccess.assertMembership(userId, workspaceId);
+    }
     const where: Prisma.scansWhereInput = {
-      user_id: userId,
+      ...(workspaceId
+        ? {
+            domains_scans_domain_idTodomains: {
+              workspace_id: workspaceId,
+              deleted_at: null,
+            },
+          }
+        : { user_id: userId }),
       ...(query.domain?.trim()
         ? {
             normalized_domain: {
@@ -255,7 +273,27 @@ export class ScanClaimService {
       throw new NotFoundException('Claimed scan not found.');
     }
 
-    if (row.user_id !== userId) {
+    if (this.workspaceAccess) {
+      const workspaceId =
+        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
+        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+      await this.workspaceAccess.assertMembership(userId, workspaceId);
+      if (row.domain_id) {
+        const domain = await this.prisma.domains.findFirst({
+          where: {
+            id: row.domain_id,
+            workspace_id: workspaceId,
+            deleted_at: null,
+          },
+          select: { id: true },
+        });
+        if (!domain) {
+          throw new ForbiddenException('You do not have access to this scan.');
+        }
+      } else if (row.user_id !== userId) {
+        throw new ForbiddenException('You do not have access to this scan.');
+      }
+    } else if (row.user_id !== userId) {
       throw new ForbiddenException('You do not have access to this scan.');
     }
 

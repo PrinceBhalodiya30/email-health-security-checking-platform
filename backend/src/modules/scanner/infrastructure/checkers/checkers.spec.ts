@@ -1454,15 +1454,15 @@ describe('Scanner Checkers', () => {
       {
         get: jest.fn(
           () =>
-            'default,google,selector1,selector2,k1,s1,s2,dkim,mail,zoho,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12',
+            'default,google,selector1,selector2,k1,s1,s2,dkim,mail,zoho,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31,s32',
         ),
       } as never,
     ).execute(ctx);
 
     expect(nestedDkim.logicalStatus).toBe('PASS');
-    expect(nestedDkim.evidence.checkedSelectors).toHaveLength(20);
+    expect(nestedDkim.evidence.checkedSelectors).toHaveLength(40);
     expect(nestedDkim.evidence.selectorsTruncated).toBe(true);
-    expect(nestedDkim.explanation).toContain('truncated to 20');
+    expect(nestedDkim.explanation).toContain('truncated to 40');
     expect(nestedDkim.evidence.evaluatedIncludes).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

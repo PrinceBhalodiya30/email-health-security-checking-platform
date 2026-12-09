@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   Check,
@@ -11,17 +11,18 @@ import {
   Pause,
   Play,
   ShieldCheck,
-} from 'lucide-react';
-import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
-import { StatusBadge } from '@/components/ui/badge';
-import { Button, getButtonClassName } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
-import { ScanComparisonDrawer } from '@/features/scanner/components/scan-comparison-drawer';
+} from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { StatusBadge } from "@/components/ui/badge";
+import { Button, getButtonClassName } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
+import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
+import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
 import {
   DomainVerificationStatusResponse,
   LookalikeDomainItem,
@@ -32,8 +33,8 @@ import {
   fetchMonitoringFindings,
   regenerateDomainVerificationChallenge,
   updateLookalikeStatus,
-} from '@/features/protection/api/protection.api';
-import { apiRequest } from '@/lib/api/client';
+} from "@/features/protection/api/protection.api";
+import { apiRequest } from "@/lib/api/client";
 
 interface DomainDetail {
   id: string;
@@ -73,6 +74,8 @@ interface MonitoringStatus {
 interface MonitoringHistoryItem {
   id: string;
   score: number | null;
+  deliveryScore: number | null;
+  securityScore: number | null;
   grade: string;
   state: string;
   changes: Array<{
@@ -92,26 +95,104 @@ interface RelatedScanItem {
   createdAt: string;
 }
 
+interface DmarcReportingAddress {
+  inboundConfigured?: boolean;
+  reportingAddress: string | null;
+  domain: string;
+  instructions: string;
+}
+
+interface DmarcImport {
+  id: string;
+  status: "RECEIVED" | "QUEUED" | "PROCESSING" | "PROCESSED" | "DUPLICATE" | "FAILED";
+  originalName: string;
+  source: "MANUAL_UPLOAD" | "INBOUND_EMAIL";
+  errorCode: string | null;
+  errorDetail: string | null;
+  receivedAt: string;
+  processedAt: string | null;
+}
+
+interface DmarcSender {
+  id: string;
+  providerName: string;
+  sourceIps: string[];
+  messageCount: number;
+  passingMessages: number;
+  failingMessages: number;
+  classification: "IDENTIFIED" | "UNKNOWN" | "UNVERIFIED";
+  spfPassCount: number;
+  dkimPassCount: number;
+  dmarcPassCount: number;
+  evidence: Record<string, unknown>;
+  status: "UNREVIEWED" | "APPROVED" | "BLOCKED" | "IGNORED";
+  lastSeenAt: string;
+}
+
+interface DmarcReadiness {
+  status: "INSUFFICIENT_DATA" | "ACTION_REQUIRED" | "READY_FOR_QUARANTINE" | "READY_FOR_REJECT";
+  currentPolicy: string;
+  coverageDays: number;
+  identifiedSenders: number;
+  passingSenders: number;
+  failingSenders: number;
+  unknownSenders: number;
+  fixSendersFirst: number;
+  blockedSenders: number;
+  recommendedNextPolicy: "quarantine" | "reject";
+  actionableSenders?: Array<{
+    id: string;
+    providerName: string;
+    status: string;
+    failingMessages: number;
+    reason: string;
+  }>;
+}
+
+interface DmarcSetup {
+  inboundConfigured?: boolean;
+  recordType: string;
+  host: string;
+  reportingAddress: string | null;
+  currentRecord: string | null;
+  newRecord: string | null;
+  malformedRecord?: boolean;
+  warning?: string | null;
+  instructions: string;
+}
+
+interface DomainAlertItem {
+  id: string;
+  type: string;
+  severity: string;
+  lifecycleStatus: "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "DISMISSED";
+  title: string;
+  body: string;
+  recommendedAction: string | null;
+  relatedScanId: string | null;
+  createdAt: string;
+}
+
 function getFindingBadgeStatus(
-  classification: MonitoringFindingItem['classification'],
+  classification: MonitoringFindingItem["classification"],
 ): string {
-  if (classification === 'SECURITY_DEGRADATION') return 'FAIL';
-  if (classification === 'SECURITY_IMPROVEMENT') return 'PASS';
-  return 'WARN';
+  if (classification === "SECURITY_DEGRADATION") return "FAIL";
+  if (classification === "SECURITY_IMPROVEMENT") return "PASS";
+  return "WARN";
 }
 
 function getScanBadgeStatus(status: string): string {
-  if (status === 'COMPLETE') return 'PASS';
-  if (status === 'PARTIAL') return 'WARN';
-  return 'FAIL';
+  if (status === "COMPLETE") return "PASS";
+  if (status === "PARTIAL") return "WARN";
+  return "FAIL";
 }
 
 function getChallengeButtonLabel(
   isPending: boolean,
   hasChallenge: boolean,
 ): string {
-  if (isPending) return 'Generating...';
-  return hasChallenge ? 'Regenerate TXT Challenge' : 'Generate TXT Challenge';
+  if (isPending) return "Generating...";
+  return hasChallenge ? "Regenerate TXT Challenge" : "Generate TXT Challenge";
 }
 
 function ChallengeInstructionsBox({
@@ -137,10 +218,10 @@ function ChallengeInstructionsBox({
           <span>{challenge.txtName}</span>
           <button
             type="button"
-            onClick={() => onCopy('name', challenge.txtName)}
+            onClick={() => onCopy("name", challenge.txtName)}
             className="text-on-surface-muted hover:text-on-surface cursor-pointer"
           >
-            {copiedKey === 'name' ? (
+            {copiedKey === "name" ? (
               <Check className="h-3.5 w-3.5 text-pass" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
@@ -156,10 +237,10 @@ function ChallengeInstructionsBox({
           <span className="break-all">{challenge.txtValue}</span>
           <button
             type="button"
-            onClick={() => onCopy('val', challenge.txtValue)}
+            onClick={() => onCopy("val", challenge.txtValue)}
             className="text-on-surface-muted hover:text-on-surface cursor-pointer"
           >
-            {copiedKey === 'val' ? (
+            {copiedKey === "val" ? (
               <Check className="h-3.5 w-3.5 text-pass" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
@@ -172,7 +253,7 @@ function ChallengeInstructionsBox({
           Expires: {new Date(challenge.expiresAt).toLocaleString()}
         </span>
         <Button size="sm" onClick={onVerifyNow} disabled={isVerifying}>
-          {isVerifying ? 'Checking DNS...' : 'Verify DNS Now'}
+          {isVerifying ? "Checking DNS..." : "Verify DNS Now"}
         </Button>
       </div>
     </div>
@@ -205,13 +286,13 @@ function VerificationCard({
     setCopyError(null);
     try {
       if (!navigator.clipboard?.writeText) {
-        throw new Error('Clipboard unavailable');
+        throw new Error("Clipboard unavailable");
       }
       await navigator.clipboard.writeText(val);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 1500);
     } catch {
-      setCopyError('Unable to copy to clipboard. Copy the value manually.');
+      setCopyError("Unable to copy to clipboard. Copy the value manually.");
     }
   };
 
@@ -282,25 +363,25 @@ function VerificationStatusContent({
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             Ownership verified via live DNS TXT lookup
-            {verifiedAt ? ` on ${new Date(verifiedAt).toLocaleString()}` : ''}
-            . Monitoring and DMARC analytics are unlocked.
+            {verifiedAt ? ` on ${new Date(verifiedAt).toLocaleString()}` : ""}.
+            Monitoring and DMARC analytics are unlocked.
           </span>
         </div>
         {ver && (
           <p className="text-[12px] text-on-surface-muted">
-            Status:{' '}
+            Status:{" "}
             <span className="font-mono font-semibold text-on-surface">
               {ver.verificationStatus}
             </span>
             {ver.lastCheckedAt
               ? ` · Last checked ${new Date(ver.lastCheckedAt).toLocaleString()}`
-              : ''}
+              : ""}
             {ver.failureCount > 0
               ? ` · Consecutive lookup misses: ${ver.failureCount}`
-              : ''}
+              : ""}
             {ver.graceUntil
               ? ` · Grace until ${new Date(ver.graceUntil).toLocaleString()}`
-              : ''}
+              : ""}
           </p>
         )}
       </div>
@@ -353,7 +434,7 @@ function UnverifiedDomainContent({
           </span>
           {ver.hasActiveChallenge && ver.challengeExpiresAt && (
             <span>
-              · Active challenge expires{' '}
+              · Active challenge expires{" "}
               {new Date(ver.challengeExpiresAt).toLocaleString()}
             </span>
           )}
@@ -380,10 +461,10 @@ function UnverifiedDomainContent({
               <span>{ver.txtName}</span>
               <button
                 type="button"
-                onClick={() => onCopy('name', ver.txtName)}
+                onClick={() => onCopy("name", ver.txtName)}
                 className="text-on-surface-muted hover:text-on-surface cursor-pointer"
               >
-                {copiedKey === 'name' ? (
+                {copiedKey === "name" ? (
                   <Check className="h-3.5 w-3.5 text-pass" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
@@ -393,18 +474,18 @@ function UnverifiedDomainContent({
           </div>
           <p className="text-[12px] text-on-surface-subtle">
             An active verification challenge is already waiting. If you already
-            published the TXT record in DNS, click <strong>Verify DNS Now</strong>.
-            If you need a new token, click <strong>Regenerate TXT Challenge</strong>{' '}
-            above.
+            published the TXT record in DNS, click{" "}
+            <strong>Verify DNS Now</strong>. If you need a new token, click{" "}
+            <strong>Regenerate TXT Challenge</strong> above.
           </p>
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-[12px] text-on-surface-muted">
               {ver.challengeExpiresAt
                 ? `Expires: ${new Date(ver.challengeExpiresAt).toLocaleString()}`
-                : ''}
+                : ""}
             </span>
             <Button size="sm" onClick={onVerifyNow} disabled={isVerifying}>
-              {isVerifying ? 'Checking DNS...' : 'Verify DNS Now'}
+              {isVerifying ? "Checking DNS..." : "Verify DNS Now"}
             </Button>
           </div>
         </div>
@@ -414,8 +495,8 @@ function UnverifiedDomainContent({
         <div
           className={`rounded-lg border p-3 text-[13px] ${
             verifyMsg.verified
-              ? 'border-pass/30 bg-pass-container text-on-pass-container'
-              : 'border-warn/30 bg-warn-container text-on-warn-container'
+              ? "border-pass/30 bg-pass-container text-on-pass-container"
+              : "border-warn/30 bg-warn-container text-on-warn-container"
           }`}
         >
           <strong>{verifyMsg.status}:</strong> {verifyMsg.message}
@@ -432,9 +513,9 @@ function getMonitoringStatusLabel(
     return monitoring.status;
   }
   if (monitoring?.active) {
-    return monitoring.lastState ?? 'ACTIVE';
+    return monitoring.lastState ?? "ACTIVE";
   }
-  return 'PAUSED';
+  return "PAUSED";
 }
 
 function MonitoringActionControls({
@@ -454,7 +535,7 @@ function MonitoringActionControls({
   intervalHours: number;
   onIntervalChange: (hours: number) => void;
   onPreflight: () => void;
-  onMonitorAction: (action: 'enable' | 'pause' | 'resume' | 'disable') => void;
+  onMonitorAction: (action: "enable" | "pause" | "resume" | "disable") => void;
 }>) {
   const [confirmDisableOpen, setConfirmDisableOpen] = useState(false);
 
@@ -487,11 +568,11 @@ function MonitoringActionControls({
           onClick={onPreflight}
           disabled={isPreflightPending}
         >
-          {isPreflightPending ? 'Checking...' : 'Run Preflight Check'}
+          {isPreflightPending ? "Checking..." : "Run Preflight Check"}
         </Button>
         <Button
           size="sm"
-          onClick={() => onMonitorAction('enable')}
+          onClick={() => onMonitorAction("enable")}
           disabled={isMonitorPending}
         >
           <Play className="h-3.5 w-3.5" />
@@ -501,15 +582,37 @@ function MonitoringActionControls({
     );
   }
 
-  const action = mon.active ? 'pause' : 'resume';
+  const action = mon.active ? "pause" : "resume";
   const ActionIcon = mon.active ? Pause : Play;
-  const actionLabel = mon.active ? 'Pause' : 'Resume';
+  const actionLabel = mon.active ? "Pause" : "Resume";
 
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      {mon.active && (
+        <>
+          <select
+            aria-label="Update monitoring check interval"
+            value={intervalHours}
+            onChange={(e) => onIntervalChange(Number(e.target.value))}
+            disabled={isMonitorPending}
+            className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
+          >
+            <option value={24}>Check Daily</option>
+            <option value={168}>Check Weekly</option>
+          </select>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => onMonitorAction("enable")}
+            disabled={isMonitorPending}
+          >
+            Update Schedule
+          </Button>
+        </>
+      )}
       <Button
         size="sm"
-        variant={mon.active ? 'secondary' : 'primary'}
+        variant={mon.active ? "secondary" : "primary"}
         onClick={() => onMonitorAction(action)}
         disabled={isMonitorPending}
       >
@@ -534,14 +637,14 @@ function MonitoringActionControls({
         onCancel={() => setConfirmDisableOpen(false)}
         onConfirm={() => {
           setConfirmDisableOpen(false);
-          onMonitorAction('disable');
+          onMonitorAction("disable");
         }}
       />
     </div>
   );
 }
 
-type MonitorAction = 'enable' | 'pause' | 'resume' | 'disable';
+type MonitorAction = "enable" | "pause" | "resume" | "disable";
 
 function MonitoringControlCard({
   isVerified,
@@ -574,7 +677,7 @@ function MonitoringControlCard({
       <p role="alert" className="mt-4 text-[13px] text-error">
         {error instanceof Error
           ? error.message
-          : 'Unable to load monitoring status.'}
+          : "Unable to load monitoring status."}
       </p>
     );
   } else if (isLoading) {
@@ -627,7 +730,7 @@ function MonitoringControlCard({
               Every {mon.intervalHours ?? 24}h
               {mon.consecutiveFailures
                 ? ` · ${mon.consecutiveFailures} failures`
-                : ''}
+                : ""}
             </p>
           </div>
           <div className="rounded-lg bg-surface-subtle p-3">
@@ -636,8 +739,8 @@ function MonitoringControlCard({
             </p>
             <p className="mt-1 font-mono text-[14px] font-bold text-on-surface">
               {mon.currentScore !== null && mon.currentScore !== undefined
-                ? `${mon.currentScore}/100 (${mon.currentGrade ?? '—'})`
-                : 'Pending first run'}
+                ? `${mon.currentScore}/100 (${mon.currentGrade ?? "—"})`
+                : "Pending first run"}
             </p>
           </div>
           <div className="rounded-lg bg-surface-subtle p-3">
@@ -647,7 +750,7 @@ function MonitoringControlCard({
             <p className="mt-1 text-[13px] text-on-surface">
               {mon.lastScannedAt
                 ? new Date(mon.lastScannedAt).toLocaleString()
-                : '—'}
+                : "—"}
             </p>
           </div>
           <div className="rounded-lg bg-surface-subtle p-3">
@@ -655,9 +758,7 @@ function MonitoringControlCard({
               Next Scheduled
             </p>
             <p className="mt-1 text-[13px] text-on-surface">
-              {mon.nextScanAt
-                ? new Date(mon.nextScanAt).toLocaleString()
-                : '—'}
+              {mon.nextScanAt ? new Date(mon.nextScanAt).toLocaleString() : "—"}
             </p>
           </div>
         </div>
@@ -691,7 +792,7 @@ function FindingsCard({
       <p role="alert" className="mt-3 text-[13px] text-error">
         {error instanceof Error
           ? error.message
-          : 'Unable to load monitoring findings.'}
+          : "Unable to load monitoring findings."}
       </p>
     );
   } else if (isLoading) {
@@ -729,7 +830,7 @@ function FindingsCard({
             <p className="mt-0.5 text-on-surface-subtle">{f.description}</p>
             {(f.previousValue || f.newValue) && (
               <p className="mt-1.5 font-mono text-[11px] text-on-surface-muted break-all">
-                {f.previousValue ?? 'none'} → {f.newValue ?? 'none'}
+                {f.previousValue ?? "none"} → {f.newValue ?? "none"}
               </p>
             )}
           </div>
@@ -764,7 +865,7 @@ function DomainHealthTimelineCard({
   isLoading: boolean;
   onCompareWithPrevious: (baselineScanId: string, targetScanId: string) => void;
 }>) {
-  const scoredScans = scans.filter((s) => typeof s.scoreTotal === 'number');
+  const scoredScans = scans.filter((s) => typeof s.scoreTotal === "number");
 
   return (
     <Card>
@@ -829,7 +930,7 @@ function DomainHealthTimelineCard({
               >
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-mono font-bold text-on-surface">
-                    {scan.scoreTotal}/100 ({scan.grade ?? '—'})
+                    {scan.scoreTotal}/100 ({scan.grade ?? "—"})
                   </span>
                   {deltaBadge}
                   <span className="text-[12px] text-on-surface-muted">
@@ -844,7 +945,10 @@ function DomainHealthTimelineCard({
                       onCompareWithPrevious(prevScan.scanId, scan.scanId)
                     }
                   >
-                    <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
+                    <GitCompareArrows
+                      className="h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
                     <span>Compare with previous</span>
                   </Button>
                 )}
@@ -882,7 +986,7 @@ function RelatedScansCard({
       <p role="alert" className="mt-3 text-[13px] text-error">
         {error instanceof Error
           ? error.message
-          : 'Unable to load related scans.'}
+          : "Unable to load related scans."}
       </p>
     );
   } else if (isLoading) {
@@ -909,8 +1013,8 @@ function RelatedScansCard({
               <StatusBadge status={getScanBadgeStatus(scan.status)} />
               <span className="font-mono font-semibold text-on-surface">
                 {scan.scoreTotal !== null
-                  ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
-                  : 'Unscored'}
+                  ? `${scan.scoreTotal}/100 (${scan.grade ?? "—"})`
+                  : "Unscored"}
               </span>
               <span className="text-[12px] text-on-surface-muted">
                 {new Date(scan.createdAt).toLocaleString()}
@@ -919,13 +1023,13 @@ function RelatedScansCard({
             <div className="flex items-center gap-2">
               <Link
                 href={`/dashboard/scans/${scan.scanId}`}
-                className={getButtonClassName('secondary', 'sm')}
+                className={getButtonClassName("secondary", "sm")}
               >
                 View Report
               </Link>
               <Link
                 href={`/dashboard/fix-wizard/${scan.scanId}`}
-                className={getButtonClassName('secondary', 'sm')}
+                className={getButtonClassName("secondary", "sm")}
               >
                 Fix Wizard
               </Link>
@@ -950,6 +1054,107 @@ function RelatedScansCard({
         isLoading={isFetching}
       />
     </Card>
+  );
+}
+
+function ScoreHistoryChart({
+  history,
+}: Readonly<{ history: MonitoringHistoryItem[] }>) {
+  const points = [...history]
+    .reverse()
+    .filter(
+      (item) =>
+        item.score !== null ||
+        item.deliveryScore !== null ||
+        item.securityScore !== null,
+    )
+    .slice(-14);
+  if (points.length < 2) {
+    return (
+      <p className="mt-3 text-[12px] text-on-surface-muted">
+        At least two stored scans are required to draw a score history chart.
+      </p>
+    );
+  }
+  const width = 700;
+  const height = 220;
+  const series = [
+    {
+      label: "Overall",
+      key: "score" as const,
+      color: "#6750a4",
+    },
+    {
+      label: "Delivery",
+      key: "deliveryScore" as const,
+      color: "#2563eb",
+    },
+    {
+      label: "Security",
+      key: "securityScore" as const,
+      color: "#16a34a",
+    },
+  ];
+  const makePolyline = (key: "score" | "deliveryScore" | "securityScore") => {
+    const valid = points
+      .map((item, index) => ({ value: item[key], index }))
+      .filter((entry) => entry.value !== null);
+    return valid
+      .map((entry) => {
+        const x = (entry.index / (points.length - 1)) * width;
+        const y = height - ((entry.value ?? 0) / 100) * height;
+        return `${x},${y}`;
+      })
+      .join(" ");
+  };
+
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap gap-4 text-[12px] text-on-surface-muted">
+        {series.map((item) => (
+          <span key={item.label}>
+            <span
+              className="mr-1 inline-block h-2 w-2 rounded-full"
+              style={{ backgroundColor: item.color }}
+            />
+            {item.label}
+          </span>
+        ))}
+      </div>
+      <div className="mt-2 overflow-x-auto">
+        <svg
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label="Overall, delivery and security score history"
+          className="min-w-[700px]"
+        >
+          {[0, 25, 50, 75, 100].map((tick) => (
+            <line
+              key={tick}
+              x1="0"
+              x2={width}
+              y1={height - (tick / 100) * height}
+              y2={height - (tick / 100) * height}
+              stroke="currentColor"
+              strokeOpacity="0.12"
+            />
+          ))}
+          {series.map((item) => (
+            <polyline
+              key={item.label}
+              points={makePolyline(item.key)}
+              fill="none"
+              stroke={item.color}
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+        </svg>
+      </div>
+    </div>
   );
 }
 
@@ -978,7 +1183,7 @@ function MonitoringHistoryCard({
       <p role="alert" className="mt-3 text-[13px] text-error">
         {error instanceof Error
           ? error.message
-          : 'Unable to load monitoring history.'}
+          : "Unable to load monitoring history."}
       </p>
     );
   } else if (isLoading) {
@@ -1003,7 +1208,7 @@ function MonitoringHistoryCard({
           >
             <div className="flex items-center justify-between">
               <span className="font-mono font-semibold text-on-surface">
-                {item.state} · {item.score ?? '—'}/100 ({item.grade})
+                {item.state} · {item.score ?? "—"}/100 ({item.grade})
               </span>
               <span className="text-[12px] text-on-surface-muted">
                 {new Date(item.createdAt).toLocaleString()}
@@ -1013,8 +1218,8 @@ function MonitoringHistoryCard({
               <ul className="mt-2 space-y-1 text-[12px] text-on-surface-subtle">
                 {item.changes.map((change, index) => (
                   <li key={`${item.id}-${index}`}>
-                    <strong>{change.checkType}</strong> ({change.kind}):{' '}
-                    {change.previousStatus ?? '—'} → {change.newStatus}
+                    <strong>{change.checkType}</strong> ({change.kind}):{" "}
+                    {change.previousStatus ?? "—"} → {change.newStatus}
                   </li>
                 ))}
               </ul>
@@ -1030,6 +1235,7 @@ function MonitoringHistoryCard({
       <h2 className="text-[16px] font-semibold text-on-surface">
         DNS &amp; Security Change History
       </h2>
+      <ScoreHistoryChart history={history} />
       {content}
       <Pagination
         page={page}
@@ -1043,10 +1249,10 @@ function MonitoringHistoryCard({
 }
 
 function getLookalikeBadge(status: LookalikeStatus): string {
-  if (status === 'DISMISSED' || status === 'TAKEN_DOWN') return 'PASS';
-  if (status === 'REPORTED') return 'FAIL';
-  if (status === 'REVIEWED') return 'INFO';
-  return 'WARN';
+  if (status === "DISMISSED" || status === "TAKEN_DOWN") return "PASS";
+  if (status === "REPORTED") return "FAIL";
+  if (status === "REVIEWED") return "INFO";
+  return "WARN";
 }
 
 function LookalikeWatchCard({
@@ -1078,7 +1284,7 @@ function LookalikeWatchCard({
       <p role="alert" className="mt-3 text-[13px] text-error">
         {error instanceof Error
           ? error.message
-          : 'Unable to load lookalike domain observations.'}
+          : "Unable to load lookalike domain observations."}
       </p>
     );
   } else if (isLoading) {
@@ -1113,12 +1319,12 @@ function LookalikeWatchCard({
                 </span>
               </div>
               <p className="text-[12px] text-on-surface-subtle">
-                {item.hasWeb ? 'Web DNS active' : 'No A record'} ·{' '}
-                {item.hasMx ? 'MX active (can receive email)' : 'No MX'}
+                {item.hasWeb ? "Web DNS active" : "No A record"} ·{" "}
+                {item.hasMx ? "MX active (can receive email)" : "No MX"}
                 {item.registeredAt
                   ? ` · Registered ${new Date(item.registeredAt).toLocaleDateString()}`
-                  : ''}
-                {item.registrar ? ` (${item.registrar})` : ''}
+                  : ""}
+                {item.registrar ? ` (${item.registrar})` : ""}
               </p>
               <p className="text-[11px] text-on-surface-muted">
                 First seen {new Date(item.firstSeenAt).toLocaleString()} · Last
@@ -1126,22 +1332,22 @@ function LookalikeWatchCard({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              {item.status !== 'REVIEWED' && (
+              {item.status !== "REVIEWED" && (
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={isUpdating}
-                  onClick={() => onStatusChange(item.id, 'REVIEWED')}
+                  onClick={() => onStatusChange(item.id, "REVIEWED")}
                 >
                   Mark Reviewed
                 </Button>
               )}
-              {item.status !== 'DISMISSED' && (
+              {item.status !== "DISMISSED" && (
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={isUpdating}
-                  onClick={() => onStatusChange(item.id, 'DISMISSED')}
+                  onClick={() => onStatusChange(item.id, "DISMISSED")}
                 >
                   Dismiss
                 </Button>
@@ -1177,14 +1383,300 @@ function LookalikeWatchCard({
   );
 }
 
-type DomainDetailTab = 'overview' | 'monitoring' | 'scans';
+function DmarcReportsPanel({ domainId }: Readonly<{ domainId: string }>) {
+  const queryClient = useQueryClient();
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const addressQuery = useQuery({
+    queryKey: ["dmarc-address", domainId],
+    queryFn: () =>
+      apiRequest<DmarcReportingAddress>(
+        `/domains/${domainId}/dmarc/reporting-address`,
+      ),
+  });
+  const importsQuery = useQuery({
+    queryKey: ["dmarc-imports", domainId],
+    queryFn: () =>
+      apiRequest<DmarcImport[]>(`/domains/${domainId}/dmarc/imports`),
+    refetchInterval: (query) =>
+      query.state.data?.some((item) =>
+        ["RECEIVED", "QUEUED", "PROCESSING"].includes(item.status),
+      )
+        ? 3000
+        : false,
+  });
+  const sendersQuery = useQuery({
+    queryKey: ["dmarc-senders", domainId],
+    queryFn: () =>
+      apiRequest<DmarcSender[]>(`/domains/${domainId}/dmarc/senders`),
+  });
+  const readinessQuery = useQuery({
+    queryKey: ["dmarc-readiness", domainId],
+    queryFn: () =>
+      apiRequest<DmarcReadiness>(`/domains/${domainId}/dmarc/readiness`),
+  });
+  const setupQuery = useQuery({
+    queryKey: ["dmarc-setup", domainId],
+    queryFn: () =>
+      apiRequest<DmarcSetup>(`/domains/${domainId}/dmarc/setup`),
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      form.set("file", file);
+      return apiRequest<{ importId: string; status: string; duplicate: boolean }>(
+        `/domains/${domainId}/dmarc/reports/upload`,
+        { method: "POST", body: form },
+      );
+    },
+    onSuccess: () => {
+      setUploadError(null);
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-imports", domainId] });
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-senders", domainId] });
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] });
+    },
+    onError: (error) =>
+      setUploadError(error instanceof Error ? error.message : "Upload failed."),
+  });
+
+  const decisionMutation = useMutation({
+    mutationFn: ({
+      senderId,
+      status,
+    }: {
+      senderId: string;
+      status: DmarcSender["status"];
+    }) =>
+      apiRequest<{ senderId: string; status: string }>(
+        `/domains/${domainId}/dmarc/senders/${senderId}/status`,
+        { method: "PATCH", body: { status } },
+      ),
+    onSuccess: () => {
+      setDecisionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-senders", domainId] });
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] });
+    },
+    onError: (error) => {
+      setDecisionError(
+        error instanceof Error ? error.message : "Unable to update sender decision.",
+      );
+    },
+  });
+
+  const copyValue = async (key: string, value: string) => {
+    setCopyError(null);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+      window.setTimeout(() => setCopied(null), 1500);
+    } catch {
+      setCopyError("Unable to copy to clipboard. Copy the value manually.");
+    }
+  };
+
+  const imports = importsQuery.data ?? [];
+  const senders = sendersQuery.data ?? [];
+  const readiness = readinessQuery.data;
+  const setup = setupQuery.data;
+
+  return (
+    <div className="space-y-6">
+      {addressQuery.isLoading && (
+        <Card><p className="text-[13px] text-on-surface-muted">Loading reporting address...</p></Card>
+      )}
+      {addressQuery.isError && (
+        <Card><p className="text-[13px] text-error">Could not load the reporting address.</p></Card>
+      )}
+      {addressQuery.data && (
+        <Card>
+          <h2 className="text-[17px] font-semibold text-on-surface">Aggregate reporting address</h2>
+          <p className="mt-2 text-[13px] text-on-surface-subtle">{addressQuery.data.instructions}</p>
+          {addressQuery.data.reportingAddress ? (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline bg-surface-subtle px-3 py-3">
+              <code className="break-all font-mono text-[13px] text-on-surface">{addressQuery.data.reportingAddress}</code>
+              <button type="button" onClick={() => void copyValue("address", addressQuery.data!.reportingAddress!)} className="shrink-0 text-on-surface-muted hover:text-on-surface" aria-label="Copy reporting address">
+                {copied === "address" ? <Check className="h-4 w-4 text-pass" /> : <Copy className="h-4 w-4" />}
+              </button>
+            </div>
+          ) : (
+            <p className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-[12px] text-on-surface-muted">
+              Manual report upload is active below. Automatic inbound email receiving is not configured.
+            </p>
+          )}
+          {copyError && <p role="alert" className="mt-2 text-[12px] text-error">{copyError}</p>}
+        </Card>
+      )}
+
+      <Card>
+        <h2 className="text-[17px] font-semibold text-on-surface">Import aggregate reports</h2>
+        <p className="mt-2 text-[13px] text-on-surface-subtle">Upload XML, GZIP, ZIP or saved EML reports. Files are processed in the background.</p>
+        <label className="mt-4 flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-outline px-4 py-3 hover:border-primary">
+          <span className="text-[13px] text-on-surface">Choose a DMARC report</span>
+          <input
+            type="file"
+            accept=".xml,.gz,.zip,.eml,application/xml,application/gzip,application/zip,message/rfc822"
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) uploadMutation.mutate(file);
+              event.target.value = "";
+            }}
+          />
+        </label>
+        {uploadMutation.isPending && <p className="mt-3 text-[13px] text-on-surface-muted">Uploading and queuing report...</p>}
+        {uploadError && <p role="alert" className="mt-3 text-[13px] text-error">{uploadError}</p>}
+        {importsQuery.isLoading ? (
+          <p className="mt-4 text-[13px] text-on-surface-muted">Loading import status...</p>
+        ) : imports.length === 0 ? (
+          <p className="mt-4 text-[13px] text-on-surface-muted">No DMARC reports have been received.</p>
+        ) : (
+          <div className="mt-4 divide-y divide-outline-subtle">
+            {imports.slice(0, 8).map((item) => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-medium text-on-surface">{item.originalName}</p>
+                  <p className="text-[12px] text-on-surface-muted">{new Date(item.receivedAt).toLocaleString()}</p>
+                </div>
+                <span className="text-[12px] font-semibold text-on-surface">{item.status}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <h2 className="text-[17px] font-semibold text-on-surface">Ready to enforce</h2>
+        {readinessQuery.isLoading ? (
+          <p className="mt-3 text-[13px] text-on-surface-muted">Calculating readiness...</p>
+        ) : readinessQuery.isError ? (
+          <p className="mt-3 text-[13px] text-error">Could not calculate readiness.</p>
+        ) : readiness ? (
+          <div className="mt-4 grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
+            <div>
+              <p className="text-[13px] font-semibold text-on-surface">{readiness.status.replaceAll("_", " ").toLowerCase()}</p>
+              <p className="mt-1 text-[12px] text-on-surface-muted">
+                {readiness.coverageDays} days of data · Current policy: p={readiness.currentPolicy}
+              </p>
+              {readiness.fixSendersFirst > 0 && (
+                <p className="mt-2 text-[13px] font-semibold text-error">Fix {readiness.fixSendersFirst} sender{readiness.fixSendersFirst === 1 ? "" : "s"} first</p>
+              )}
+              {readiness.actionableSenders && readiness.actionableSenders.length > 0 && (
+                <ul className="mt-2 space-y-1 text-[12px] text-on-surface-subtle">
+                  {readiness.actionableSenders.map((item) => (
+                    <li key={item.id}>
+                      <span className="font-semibold text-on-surface">{item.providerName}:</span> {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[12px] text-on-surface-muted">
+              <span>Identified</span><strong className="text-right text-on-surface">{readiness.identifiedSenders}</strong>
+              <span>Passing</span><strong className="text-right text-on-surface">{readiness.passingSenders}</strong>
+              <span>Failing</span><strong className="text-right text-error">{readiness.failingSenders}</strong>
+              <span>Unknown</span><strong className="text-right text-on-surface">{readiness.unknownSenders}</strong>
+            </div>
+          </div>
+        ) : null}
+      </Card>
+
+      <Card>
+        <h2 className="text-[17px] font-semibold text-on-surface">Sender overview</h2>
+        {decisionError && (
+          <p role="alert" className="mt-2 text-[12px] text-error">{decisionError}</p>
+        )}
+        {sendersQuery.isLoading ? (
+          <p className="mt-3 text-[13px] text-on-surface-muted">Loading senders...</p>
+        ) : senders.length === 0 ? (
+          <p className="mt-3 text-[13px] text-on-surface-muted">No senders have been identified from processed reports.</p>
+        ) : (
+          <div className="mt-4 divide-y divide-outline-subtle">
+            {senders.map((sender) => (
+              <div key={sender.id} className="py-4 first:pt-0">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[14px] font-semibold text-on-surface">{sender.providerName}</p>
+                    <p className="mt-1 text-[12px] text-on-surface-muted">{sender.sourceIps.join(", ")}</p>
+                  </div>
+                  <span className="text-[12px] font-semibold text-on-surface">{sender.status}</span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2 text-[12px] text-on-surface-muted">
+                  <span>{sender.messageCount} messages</span>
+                  <span>{sender.passingMessages} passing</span>
+                  <span>{sender.failingMessages} failing</span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "APPROVED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "APPROVED" })}>This is mine</Button>
+                  <Button size="sm" variant="danger" disabled={decisionMutation.isPending || sender.status === "BLOCKED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "BLOCKED" })}>Not mine (spoofing)</Button>
+                  <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "IGNORED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "IGNORED" })}>Ignore</Button>
+                  <Button size="sm" variant="ghost" disabled={decisionMutation.isPending || sender.status === "UNREVIEWED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "UNREVIEWED" })}>Reset</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {setupQuery.isLoading ? (
+        <Card><p className="text-[13px] text-on-surface-muted">Loading DMARC setup record...</p></Card>
+      ) : setupQuery.isError ? (
+        <Card><p className="text-[13px] text-error">Could not generate the DMARC setup record.</p></Card>
+      ) : setup ? (
+        <Card>
+          <h2 className="text-[17px] font-semibold text-on-surface">DMARC setup helper</h2>
+          <p className="mt-2 text-[13px] text-on-surface-subtle">{setup.instructions}</p>
+          <div className="mt-4 space-y-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Record type</p>
+              <p className="mt-1 text-[13px] text-on-surface">{setup.recordType}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Host / name</p>
+              <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-[12px] text-on-surface">{setup.host}</code>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Current record</p>
+              <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-[12px] text-on-surface">{setup.currentRecord ?? "No DMARC record found"}</code>
+            </div>
+            {setup.warning && (
+              <p role="alert" className="rounded-lg border border-warn/30 bg-warn-container px-3 py-2 text-[12px] text-on-warn-container">
+                {setup.warning}
+              </p>
+            )}
+            {setup.newRecord && (
+              <div>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[11px] font-semibold uppercase text-on-surface-muted">New record</p>
+                  <button type="button" onClick={() => void copyValue("setup", setup.newRecord!)} className="text-on-surface-muted hover:text-on-surface" aria-label="Copy updated DMARC record">
+                    {copied === "setup" ? <Check className="h-4 w-4 text-pass" /> : <Copy className="h-4 w-4" />}
+                  </button>
+                </div>
+                <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-3 font-mono text-[12px] text-on-surface">{setup.newRecord}</code>
+              </div>
+            )}
+          </div>
+        </Card>
+      ) : null}
+    </div>
+  );
+}
+
+type DomainDetailTab = "overview" | "dmarc" | "history" | "alerts";
 
 function DomainDetailContent({
   userId,
   domainId,
 }: Readonly<{ userId: string; domainId: string }>) {
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<DomainDetailTab>('overview');
+  const [activeTab, setActiveTab] = useState<DomainDetailTab>("overview");
   const [comparePair, setComparePair] = useState<{
     baselineScanId: string;
     targetScanId: string;
@@ -1193,12 +1685,13 @@ function DomainDetailContent({
   const [verifyMsg, setVerifyMsg] = useState<VerifyResponse | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
-  const [dnsProvider, setDnsProvider] = useState('');
-  const [mailProvider, setMailProvider] = useState('');
+  const [dnsProvider, setDnsProvider] = useState("");
+  const [mailProvider, setMailProvider] = useState("");
   const [historyPage, setHistoryPage] = useState(1);
   const [findingsPage, setFindingsPage] = useState(1);
   const [lookalikesPage, setLookalikesPage] = useState(1);
   const [scansPage, setScansPage] = useState(1);
+  const [alertsPage, setAlertsPage] = useState(1);
   const [preflightResult, setPreflightResult] = useState<Record<
     string,
     unknown
@@ -1212,20 +1705,30 @@ function DomainDetailContent({
   }, [actionMsg]);
 
   const domainQuery = useQuery({
-    queryKey: ['domain', userId, domainId],
+    queryKey: ["domain", userId, domainId],
     queryFn: () => apiRequest<DomainDetail>(`/domains/${domainId}`),
+  });
+
+  const scanNowMutation = useCreateUserScanMutation(userId);
+
+  const domainAlertsQuery = useQuery({
+    queryKey: ["domain-alerts", userId, domainId, alertsPage],
+    queryFn: () =>
+      apiRequest<PaginatedResponse<DomainAlertItem>>(
+        `/notifications/alerts?domainId=${domainId}&page=${alertsPage}&limit=20`,
+      ),
   });
 
   useEffect(() => {
     if (domainQuery.data) {
-      setDnsProvider(domainQuery.data.dnsProvider ?? '');
-      setMailProvider(domainQuery.data.mailProvider ?? '');
+      setDnsProvider(domainQuery.data.dnsProvider ?? "");
+      setMailProvider(domainQuery.data.mailProvider ?? "");
     }
   }, [domainQuery.data]);
 
   const relatedScansQuery = useQuery({
     queryKey: [
-      'domain-related-scans',
+      "domain-related-scans",
       userId,
       domainQuery.data?.name,
       scansPage,
@@ -1234,24 +1737,30 @@ function DomainDetailContent({
     queryFn: () =>
       apiRequest<PaginatedResponse<RelatedScanItem>>(
         `/scans?domain=${encodeURIComponent(
-          domainQuery.data?.name ?? '',
+          domainQuery.data?.name ?? "",
         )}&page=${scansPage}&limit=10`,
       ),
   });
 
   const monitoringQuery = useQuery({
-    queryKey: ['monitoring', userId, domainId],
+    queryKey: ["monitoring", userId, domainId],
     queryFn: () =>
       apiRequest<MonitoringStatus>(`/domains/${domainId}/monitoring`),
   });
 
+  useEffect(() => {
+    if (monitoringQuery.data?.enabled && monitoringQuery.data.intervalHours) {
+      setMonitorIntervalHours(monitoringQuery.data.intervalHours);
+    }
+  }, [monitoringQuery.data]);
+
   const verificationQuery = useQuery({
-    queryKey: ['domain-verification', userId, domainId],
+    queryKey: ["domain-verification", userId, domainId],
     queryFn: () => fetchDomainVerificationStatus(domainId),
   });
 
   const historyQuery = useQuery({
-    queryKey: ['monitoring-history', userId, domainId, historyPage],
+    queryKey: ["monitoring-history", userId, domainId, historyPage],
     queryFn: () =>
       apiRequest<PaginatedResponse<MonitoringHistoryItem>>(
         `/domains/${domainId}/monitoring/history?page=${historyPage}&limit=20`,
@@ -1259,12 +1768,12 @@ function DomainDetailContent({
   });
 
   const findingsQuery = useQuery({
-    queryKey: ['monitoring-findings', userId, domainId, findingsPage],
+    queryKey: ["monitoring-findings", userId, domainId, findingsPage],
     queryFn: () => fetchMonitoringFindings(domainId, findingsPage, 10),
   });
 
   const lookalikesQuery = useQuery({
-    queryKey: ['monitoring-lookalikes', userId, domainId, lookalikesPage],
+    queryKey: ["monitoring-lookalikes", userId, domainId, lookalikesPage],
     queryFn: () => fetchDomainLookalikes(domainId, lookalikesPage, 10),
   });
 
@@ -1283,7 +1792,7 @@ function DomainDetailContent({
     onSuccess: (res) => {
       setActionMsg(`Marked ${res.candidateDomain} as ${res.status}.`);
       void queryClient.invalidateQueries({
-        queryKey: ['monitoring-lookalikes', userId, domainId],
+        queryKey: ["monitoring-lookalikes", userId, domainId],
       });
     },
     onError: (err: unknown) => {
@@ -1291,7 +1800,7 @@ function DomainDetailContent({
       setActionErr(
         err instanceof Error
           ? err.message
-          : 'Unable to update lookalike status.',
+          : "Unable to update lookalike status.",
       );
     },
   });
@@ -1303,7 +1812,7 @@ function DomainDetailContent({
       }
       return apiRequest<ChallengeResponse>(
         `/domains/${domainId}/verify/challenge`,
-        { method: 'POST' },
+        { method: "POST" },
       );
     },
     onMutate: () => {
@@ -1314,13 +1823,13 @@ function DomainDetailContent({
       setActionErr(null);
       setChallenge(res);
       void queryClient.invalidateQueries({
-        queryKey: ['domain-verification', userId, domainId],
+        queryKey: ["domain-verification", userId, domainId],
       });
     },
     onError: (err: unknown) => {
       setActionMsg(null);
       setActionErr(
-        err instanceof Error ? err.message : 'Failed to issue challenge.',
+        err instanceof Error ? err.message : "Failed to issue challenge.",
       );
     },
   });
@@ -1328,7 +1837,7 @@ function DomainDetailContent({
   const verifyNow = useMutation({
     mutationFn: () =>
       apiRequest<VerifyResponse>(`/domains/${domainId}/verify`, {
-        method: 'POST',
+        method: "POST",
       }),
     onMutate: () => {
       setActionErr(null);
@@ -1339,18 +1848,16 @@ function DomainDetailContent({
       setVerifyMsg(res);
       if (res.verified) {
         void queryClient.invalidateQueries({
-          queryKey: ['domain', userId, domainId],
+          queryKey: ["domain", userId, domainId],
         });
         void queryClient.invalidateQueries({
-          queryKey: ['domain-verification', userId, domainId],
+          queryKey: ["domain-verification", userId, domainId],
         });
       }
     },
     onError: (err: unknown) => {
       setActionMsg(null);
-      setActionErr(
-        err instanceof Error ? err.message : 'Verification failed.',
-      );
+      setActionErr(err instanceof Error ? err.message : "Verification failed.");
     },
   });
 
@@ -1362,14 +1869,14 @@ function DomainDetailContent({
       action: MonitorAction;
       intervalHours?: number;
     }) => {
-      if (action === 'disable') {
+      if (action === "disable") {
         return apiRequest(`/domains/${domainId}/monitoring`, {
-          method: 'DELETE',
+          method: "DELETE",
         });
       }
       return apiRequest(`/domains/${domainId}/monitoring/${action}`, {
-        method: 'POST',
-        ...(action === 'enable' && intervalHours
+        method: "POST",
+        ...(action === "enable" && intervalHours
           ? { body: { intervalHours } }
           : {}),
       });
@@ -1381,16 +1888,16 @@ function DomainDetailContent({
     onSuccess: () => {
       setActionErr(null);
       void queryClient.invalidateQueries({
-        queryKey: ['monitoring', userId, domainId],
+        queryKey: ["monitoring", userId, domainId],
       });
       void queryClient.invalidateQueries({
-        queryKey: ['monitoring-history', userId, domainId],
+        queryKey: ["monitoring-history", userId, domainId],
       });
     },
     onError: (err: unknown) => {
       setActionMsg(null);
       setActionErr(
-        err instanceof Error ? err.message : 'Monitoring action failed.',
+        err instanceof Error ? err.message : "Monitoring action failed.",
       );
     },
   });
@@ -1398,7 +1905,7 @@ function DomainDetailContent({
   const updateMetaMutation = useMutation({
     mutationFn: () =>
       apiRequest(`/domains/${domainId}`, {
-        method: 'PATCH',
+        method: "PATCH",
         body: {
           dnsProvider: dnsProvider.trim() || undefined,
           mailProvider: mailProvider.trim() || undefined,
@@ -1410,15 +1917,15 @@ function DomainDetailContent({
     },
     onSuccess: () => {
       setActionErr(null);
-      setActionMsg('Domain provider metadata updated.');
+      setActionMsg("Domain provider metadata updated.");
       void queryClient.invalidateQueries({
-        queryKey: ['domain', userId, domainId],
+        queryKey: ["domain", userId, domainId],
       });
     },
     onError: (err: unknown) => {
       setActionMsg(null);
       setActionErr(
-        err instanceof Error ? err.message : 'Failed to update domain.',
+        err instanceof Error ? err.message : "Failed to update domain.",
       );
     },
   });
@@ -1427,7 +1934,7 @@ function DomainDetailContent({
     mutationFn: () =>
       apiRequest<Record<string, unknown>>(
         `/domains/${domainId}/monitoring/preflight`,
-        { method: 'POST' },
+        { method: "POST" },
       ),
     onMutate: () => {
       setActionErr(null);
@@ -1440,7 +1947,7 @@ function DomainDetailContent({
     onError: (err: unknown) => {
       setActionMsg(null);
       setActionErr(
-        err instanceof Error ? err.message : 'Preflight check failed.',
+        err instanceof Error ? err.message : "Preflight check failed.",
       );
     },
   });
@@ -1449,9 +1956,10 @@ function DomainDetailContent({
   const history = historyQuery.data?.items ?? [];
 
   const detailTabs = [
-    ['overview', 'Overview'],
-    ['monitoring', 'Monitoring'],
-    ['scans', 'Scans'],
+    ["overview", "Overview"],
+    ["dmarc", "DMARC Reports"],
+    ["history", "History"],
+    ["alerts", "Alerts"],
   ] as const;
 
   const handleDetailTabKeyDown = (
@@ -1459,13 +1967,13 @@ function DomainDetailContent({
     index: number,
   ) => {
     let nextIndex = index;
-    if (event.key === 'ArrowRight') {
+    if (event.key === "ArrowRight") {
       nextIndex = (index + 1) % detailTabs.length;
-    } else if (event.key === 'ArrowLeft') {
+    } else if (event.key === "ArrowLeft") {
       nextIndex = (index - 1 + detailTabs.length) % detailTabs.length;
-    } else if (event.key === 'Home') {
+    } else if (event.key === "Home") {
       nextIndex = 0;
-    } else if (event.key === 'End') {
+    } else if (event.key === "End") {
       nextIndex = detailTabs.length - 1;
     } else {
       return;
@@ -1489,11 +1997,30 @@ function DomainDetailContent({
           <div className="mt-1 flex items-center gap-3">
             <h1 className="font-mono text-[26px] font-bold text-on-surface">
               {dom?.name ??
-                (domainQuery.error ? 'Domain Unavailable' : 'Loading...')}
+                (domainQuery.error ? "Domain Unavailable" : "Loading...")}
             </h1>
-            {dom && <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />}
+            {dom && <StatusBadge status={dom.isVerified ? "PASS" : "WARN"} />}
           </div>
         </div>
+        {dom && (
+          <Button
+            size="sm"
+            onClick={() =>
+              scanNowMutation.mutate(dom.name, {
+                onSuccess: (scan) => router.push(`/scans/${scan.scanId}`),
+                onError: (error) =>
+                  setActionErr(
+                    error instanceof Error
+                      ? error.message
+                      : "Unable to start scan.",
+                  ),
+              })
+            }
+            disabled={scanNowMutation.isPending}
+          >
+            {scanNowMutation.isPending ? "Starting..." : "Scan Now"}
+          </Button>
+        )}
       </div>
 
       {domainQuery.error && (
@@ -1503,7 +2030,7 @@ function DomainDetailContent({
         >
           {domainQuery.error instanceof Error
             ? domainQuery.error.message
-            : 'Unable to load domain details.'}
+            : "Unable to load domain details."}
         </div>
       )}
 
@@ -1543,8 +2070,8 @@ function DomainDetailContent({
             onKeyDown={(e) => handleDetailTabKeyDown(e, index)}
             className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold cursor-pointer ${
               activeTab === key
-                ? 'bg-primary-container text-on-primary-container'
-                : 'text-on-surface-subtle hover:bg-surface-muted'
+                ? "bg-primary-container text-on-primary-container"
+                : "text-on-surface-subtle hover:bg-surface-muted"
             }`}
           >
             {label}
@@ -1552,7 +2079,7 @@ function DomainDetailContent({
         ))}
       </div>
 
-      {activeTab === 'overview' && (
+      {activeTab === "overview" && (
         <div
           id="domain-panel-overview"
           role="tabpanel"
@@ -1593,7 +2120,7 @@ function DomainDetailContent({
                 />
               </label>
               <Button type="submit" disabled={updateMetaMutation.isPending}>
-                {updateMetaMutation.isPending ? 'Saving...' : 'Save Metadata'}
+                {updateMetaMutation.isPending ? "Saving..." : "Save Metadata"}
               </Button>
             </form>
           </Card>
@@ -1619,16 +2146,7 @@ function DomainDetailContent({
             total={findingsQuery.data?.total ?? 0}
             onPageChange={setFindingsPage}
           />
-        </div>
-      )}
 
-      {activeTab === 'monitoring' && (
-        <div
-          id="domain-panel-monitoring"
-          role="tabpanel"
-          aria-labelledby="domain-tab-monitoring"
-          className="space-y-6"
-        >
           <MonitoringControlCard
             isVerified={Boolean(dom?.isVerified)}
             mon={monitoringQuery.data}
@@ -1641,10 +2159,22 @@ function DomainDetailContent({
             onIntervalChange={setMonitorIntervalHours}
             onPreflight={() => preflightMutation.mutate()}
             onMonitorAction={(action) =>
-              monitorAction.mutate({ action, intervalHours: monitorIntervalHours })
+              monitorAction.mutate({
+                action,
+                intervalHours: monitorIntervalHours,
+              })
             }
           />
+        </div>
+      )}
 
+      {activeTab === "history" && (
+        <div
+          id="domain-panel-history"
+          role="tabpanel"
+          aria-labelledby="domain-tab-history"
+          className="space-y-6"
+        >
           <LookalikeWatchCard
             items={lookalikesQuery.data?.items ?? []}
             isLoading={lookalikesQuery.isLoading}
@@ -1670,16 +2200,7 @@ function DomainDetailContent({
             total={historyQuery.data?.total ?? 0}
             onPageChange={setHistoryPage}
           />
-        </div>
-      )}
 
-      {activeTab === 'scans' && (
-        <div
-          id="domain-panel-scans"
-          role="tabpanel"
-          aria-labelledby="domain-tab-scans"
-          className="space-y-6"
-        >
           <DomainHealthTimelineCard
             scans={relatedScansQuery.data?.items ?? []}
             isLoading={relatedScansQuery.isLoading}
@@ -1697,6 +2218,82 @@ function DomainDetailContent({
             limit={relatedScansQuery.data?.limit ?? 10}
             total={relatedScansQuery.data?.total ?? 0}
             onPageChange={setScansPage}
+          />
+        </div>
+      )}
+
+      {activeTab === "dmarc" && (
+        <div
+          id="domain-panel-dmarc"
+          role="tabpanel"
+          aria-labelledby="domain-tab-dmarc"
+          className="space-y-6"
+        >
+          <DmarcReportsPanel domainId={domainId} />
+        </div>
+      )}
+
+      {activeTab === "alerts" && (
+        <div
+          id="domain-panel-alerts"
+          role="tabpanel"
+          aria-labelledby="domain-tab-alerts"
+          className="space-y-3"
+        >
+          {domainAlertsQuery.isLoading ? (
+            <Card>
+              <p className="text-[13px] text-on-surface-muted">
+                Loading domain alerts...
+              </p>
+            </Card>
+          ) : (domainAlertsQuery.data?.items ?? []).length === 0 ? (
+            <Card>
+              <p className="text-[13px] text-on-surface-muted">
+                No alerts are associated with this domain.
+              </p>
+            </Card>
+          ) : (
+            domainAlertsQuery.data?.items.map((alert) => (
+              <Card key={alert.id}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <StatusBadge
+                      status={
+                        alert.severity === "HIGH" ||
+                        alert.severity === "CRITICAL"
+                          ? "FAIL"
+                          : "WARN"
+                      }
+                    />
+                    <h3 className="mt-2 text-[15px] font-semibold text-on-surface">
+                      {alert.title}
+                    </h3>
+                    <p className="mt-1 text-[13px] text-on-surface-subtle">
+                      {alert.body}
+                    </p>
+                    <p className="mt-2 text-[11px] text-on-surface-muted">
+                      {alert.type} · {alert.lifecycleStatus} ·{" "}
+                      {new Date(alert.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+                  {alert.relatedScanId && (
+                    <Link
+                      href={`/dashboard/scans/${alert.relatedScanId}`}
+                      className={getButtonClassName("secondary", "sm")}
+                    >
+                      View Scan
+                    </Link>
+                  )}
+                </div>
+              </Card>
+            ))
+          )}
+          <Pagination
+            page={alertsPage}
+            limit={20}
+            total={domainAlertsQuery.data?.total ?? 0}
+            onPageChange={setAlertsPage}
+            isLoading={domainAlertsQuery.isFetching}
           />
         </div>
       )}
@@ -1723,7 +2320,7 @@ function DomainDetailContent({
 
 export default function DomainDetailPage() {
   const params = useParams<{ domainId: string }>();
-  const domainId = params?.domainId ?? '';
+  const domainId = params?.domainId ?? "";
 
   return (
     <DashboardShell>

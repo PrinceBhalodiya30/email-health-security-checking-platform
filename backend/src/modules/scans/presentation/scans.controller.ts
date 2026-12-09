@@ -5,11 +5,13 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   ParseUUIDPipe,
   Post,
   Query,
   Req,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -21,6 +23,12 @@ import {
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { PublicScanReportView } from '../../public-scans/domain/public-scan.entity';
+import {
+  CheckDkimSelectorDto,
+  RecheckCheckDto,
+} from '../../public-scans/presentation/dto/recheck-scan.dto';
+import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
+import { ScannerCheckType } from '../../scanner/domain/scanner.types';
 import {
   ClaimScanResult,
   ScanClaimService,
@@ -36,7 +44,11 @@ import {
 @Controller('scans')
 @UseGuards(AuthGuard, CsrfGuard)
 export class ScansController {
-  constructor(private readonly scanClaimService: ScanClaimService) {}
+  constructor(
+    private readonly scanClaimService: ScanClaimService,
+    @Optional()
+    private readonly scanRecheckService?: ScanRecheckService,
+  ) {}
 
   @Post(':scanId/claim')
   @HttpCode(HttpStatus.OK)
@@ -92,6 +104,63 @@ export class ScansController {
     @CurrentUser() ctx: AuthenticatedContext,
   ): Promise<PublicScanReportView> {
     return this.scanClaimService.getAuthenticatedScanReport(scanId, ctx.userId);
+  }
+
+  @Post(':scanId/dkim-selector')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Check a custom DKIM selector for a claimed scan' })
+  async checkCustomDkimSelector(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: CheckDkimSelectorDto,
+  ) {
+    if (!this.scanRecheckService) {
+      throw new ServiceUnavailableException('Recheck service unavailable.');
+    }
+    const report = await this.scanClaimService.getAuthenticatedScanReport(
+      scanId,
+      ctx.userId,
+    );
+    return this.scanRecheckService.checkCustomDkimSelector(
+      report.domain,
+      dto.selector,
+    );
+  }
+
+  @Post(':scanId/recheck-check')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Re-run a single DNS check for a claimed scan and compare with previous result',
+  })
+  async recheckCheck(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: RecheckCheckDto,
+  ) {
+    if (!this.scanRecheckService) {
+      throw new ServiceUnavailableException('Recheck service unavailable.');
+    }
+    const report = await this.scanClaimService.getAuthenticatedScanReport(
+      scanId,
+      ctx.userId,
+    );
+    return this.scanRecheckService.recheckSingleCheck({
+      scanId: report.scanId,
+      domain: report.domain,
+      checkType: dto.checkType as ScannerCheckType,
+      rulesVersion: report.rulesVersion ?? 'v1.1.1',
+      previousScoreTotal: report.scores.total,
+      previousChecks: report.checks.map((c) => ({
+        checkType: c.checkType,
+        category: c.category,
+        status: c.status,
+        observedValue: c.observedValue,
+        expectedCondition: c.expectedCondition,
+        recommendationCode: c.recommendationCode,
+        errorReason: c.errorReason,
+        evidenceSummary: c.evidenceSummary,
+      })),
+    });
   }
 
   @Post(':scanId/link-domain')

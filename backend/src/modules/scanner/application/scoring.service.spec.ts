@@ -85,6 +85,58 @@ describe('ScoringService', () => {
     expect(first.finalScanStatus).toBe('PARTIAL');
   });
 
+  it('caps score at 59 (Grade F) when DMARC is missing (FAIL) and explains why', () => {
+    const report = service.calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        makeResult('DKIM', 'PASS'),
+        makeResult('DMARC', 'FAIL'),
+      ],
+      'v1.1.1',
+    );
+    expect(report.scoreTotal).toBe(59);
+    expect(report.grade).toBe('F');
+    expect(
+      report.limitations.some((l) => l.includes('Score capped at 59')),
+    ).toBe(true);
+  });
+
+  it('caps score at 79 (Grade C) when DMARC policy is p=none and explains why', () => {
+    const dmarcNone = makeResult('DMARC', 'WARNING');
+    dmarcNone.evidence = { policy: 'none', tags: { p: 'none' } };
+    const report = service.calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        makeResult('DKIM', 'PASS'),
+        dmarcNone,
+      ],
+      'v1.1.1',
+    );
+    expect(report.scoreTotal).toBe(79);
+    expect(report.grade).toBe('C');
+    expect(
+      report.limitations.some((l) => l.includes('Score capped at 79')),
+    ).toBe(true);
+  });
+
+  it('does not cap DMARC quarantine or reject policies', () => {
+    const dmarcQuarantine = makeResult('DMARC', 'PASS');
+    dmarcQuarantine.evidence = { policy: 'quarantine', tags: { p: 'quarantine' } };
+    const report = service.calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        makeResult('DKIM', 'PASS'),
+        dmarcQuarantine,
+      ],
+      'v1.1.1',
+    );
+    expect(report.scoreTotal).toBe(100);
+    expect(report.grade).toBe('A');
+  });
+
   it('does not penalise NOT_ASSESSED or ERROR checks as failures', () => {
     const withPassOnly = service.calculate(
       [

@@ -5,6 +5,10 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { ScanAccessDeniedError } from './public-scan.errors';
+import {
+  DetectedPlatformAssessment,
+  SenderRuleChecklistItem,
+} from '../../scanner/application/sender-compliance.service';
 
 export type PublicScanStatus =
   'QUEUED' | 'RUNNING' | 'COMPLETE' | 'PARTIAL' | 'FAILED';
@@ -97,6 +101,8 @@ export interface PublicScanReportView {
   checks: PublicScanCheckView[];
   findings: PublicScanFindingView[];
   recommendations: PublicScanRecommendationView[];
+  detectedPlatforms?: DetectedPlatformAssessment[];
+  senderRules?: SenderRuleChecklistItem[];
   summary: Record<string, unknown> | null;
   requestedAt: string;
   completedAt: string | null;

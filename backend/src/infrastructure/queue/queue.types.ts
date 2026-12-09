@@ -50,3 +50,25 @@ export interface SendAlertEmailPayload extends BaseJobPayload {
   subject: string;
   textBody: string;
 }
+
+export interface SendWeeklySummaryPayload extends BaseJobPayload {
+  batchSize: number;
+}
+
+export interface ProcessDmarcReportPayload extends BaseJobPayload {
+  importId: string;
+  domainId: string;
+  userId: string;
+}
+
+export interface PurgeExpiredDmarcReportsPayload extends BaseJobPayload {
+  batchSize: number;
+}
+
+export interface SendWorkspaceInvitationPayload extends BaseJobPayload {
+  invitationId: string;
+  workspaceId: string;
+  email: string;
+  role: 'ADMIN' | 'MEMBER' | 'VIEWER';
+  inviteUrl: string;
+}

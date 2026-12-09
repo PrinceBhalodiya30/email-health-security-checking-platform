@@ -1,0 +1,415 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  Logger,
+} from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { ConfigService } from '@nestjs/config';
+import { Queue } from 'bullmq';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import {
+  NOTIFICATION_JOBS,
+  NOTIFICATIONS_QUEUE,
+} from '../../../infrastructure/queue/queue.constants';
+import { SendWorkspaceInvitationPayload } from '../../../infrastructure/queue/queue.types';
+import { WorkspaceAccessService, WorkspaceRole } from './workspace-access.service';
+
+@Injectable()
+export class WorkspacesService {
+  private readonly logger = new Logger(WorkspacesService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: WorkspaceAccessService,
+    private readonly configService: ConfigService,
+    @InjectQueue(NOTIFICATIONS_QUEUE)
+    private readonly notificationsQueue: Queue<SendWorkspaceInvitationPayload>,
+  ) {}
+
+  async ensureAndList(userId: string) {
+    await this.access.ensurePersonalWorkspace(userId);
+    const memberships = await this.prisma.workspace_memberships.findMany({
+      where: {
+        user_id: userId,
+        workspace: { deleted_at: null },
+      },
+      include: { workspace: true },
+      orderBy: [{ workspace: { workspace_type: 'asc' } }, { workspace: { name: 'asc' } }],
+    });
+    const activeWorkspaceId = await this.access.getActiveWorkspaceId(userId);
+    return {
+      activeWorkspaceId,
+      workspaces: memberships.map((membership) => ({
+        id: membership.workspace.id,
+        name: membership.workspace.name,
+        workspaceType: membership.workspace.workspace_type,
+        role: membership.role,
+        isActive: membership.workspace.id === activeWorkspaceId,
+      })),
+    };
+  }
+
+  async createWorkspace(userId: string, name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) throw new ConflictException('Workspace name is required.');
+    const workspace = await this.prisma.workspaces.create({
+      data: {
+        name: trimmed,
+        workspace_type: 'CLIENT',
+        created_by_user_id: userId,
+        members: {
+          create: {
+            user_id: userId,
+            role: 'OWNER',
+          },
+        },
+      },
+    });
+    await this.prisma.users.update({
+      where: { id: userId },
+      data: { active_workspace_id: workspace.id },
+    });
+    return this.getWorkspace(userId, workspace.id);
+  }
+
+  async getWorkspace(userId: string, workspaceId: string) {
+    const membership = await this.access.assertMembership(userId, workspaceId);
+    const workspace = await this.prisma.workspaces.findFirst({
+      where: { id: workspaceId, deleted_at: null },
+      include: {
+        _count: { select: { members: true, invitations: true, domains: true } },
+      },
+    });
+    if (!workspace) throw new NotFoundException('Workspace not found.');
+    return {
+      id: workspace.id,
+      name: workspace.name,
+      workspaceType: workspace.workspace_type,
+      role: membership.role,
+      createdAt: workspace.created_at,
+      memberCount: workspace._count.members,
+      invitationCount: workspace._count.invitations,
+      domainCount: workspace._count.domains,
+    };
+  }
+
+  async updateWorkspace(userId: string, workspaceId: string, name: string) {
+    const membership = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(membership, ['OWNER']);
+    const workspace = await this.prisma.workspaces.update({
+      where: { id: workspaceId },
+      data: { name: name.trim(), updated_at: new Date() },
+    });
+    return { id: workspace.id, name: workspace.name };
+  }
+
+  async activateWorkspace(userId: string, workspaceId: string) {
+    await this.access.assertMembership(userId, workspaceId);
+    await this.prisma.users.update({
+      where: { id: userId },
+      data: { active_workspace_id: workspaceId },
+    });
+    return { activeWorkspaceId: workspaceId };
+  }
+
+  async getOverview(userId: string, workspaceId: string) {
+    await this.access.assertMembership(userId, workspaceId);
+    const domains = await this.prisma.domains.findMany({
+      where: { workspace_id: workspaceId, deleted_at: null },
+      select: {
+        id: true,
+        name: true,
+        current_score: true,
+        current_grade: true,
+        verified_at: true,
+      },
+    });
+    const domainIds = domains.map((domain) => domain.id);
+    const [openAlerts, urgentFindings] = await Promise.all([
+      this.prisma.alerts.count({
+        where: {
+          domain_id: { in: domainIds },
+          lifecycle_status: 'OPEN',
+        },
+      }),
+      this.prisma.findings.count({
+        where: {
+          severity: { in: ['HIGH', 'CRITICAL'] },
+          scans: { domain_id: { in: domainIds } },
+        },
+      }),
+    ]);
+    const scores = domains
+      .map((domain) => domain.current_score)
+      .filter((score): score is number => typeof score === 'number');
+    const averageHealthScore =
+      scores.length === 0
+        ? null
+        : Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
+    return {
+      domainCount: domains.length,
+      averageHealthScore,
+      urgentFixes: urgentFindings,
+      unreadAlerts: openAlerts,
+      domains: domains.map((domain) => ({
+        id: domain.id,
+        name: domain.name,
+        healthScore: domain.current_score,
+        grade: domain.current_grade,
+        isVerified: domain.verified_at !== null,
+      })),
+    };
+  }
+
+  async listMembers(userId: string, workspaceId: string) {
+    const membership = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(membership, ['OWNER', 'ADMIN']);
+    const members = await this.prisma.workspace_memberships.findMany({
+      where: { workspace_id: workspaceId },
+      include: { users: { select: { id: true, email: true, name: true } } },
+      orderBy: [{ role: 'asc' }, { joined_at: 'asc' }],
+    });
+    return members.map((member) => ({
+      id: member.users.id,
+      email: member.users.email,
+      name: member.users.name,
+      role: member.role,
+      joinedAt: member.joined_at,
+    }));
+  }
+
+  async updateMemberRole(
+    userId: string,
+    workspaceId: string,
+    memberUserId: string,
+    role: WorkspaceRole,
+  ) {
+    const actor = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(actor, ['OWNER', 'ADMIN']);
+    const target = await this.prisma.workspace_memberships.findFirst({
+      where: { workspace_id: workspaceId, user_id: memberUserId },
+    });
+    if (!target) throw new NotFoundException('Workspace member not found.');
+    if (target.role === 'OWNER') {
+      throw new ConflictException('The workspace OWNER cannot be demoted.');
+    }
+    if (actor.role === 'ADMIN' && role === 'ADMIN') {
+      throw new ConflictException('ADMIN users cannot assign the ADMIN role.');
+    }
+    if (actor.role === 'ADMIN' && role === 'OWNER') {
+      throw new ConflictException('Only an OWNER can assign the OWNER role.');
+    }
+    if (role === 'OWNER' && actor.role !== 'OWNER') {
+      throw new ConflictException('Only an OWNER can assign the OWNER role.');
+    }
+    const updated = await this.prisma.workspace_memberships.update({
+      where: { id: target.id },
+      data: { role, updated_at: new Date() },
+    });
+    return { userId: memberUserId, role: updated.role };
+  }
+
+  async removeMember(
+    userId: string,
+    workspaceId: string,
+    memberUserId: string,
+  ) {
+    const actor = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(actor, ['OWNER', 'ADMIN']);
+    if (memberUserId === userId) {
+      throw new ConflictException('Use workspace transfer or leave-workspace flow.');
+    }
+    const target = await this.prisma.workspace_memberships.findFirst({
+      where: { workspace_id: workspaceId, user_id: memberUserId },
+    });
+    if (!target) throw new NotFoundException('Workspace member not found.');
+    if (target.role === 'OWNER') {
+      throw new ConflictException('The workspace OWNER cannot be removed.');
+    }
+    if (actor.role === 'ADMIN' && target.role === 'ADMIN') {
+      throw new ConflictException('ADMIN users cannot remove another ADMIN.');
+    }
+    await this.prisma.workspace_memberships.delete({ where: { id: target.id } });
+    return { removed: true, userId: memberUserId };
+  }
+
+  async createInvitation(
+    userId: string,
+    workspaceId: string,
+    email: string,
+    role: 'ADMIN' | 'MEMBER' | 'VIEWER',
+  ) {
+    const actor = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(actor, ['OWNER', 'ADMIN']);
+    if (actor.role === 'ADMIN' && role === 'ADMIN') {
+      throw new ConflictException('ADMIN users cannot invite another ADMIN.');
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    const duplicate = await this.prisma.workspace_invitations.findFirst({
+      where: {
+        workspace_id: workspaceId,
+        invited_email: normalizedEmail,
+        status: 'PENDING',
+      },
+    });
+    if (duplicate) {
+      throw new ConflictException('An active invitation already exists for this email.');
+    }
+    const rawToken = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const invitation = await this.prisma.workspace_invitations.create({
+      data: {
+        workspace_id: workspaceId,
+        invited_email: normalizedEmail,
+        role,
+        token_hash: tokenHash,
+        status: 'PENDING',
+        invited_by_user_id: userId,
+        expires_at: expiresAt,
+      },
+    });
+    const appUrl = this.configService
+      .get<string>('APP_PUBLIC_URL', 'http://localhost:3001')
+      .replace(/\/$/, '');
+    try {
+      await this.notificationsQueue.add(
+        NOTIFICATION_JOBS.SEND_WORKSPACE_INVITATION,
+        {
+          invitationId: invitation.id,
+          workspaceId,
+          email: normalizedEmail,
+          role,
+          inviteUrl: `${appUrl}/invite?token=${encodeURIComponent(rawToken)}`,
+          correlationId: randomUUID(),
+          idempotencyKey: `workspace-invite:${invitation.id}`,
+          requestedAt: new Date().toISOString(),
+        },
+        { jobId: `workspace-invite-${invitation.id}` },
+      );
+    } catch (err) {
+      await this.prisma.workspace_invitations
+        .delete({ where: { id: invitation.id } })
+        .catch(() => undefined);
+      throw err;
+    }
+    this.logger.log(`Workspace invitation queued workspaceId=${workspaceId}`);
+    return {
+      id: invitation.id,
+      email: invitation.invited_email,
+      role: invitation.role,
+      status: invitation.status,
+      expiresAt: invitation.expires_at,
+      createdAt: invitation.created_at,
+    };
+  }
+
+  async listInvitations(userId: string, workspaceId: string) {
+    const actor = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(actor, ['OWNER', 'ADMIN']);
+    const invitations = await this.prisma.workspace_invitations.findMany({
+      where: { workspace_id: workspaceId },
+      orderBy: { created_at: 'desc' },
+      take: 100,
+    });
+    return invitations.map((invitation) => ({
+      id: invitation.id,
+      email: invitation.invited_email,
+      role: invitation.role,
+      status: invitation.status,
+      expiresAt: invitation.expires_at,
+      acceptedAt: invitation.accepted_at,
+      revokedAt: invitation.revoked_at,
+      createdAt: invitation.created_at,
+    }));
+  }
+
+  async revokeInvitation(
+    userId: string,
+    workspaceId: string,
+    invitationId: string,
+  ) {
+    const actor = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(actor, ['OWNER', 'ADMIN']);
+    const invitation = await this.prisma.workspace_invitations.findFirst({
+      where: { id: invitationId, workspace_id: workspaceId },
+    });
+    if (!invitation) throw new NotFoundException('Invitation not found.');
+    if (invitation.status !== 'PENDING') {
+      throw new ConflictException('Only pending invitations can be revoked.');
+    }
+    await this.prisma.workspace_invitations.update({
+      where: { id: invitation.id },
+      data: { status: 'REVOKED', revoked_at: new Date(), updated_at: new Date() },
+    });
+    return { revoked: true, invitationId: invitation.id };
+  }
+
+  async acceptInvitation(userId: string, rawToken: string) {
+    if (!rawToken) throw new NotFoundException('Invitation not found.');
+    const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const now = new Date();
+
+    return this.prisma.$transaction(async (tx) => {
+      const invitation = await tx.workspace_invitations.findUnique({
+        where: { token_hash: tokenHash },
+        include: { workspace: true },
+      });
+      if (!invitation) throw new NotFoundException('Invitation not found.');
+      if (invitation.status !== 'PENDING') {
+        throw new ConflictException('This invitation is no longer pending.');
+      }
+      if (invitation.expires_at.getTime() <= now.getTime()) {
+        await tx.workspace_invitations.update({
+          where: { id: invitation.id },
+          data: { status: 'EXPIRED', updated_at: now },
+        });
+        throw new ConflictException('This invitation has expired.');
+      }
+
+      const user = await tx.users.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true },
+      });
+      if (!user) throw new NotFoundException('Authenticated user not found.');
+      if (user.email.toLowerCase() !== invitation.invited_email.toLowerCase()) {
+        throw new ConflictException('This invitation was sent to a different email address.');
+      }
+
+      await tx.workspace_memberships.upsert({
+        where: {
+          workspace_id_user_id: {
+            workspace_id: invitation.workspace_id,
+            user_id: user.id,
+          },
+        },
+        create: {
+          workspace_id: invitation.workspace_id,
+          user_id: user.id,
+          role: invitation.role,
+        },
+        update: { role: invitation.role, updated_at: now },
+      });
+      await tx.users.update({
+        where: { id: user.id },
+        data: { active_workspace_id: invitation.workspace_id },
+      });
+      await tx.workspace_invitations.update({
+        where: { id: invitation.id, status: 'PENDING' },
+        data: {
+          status: 'ACCEPTED',
+          accepted_by_user_id: user.id,
+          accepted_at: now,
+          updated_at: now,
+        },
+      });
+      return {
+        workspaceId: invitation.workspace_id,
+        workspaceName: invitation.workspace.name,
+        role: invitation.role,
+      };
+    });
+  }
+}

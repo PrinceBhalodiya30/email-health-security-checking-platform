@@ -91,6 +91,48 @@ export interface PublicScanReportSummary {
   domainBasics?: DomainBasicsSummary;
 }
 
+export interface DetectedPlatformAssessment {
+  platform: string;
+  evidence: string[];
+  authStatus: 'FULLY_SET_UP' | 'PARTLY_SET_UP' | 'NOT_AUTHENTICATED';
+  missingAuth: string | null;
+  setupSteps: string;
+}
+
+export interface SenderRuleChecklistItem {
+  id: string;
+  rule: string;
+  status: 'PASS' | 'FAIL' | 'UNKNOWN' | 'PLATFORM_CHECK';
+  statusLabel: string;
+  detail: string;
+  verifiableViaDns: boolean;
+}
+
+export interface CustomDkimSelectorResult {
+  selector: string;
+  fqdn: string;
+  status: 'VALID' | 'INVALID_KEY' | 'REVOKED' | 'NOT_FOUND' | 'DNS_ERROR';
+  validKey: boolean;
+  keyType: string | null;
+  keyBits: number | null;
+  record: string | null;
+  detail: string;
+}
+
+export interface RecheckCheckResult {
+  checkType: string;
+  previousStatus: string | null;
+  currentStatus: string;
+  outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN';
+  previousScore: number | null;
+  newScore: number | null;
+  scoreDelta: number | null;
+  newGrade: string | null;
+  summary: string;
+  observedValue: string | null;
+  checkedAt: string;
+}
+
 export interface PublicScanReportResponse {
   scanId: string;
   domain: string;
@@ -100,6 +142,8 @@ export interface PublicScanReportResponse {
   checks: PublicScanCheck[];
   findings: PublicScanFinding[];
   recommendations: PublicScanRecommendation[];
+  detectedPlatforms?: DetectedPlatformAssessment[];
+  senderRules?: SenderRuleChecklistItem[];
   summary: PublicScanReportSummary | null;
   requestedAt: string;
   completedAt: string | null;

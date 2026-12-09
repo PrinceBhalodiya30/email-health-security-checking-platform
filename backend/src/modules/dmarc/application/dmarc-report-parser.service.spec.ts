@@ -1,0 +1,216 @@
+import { gzipSync } from 'node:zlib';
+import {
+  DmarcReportParserService,
+  UnsafeDmarcReportError,
+} from './dmarc-report-parser.service';
+
+const VALID_XML = `<?xml version="1.0"?>
+<feedback>
+  <report_metadata>
+    <org_name>Example Aggregator</org_name>
+    <report_id>report-001</report_id>
+    <date_range><begin>1760000000</begin><end>1760086400</end></date_range>
+  </report_metadata>
+  <policy_published><domain>seller.example</domain><adkim>r</adkim><aspf>r</aspf><p>none</p><pct>100</pct></policy_published>
+  <record>
+    <row><source_ip>192.0.2.10</source_ip><count>12</count>
+      <policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated>
+    </row>
+    <identifiers><header_from>seller.example</header_from><envelope_from>bounce.klaviyo.com</envelope_from></identifiers>
+    <auth_results>
+      <dkim><domain>klaviyo.com</domain><result>pass</result></dkim>
+      <spf><domain>klaviyo.com</domain><result>pass</result></spf>
+    </auth_results>
+  </record>
+</feedback>`;
+
+function buildStoreZip(
+  entries: Array<{ name: string; content: Buffer }>,
+): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const data = entry.content;
+    // CRC32
+    let crc = 0xffffffff;
+    for (const byte of data) {
+      crc ^= byte;
+      for (let i = 0; i < 8; i++) {
+        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+      }
+    }
+    crc = (crc ^ 0xffffffff) >>> 0;
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(0, 8); // store
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(data.length, 18);
+    localHeader.writeUInt32LE(data.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, data);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(0, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(data.length, 20);
+    centralHeader.writeUInt32LE(data.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + data.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+describe('DmarcReportParserService', () => {
+  const parser = new DmarcReportParserService();
+
+  it('parses a valid aggregate DMARC XML report', () => {
+    const parsed = parser.parseXml(Buffer.from(VALID_XML));
+    expect(parsed.reportId).toBe('report-001');
+    expect(parsed.records).toHaveLength(1);
+    expect(parsed.records[0]).toEqual(
+      expect.objectContaining({
+        sourceIp: '192.0.2.10',
+        messageCount: 12,
+        dmarcPass: true,
+        providerHint: 'Klaviyo',
+      }),
+    );
+  });
+
+  it('extracts XML from GZIP, ZIP, and EML containers', async () => {
+    const gz = gzipSync(Buffer.from(VALID_XML));
+    const gzRes = await parser.extractXmlBuffer(gz, 'report.xml.gz');
+    expect(gzRes.detectedType).toBe('GZIP');
+    expect(parser.parseXml(gzRes.xmlBuffer).reportId).toBe('report-001');
+
+    const zip = buildStoreZip([
+      { name: 'report.xml', content: Buffer.from(VALID_XML) },
+    ]);
+    const zipRes = await parser.extractXmlBuffer(zip, 'report.zip');
+    expect(zipRes.detectedType).toBe('ZIP');
+    expect(parser.parseXml(zipRes.xmlBuffer).reportId).toBe('report-001');
+
+    const eml = Buffer.from(
+      [
+        'From: noreply@aggregator.example',
+        'To: dmarc@seller.example',
+        'Subject: Report domain: seller.example',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary="b1"',
+        '',
+        '--b1',
+        'Content-Type: application/xml; name="report.xml"',
+        'Content-Disposition: attachment; filename="report.xml"',
+        '',
+        VALID_XML,
+        '--b1--',
+      ].join('\r\n'),
+    );
+    const emlRes = await parser.extractXmlBuffer(eml, 'report.eml');
+    expect(emlRes.detectedType).toBe('EML');
+    expect(parser.parseXml(emlRes.xmlBuffer).reportId).toBe('report-001');
+  });
+
+  it('rejects empty, oversized, corrupted GZIP, corrupted ZIP, and unsupported files', async () => {
+    await expect(
+      parser.extractXmlBuffer(Buffer.alloc(0), 'empty.xml'),
+    ).rejects.toThrow(UnsafeDmarcReportError);
+
+    await expect(
+      parser.extractXmlBuffer(Buffer.alloc(10 * 1024 * 1024 + 1, 65), 'big.xml'),
+    ).rejects.toThrow(UnsafeDmarcReportError);
+
+    await expect(
+      parser.extractXmlBuffer(Buffer.from([0x1f, 0x8b, 0x08, 0xff]), 'bad.gz'),
+    ).rejects.toThrow(UnsafeDmarcReportError);
+
+    await expect(
+      parser.extractXmlBuffer(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]), 'bad.zip'),
+    ).rejects.toThrow(UnsafeDmarcReportError);
+
+    await expect(
+      parser.extractXmlBuffer(Buffer.from('plain text'), 'notes.txt'),
+    ).rejects.toThrow(UnsafeDmarcReportError);
+  });
+
+  it('rejects GZIP decompression bombs exceeding 25 MB', async () => {
+    const oversizedPayload = Buffer.alloc(25 * 1024 * 1024 + 1024, 32);
+    const compressed = gzipSync(oversizedPayload);
+    await expect(
+      parser.extractXmlBuffer(compressed, 'bomb.xml.gz'),
+    ).rejects.toThrow(/25 MB limit/i);
+  });
+
+  it('rejects ZIP path traversal and multi-report ZIPs', async () => {
+    const traversalZip = buildStoreZip([
+      { name: '../evil.xml', content: Buffer.from(VALID_XML) },
+    ]);
+    await expect(
+      parser.extractXmlBuffer(traversalZip, 'traversal.zip'),
+    ).rejects.toThrow(/Path traversal/i);
+
+    const multiZip = buildStoreZip([
+      { name: 'one.xml', content: Buffer.from(VALID_XML) },
+      { name: 'two.xml', content: Buffer.from(VALID_XML) },
+    ]);
+    await expect(
+      parser.extractXmlBuffer(multiZip, 'multi.zip'),
+    ).rejects.toThrow(/one DMARC report per ZIP/i);
+  });
+
+  it('rejects DTD declarations before XML parsing', () => {
+    const xml = `<!DOCTYPE feedback [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<feedback><record /></feedback>`;
+    expect(() => parser.parseXml(Buffer.from(xml))).toThrow(
+      UnsafeDmarcReportError,
+    );
+  });
+
+  it('rejects malformed XML metadata', () => {
+    const xml = `<feedback><policy_published><domain>seller.example</domain><p>none</p></policy_published></feedback>`;
+    expect(() => parser.parseXml(Buffer.from(xml))).toThrow(
+      /organization name|report ID|date range/i,
+    );
+  });
+
+  it('rejects oversized decompressed XML', () => {
+    const xml = Buffer.alloc(25 * 1024 * 1024 + 1, 32);
+    expect(() => parser.parseXml(xml)).toThrow(UnsafeDmarcReportError);
+  });
+});
