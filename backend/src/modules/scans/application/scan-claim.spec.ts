@@ -293,4 +293,128 @@ describe('Phase 8 ScanClaimService', () => {
       }).service.deleteUserScan('scan-base', 'user-1'),
     ).rejects.toThrow(ConflictException);
   });
+
+  it('compares two scans of the same domain with score deltas and finding diffs', async () => {
+    const { service, prisma } = buildService({});
+    (prisma.scans.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'scan-old',
+        user_id: 'user-1',
+        normalized_domain: 'mystore.com',
+        status: 'COMPLETE',
+        source: 'WEB',
+        score_total: 64,
+        score_delivery: 58,
+        score_security: 70,
+        grade: 'C',
+        created_at: new Date('2026-12-01T10:00:00Z'),
+        completed_at: new Date('2026-12-01T10:01:00Z'),
+        scan_checks: [
+          { check_type: 'SPF', status: 'PASS', score: 20 },
+          { check_type: 'DMARC', status: 'FAIL', score: 0 },
+        ],
+        findings: [
+          {
+            id: 'f-1',
+            title: 'Missing DMARC record',
+            severity: 'HIGH',
+            detail: 'No _dmarc TXT record',
+            scan_checks: { check_type: 'DMARC' },
+          },
+          {
+            id: 'f-2',
+            title: 'DNSSEC not enabled',
+            severity: 'LOW',
+            detail: 'No DS record',
+            scan_checks: { check_type: 'DNSSEC' },
+          },
+        ],
+      },
+      {
+        id: 'scan-new',
+        user_id: 'user-1',
+        normalized_domain: 'mystore.com',
+        status: 'COMPLETE',
+        source: 'MONITOR',
+        score_total: 92,
+        score_delivery: 90,
+        score_security: 94,
+        grade: 'A',
+        created_at: new Date('2026-12-08T10:00:00Z'),
+        completed_at: new Date('2026-12-08T10:01:00Z'),
+        scan_checks: [
+          { check_type: 'SPF', status: 'PASS', score: 20 },
+          { check_type: 'DMARC', status: 'PASS', score: 25 },
+        ],
+        findings: [
+          {
+            id: 'f-3',
+            title: 'DNSSEC not enabled',
+            severity: 'LOW',
+            detail: 'No DS record',
+            scan_checks: { check_type: 'DNSSEC' },
+          },
+          {
+            id: 'f-4',
+            title: 'TLS-RPT missing',
+            severity: 'LOW',
+            detail: 'No _smtp._tls record',
+            scan_checks: { check_type: 'TLS_RPT' },
+          },
+        ],
+      },
+    ]);
+
+    const res = await service.compareUserScans('scan-old', 'scan-new', 'user-1');
+
+    expect(res.deltas).toEqual({ total: 28, delivery: 32, security: 24 });
+    expect(res.findingsDiff.resolved).toHaveLength(1);
+    expect(res.findingsDiff.resolved[0].title).toBe('Missing DMARC record');
+    expect(res.findingsDiff.added).toHaveLength(1);
+    expect(res.findingsDiff.added[0].title).toBe('TLS-RPT missing');
+    expect(res.findingsDiff.unchanged).toHaveLength(1);
+    expect(res.findingsDiff.unchanged[0].title).toBe('DNSSEC not enabled');
+    expect(res.checkMatrix).toEqual([
+      {
+        checkType: 'SPF',
+        baselineStatus: 'PASS',
+        targetStatus: 'PASS',
+        baselineScore: 20,
+        targetScore: 20,
+        changed: false,
+      },
+      {
+        checkType: 'DMARC',
+        baselineStatus: 'FAIL',
+        targetStatus: 'PASS',
+        baselineScore: 0,
+        targetScore: 25,
+        changed: true,
+      },
+    ]);
+  });
+
+  it('rejects comparing scans from different domains', async () => {
+    const { service, prisma } = buildService({});
+    (prisma.scans.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'scan-1',
+        user_id: 'user-1',
+        normalized_domain: 'a.com',
+        scan_checks: [],
+        findings: [],
+      },
+      {
+        id: 'scan-2',
+        user_id: 'user-1',
+        normalized_domain: 'b.com',
+        scan_checks: [],
+        findings: [],
+      },
+    ]);
+
+    await expect(
+      service.compareUserScans('scan-1', 'scan-2', 'user-1'),
+    ).rejects.toThrow('Scans must belong to the same domain to compare.');
+  });
 });

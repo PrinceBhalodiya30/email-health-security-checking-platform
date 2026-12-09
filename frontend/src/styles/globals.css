@@ -42,16 +42,68 @@
   --font-mono: var(--font-source-code-pro), ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-primary: #60A5FA;
+  --color-on-primary: #0B1220;
+  --color-primary-hover: #93C5FD;
+  --color-primary-container: #1E3A8A;
+  --color-on-primary-container: #DBEAFE;
+
+  --color-surface: #0B1220;
+  --color-on-surface: #F1F5F9;
+  --color-surface-subtle: #111B2E;
+  --color-on-surface-subtle: #CBD5E1;
+  --color-surface-muted: #1E293B;
+  --color-on-surface-muted: #94A3B8;
+
+  --color-outline: #475569;
+  --color-outline-subtle: #29374A;
+
+  --color-pass: #34D399;
+  --color-on-pass: #052E20;
+  --color-pass-container: #07352B;
+  --color-on-pass-container: #A7F3D0;
+
+  --color-warn: #FBBF24;
+  --color-on-warn: #261A05;
+  --color-warn-container: #3B2A07;
+  --color-on-warn-container: #FDE68A;
+
+  --color-error: #F87171;
+  --color-on-error: #2A0B0B;
+  --color-error-container: #3F1118;
+  --color-on-error-container: #FECACA;
+
+  --color-unassessed: #94A3B8;
+  --color-on-unassessed: #0B1220;
+  --color-unassessed-container: #1E293B;
+  --color-on-unassessed-container: #CBD5E1;
+}
+
 @layer base {
   body {
     background-color: var(--color-surface);
     color: var(--color-on-surface);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+  }
+
+  ::selection {
+    background-color: var(--color-primary-container);
+    color: var(--color-on-primary-container);
   }
 }
 

@@ -7,6 +7,7 @@ import { AdminShell } from '@/components/layout/admin-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
 
@@ -176,17 +177,13 @@ function AdminMonitoringContent() {
             <span>Show failing monitors only</span>
           </label>
           {(search || failingOnly) && (
-            <button
-              type="button"
+            <ClearFiltersButton
               onClick={() => {
                 setSearch('');
                 setFailingOnly(false);
                 setPage(1);
               }}
-              className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface cursor-pointer"
-            >
-              Clear filters
-            </button>
+            />
           )}
         </div>
       </Card>

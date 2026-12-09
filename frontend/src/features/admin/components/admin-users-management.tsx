@@ -5,6 +5,7 @@ import { Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { AuthUser } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
@@ -470,17 +471,13 @@ export function AdminUsersManagement({
             <option value="USER">USER</option>
           </select>
           {(search || roleFilter !== 'ALL') && (
-            <button
-              type="button"
+            <ClearFiltersButton
               onClick={() => {
                 setSearch('');
                 setRoleFilter('ALL');
                 setPage(1);
               }}
-              className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface cursor-pointer"
-            >
-              Clear filters
-            </button>
+            />
           )}
         </div>
       </Card>

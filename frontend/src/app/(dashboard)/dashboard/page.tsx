@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   FileText,
+  GitCompareArrows,
   Link2,
   Radar,
   Search,
@@ -17,9 +18,11 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
 import { useToast } from '@/components/ui/toast';
+import { ScanComparisonDrawer } from '@/features/scanner/components/scan-comparison-drawer';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { apiRequest } from '@/lib/api/client';
 
@@ -225,11 +228,7 @@ function ScanHistoryFilters({
           </option>
         ))}
       </select>
-      {hasFilters && (
-        <Button size="sm" variant="ghost" onClick={onClearFilters}>
-          Clear filters
-        </Button>
-      )}
+      {hasFilters && <ClearFiltersButton onClick={onClearFilters} />}
     </div>
   );
 }
@@ -253,23 +252,49 @@ function getMatchingManagedDomain(
 function ScanHistoryRow({
   scan,
   matchedDomain,
+  isSelected,
+  selectionDisabled,
   isLinking,
   isDeleting,
+  onToggleSelect,
   onLinkDomain,
   onDeleteScan,
 }: Readonly<{
   scan: ScanHistoryItem;
   matchedDomain: ManagedDomainSummary | undefined;
+  isSelected: boolean;
+  selectionDisabled: boolean;
   isLinking: boolean;
   isDeleting: boolean;
+  onToggleSelect: (scan: ScanHistoryItem) => void;
   onLinkDomain: (scanId: string, domainId: string) => void;
   onDeleteScan: (scanId: string, domain: string) => void;
 }>) {
   return (
     <tr className="hover:bg-surface-subtle/60">
+      <td className="px-4 py-3.5">
+        <input
+          type="checkbox"
+          aria-label={`Select scan for ${scan.domain} from ${new Date(scan.createdAt).toLocaleDateString()}`}
+          checked={isSelected}
+          disabled={selectionDisabled}
+          title={
+            selectionDisabled
+              ? 'Select up to 2 scans of the same domain to compare'
+              : 'Select for comparison'
+          }
+          onChange={() => onToggleSelect(scan)}
+          className="h-4 w-4 rounded border-outline accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+        />
+      </td>
       <td className="px-5 py-3.5 font-mono font-semibold text-on-surface">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span>{scan.domain}</span>
+          {scan.source === 'MONITOR' && (
+            <span className="rounded bg-surface-muted px-1.5 py-0.5 font-sans text-[10px] font-semibold text-on-surface-muted">
+              Monitored
+            </span>
+          )}
           {scan.domainId && (
             <Link
               href={`/dashboard/domains/${scan.domainId}`}
@@ -338,20 +363,24 @@ function ScanHistoryRow({
 function ScanHistoryRows({
   scans,
   domains,
+  selectedScans,
   isLoading,
   error,
   isLinking,
   isDeleting,
+  onToggleSelect,
   onRetry,
   onLinkDomain,
   onDeleteScan,
 }: Readonly<{
   scans: ScanHistoryItem[];
   domains: ManagedDomainSummary[];
+  selectedScans: ScanHistoryItem[];
   isLoading: boolean;
   error: unknown;
   isLinking: boolean;
   isDeleting: boolean;
+  onToggleSelect: (scan: ScanHistoryItem) => void;
   onRetry: () => void;
   onLinkDomain: (scanId: string, domainId: string) => void;
   onDeleteScan: (scanId: string, domain: string) => void;
@@ -359,7 +388,7 @@ function ScanHistoryRows({
   if (isLoading) {
     return (
       <tr>
-        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-5 py-10 text-center text-on-surface-muted">
           Loading scan history...
         </td>
       </tr>
@@ -368,7 +397,7 @@ function ScanHistoryRows({
   if (error) {
     return (
       <tr>
-        <td colSpan={5} className="px-5 py-6 text-center">
+        <td colSpan={6} className="px-5 py-6 text-center">
           <div
             role="alert"
             className="flex flex-wrap items-center justify-center gap-3 text-[13px] text-error"
@@ -389,7 +418,7 @@ function ScanHistoryRows({
   if (scans.length === 0) {
     return (
       <tr>
-        <td colSpan={5} className="px-5 py-10 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-5 py-10 text-center text-on-surface-muted">
           No claimed scans yet. Run a public scan and claim it above to track
           history here.
         </td>
@@ -397,17 +426,29 @@ function ScanHistoryRows({
     );
   }
 
-  return scans.map((scan) => (
-    <ScanHistoryRow
-      key={scan.scanId}
-      scan={scan}
-      matchedDomain={getMatchingManagedDomain(scan, domains)}
-      isLinking={isLinking}
-      isDeleting={isDeleting}
-      onLinkDomain={onLinkDomain}
-      onDeleteScan={onDeleteScan}
-    />
-  ));
+  const activeDomain = selectedScans[0]?.domain.toLowerCase() ?? null;
+
+  return scans.map((scan) => {
+    const isSelected = selectedScans.some((s) => s.scanId === scan.scanId);
+    const differentDomain =
+      activeDomain !== null && scan.domain.toLowerCase() !== activeDomain;
+    const limitReached = selectedScans.length >= 2 && !isSelected;
+
+    return (
+      <ScanHistoryRow
+        key={scan.scanId}
+        scan={scan}
+        matchedDomain={getMatchingManagedDomain(scan, domains)}
+        isSelected={isSelected}
+        selectionDisabled={differentDomain || limitReached}
+        isLinking={isLinking}
+        isDeleting={isDeleting}
+        onToggleSelect={onToggleSelect}
+        onLinkDomain={onLinkDomain}
+        onDeleteScan={onDeleteScan}
+      />
+    );
+  });
 }
 
 function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
@@ -427,6 +468,11 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const [pendingDeleteScan, setPendingDeleteScan] = useState<{
     scanId: string;
     domain: string;
+  } | null>(null);
+  const [selectedScans, setSelectedScans] = useState<ScanHistoryItem[]>([]);
+  const [comparePair, setComparePair] = useState<{
+    baselineScanId: string;
+    targetScanId: string;
   } | null>(null);
 
   useEffect(() => {
@@ -537,6 +583,43 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
 
   const handleDeleteScan = (scanId: string, domain: string) => {
     setPendingDeleteScan({ scanId, domain });
+  };
+
+  const handleToggleSelectScan = (scan: ScanHistoryItem) => {
+    setSelectedScans((prev) => {
+      const exists = prev.some((s) => s.scanId === scan.scanId);
+      if (exists) {
+        return prev.filter((s) => s.scanId !== scan.scanId);
+      }
+      if (prev.length >= 2) {
+        return prev;
+      }
+      if (
+        prev.length === 1 &&
+        prev[0].domain.toLowerCase() !== scan.domain.toLowerCase()
+      ) {
+        return prev;
+      }
+      return [...prev, scan];
+    });
+  };
+
+  const handleOpenCompare = () => {
+    if (selectedScans.length !== 2) return;
+    const [first, second] = selectedScans;
+    const firstTime = new Date(first.createdAt).getTime();
+    const secondTime = new Date(second.createdAt).getTime();
+    if (firstTime <= secondTime) {
+      setComparePair({
+        baselineScanId: first.scanId,
+        targetScanId: second.scanId,
+      });
+    } else {
+      setComparePair({
+        baselineScanId: second.scanId,
+        targetScanId: first.scanId,
+      });
+    }
   };
 
   const scans = scansQuery.data?.items ?? [];
@@ -672,10 +755,42 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           />
         </div>
 
+        {selectedScans.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle bg-primary-container/60 px-5 py-2.5 text-[13px]">
+            <div className="flex items-center gap-2 font-medium text-on-primary-container">
+              <GitCompareArrows className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {selectedScans.length === 1
+                  ? `1 scan selected for ${selectedScans[0].domain} — select 1 more to compare`
+                  : `2 scans selected for ${selectedScans[0].domain}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedScans([])}
+              >
+                Clear selection
+              </Button>
+              <Button
+                size="sm"
+                disabled={selectedScans.length !== 2}
+                onClick={handleOpenCompare}
+              >
+                Compare Scans
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
               <tr>
+                <th className="w-10 px-4 py-3">
+                  <span className="sr-only">Select</span>
+                </th>
                 <th className="px-5 py-3">Domain</th>
                 <th className="px-5 py-3">Score / Grade</th>
                 <th className="px-5 py-3">Status</th>
@@ -687,10 +802,12 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
               <ScanHistoryRows
                 scans={scans}
                 domains={domains}
+                selectedScans={selectedScans}
                 isLoading={scansQuery.isLoading}
                 error={scansQuery.error}
                 isLinking={linkDomainMutation.isPending}
                 isDeleting={deleteScanMutation.isPending}
+                onToggleSelect={handleToggleSelectScan}
                 onRetry={() => void scansQuery.refetch()}
                 onLinkDomain={handleLinkDomain}
                 onDeleteScan={handleDeleteScan}
@@ -730,6 +847,23 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
             deleteScanMutation.mutate(pendingDeleteScan.scanId);
           }
         }}
+      />
+
+      <ScanComparisonDrawer
+        open={Boolean(comparePair)}
+        baselineScanId={comparePair?.baselineScanId ?? null}
+        targetScanId={comparePair?.targetScanId ?? null}
+        onSwap={() =>
+          setComparePair((prev) =>
+            prev
+              ? {
+                  baselineScanId: prev.targetScanId,
+                  targetScanId: prev.baselineScanId,
+                }
+              : null,
+          )
+        }
+        onClose={() => setComparePair(null)}
       />
     </div>
   );

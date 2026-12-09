@@ -6,6 +6,7 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
 
@@ -367,17 +368,13 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
               </select>
 
               {(alertStatus || alertSeverity) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
+                <ClearFiltersButton
                   onClick={() => {
                     setAlertStatus('');
                     setAlertSeverity('');
                     setAlertPage(1);
                   }}
-                >
-                  Clear filters
-                </Button>
+                />
               )}
             </div>
 

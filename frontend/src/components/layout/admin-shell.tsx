@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, Suspense, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
+import { ThemeSelector } from '@/components/theme/theme-provider';
 import {
   AuthUser,
   useAuthSession,
@@ -127,17 +128,20 @@ export function AdminShell({
       <aside className="flex w-full shrink-0 flex-col justify-between border-b border-outline-subtle bg-surface p-5 lg:h-full lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-r">
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-2 px-1">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2.5 text-on-surface hover:opacity-90"
-            >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <span className="font-display text-[18px] font-bold tracking-tight">
-                DomainPulse
-              </span>
-            </Link>
+            <div className="flex items-center justify-between gap-2">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-2.5 text-on-surface hover:opacity-90"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <span className="font-display text-[18px] font-bold tracking-tight">
+                  DomainPulse
+                </span>
+              </Link>
+              <ThemeSelector />
+            </div>
             <span className="inline-flex self-start rounded bg-on-surface px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-surface">
               PLATFORM ADMIN
             </span>

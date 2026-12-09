@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { getButtonClassName } from '@/components/ui/button';
+import { ThemeSelector } from '@/components/theme/theme-provider';
 import { useAuthSession } from '@/features/auth/use-auth';
 
 export function PublicNavbar() {
@@ -61,6 +62,7 @@ export function PublicNavbar() {
         </nav>
 
         <div className="flex items-center gap-2.5">
+          <ThemeSelector />
           {user ? (
             <Link
               href={user.platformRole === 'ADMIN' ? '/admin' : '/dashboard'}

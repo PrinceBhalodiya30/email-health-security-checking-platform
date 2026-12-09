@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { usePathname } from 'next/navigation';
 import { ReactNode, useEffect, useState } from 'react';
 import { ToastProvider } from '@/components/ui/toast';
+import { ThemeProvider } from '@/components/theme/theme-provider';
 
 function NavigationProgressBar() {
   const pathname = usePathname();
@@ -86,11 +87,13 @@ export function Providers({ children }: Readonly<{ children: ReactNode }>) {
   );
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <NavigationProgressBar />
-        {children}
-      </ToastProvider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <NavigationProgressBar />
+          {children}
+        </ToastProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 }

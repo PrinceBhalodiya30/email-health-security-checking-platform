@@ -17,6 +17,7 @@ import {
   useAuthSession,
   useLogoutMutation,
 } from '@/features/auth/use-auth';
+import { ThemeSelector } from '@/components/theme/theme-provider';
 import { cn } from '@/lib/utils/cn';
 
 const NAV_ITEMS = [
@@ -40,15 +41,19 @@ export function DashboardSidebar() {
   return (
     <aside className="flex w-full flex-col justify-between border-b border-outline-subtle bg-surface lg:h-full lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
       <div>
-        <div className="flex h-16 items-center gap-2.5 border-b border-outline-subtle px-5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-on-primary">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <span className="font-display text-[17px] font-bold">DomainPulse</span>
+        <div className="flex h-16 items-center justify-between border-b border-outline-subtle px-5">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-on-primary">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="font-display text-[17px] font-bold">
+              DomainPulse
+            </span>
+          </div>
+          <ThemeSelector />
         </div>
 
         <div className="p-4">
-
           <nav aria-label="Dashboard navigation" className="space-y-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;

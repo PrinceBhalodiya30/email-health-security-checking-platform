@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -67,4 +68,14 @@ export class ListScanHistoryQueryDto {
   @Min(1)
   @Max(100)
   limit: number = 20;
+}
+
+export class CompareScansQueryDto {
+  @ApiProperty({ description: 'Baseline (older) scan UUID' })
+  @IsUUID()
+  baselineScanId!: string;
+
+  @ApiProperty({ description: 'Target (newer) scan UUID' })
+  @IsUUID()
+  targetScanId!: string;
 }

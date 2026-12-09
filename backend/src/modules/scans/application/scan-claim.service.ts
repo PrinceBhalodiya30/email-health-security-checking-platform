@@ -415,4 +415,162 @@ export class ScanClaimService {
       return { scanId, deleted: true };
     });
   }
+
+  async compareUserScans(
+    baselineScanId: string,
+    targetScanId: string,
+    userId: string,
+  ) {
+    if (baselineScanId === targetScanId) {
+      throw new BadRequestException('Select two different scans to compare.');
+    }
+
+    const rows = await this.prisma.scans.findMany({
+      where: {
+        id: { in: [baselineScanId, targetScanId] },
+      },
+      include: {
+        scan_checks: { orderBy: { check_type: 'asc' } },
+        findings: {
+          orderBy: { created_at: 'asc' },
+          include: { scan_checks: { select: { check_type: true } } },
+        },
+      },
+    });
+
+    const baseline = rows.find((r) => r.id === baselineScanId);
+    const target = rows.find((r) => r.id === targetScanId);
+
+    if (!baseline || !target) {
+      throw new NotFoundException('One or both scans were not found.');
+    }
+
+    if (baseline.user_id !== userId || target.user_id !== userId) {
+      throw new ForbiddenException('You do not have access to both scans.');
+    }
+
+    if (
+      baseline.normalized_domain.toLowerCase() !==
+      target.normalized_domain.toLowerCase()
+    ) {
+      throw new BadRequestException(
+        'Scans must belong to the same domain to compare.',
+      );
+    }
+
+    const scoreDelta = (
+      nextVal: number | null,
+      prevVal: number | null,
+    ): number | null => {
+      if (typeof nextVal !== 'number' || typeof prevVal !== 'number') {
+        return null;
+      }
+      return nextVal - prevVal;
+    };
+
+    const findingKey = (f: {
+      title: string;
+      scan_checks?: { check_type: string } | null;
+    }) =>
+      `${(f.scan_checks?.check_type ?? '').toUpperCase()}::${f.title.trim().toLowerCase()}`;
+
+    const mapFinding = (f: (typeof baseline.findings)[number]) => ({
+      id: f.id,
+      title: f.title,
+      severity: f.severity,
+      detail: f.detail,
+      checkType: f.scan_checks?.check_type ?? null,
+    });
+
+    const baselineMap = new Map(
+      baseline.findings.map((f) => [findingKey(f), f]),
+    );
+    const targetMap = new Map(target.findings.map((f) => [findingKey(f), f]));
+
+    const resolved = baseline.findings
+      .filter((f) => !targetMap.has(findingKey(f)))
+      .map(mapFinding);
+    const added = target.findings
+      .filter((f) => !baselineMap.has(findingKey(f)))
+      .map(mapFinding);
+    const unchanged = target.findings
+      .filter((f) => baselineMap.has(findingKey(f)))
+      .map(mapFinding);
+
+    const checkOrder = [
+      'MX',
+      'SPF',
+      'DKIM',
+      'DMARC',
+      'MTA_STS',
+      'TLS_RPT',
+      'BIMI',
+      'DNSSEC',
+      'DOMAIN_EXPIRY',
+      'REGISTRAR_LOCK',
+      'BLOCKLIST',
+      'LOOKALIKE',
+    ];
+    const baselineChecks = new Map(
+      baseline.scan_checks.map((c) => [c.check_type, c]),
+    );
+    const targetChecks = new Map(
+      target.scan_checks.map((c) => [c.check_type, c]),
+    );
+    const allTypes = Array.from(
+      new Set([...baselineChecks.keys(), ...targetChecks.keys()]),
+    ).sort((a, b) => {
+      const ia = checkOrder.indexOf(a);
+      const ib = checkOrder.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    const checkMatrix = allTypes.map((checkType) => {
+      const bCheck = baselineChecks.get(checkType);
+      const tCheck = targetChecks.get(checkType);
+      const baselineStatus = bCheck?.status ?? null;
+      const targetStatus = tCheck?.status ?? null;
+      return {
+        checkType,
+        baselineStatus,
+        targetStatus,
+        baselineScore: bCheck?.score ?? null,
+        targetScore: tCheck?.score ?? null,
+        changed: baselineStatus !== targetStatus,
+      };
+    });
+
+    const toSummary = (s: typeof baseline) => ({
+      scanId: s.id,
+      domain: s.normalized_domain,
+      status: s.status,
+      source: s.source,
+      scoreTotal: s.score_total,
+      scoreDelivery: s.score_delivery,
+      scoreSecurity: s.score_security,
+      grade: s.grade,
+      createdAt: s.created_at.toISOString(),
+      completedAt: s.completed_at?.toISOString() ?? null,
+    });
+
+    return {
+      domain: target.normalized_domain,
+      baseline: toSummary(baseline),
+      target: toSummary(target),
+      deltas: {
+        total: scoreDelta(target.score_total, baseline.score_total),
+        delivery: scoreDelta(target.score_delivery, baseline.score_delivery),
+        security: scoreDelta(target.score_security, baseline.score_security),
+      },
+      findingsDiff: {
+        resolved,
+        added,
+        unchanged,
+      },
+      checkMatrix,
+    };
+  }
 }

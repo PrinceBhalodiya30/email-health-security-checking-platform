@@ -27,6 +27,7 @@ import {
 } from '../application/scan-claim.service';
 import {
   ClaimScanDto,
+  CompareScansQueryDto,
   LinkScanDomainDto,
   ListScanHistoryQueryDto,
 } from './dto/scans.dto';
@@ -67,6 +68,21 @@ export class ScansController {
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
     return this.scanClaimService.listUserScans(ctx.userId, query);
+  }
+
+  @Get('compare')
+  @ApiOperation({
+    summary: 'Compare two claimed scans for the same domain',
+  })
+  async compareScans(
+    @Query() query: CompareScansQueryDto,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.scanClaimService.compareUserScans(
+      query.baselineScanId,
+      query.targetScanId,
+      ctx.userId,
+    );
   }
 
   @Get(':scanId/report')

@@ -4,8 +4,24 @@ import {
   Red_Hat_Text,
   Source_Code_Pro,
 } from 'next/font/google';
+import Script from 'next/script';
 import '@/styles/globals.css';
 import { Providers } from './providers';
+
+const themeInitializationScript = `
+(() => {
+  let preference = 'light';
+  try {
+    const savedPreference = localStorage.getItem('domainpulse-theme');
+    if (savedPreference === 'light' || savedPreference === 'dark') {
+      preference = savedPreference;
+    }
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+  }
+  document.documentElement.dataset.theme = preference;
+})();
+`;
 
 const redHatText = Red_Hat_Text({
   subsets: ['latin'],
@@ -40,7 +56,15 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${redHatText.variable} ${instrumentSans.variable} ${sourceCodePro.variable}`}
+      suppressHydrationWarning
     >
+      <head>
+        <Script
+          id="theme-initialization"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: themeInitializationScript }}
+        />
+      </head>
       <body className="min-h-screen bg-surface text-on-surface antialiased">
         <Providers>{children}</Providers>
       </body>

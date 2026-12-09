@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { AdminShell } from '@/components/layout/admin-shell';
 import { Card } from '@/components/ui/card';
+import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
 
@@ -138,18 +139,14 @@ function AuditLogsContent() {
 
         {(actorSearch || actionFilter !== 'ALL' || entityFilter !== 'ALL') && (
           <div className="sm:col-span-3 flex justify-end">
-            <button
-              type="button"
+            <ClearFiltersButton
               onClick={() => {
                 setActorSearch('');
                 setActionFilter('ALL');
                 setEntityFilter('ALL');
                 setPage(1);
               }}
-              className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface cursor-pointer"
-            >
-              Clear filters
-            </button>
+            />
           </div>
         )}
       </Card>
