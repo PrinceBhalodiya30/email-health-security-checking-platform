@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -12,6 +12,7 @@ import { savePendingInvite } from '@/lib/auth/scan-token-store';
 
 export default function InvitePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const token = searchParams.get('token');
   const auth = useAuthSession();
@@ -19,20 +20,42 @@ export default function InvitePage() {
 
   useEffect(() => {
     if (!token) return;
-    if (!auth.isLoading && !auth.data) {
+    if (!auth.isLoading && (auth.isError || !auth.data)) {
       savePendingInvite(token);
       router.replace('/login');
     }
-  }, [auth.data, auth.isLoading, router, token]);
+  }, [auth.data, auth.isError, auth.isLoading, router, token]);
 
   const acceptMutation = useMutation({
     mutationFn: () =>
-      apiRequest<{ workspaceId: string; workspaceName: string; role: string }>(
-        '/workspaces/invitations/accept',
-        { method: 'POST', body: { token } },
-      ),
+      apiRequest<{
+        workspaceId: string;
+        workspaceName: string;
+        role: string;
+        alreadyMember?: boolean;
+      }>('/workspaces/invitations/accept', { method: 'POST', body: { token } }),
     onSuccess: (result) => {
-      setMessage(`Joined ${result.workspaceName} as ${result.role}.`);
+      setMessage(
+        result.alreadyMember
+          ? `You are already a member of ${result.workspaceName}.`
+          : `Joined ${result.workspaceName} as ${result.role}.`,
+      );
+    },
+  });
+
+  const switchAccountMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ loggedOut: true }>('/auth/logout', {
+        method: 'POST',
+        skipAuthRefresh: true,
+      }).catch(() => ({ loggedOut: true as const })),
+    onSettled: async () => {
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      if (token) {
+        savePendingInvite(token);
+      }
+      router.replace('/login');
     },
   });
 
@@ -57,7 +80,7 @@ export default function InvitePage() {
     );
   }
 
-  if (!auth.data) {
+  if (auth.isError || !auth.data) {
     return null;
   }
 
@@ -74,13 +97,25 @@ export default function InvitePage() {
             <Link href="/dashboard/clients" className={getButtonClassName('primary', 'md')}>View clients</Link>
           </div>
         ) : (
-          <Button
-            className="mt-5 w-full"
-            disabled={acceptMutation.isPending}
-            onClick={() => acceptMutation.mutate()}
-          >
-            {acceptMutation.isPending ? 'Accepting...' : 'Accept invitation'}
-          </Button>
+          <div className="mt-5 space-y-2.5">
+            <Button
+              className="w-full"
+              disabled={acceptMutation.isPending || switchAccountMutation.isPending}
+              onClick={() => acceptMutation.mutate()}
+            >
+              {acceptMutation.isPending ? 'Accepting...' : 'Accept invitation'}
+            </Button>
+            <Button
+              variant="secondary"
+              className="w-full"
+              disabled={acceptMutation.isPending || switchAccountMutation.isPending}
+              onClick={() => switchAccountMutation.mutate()}
+            >
+              {switchAccountMutation.isPending
+                ? 'Signing out...'
+                : 'Sign in with a different email'}
+            </Button>
+          </div>
         )}
         {acceptMutation.isError && (
           <p role="alert" className="mt-3 text-[13px] text-error">

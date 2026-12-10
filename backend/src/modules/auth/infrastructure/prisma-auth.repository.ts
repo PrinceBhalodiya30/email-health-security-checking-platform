@@ -57,10 +57,37 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     user: {
       id: string;
       name: string | null;
+      email: string;
       active_workspace_id: string | null;
     },
   ): Promise<void> {
     if (user.active_workspace_id) return;
+
+    const existingMembership = await tx.workspace_memberships.findFirst({
+      where: {
+        user_id: user.id,
+        workspace: { deleted_at: null },
+      },
+      select: { workspace_id: true },
+    });
+    if (existingMembership) {
+      await tx.users.update({
+        where: { id: user.id },
+        data: { active_workspace_id: existingMembership.workspace_id },
+      });
+      return;
+    }
+
+    const pendingInvite = await tx.workspace_invitations.findFirst({
+      where: {
+        invited_email: user.email.trim().toLowerCase(),
+        status: 'PENDING',
+        expires_at: { gt: new Date() },
+      },
+      select: { id: true },
+    });
+    if (pendingInvite) return;
+
     const workspace = await tx.workspaces.create({
       data: {
         name: user.name?.trim() || 'Personal workspace',

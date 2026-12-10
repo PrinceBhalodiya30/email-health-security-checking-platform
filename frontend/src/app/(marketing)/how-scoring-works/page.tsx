@@ -27,21 +27,21 @@ interface WeightRow {
 const DELIVERY_ROWS: WeightRow[] = [
   {
     name: 'MX',
-    maxPoints: 30,
+    maxPoints: 20,
     countsToward: 'Delivery',
-    rule: '30 for valid mail servers that resolve; 18 if a checked mail host does not resolve, points to another name, or uses a private address; 0 if no MX records exist or none of the checked hosts resolve. A domain deliberately configured not to send or receive email with Null MX, SPF -all and DMARC reject gets full points.',
+    rule: '20 for valid mail servers that resolve; 12 if a checked mail host does not resolve, points to another name, or uses a private address; 0 if no MX records exist or none of the checked hosts resolve. A domain deliberately configured not to send or receive email with Null MX, SPF -all and DMARC reject gets full points.',
   },
   {
     name: 'Blocklists',
-    maxPoints: 10,
+    maxPoints: 8,
     countsToward: 'Delivery',
-    rule: "10 if not listed for abuse; 0 if listed. Addresses only in a range not meant to send mail directly, and provider outages, don't reduce the score. Only configured lists and selected IPv4 addresses are checked.",
+    rule: "8 if not listed for abuse; 0 if listed. Addresses only in a range not meant to send mail directly, and provider outages or refused queries, don't reduce the score. Configured IPv4, IPv6, and domain-based blocklists are checked.",
   },
   {
     name: 'MTA-STS',
-    maxPoints: 5,
+    maxPoints: 4,
     countsToward: 'Delivery',
-    rule: '5 for a valid policy in enforce mode; 3 in testing mode or for a retrieved policy with a non-blocking warning; 0 if missing, switched off, invalid or listing different mail servers. Transient DNS/HTTP errors are not scored.',
+    rule: '4 for a valid policy in enforce mode; 2 in testing mode or for a retrieved policy with a non-blocking warning; 0 if missing, switched off, invalid or listing different mail servers. Transient DNS/HTTP errors are not scored.',
   },
   {
     name: 'TLS-RPT',
@@ -54,45 +54,51 @@ const DELIVERY_ROWS: WeightRow[] = [
 const SECURITY_ROWS: WeightRow[] = [
   {
     name: 'DMARC',
-    maxPoints: 30,
+    maxPoints: 20,
     countsToward: 'Both',
-    rule: '30 for quarantine or reject; 15 for monitoring only (p=none); 0 if missing, invalid or duplicated. The older percentage setting is ignored.',
+    rule: '20 for quarantine or reject; 10 for monitoring only (p=none); 0 if missing, invalid or duplicated. The older percentage setting is ignored. Missing DMARC caps the overall score at 59 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C).',
   },
   {
     name: 'SPF',
-    maxPoints: 25,
+    maxPoints: 16,
     countsToward: 'Both',
-    rule: '25 for one valid record that ends with ~all or -all and stays within 10 lookups; 15 if valid but with problems (no all rule or nested lookup trouble); 0 if missing, invalid, duplicated, over the limit or +all.',
+    rule: '16 for one valid record that ends with ~all or -all and stays within 10 lookups; 10 if valid but with problems (no all rule or nested lookup trouble); 0 if missing, invalid, duplicated, over the limit or +all.',
   },
   {
     name: 'DKIM',
-    maxPoints: 20,
+    maxPoints: 14,
     countsToward: 'Both',
-    rule: '20 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 10 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key.',
+    rule: '14 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 7 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key.',
   },
   {
     name: 'Domain Expiry',
-    maxPoints: 5,
+    maxPoints: 4,
     countsToward: 'Security',
-    rule: '5 with more than 30 days left; 2 with 1 to 30 days; 0 if expired or less than one full day remains.',
+    rule: '4 with more than 30 days left; 2 with 1 to 30 days; 0 if expired or less than one full day remains.',
+  },
+  {
+    name: 'TLS Certificate',
+    maxPoints: 4,
+    countsToward: 'Security',
+    rule: '4 for a valid, trusted HTTPS certificate with more than 30 days left; 2 when 30 days or fewer remain; 0 if expired or untrusted.',
   },
   {
     name: 'Forgotten Services',
-    maxPoints: 5,
+    maxPoints: 3,
     countsToward: 'Security',
-    rule: '5 if no broken records are found in the sample of common and discovered subdomain names we check; 2 if one or more are suspected.',
+    rule: '3 if no broken records are found in the sample of common and discovered subdomain names we check; 1 if one or more are suspected.',
   },
   {
     name: 'Lookalike Domains',
-    maxPoints: 5,
+    maxPoints: 3,
     countsToward: 'Security',
-    rule: '5 if no active DNS signals are found in the bounded sample; not scored when similar domains show active signals.',
+    rule: '3 if no active DNS signals are found in the bounded sample; not scored when similar domains show active signals.',
   },
   {
     name: 'DNSSEC',
-    maxPoints: 3,
+    maxPoints: 2,
     countsToward: 'Security',
-    rule: '3 if signed and valid; 0 if unsigned or broken.',
+    rule: '2 if signed and valid; 0 if unsigned or broken.',
   },
   {
     name: 'CAA',
@@ -357,8 +363,8 @@ export default function HowScoringWorksPage() {
                   aria-hidden="true"
                 />
                 <p className="text-[13px] leading-[18px] text-on-surface-subtle">
-                  The weights add up to 140 points. Delivery is out of 120 and
-                  Security out of 95. SPF, DKIM and DMARC count toward both but
+                  The weights add up to 100 points. Delivery is out of 82 and
+                  Security out of 68. SPF, DKIM and DMARC count toward both but
                   only once toward the total.
                 </p>
               </div>
@@ -392,6 +398,14 @@ export default function HowScoringWorksPage() {
                   </div>
                 ))}
               </div>
+              <p className="text-[13px] leading-[18px] text-on-surface-subtle">
+                <strong>DMARC caps:</strong> Domains without a DMARC record are
+                capped at <span className="font-mono">59</span> (Grade{' '}
+                <span className="font-mono">F</span>). Domains in monitoring mode
+                (<span className="font-mono">p=none</span>) are capped at{' '}
+                <span className="font-mono">79</span> (Grade{' '}
+                <span className="font-mono">C</span>).
+              </p>
             </div>
 
             <div className="flex h-full flex-col gap-4 rounded-xl border border-outline-subtle bg-surface p-6">

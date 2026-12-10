@@ -130,7 +130,13 @@ export class FixWizardGeneratorService {
     }
 
     if (check.checkType === 'DKIM') {
-      return this.buildDkimStep(stepOrder, domain, findingId, timing);
+      return this.buildDkimStep(
+        stepOrder,
+        domain,
+        check,
+        findingId,
+        timing,
+      );
     }
 
     return {
@@ -210,6 +216,12 @@ export class FixWizardGeneratorService {
         'Run a verification re-scan to confirm SPF passes and lookup count <= 10.',
       ],
       recordText: suggestedSpf,
+      recordType: 'TXT',
+      host: domain,
+      currentValue: check.observedValue,
+      recommendedValue: suggestedSpf,
+      ttl: null,
+      copyValue: suggestedSpf,
       userConfirmedAt: null,
       verifiedResolvedAt: null,
       verificationScanId: null,
@@ -224,6 +236,10 @@ export class FixWizardGeneratorService {
     timing: FixTiming,
   ): FixPlanStepDomain {
     const isMonitoring = check.observedValue?.includes('p=none') ?? false;
+    const replacementRecord = isMonitoring
+      ? check.observedValue?.replace(/(^|;)\s*p\s*=\s*none(?=\s*(?:;|$))/i, '$1p=quarantine') ??
+        null
+      : 'v=DMARC1; p=none';
     return {
       stepOrder,
       checkType: 'DMARC',
@@ -251,9 +267,13 @@ export class FixWizardGeneratorService {
         `Verify _dmarc.${domain} resolves to a single valid v=DMARC1 TXT record.`,
         'Run a verification re-scan to confirm DMARC status.',
       ],
-      recordText: isMonitoring
-        ? null
-        : `v=DMARC1; p=none; rua=mailto:dmarc-reports@${domain}; adkim=r; aspf=r`,
+      recordText: replacementRecord,
+      recordType: 'TXT',
+      host: `_dmarc.${domain}`,
+      currentValue: check.observedValue,
+      recommendedValue: replacementRecord,
+      ttl: null,
+      copyValue: replacementRecord,
       userConfirmedAt: null,
       verifiedResolvedAt: null,
       verificationScanId: null,
@@ -263,9 +283,14 @@ export class FixWizardGeneratorService {
   private buildDkimStep(
     stepOrder: number,
     domain: string,
+    check: BasicRecommendationCheckInput,
     findingId: string | null,
     timing: FixTiming,
   ): FixPlanStepDomain {
+    const exactKey =
+      typeof check.evidence?.publicKey === 'string'
+        ? check.evidence.publicKey
+        : null;
     return {
       stepOrder,
       checkType: 'DKIM',
@@ -289,6 +314,12 @@ export class FixWizardGeneratorService {
         'Run a verification re-scan (or real email test in later phases).',
       ],
       recordText: null,
+      recordType: 'TXT',
+      host: `<selector>._domainkey.${domain}`,
+      currentValue: check.observedValue,
+      recommendedValue: exactKey,
+      ttl: null,
+      copyValue: exactKey,
       userConfirmedAt: null,
       verifiedResolvedAt: null,
       verificationScanId: null,

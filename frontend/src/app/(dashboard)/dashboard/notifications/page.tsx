@@ -9,6 +9,7 @@ import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ClearFiltersButton } from "@/components/ui/clear-filters-button";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
+import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 
 interface AlertItem {
@@ -31,20 +32,6 @@ interface AlertItem {
 interface AlertDetail extends AlertItem {
   payload?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
-}
-
-interface NotificationPreferences {
-  emailEnabled: boolean;
-  criticalAlerts: boolean;
-  warningAlerts: boolean;
-  dailySummary: boolean;
-  weeklySummary: boolean;
-  slackEnabled: boolean;
-  teamsEnabled: boolean;
-  slackConfigured: boolean;
-  teamsConfigured: boolean;
-  slackWebhookUrl?: string;
-  teamsWebhookUrl?: string;
 }
 
 interface DeliveryLogItem {
@@ -122,16 +109,14 @@ function AlertDetailsBox({
 
 function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<"alerts" | "preferences" | "logs">("alerts");
+  const { isViewer } = useActiveWorkspace();
+  const [tab, setTab] = useState<"alerts" | "logs">("alerts");
   const [alertStatus, setAlertStatus] = useState("");
   const [alertSeverity, setAlertSeverity] = useState("");
   const [alertPage, setAlertPage] = useState(1);
   const [logPage, setLogPage] = useState(1);
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [prefsSavedMsg, setPrefsSavedMsg] = useState<string | null>(null);
-  const [slackWebhookUrl, setSlackWebhookUrl] = useState("");
-  const [teamsWebhookUrl, setTeamsWebhookUrl] = useState("");
 
   const alertParams = new URLSearchParams({
     limit: "20",
@@ -157,12 +142,6 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     enabled: Boolean(selectedAlertId),
     queryFn: () =>
       apiRequest<AlertDetail>(`/notifications/alerts/${selectedAlertId}`),
-  });
-
-  const prefsQuery = useQuery({
-    queryKey: ["notification-prefs", userId],
-    queryFn: () =>
-      apiRequest<NotificationPreferences>("/notifications/preferences"),
   });
 
   const logsQuery = useQuery({
@@ -200,53 +179,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     },
   });
 
-  const updatePrefMutation = useMutation({
-    mutationFn: (patch: Partial<NotificationPreferences>) =>
-      apiRequest("/notifications/preferences", {
-        method: "PATCH",
-        body: patch,
-      }),
-    onSuccess: () => {
-      setActionError(null);
-      setPrefsSavedMsg("Notification preferences saved.");
-      setTimeout(() => setPrefsSavedMsg(null), 3000);
-      void queryClient.invalidateQueries({
-        queryKey: ["notification-prefs", userId],
-      });
-    },
-    onError: (err: unknown) => {
-      setPrefsSavedMsg(null);
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update notification preferences.",
-      );
-    },
-  });
-
-  const sendTestMutation = useMutation({
-    mutationFn: (channel: "SLACK" | "TEAMS") =>
-      apiRequest<{ sent: true; channel: "SLACK" | "TEAMS" }>(
-        "/notifications/test-alert",
-        {
-          method: "POST",
-          body: { channel },
-        },
-      ),
-    onSuccess: (res) => {
-      setActionError(null);
-      setPrefsSavedMsg(`${res.channel} test alert sent.`);
-      setTimeout(() => setPrefsSavedMsg(null), 3000);
-    },
-    onError: (err: unknown) => {
-      setActionError(
-        err instanceof Error ? err.message : "Unable to send test alert.",
-      );
-    },
-  });
-
   const alerts = alertsQuery.data?.items ?? [];
-  const prefs = prefsQuery.data;
   const logs = logsQuery.data?.items ?? [];
 
   let activeQueryErr: Error | null = null;
@@ -255,11 +188,6 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     activeQueryErr = alertsQuery.error;
     retryActiveQuery = () => {
       void alertsQuery.refetch();
-    };
-  } else if (tab === "preferences") {
-    activeQueryErr = prefsQuery.error;
-    retryActiveQuery = () => {
-      void prefsQuery.refetch();
     };
   } else {
     activeQueryErr = logsQuery.error;
@@ -270,7 +198,6 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 
   const tabs = [
     ["alerts", "Alerts Feed"],
-    ["preferences", "Preferences"],
     ["logs", "Email Delivery History"],
   ] as const;
 
@@ -295,126 +222,6 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     setTab(nextKey);
     document.getElementById(`notifications-tab-${nextKey}`)?.focus();
   };
-
-  let preferencesBody: React.ReactNode = null;
-  if (prefsQuery.isLoading) {
-    preferencesBody = (
-      <p className="text-[13px] text-on-surface-muted">
-        Loading notification preferences...
-      </p>
-    );
-  } else if (prefs) {
-    const preferenceFields = [
-      ["emailEnabled", "Email Notifications Enabled"],
-      ["criticalAlerts", "Critical & High Security Alerts"],
-      ["warningAlerts", "Warning & Configuration Drift Alerts"],
-      ["dailySummary", "Daily Monitoring Summary"],
-      ["weeklySummary", "Weekly Posture Digest"],
-      ["slackEnabled", "Slack Notifications"],
-      ["teamsEnabled", "Microsoft Teams Notifications"],
-    ] as const;
-
-    preferencesBody = (
-      <>
-        {preferenceFields.map(([field, label]) => (
-          <label
-            key={field}
-            className="flex items-center justify-between rounded-lg border border-outline-subtle px-4 py-3 cursor-pointer"
-          >
-            <span className="text-[14px] font-medium text-on-surface">
-              {label}
-            </span>
-            <input
-              type="checkbox"
-              checked={prefs[field]}
-              onChange={(e) =>
-                updatePrefMutation.mutate({ [field]: e.target.checked })
-              }
-              className="h-4 w-4 accent-primary"
-            />
-          </label>
-        ))}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-2 rounded-lg border border-outline-subtle p-4">
-            <p className="text-[13px] font-semibold text-on-surface">Slack</p>
-            <p className="text-[12px] text-on-surface-muted">
-              {prefs.slackConfigured
-                ? "Webhook configured"
-                : "Webhook not configured"}
-            </p>
-            <input
-              type="url"
-              value={slackWebhookUrl}
-              onChange={(e) => setSlackWebhookUrl(e.target.value)}
-              placeholder="https://hooks.slack.com/services/..."
-              className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[12px] text-on-surface"
-            />
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                disabled={!slackWebhookUrl || updatePrefMutation.isPending}
-                onClick={() =>
-                  updatePrefMutation.mutate({
-                    slackWebhookUrl,
-                    slackEnabled: true,
-                  })
-                }
-              >
-                Save Slack
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!prefs.slackConfigured || sendTestMutation.isPending}
-                onClick={() => sendTestMutation.mutate("SLACK")}
-              >
-                Send Test
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-2 rounded-lg border border-outline-subtle p-4">
-            <p className="text-[13px] font-semibold text-on-surface">
-              Microsoft Teams
-            </p>
-            <p className="text-[12px] text-on-surface-muted">
-              {prefs.teamsConfigured
-                ? "Webhook configured"
-                : "Webhook not configured"}
-            </p>
-            <input
-              type="url"
-              value={teamsWebhookUrl}
-              onChange={(e) => setTeamsWebhookUrl(e.target.value)}
-              placeholder="https://...webhook.office.com/..."
-              className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[12px] text-on-surface"
-            />
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                disabled={!teamsWebhookUrl || updatePrefMutation.isPending}
-                onClick={() =>
-                  updatePrefMutation.mutate({
-                    teamsWebhookUrl,
-                    teamsEnabled: true,
-                  })
-                }
-              >
-                Save Teams
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!prefs.teamsConfigured || sendTestMutation.isPending}
-                onClick={() => sendTestMutation.mutate("TEAMS")}
-              >
-                Send Test
-              </Button>
-            </div>
-          </div>
-        </div>
-      </>
-    );
-  }
 
   let logsTableBody: React.ReactNode;
   if (logsQuery.isLoading) {
@@ -455,14 +262,21 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-[28px] font-bold text-on-surface">
-          Alerts &amp; Notifications
-        </h1>
-        <p className="mt-1 text-[14px] text-on-surface-subtle">
-          Security change alerts, email delivery logs, and notification
-          preferences for your account.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[28px] font-bold text-on-surface">Alerts</h1>
+          <p className="mt-1 text-[14px] text-on-surface-subtle">
+            Security change alerts and email delivery history for your workspace.
+          </p>
+        </div>
+        {!isViewer && (
+          <Link
+            href="/dashboard/settings"
+            className={getButtonClassName("secondary", "sm")}
+          >
+            Notification Preferences
+          </Link>
+        )}
       </div>
 
       {(actionError || activeQueryErr) && (
@@ -616,12 +430,14 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           {a.relatedScanId && (
                             <>
-                              <Link
-                                href={`/dashboard/fix-wizard/${a.relatedScanId}`}
-                                className={getButtonClassName("primary", "sm")}
-                              >
-                                Fix Wizard
-                              </Link>
+                              {!isViewer && (
+                                <Link
+                                  href={`/dashboard/fix-wizard/${a.relatedScanId}`}
+                                  className={getButtonClassName("primary", "sm")}
+                                >
+                                  Fix Wizard
+                                </Link>
+                              )}
                               <Link
                                 href={`/dashboard/scans/${a.relatedScanId}`}
                                 className={getButtonClassName(
@@ -654,7 +470,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                       >
                         {isSelected ? "Hide Details" : "Details"}
                       </Button>
-                      {lifecycle === "OPEN" && (
+                      {!isViewer && lifecycle === "OPEN" && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -669,7 +485,8 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                           Acknowledge
                         </Button>
                       )}
-                      {lifecycle !== "RESOLVED" &&
+                      {!isViewer &&
+                        lifecycle !== "RESOLVED" &&
                         lifecycle !== "DISMISSED" && (
                           <Button
                             size="sm"
@@ -685,7 +502,8 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                             Resolve
                           </Button>
                         )}
-                      {a.status !== "SUPPRESSED" &&
+                      {!isViewer &&
+                        a.status !== "SUPPRESSED" &&
                         lifecycle !== "DISMISSED" && (
                           <Button
                             size="sm"
@@ -717,32 +535,6 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
               );
             })
           )}
-        </div>
-      )}
-
-      {tab === "preferences" && (
-        <div
-          id="notifications-panel-preferences"
-          role="tabpanel"
-          aria-labelledby="notifications-tab-preferences"
-        >
-          <Card className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[16px] font-semibold text-on-surface">
-                Email Alert Preferences
-              </h2>
-              {prefsSavedMsg && (
-                <span
-                  role="status"
-                  aria-live="polite"
-                  className="text-[12px] font-semibold text-on-pass-container"
-                >
-                  {prefsSavedMsg}
-                </span>
-              )}
-            </div>
-            {preferencesBody}
-          </Card>
         </div>
       )}
 

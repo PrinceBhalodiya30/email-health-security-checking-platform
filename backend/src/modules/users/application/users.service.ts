@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
 export interface UpdateUserProfileInput {
@@ -72,5 +72,53 @@ export class UsersService {
     });
 
     return { revokedCount: result.count };
+  }
+
+  async deleteAccount(userId: string, confirm: boolean) {
+    if (!confirm) {
+      throw new BadRequestException(
+        'Account deletion requires explicit confirmation.',
+      );
+    }
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.users.update({
+        where: { id: userId },
+        data: {
+          deleted_at: now,
+          active_workspace_id: null,
+          updated_at: now,
+        },
+      });
+      await tx.sessions.updateMany({
+        where: { user_id: userId, revoked_at: null },
+        data: { revoked_at: now },
+      });
+      await tx.domains.updateMany({
+        where: { user_id: userId, deleted_at: null },
+        data: { deleted_at: now, updated_at: now },
+      });
+      await tx.monitoring_domains.updateMany({
+        where: { user_id: userId },
+        data: { active: false, status: 'PAUSED', suspended_at: now, suspended_reason: 'ACCOUNT_DELETED' },
+      });
+      await tx.workspace_memberships.deleteMany({
+        where: { user_id: userId },
+      });
+      await tx.workspaces.updateMany({
+        where: { created_by_user_id: userId, workspace_type: 'PERSONAL', deleted_at: null },
+        data: { deleted_at: now, updated_at: now },
+      });
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: userId,
+          action: 'user.account_deleted',
+          entity_type: 'user',
+          entity_id: userId,
+          after: { deletionType: 'SOFT_DELETE', deletedAt: now.toISOString() },
+        },
+      });
+    });
+    return { deleted: true, deletedAt: now.toISOString() };
   }
 }

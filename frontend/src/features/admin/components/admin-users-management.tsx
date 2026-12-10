@@ -54,12 +54,6 @@ export function AdminUsersManagement({
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'USER'>('ALL');
   const [page, setPage] = useState(1);
-  const [pendingRoleChange, setPendingRoleChange] = useState<{
-    userId: string;
-    email: string;
-    role: 'USER' | 'ADMIN';
-    reason: string;
-  } | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -81,38 +75,6 @@ export function AdminUsersManagement({
       if (roleFilter !== 'ALL') params.set('role', roleFilter);
       return apiRequest<{ items: AdminUserItem[]; total: number }>(
         `/admin/users?${params.toString()}`,
-      );
-    },
-  });
-
-  const roleMutation = useMutation({
-    mutationFn: ({
-      userId,
-      role,
-      reason,
-    }: {
-      userId: string;
-      role: 'USER' | 'ADMIN';
-      reason?: string;
-    }) =>
-      apiRequest(`/admin/users/${userId}/role`, {
-        method: 'PATCH',
-        body: { role, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
-      }),
-    onMutate: () => {
-      setErrMsg(null);
-      setStatusMsg(null);
-    },
-    onSuccess: () => {
-      setErrMsg(null);
-      setStatusMsg('User platform role updated.');
-      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
-    },
-    onError: (err: unknown) => {
-      setStatusMsg(null);
-      setErrMsg(
-        err instanceof Error ? err.message : 'Unable to update user role.',
       );
     },
   });
@@ -186,23 +148,15 @@ export function AdminUsersManagement({
           {u.name || '—'}
         </td>
         <td className="whitespace-nowrap px-4 py-4">
-          <select
-            aria-label={`Platform role for ${u.email}`}
-            value={u.role}
-            disabled={u.id === currentUser.id || roleMutation.isPending}
-            onChange={(e) =>
-              setPendingRoleChange({
-                userId: u.id,
-                email: u.email,
-                role: e.target.value as 'USER' | 'ADMIN',
-                reason: '',
-              })
-            }
-            className="rounded border border-outline bg-surface px-3 py-1.5 font-mono text-[12px] font-semibold text-on-surface disabled:opacity-60"
+          <span
+            className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${
+              u.role === 'ADMIN'
+                ? 'bg-primary-container text-on-primary-container'
+                : 'bg-surface-muted text-on-surface-subtle'
+            }`}
           >
-            <option value="ADMIN">ADMIN</option>
-            <option value="USER">USER</option>
-          </select>
+            {u.role}
+          </span>
         </td>
         <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
           {u.domainCount}
@@ -256,57 +210,6 @@ export function AdminUsersManagement({
         <div className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] font-medium text-on-pass-container">
           {statusMsg}
         </div>
-      )}
-
-      {pendingRoleChange && (
-        <Card className="flex flex-col gap-3 border-warn/40 bg-warn-container/40 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-[13px] font-medium text-on-surface">
-              Change platform role for{' '}
-              <span className="font-mono font-semibold">
-                {pendingRoleChange.email}
-              </span>{' '}
-              to <span className="font-mono font-semibold">{pendingRoleChange.role}</span>?
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setPendingRoleChange(null)}
-                disabled={roleMutation.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                disabled={roleMutation.isPending}
-                onClick={() => {
-                  const target = pendingRoleChange;
-                  setPendingRoleChange(null);
-                  roleMutation.mutate({
-                    userId: target.userId,
-                    role: target.role,
-                    reason: target.reason,
-                  });
-                }}
-              >
-                Confirm
-              </Button>
-            </div>
-          </div>
-          <input
-            type="text"
-            aria-label="Reason for role change"
-            value={pendingRoleChange.reason}
-            onChange={(e) =>
-              setPendingRoleChange((prev) =>
-                prev ? { ...prev, reason: e.target.value } : null,
-              )
-            }
-            placeholder="Optional reason for audit log (e.g. Support onboarding)"
-            className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 text-[12px] text-on-surface"
-          />
-        </Card>
       )}
 
       {selectedUserId && (

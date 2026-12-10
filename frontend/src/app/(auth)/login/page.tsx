@@ -16,6 +16,7 @@ import { useAuthSession } from '@/features/auth/use-auth';
 import { getApiBaseUrl } from '@/lib/api/client';
 import {
   getPendingClaimScan,
+  getPendingInvite,
   savePendingClaimScan,
 } from '@/lib/auth/scan-token-store';
 
@@ -34,6 +35,13 @@ function LoginContent() {
   const authQuery = useAuthSession();
 
   const [hasPendingClaim, setHasPendingClaim] = useState(false);
+  const [hasPendingInvite, setHasPendingInvite] = useState(false);
+  const [invitePreview, setInvitePreview] = useState<{
+    workspaceName: string;
+    role: string;
+    invitedEmailHint: string;
+    status: string;
+  } | null>(null);
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [otpFormatError, setOtpFormatError] = useState<string | null>(null);
@@ -47,6 +55,35 @@ function LoginContent() {
       savePendingClaimScan(claimParam);
     }
     setHasPendingClaim(Boolean(claimParam || getPendingClaimScan()));
+    const pendingInviteToken = getPendingInvite();
+    setHasPendingInvite(Boolean(pendingInviteToken));
+    if (!pendingInviteToken) {
+      setInvitePreview(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(
+      `${getApiBaseUrl()}/workspaces/invitations/preview?token=${encodeURIComponent(pendingInviteToken)}`,
+      { credentials: 'include' },
+    )
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          workspaceName: string;
+          role: string;
+          invitedEmailHint: string;
+          status: string;
+        };
+      })
+      .then((preview) => {
+        if (!cancelled && preview) {
+          setInvitePreview(preview);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [claimParam]);
 
   useEffect(() => {
@@ -57,7 +94,7 @@ function LoginContent() {
       authQuery.data &&
       !tokenParam
     ) {
-      const hasPending = Boolean(getPendingClaimScan());
+      const hasPending = Boolean(getPendingClaimScan() || getPendingInvite());
       const target =
         !hasPending && authQuery.data.platformRole === 'ADMIN'
           ? '/admin'
@@ -107,7 +144,7 @@ function LoginContent() {
         }
         if (!cancelled) {
           await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-          const hasPending = Boolean(getPendingClaimScan());
+          const hasPending = Boolean(getPendingClaimScan() || getPendingInvite());
           const target =
             !hasPending && body.user?.platformRole === 'ADMIN'
               ? '/admin'
@@ -194,7 +231,7 @@ function LoginContent() {
       }
 
       await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-      const hasPending = Boolean(getPendingClaimScan());
+      const hasPending = Boolean(getPendingClaimScan() || getPendingInvite());
       const target =
         !hasPending && body.user?.platformRole === 'ADMIN'
           ? '/admin'
@@ -229,6 +266,29 @@ function LoginContent() {
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             Sign in to save and claim your scan report into your workspace.
+          </span>
+        </div>
+      )}
+
+      {hasPendingInvite && (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-container/60 p-3 text-[13px] text-on-primary-container">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {invitePreview ? (
+              <>
+                You&apos;ve been invited to{' '}
+                <strong>{invitePreview.workspaceName}</strong> as{' '}
+                <strong>{invitePreview.role}</strong> (
+                <span className="font-mono">{invitePreview.invitedEmailHint}</span>
+                ). Sign in with that email address (via Google or Email) to
+                accept.
+              </>
+            ) : (
+              <>
+                Sign in with the <strong>invited email address</strong> (via
+                Google or Email) to accept your workspace invitation.
+              </>
+            )}
           </span>
         </div>
       )}

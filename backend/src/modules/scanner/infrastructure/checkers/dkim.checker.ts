@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { createPublicKey } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -153,6 +153,11 @@ export class DkimChecker implements DomainChecker {
     detail: string;
   }> {
     const selector = rawSelector.trim().toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/.test(selector)) {
+      throw new BadRequestException(
+        'DKIM selector must contain 1-63 letters, numbers, dots, underscores or hyphens and start/end with a letter or number.',
+      );
+    }
     const fqdn = `${selector}._domainkey.${domain}`;
     const outcome = await this.lookupSelector(selector, domain);
     if (outcome.transientError) {

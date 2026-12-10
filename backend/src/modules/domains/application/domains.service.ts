@@ -38,14 +38,16 @@ export class DomainsService {
         input.userId,
         workspaceId,
       );
-      this.workspaceAccess.assertRoles(membership, ['OWNER', 'ADMIN']);
+      this.workspaceAccess.assertCanOperate(membership);
     }
 
     if (typeof this.prisma.domains.count === 'function') {
       const activeDomainCount = await this.prisma.domains.count({
         where: {
-          user_id: input.userId,
           deleted_at: null,
+          ...(workspaceId
+            ? { workspace_id: workspaceId }
+            : { user_id: input.userId }),
         },
       });
       if (activeDomainCount >= 25) {
@@ -237,7 +239,7 @@ export class DomainsService {
         userId,
         workspaceId,
       );
-      this.workspaceAccess.assertRoles(membership, ['OWNER', 'ADMIN']);
+      this.workspaceAccess.assertCanOperate(membership);
     }
     const existing = await this.prisma.domains.findFirst({
       where: {
@@ -284,7 +286,7 @@ export class DomainsService {
         userId,
         workspaceId,
       );
-      this.workspaceAccess.assertRoles(membership, ['OWNER', 'ADMIN']);
+      this.workspaceAccess.assertCanDelete(membership);
     }
     const existing = await this.prisma.domains.findFirst({
       where: {

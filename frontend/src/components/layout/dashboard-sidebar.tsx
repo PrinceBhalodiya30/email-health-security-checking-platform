@@ -14,7 +14,7 @@ import {
   X,
   Users,
 } from 'lucide-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -22,6 +22,7 @@ import {
   useAuthSession,
   useLogoutMutation,
 } from '@/features/auth/use-auth';
+import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { ThemeSelector } from '@/components/theme/theme-provider';
 import { cn } from '@/lib/utils/cn';
 import { apiRequest } from '@/lib/api/client';
@@ -33,7 +34,7 @@ const NAV_ITEMS = [
   { href: '/dashboard/clients', label: 'Clients', icon: Users },
   {
     href: '/dashboard/notifications',
-    label: 'Alerts & Notifications',
+    label: 'Alerts',
     icon: Bell,
   },
   { href: '/dashboard/settings', label: 'Settings', icon: Settings },
@@ -45,20 +46,7 @@ export function DashboardSidebar() {
   const { data: user } = useAuthSession();
   const logout = useLogoutMutation();
   const queryClient = useQueryClient();
-  const workspacesQuery = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () =>
-      apiRequest<{
-        activeWorkspaceId: string | null;
-        workspaces: Array<{
-          id: string;
-          name: string;
-          workspaceType: 'PERSONAL' | 'CLIENT';
-          role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
-          isActive: boolean;
-        }>;
-      }>('/workspaces'),
-  });
+  const workspacesQuery = useActiveWorkspace();
   const activateWorkspace = useMutation({
     mutationFn: (workspaceId: string) =>
       apiRequest<{ activeWorkspaceId: string }>(
@@ -141,14 +129,26 @@ export function DashboardSidebar() {
               >
                 {workspacesQuery.data.workspaces.map((workspace) => (
                   <option key={workspace.id} value={workspace.id}>
-                    {workspace.name}
+                    {workspace.workspaceType === 'PERSONAL' &&
+                    workspacesQuery.data.workspaces.length > 1
+                      ? `${workspace.name} (Personal)`
+                      : workspace.name}
                   </option>
                 ))}
               </select>
+              {workspacesQuery.isViewer && (
+                <p className="mt-1.5 inline-flex items-center rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-on-surface-muted">
+                  View-only access (Viewer)
+                </p>
+              )}
             </div>
           )}
           <nav aria-label="Dashboard navigation" className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.filter(
+              (item) =>
+                !workspacesQuery.isViewer ||
+                item.href !== '/dashboard/clients',
+            ).map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === '/dashboard'

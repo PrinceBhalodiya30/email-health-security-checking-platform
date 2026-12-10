@@ -19,6 +19,12 @@ interface FixPlanStep {
   location: string | null;
   timing: string | null;
   recordText: string | null;
+  recordType: string | null;
+  host: string | null;
+  currentValue: string | null;
+  recommendedValue: string | null;
+  ttl: string | null;
+  copyValue: string | null;
   userConfirmed: boolean;
   technicallyVerified: boolean;
   requiresRescan: boolean;
@@ -167,6 +173,26 @@ function FixWizardContent({
               </Button>
             </div>
 
+            {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
+              <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[12px] sm:grid-cols-2">
+                {step.recordType && (
+                  <div><dt className="text-on-surface-muted">Record type</dt><dd className="mt-1 font-mono font-semibold text-on-surface">{step.recordType}</dd></div>
+                )}
+                {step.host && (
+                  <div><dt className="text-on-surface-muted">Host/name</dt><dd className="mt-1 break-all font-mono font-semibold text-on-surface">{step.host}</dd></div>
+                )}
+                {step.currentValue && (
+                  <div className="sm:col-span-2"><dt className="text-on-surface-muted">Current value</dt><dd className="mt-1 break-all font-mono text-on-surface">{step.currentValue}</dd></div>
+                )}
+                {step.recommendedValue && (
+                  <div className="sm:col-span-2"><dt className="text-on-surface-muted">Recommended value</dt><dd className="mt-1 break-all font-mono font-semibold text-on-surface">{step.recommendedValue}</dd></div>
+                )}
+                {step.ttl && (
+                  <div><dt className="text-on-surface-muted">TTL</dt><dd className="mt-1 font-mono text-on-surface">{step.ttl}</dd></div>
+                )}
+              </dl>
+            )}
+
             {step.recordText && (
               <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
                 <code className="overflow-x-auto font-mono text-[12px] text-on-surface">
@@ -180,7 +206,9 @@ function FixWizardContent({
                       if (!navigator.clipboard?.writeText) {
                         throw new Error('Clipboard unavailable');
                       }
-                      await navigator.clipboard.writeText(step.recordText ?? '');
+                      await navigator.clipboard.writeText(
+                        step.copyValue ?? step.recordText ?? '',
+                      );
                       setCopiedId(step.id);
                       setStepStatusMsg('DNS record copied to clipboard.');
                       setTimeout(() => setCopiedId(null), 1500);

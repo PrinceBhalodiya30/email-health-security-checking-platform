@@ -149,6 +149,9 @@ describe('PROTECT Continuous Domain Monitoring End-to-End Flow', () => {
           },
         ]),
       },
+      dns_records: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       audit_logs: { create: jest.fn().mockResolvedValue({}) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) =>
         fn({

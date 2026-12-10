@@ -27,6 +27,7 @@ import {
   MonitoredObservationSnapshot,
   MonitoringChangeDetectorService,
 } from './monitoring-change-detector.service';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
 @Injectable()
 export class MonitoringService {
@@ -44,6 +45,8 @@ export class MonitoringService {
     private readonly configService?: ConfigService,
     @Optional()
     private readonly redisService?: RedisService,
+    @Optional()
+    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
   async enableMonitoring(
@@ -52,14 +55,7 @@ export class MonitoringService {
     intervalHours?: number,
   ) {
     await this.domainVerification.assertDomainVerified(domainId, userId);
-
-    const domainRow = await this.prisma.domains.findFirst({
-      where: {
-        id: domainId,
-        user_id: userId,
-        deleted_at: null,
-      },
-    });
+    const domainRow = await this.assertManagedDomain(domainId, userId, true);
     if (!domainRow) {
       throw new NotFoundException('Managed domain not found.');
     }
@@ -155,6 +151,7 @@ export class MonitoringService {
     userId: string,
     active: boolean,
   ) {
+    await this.assertManagedDomain(domainId, userId, true);
     if (active) {
       await this.domainVerification.assertDomainVerified(domainId, userId);
     }
@@ -203,6 +200,7 @@ export class MonitoringService {
   }
 
   async disableMonitoring(domainId: string, userId: string) {
+    await this.assertManagedDomain(domainId, userId, true);
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainId, user_id: userId },
     });
@@ -227,6 +225,7 @@ export class MonitoringService {
   }
 
   async getMonitoringStatus(userId: string, domainId: string) {
+    await this.assertManagedDomain(domainId, userId, false);
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainId, user_id: userId },
     });
@@ -250,6 +249,7 @@ export class MonitoringService {
     domainId: string,
     pagination?: { page: number; limit: number },
   ) {
+    await this.assertManagedDomain(domainId, userId, false);
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
@@ -302,6 +302,7 @@ export class MonitoringService {
     domainId: string,
     pagination?: { page: number; limit: number },
   ) {
+    await this.assertManagedDomain(domainId, userId, false);
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
@@ -1112,6 +1113,7 @@ export class MonitoringService {
     domainId: string,
     pagination?: { page: number; limit: number },
   ) {
+    await this.assertManagedDomain(domainId, userId, false);
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const domainRow = await this.prisma.domains.findFirst({
@@ -1162,6 +1164,7 @@ export class MonitoringService {
     userId: string,
     status: 'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN',
   ) {
+    await this.assertManagedDomain(domainId, userId, true);
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
@@ -1437,6 +1440,49 @@ export class MonitoringService {
     } catch {
       return null;
     }
+  }
+
+  private async assertManagedDomain(
+    domainId: string,
+    userId: string,
+    requireWrite: boolean,
+  ) {
+    if (typeof this.prisma.domains?.findFirst !== 'function') {
+      return null;
+    }
+    if (this.workspaceAccess) {
+      const workspaceId =
+        await this.workspaceAccess.getActiveWorkspaceId(userId);
+      if (!workspaceId) {
+        throw new NotFoundException('Managed domain not found.');
+      }
+      const membership = await this.workspaceAccess.assertMembership(
+        userId,
+        workspaceId,
+      );
+      if (requireWrite) {
+        this.workspaceAccess.assertCanOperate(membership);
+      }
+      const domain = await this.prisma.domains.findFirst({
+        where: {
+          id: domainId,
+          workspace_id: workspaceId,
+          deleted_at: null,
+        },
+      });
+      if (!domain) {
+        throw new NotFoundException('Managed domain not found.');
+      }
+      return domain;
+    }
+
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: domainId, user_id: userId, deleted_at: null },
+    });
+    if (!domain) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+    return domain;
   }
 
   private async releaseDomainLock(

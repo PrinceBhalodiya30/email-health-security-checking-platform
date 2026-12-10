@@ -13,7 +13,6 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { useAuthSession } from '@/features/auth/use-auth';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { usePublicScanReportQuery } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -69,7 +68,6 @@ export function PublicScanReportView({
     setEnteredDomain(getEnteredDomain(scanId));
   }, [scanId]);
 
-  const authQuery = useAuthSession();
   const reportQuery = usePublicScanReportQuery(scanId, token ?? null);
 
   const claimMutation = useMutation({
@@ -95,14 +93,15 @@ export function PublicScanReportView({
     },
   });
 
-  const handleSaveAndClaim = () => {
+  const handleSaveAndClaim = async () => {
     setClaimError(null);
-    if (authQuery.data) {
+    try {
+      await apiRequest('/auth/me');
       claimMutation.mutate();
-      return;
+    } catch {
+      savePendingClaimScan(scanId);
+      router.push(`/login?claim=${encodeURIComponent(scanId)}`);
     }
-    savePendingClaimScan(scanId);
-    router.push(`/login?claim=${encodeURIComponent(scanId)}`);
   };
 
   useEffect(() => {

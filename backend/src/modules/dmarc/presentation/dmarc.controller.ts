@@ -10,6 +10,7 @@ import {
   UploadedFile,
   UseGuards,
   UseInterceptors,
+  Headers,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -31,7 +32,7 @@ export class DmarcController {
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
-    return this.dmarcService.getReportingAddress(domainId, ctx.userId);
+    return this.dmarcService.getReportingAddress(domainId, ctx.userId, false);
   }
 
   @Post('reports/upload')
@@ -111,5 +112,33 @@ export class DmarcController {
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
     return this.dmarcService.getSetupHelper(domainId, ctx.userId);
+  }
+}
+
+@ApiTags('dmarc-inbound')
+@Controller('dmarc-inbound')
+export class DmarcInboundController {
+  constructor(private readonly dmarcService: DmarcService) {}
+
+  @Post(':domainId')
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Receive an authenticated inbound aggregate DMARC report webhook',
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  async receive(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Headers('x-domainpulse-inbound-secret') secret: string | undefined,
+    @UploadedFile() file: UploadedReportFile | undefined,
+  ) {
+    if (!file) throw new BadRequestException('A report file is required.');
+    if (!secret) {
+      throw new BadRequestException('Inbound webhook secret is required.');
+    }
+    return this.dmarcService.uploadInboundReport(domainId, secret, file);
   }
 }

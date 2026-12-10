@@ -9,6 +9,7 @@ import {
   mapPrismaScanCheckToDomain,
 } from '../../public-scans/infrastructure/public-scan.prisma-mapper';
 import { FixWizardGeneratorService } from './fix-wizard-generator.service';
+import { FixPlanStepDomain } from '../domain/fix-wizard.types';
 
 @Injectable()
 export class FixPlanService {
@@ -28,7 +29,27 @@ export class FixPlanService {
     });
 
     if (existing) {
-      return this.mapPlan(existing, scan.normalized_domain);
+      const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
+      const findings = scan.findings.map(mapPrismaFindingToDomain);
+      const generated = this.fixWizardGenerator.generateFromScan({
+        scanId: scan.id,
+        domain: scan.normalized_domain,
+        checks: checks.map((c) => ({
+          checkType: c.checkType,
+          status: c.status,
+          observedValue: c.observedValue,
+          summary: c.summary,
+          recommendationCode: c.recommendationCode,
+          evidence: c.evidenceSummary,
+        })),
+        findings: findings.map((f) => ({
+          checkType: f.checkType,
+          severity: f.severity,
+          title: f.title,
+          detail: f.detail,
+        })),
+      });
+      return this.mapPlan(existing, scan.normalized_domain, generated.steps);
     }
 
     const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
@@ -85,7 +106,7 @@ export class FixPlanService {
       });
     });
 
-    return this.mapPlan(created, scan.normalized_domain);
+    return this.mapPlan(created, scan.normalized_domain, generated.steps);
   }
 
   async getFixPlan(scanId: string, userId: string) {
@@ -99,8 +120,27 @@ export class FixPlanService {
     if (!plan) {
       throw new NotFoundException('Fix plan not found for this scan.');
     }
-
-    return this.mapPlan(plan, scan.normalized_domain);
+    const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
+    const findings = scan.findings.map(mapPrismaFindingToDomain);
+    const generated = this.fixWizardGenerator.generateFromScan({
+      scanId: scan.id,
+      domain: scan.normalized_domain,
+      checks: checks.map((c) => ({
+        checkType: c.checkType,
+        status: c.status,
+        observedValue: c.observedValue,
+        summary: c.summary,
+        recommendationCode: c.recommendationCode,
+        evidence: c.evidenceSummary,
+      })),
+      findings: findings.map((f) => ({
+        checkType: f.checkType,
+        severity: f.severity,
+        title: f.title,
+        detail: f.detail,
+      })),
+    });
+    return this.mapPlan(plan, scan.normalized_domain, generated.steps);
   }
 
   async updateStepProgress(
@@ -179,6 +219,7 @@ export class FixPlanService {
       }>;
     },
     domain: string,
+    generatedSteps: FixPlanStepDomain[] = [],
   ) {
     return {
       id: plan.id,
@@ -188,17 +229,28 @@ export class FixPlanService {
       platforms: plan.platforms,
       headline: plan.headline,
       createdAt: plan.created_at.toISOString(),
-      steps: plan.fix_plan_steps.map((s) => ({
-        id: s.id,
-        stepOrder: s.step_order,
-        title: s.title,
-        location: s.location,
-        timing: s.timing,
-        recordText: s.record_text,
-        userConfirmed: s.unlocked,
-        technicallyVerified: false,
-        requiresRescan: true,
-      })),
+      steps: plan.fix_plan_steps.map((s) => {
+        const generated = generatedSteps.find(
+          (item) => item.stepOrder === s.step_order,
+        );
+        return {
+          id: s.id,
+          stepOrder: s.step_order,
+          title: s.title,
+          location: s.location,
+          timing: s.timing,
+          recordText: generated?.recordText ?? s.record_text,
+          recordType: generated?.recordType ?? null,
+          host: generated?.host ?? null,
+          currentValue: generated?.currentValue ?? null,
+          recommendedValue: generated?.recommendedValue ?? null,
+          ttl: generated?.ttl ?? null,
+          copyValue: generated?.copyValue ?? generated?.recordText ?? s.record_text,
+          userConfirmed: s.unlocked,
+          technicallyVerified: false,
+          requiresRescan: true,
+        };
+      }),
     };
   }
 }

@@ -29,8 +29,7 @@ export class WorkspacesService {
   ) {}
 
   async ensureAndList(userId: string) {
-    await this.access.ensurePersonalWorkspace(userId);
-    const memberships = await this.prisma.workspace_memberships.findMany({
+    let memberships = await this.prisma.workspace_memberships.findMany({
       where: {
         user_id: userId,
         workspace: { deleted_at: null },
@@ -38,6 +37,17 @@ export class WorkspacesService {
       include: { workspace: true },
       orderBy: [{ workspace: { workspace_type: 'asc' } }, { workspace: { name: 'asc' } }],
     });
+    if (memberships.length === 0) {
+      await this.access.ensurePersonalWorkspace(userId);
+      memberships = await this.prisma.workspace_memberships.findMany({
+        where: {
+          user_id: userId,
+          workspace: { deleted_at: null },
+        },
+        include: { workspace: true },
+        orderBy: [{ workspace: { workspace_type: 'asc' } }, { workspace: { name: 'asc' } }],
+      });
+    }
     const activeWorkspaceId = await this.access.getActiveWorkspaceId(userId);
     return {
       activeWorkspaceId,
@@ -103,6 +113,30 @@ export class WorkspacesService {
       data: { name: name.trim(), updated_at: new Date() },
     });
     return { id: workspace.id, name: workspace.name };
+  }
+
+  async deleteWorkspace(userId: string, workspaceId: string) {
+    const membership = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertRoles(membership, ['OWNER']);
+    const workspace = await this.prisma.workspaces.findFirst({
+      where: { id: workspaceId, deleted_at: null },
+      select: { id: true, workspace_type: true },
+    });
+    if (!workspace) throw new NotFoundException('Workspace not found.');
+    if (workspace.workspace_type === 'PERSONAL') {
+      throw new ConflictException('The personal workspace cannot be deleted.');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.workspaces.update({
+        where: { id: workspaceId },
+        data: { deleted_at: new Date(), updated_at: new Date() },
+      });
+      await tx.users.updateMany({
+        where: { active_workspace_id: workspaceId },
+        data: { active_workspace_id: null },
+      });
+    });
+    return { deleted: true, workspaceId };
   }
 
   async activateWorkspace(userId: string, workspaceId: string) {
@@ -194,6 +228,9 @@ export class WorkspacesService {
     if (!target) throw new NotFoundException('Workspace member not found.');
     if (target.role === 'OWNER') {
       throw new ConflictException('The workspace OWNER cannot be demoted.');
+    }
+    if (target.role === 'ADMIN' && actor.role !== 'OWNER') {
+      throw new ConflictException('Only an OWNER can demote or change an ADMIN role.');
     }
     if (actor.role === 'ADMIN' && role === 'ADMIN') {
       throw new ConflictException('ADMIN users cannot assign the ADMIN role.');
@@ -347,6 +384,34 @@ export class WorkspacesService {
     return { revoked: true, invitationId: invitation.id };
   }
 
+  private maskEmail(email: string): string {
+    const [local = '', domain = ''] = email.split('@');
+    if (!local || !domain) return '***';
+    if (local.length <= 2) return `${local[0]}***@${domain}`;
+    return `${local.slice(0, 2)}***@${domain}`;
+  }
+
+  async previewInvitation(rawToken: string) {
+    if (!rawToken) throw new NotFoundException('Invitation not found.');
+    const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const invitation = await this.prisma.workspace_invitations.findUnique({
+      where: { token_hash: tokenHash },
+      include: { workspace: { select: { name: true, deleted_at: true } } },
+    });
+    if (!invitation || invitation.workspace.deleted_at) {
+      throw new NotFoundException('Invitation not found.');
+    }
+    const isExpired =
+      invitation.status === 'PENDING' &&
+      invitation.expires_at.getTime() <= Date.now();
+    return {
+      workspaceName: invitation.workspace.name,
+      role: invitation.role,
+      invitedEmailHint: this.maskEmail(invitation.invited_email),
+      status: isExpired ? 'EXPIRED' : invitation.status,
+    };
+  }
+
   async acceptInvitation(userId: string, rawToken: string) {
     if (!rawToken) throw new NotFoundException('Invitation not found.');
     const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
@@ -358,6 +423,39 @@ export class WorkspacesService {
         include: { workspace: true },
       });
       if (!invitation) throw new NotFoundException('Invitation not found.');
+
+      const user = await tx.users.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true },
+      });
+      if (!user) throw new NotFoundException('Authenticated user not found.');
+      if (user.email.toLowerCase() !== invitation.invited_email.toLowerCase()) {
+        throw new ConflictException('This invitation was sent to a different email address.');
+      }
+
+      if (invitation.status === 'ACCEPTED') {
+        const existingMembership = await tx.workspace_memberships.findUnique({
+          where: {
+            workspace_id_user_id: {
+              workspace_id: invitation.workspace_id,
+              user_id: user.id,
+            },
+          },
+        });
+        if (existingMembership) {
+          await tx.users.update({
+            where: { id: user.id },
+            data: { active_workspace_id: invitation.workspace_id },
+          });
+          return {
+            workspaceId: invitation.workspace_id,
+            workspaceName: invitation.workspace.name,
+            role: existingMembership.role,
+            alreadyMember: true,
+          };
+        }
+      }
+
       if (invitation.status !== 'PENDING') {
         throw new ConflictException('This invitation is no longer pending.');
       }
@@ -369,13 +467,17 @@ export class WorkspacesService {
         throw new ConflictException('This invitation has expired.');
       }
 
-      const user = await tx.users.findUnique({
-        where: { id: userId },
-        select: { id: true, email: true },
+      const accepted = await tx.workspace_invitations.updateMany({
+        where: { id: invitation.id, status: 'PENDING' },
+        data: {
+          status: 'ACCEPTED',
+          accepted_by_user_id: user.id,
+          accepted_at: now,
+          updated_at: now,
+        },
       });
-      if (!user) throw new NotFoundException('Authenticated user not found.');
-      if (user.email.toLowerCase() !== invitation.invited_email.toLowerCase()) {
-        throw new ConflictException('This invitation was sent to a different email address.');
+      if (accepted.count !== 1) {
+        throw new ConflictException('This invitation is no longer pending.');
       }
 
       await tx.workspace_memberships.upsert({
@@ -396,19 +498,11 @@ export class WorkspacesService {
         where: { id: user.id },
         data: { active_workspace_id: invitation.workspace_id },
       });
-      await tx.workspace_invitations.update({
-        where: { id: invitation.id, status: 'PENDING' },
-        data: {
-          status: 'ACCEPTED',
-          accepted_by_user_id: user.id,
-          accepted_at: now,
-          updated_at: now,
-        },
-      });
       return {
         workspaceId: invitation.workspace_id,
         workspaceName: invitation.workspace.name,
         role: invitation.role,
+        alreadyMember: false,
       };
     });
   }

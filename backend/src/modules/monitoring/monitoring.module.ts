@@ -5,12 +5,14 @@ import { ScannerModule } from '../scanner/scanner.module';
 import { MonitoringChangeDetectorService } from './application/monitoring-change-detector.service';
 import { MonitoringService } from './application/monitoring.service';
 import { MonitoringController } from './presentation/monitoring.controller';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
 
 @Module({
   imports: [
     DomainsModule,
     ScannerModule,
     NotificationsModule,
+    WorkspacesModule,
   ],
   controllers: [MonitoringController],
   providers: [MonitoringChangeDetectorService, MonitoringService],

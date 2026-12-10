@@ -139,7 +139,7 @@ interface DmarcReadiness {
   unknownSenders: number;
   fixSendersFirst: number;
   blockedSenders: number;
-  recommendedNextPolicy: "quarantine" | "reject";
+  recommendedNextPolicy: "quarantine" | "reject" | null;
   actionableSenders?: Array<{
     id: string;
     providerName: string;

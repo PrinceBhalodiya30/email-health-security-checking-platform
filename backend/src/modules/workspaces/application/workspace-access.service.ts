@@ -42,6 +42,22 @@ export class WorkspaceAccessService {
     }
   }
 
+  assertCanView(membership: { role: WorkspaceRole }): void {
+    this.assertRoles(membership, ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER']);
+  }
+
+  assertCanOperate(membership: { role: WorkspaceRole }): void {
+    this.assertRoles(membership, ['OWNER', 'ADMIN', 'MEMBER']);
+  }
+
+  assertCanAdmin(membership: { role: WorkspaceRole }): void {
+    this.assertRoles(membership, ['OWNER', 'ADMIN']);
+  }
+
+  assertCanDelete(membership: { role: WorkspaceRole }): void {
+    this.assertRoles(membership, ['OWNER', 'ADMIN']);
+  }
+
   async getActiveWorkspaceId(userId: string): Promise<string | null> {
     const user = await this.prisma.users.findUnique({
       where: { id: userId },

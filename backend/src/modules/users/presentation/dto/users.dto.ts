@@ -29,6 +29,12 @@ export class UpdateUserProfileDto {
   marketingOptIn?: boolean;
 }
 
+export class DeleteAccountDto {
+  @ApiPropertyOptional({ example: true })
+  @IsBoolean()
+  confirm!: boolean;
+}
+
 export class UserProfileViewDto {
   @Expose()
   id!: string;

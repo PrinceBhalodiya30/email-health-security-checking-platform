@@ -21,7 +21,8 @@
     "test": "node ./node_modules/jest/bin/jest.js",
     "test:watch": "node ./node_modules/jest/bin/jest.js --watch",
     "test:cov": "node ./node_modules/jest/bin/jest.js --coverage",
-    "test:e2e": "node ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json"
+    "test:e2e": "node ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
+    "benchmark:p1": "node ./scripts/p1-benchmark.js"
   },
   "dependencies": {
     "@nestjs/bullmq": "^11.0.5",

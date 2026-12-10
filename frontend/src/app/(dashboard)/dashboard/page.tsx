@@ -16,6 +16,7 @@ import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { PaginatedResponse } from '@/components/ui/pagination';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
+import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
 
 interface ScanHistoryItem {
@@ -158,6 +159,7 @@ function DashboardKpiCards({
 
 function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const router = useRouter();
+  const { isViewer, activeWorkspace } = useActiveWorkspace();
   const [quickDomain, setQuickDomain] = useState('');
   const [quickScanErr, setQuickScanErr] = useState<string | null>(null);
   const userScanMutation = useCreateUserScanMutation(userId);
@@ -223,45 +225,53 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           </p>
         </div>
         <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-          <form
-            onSubmit={(event) => {
-              void handleQuickScanSubmit(event);
-            }}
-            className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center"
-          >
-            <label htmlFor="workspace-quick-scan-domain" className="sr-only">
-              Scan domain in workspace
-            </label>
-            <input
-              id="workspace-quick-scan-domain"
-              type="text"
-              required
-              value={quickDomain}
-              onChange={(e) => {
-                setQuickDomain(e.target.value);
-                if (quickScanErr) setQuickScanErr(null);
-              }}
-              placeholder="Scan a domain (e.g. mystore.com)"
-              className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-[13px] text-on-surface focus:border-primary focus:outline-none sm:w-60"
-            />
-            <Button
-              type="submit"
-              size="sm"
-              disabled={userScanMutation.isPending}
-              className="w-full sm:w-auto"
-            >
-              <Radar className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {userScanMutation.isPending ? 'Starting...' : 'Run Scan'}
-              </span>
-            </Button>
-          </form>
-          <Link
-            href="/dashboard/domains"
-            className={getButtonClassName('secondary', 'sm', 'w-full sm:w-auto')}
-          >
-            Manage Domains
-          </Link>
+          {isViewer ? (
+            <span className="inline-flex items-center rounded-full border border-outline-subtle bg-surface px-3 py-1 text-[12px] font-medium text-on-surface-muted">
+              View-only access in {activeWorkspace?.name ?? 'workspace'}
+            </span>
+          ) : (
+            <>
+              <form
+                onSubmit={(event) => {
+                  void handleQuickScanSubmit(event);
+                }}
+                className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center"
+              >
+                <label htmlFor="workspace-quick-scan-domain" className="sr-only">
+                  Scan domain in workspace
+                </label>
+                <input
+                  id="workspace-quick-scan-domain"
+                  type="text"
+                  required
+                  value={quickDomain}
+                  onChange={(e) => {
+                    setQuickDomain(e.target.value);
+                    if (quickScanErr) setQuickScanErr(null);
+                  }}
+                  placeholder="Scan a domain (e.g. mystore.com)"
+                  className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-[13px] text-on-surface focus:border-primary focus:outline-none sm:w-60"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={userScanMutation.isPending}
+                  className="w-full sm:w-auto"
+                >
+                  <Radar className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {userScanMutation.isPending ? 'Starting...' : 'Run Scan'}
+                  </span>
+                </Button>
+              </form>
+              <Link
+                href="/dashboard/domains"
+                className={getButtonClassName('secondary', 'sm', 'w-full sm:w-auto')}
+              >
+                Manage Domains
+              </Link>
+            </>
+          )}
         </div>
       </div>
 

@@ -533,6 +533,8 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
       recordType: 'TXT',
       host: '_dmarc',
       value: 'v=DMARC1; p=none; rua=mailto:dmarc@shop.co.uk',
+      currentValue: null,
+      ttl: '3600 (1 hour)',
     });
 
     const spfRows = mapCheckEvidence('SPF', {

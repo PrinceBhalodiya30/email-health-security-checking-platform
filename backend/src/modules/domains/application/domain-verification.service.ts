@@ -6,6 +6,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveIpHashSecret } from '../../../config/env.validation';
@@ -21,6 +22,7 @@ import {
   sha256Hex,
 } from '../../auth/domain/auth.types';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
 export const VERIFICATION_TXT_SUBDOMAIN = '_emailhealth-verify';
 export const VERIFICATION_TXT_PREFIX = 'emailhealth-verify=';
@@ -115,22 +117,17 @@ export class DomainVerificationService {
     private readonly configService: ConfigService,
     @Inject(DNS_RESOLVER)
     private readonly dnsResolver: DnsResolver,
+    @Optional()
+    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
   async issueChallenge(
     domainId: string,
     userId: string,
+    domainOverride?: { id: string; name: string },
   ): Promise<VerificationChallengeResult> {
-    const domain = await this.prisma.domains.findFirst({
-      where: {
-        id: domainId,
-        user_id: userId,
-        deleted_at: null,
-      },
-    });
-    if (!domain) {
-      throw new NotFoundException('Managed domain not found.');
-    }
+    const domain =
+      domainOverride ?? (await this.assertDomain(domainId, userId, true));
 
     const rate = await this.rateLimitService.consume(
       `ratelimit:domain_verify_issue:${domainId}`,
@@ -191,6 +188,7 @@ export class DomainVerificationService {
     domainId: string,
     userId: string,
   ): Promise<VerificationChallengeResult> {
+    const domain = await this.assertDomain(domainId, userId, true);
     const now = new Date();
     await this.prisma.domain_verifications.updateMany({
       where: {
@@ -201,7 +199,10 @@ export class DomainVerificationService {
       data: { revoked_at: now },
     });
 
-    const challenge = await this.issueChallenge(domainId, userId);
+    const challenge = await this.issueChallenge(domainId, userId, {
+      id: domain.id,
+      name: domain.name,
+    });
 
     await this.prisma.audit_logs.create({
       data: {
@@ -219,16 +220,7 @@ export class DomainVerificationService {
     domainId: string,
     userId: string,
   ): Promise<VerificationStatusResult> {
-    const domain = await this.prisma.domains.findFirst({
-      where: {
-        id: domainId,
-        user_id: userId,
-        deleted_at: null,
-      },
-    });
-    if (!domain) {
-      throw new NotFoundException('Managed domain not found.');
-    }
+    const domain = await this.assertDomain(domainId, userId, false);
 
     const now = new Date();
     const activeChallenge = await this.prisma.domain_verifications.findFirst({
@@ -276,16 +268,7 @@ export class DomainVerificationService {
     userId: string,
     clientIp: string,
   ): Promise<VerifyOwnershipResult> {
-    const domain = await this.prisma.domains.findFirst({
-      where: {
-        id: domainId,
-        user_id: userId,
-        deleted_at: null,
-      },
-    });
-    if (!domain) {
-      throw new NotFoundException('Managed domain not found.');
-    }
+    const domain = await this.assertDomain(domainId, userId, true);
 
     const rate = await this.rateLimitService.consume(
       `ratelimit:domain_verify_check:${domainId}`,
@@ -447,23 +430,56 @@ export class DomainVerificationService {
     domainId: string,
     userId: string,
   ): Promise<void> {
-    const domain = await this.prisma.domains.findFirst({
-      where: {
-        id: domainId,
-        user_id: userId,
-        deleted_at: null,
-      },
-      select: { verified_at: true },
-    });
-
-    if (!domain) {
-      throw new NotFoundException('Managed domain not found.');
-    }
+    const domain = await this.assertDomain(domainId, userId, true);
 
     if (!domain.verified_at) {
       throw new ForbiddenException(
         'Domain ownership must be verified via DNS TXT before enabling this feature.',
       );
     }
+  }
+
+  private async assertDomain(
+    domainId: string,
+    userId: string,
+    requireWrite: boolean,
+  ) {
+    if (this.workspaceAccess) {
+      const workspaceId =
+        await this.workspaceAccess.getActiveWorkspaceId(userId);
+      if (!workspaceId) {
+        throw new NotFoundException('Managed domain not found.');
+      }
+      const membership = await this.workspaceAccess.assertMembership(
+        userId,
+        workspaceId,
+      );
+      if (requireWrite) {
+        this.workspaceAccess.assertCanOperate(membership);
+      }
+      const domain = await this.prisma.domains.findFirst({
+        where: {
+          id: domainId,
+          workspace_id: workspaceId,
+          deleted_at: null,
+        },
+      });
+      if (!domain) {
+        throw new NotFoundException('Managed domain not found.');
+      }
+      return domain;
+    }
+
+    const domain = await this.prisma.domains.findFirst({
+      where: {
+        id: domainId,
+        user_id: userId,
+        deleted_at: null,
+      },
+    });
+    if (!domain) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+    return domain;
   }
 }

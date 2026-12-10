@@ -530,6 +530,7 @@ model notification_logs {
   alerts              alerts?       @relation(fields: [alert_id], references: [id], onUpdate: NoAction)
   users               users?        @relation(fields: [user_id], references: [id], onUpdate: NoAction)
 
+  @@unique([alert_id, user_id, channel], map: "notification_logs_alert_user_channel_key")
   @@index([alert_id], map: "notification_logs_alert_idx")
   @@index([created_at], map: "notification_logs_created_idx")
   @@index([email])

@@ -7,6 +7,8 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AuthUser } from '@/features/auth/use-auth';
+import { NotificationPreferencesCard } from '@/features/notifications/components/notification-preferences-card';
+import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
 import {
   clearPendingClaimScan,
@@ -30,6 +32,7 @@ interface UserProfileResponse {
 }
 
 function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
+  const { isViewer } = useActiveWorkspace();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [name, setName] = useState(user.name ?? '');
@@ -288,6 +291,8 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
         </div>
         <div className="mt-3 space-y-2">{sessionsBody}</div>
       </Card>
+
+      {!isViewer && <NotificationPreferencesCard userId={user.id} />}
 
       {/* Danger Zone — Deactivate Account */}
       <Card className="border-error/30 bg-error-container/20">

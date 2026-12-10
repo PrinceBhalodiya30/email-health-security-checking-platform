@@ -1,0 +1,528 @@
+{
+  "generatedAt": "2026-12-10T09:17:20.312Z",
+  "apiBase": "http://127.0.0.1:3000/api",
+  "domainCount": 50,
+  "measuredCount": 40,
+  "errorCount": 10,
+  "averageScore": 91,
+  "results": [
+    {
+      "domain": "google.com",
+      "scanId": "6e5bc8ac-66de-4885-829f-35e0d4ac7346",
+      "status": "COMPLETE",
+      "score": 98,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "microsoft.com",
+      "scanId": "b5bfae84-1100-4476-856d-558150155309",
+      "status": "COMPLETE",
+      "score": 98,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "shopify.com",
+      "scanId": "267fba6b-58ce-4b97-b37c-add45d201158",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "amazon.com",
+      "scanId": "efec03d1-56a1-4e8a-8595-c22b4ef54bff",
+      "status": "COMPLETE",
+      "score": 90,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "paypal.com",
+      "scanId": "cb3aaeda-7104-4f66-a354-cb5d058b01c2",
+      "status": "COMPLETE",
+      "score": 96,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "adobe.com",
+      "scanId": "55057584-b9bd-4fb6-80bd-5d6dd2c466cd",
+      "status": "COMPLETE",
+      "score": 75,
+      "grade": "C",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "cloudflare.com",
+      "scanId": "a5cfb839-4c1c-4bce-a873-11c2bea740c1",
+      "status": "COMPLETE",
+      "score": 96,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "apple.com",
+      "scanId": "c56a0a1a-f2be-42e2-9667-96084c6de488",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "github.com",
+      "scanId": "25729ffa-aa6b-4dbe-b900-edf1d0a5cffa",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "mozilla.org",
+      "scanId": "43c24a36-8dfb-4cbc-ad21-36cd9f2dd02c",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "salesforce.com",
+      "scanId": "6d4d81e5-f114-481f-b9c5-a3aeed0f18e2",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "stripe.com",
+      "scanId": "21b7d047-560c-4029-9de3-77c89cefecb1",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "mailchimp.com",
+      "scanId": "4c8c8014-0813-4d7d-9c43-a0092c1bf651",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "klaviyo.com",
+      "scanId": "50a8156e-59ed-493a-b4c4-6dc3bbdb2613",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "hubspot.com",
+      "scanId": "29cdd036-1db8-4996-9f91-28ce07730cd7",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "sendgrid.com",
+      "scanId": "3d059daf-b20d-467f-b1d4-36c5e4d91f1a",
+      "status": "COMPLETE",
+      "score": 86,
+      "grade": "B",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "zoho.com",
+      "scanId": "46385d36-f186-4f3b-9108-bf5c0f8e5b5f",
+      "status": "COMPLETE",
+      "score": 93,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "proton.me",
+      "scanId": "8fa4f435-ffd6-49ce-9ba3-39523f69d0ed",
+      "status": "COMPLETE",
+      "score": 100,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)",
+        "DOMAIN_EXPIRY was not assessed (Domain not found in RDAP directory)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "fastmail.com",
+      "scanId": "a0f9545f-169e-4c96-839b-6d861e0a629f",
+      "status": "COMPLETE",
+      "score": 79,
+      "grade": "C",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)",
+        "Score capped at 79 (Grade C) because DMARC policy is p=none (monitoring only) — unauthorized senders are not blocked yet."
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "postmarkapp.com",
+      "scanId": "5a39e2ac-ce20-4315-8ae9-940076b5c35a",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "mailgun.com",
+      "scanId": "3c32cc7a-23a5-4a7c-99a0-b50209374033",
+      "status": "PARTIAL",
+      "score": 91,
+      "grade": "A",
+      "limitations": [
+        "FORGOTTEN_SERVICES encountered a technical error (SERVFAIL: queryCname ESERVFAIL ztjjl1lrzax3icprm250puq1.wpengine.netdna-cdn.com)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "zendesk.com",
+      "scanId": "d883c3e2-b4cf-4550-8aae-d58d5365435f",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "freshdesk.com",
+      "scanId": "d2b243ee-5a96-41c1-9619-7d9c22a06fd6",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "intercom.com",
+      "scanId": "9c8210c4-1563-430d-9730-09a7102f3e7d",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "brevo.com",
+      "scanId": "06bf34a1-d317-449f-b378-cc87eac15f74",
+      "status": "COMPLETE",
+      "score": 85,
+      "grade": "B",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "notion.so",
+      "scanId": "0fe37b42-7be2-494c-93b8-c4e25c5208fc",
+      "status": "COMPLETE",
+      "score": 64,
+      "grade": "D",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)",
+        "MTA_STS was not assessed (No MX records exist for this domain)",
+        "TLS_RPT was not assessed (No MX records exist for this domain)",
+        "BLOCKLISTS was not assessed (No MX records exist for this domain)",
+        "DOMAIN_EXPIRY was not assessed (Domain not found in RDAP directory)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "slack.com",
+      "scanId": "c09877ea-c76f-41ba-82dd-221c267b079b",
+      "status": "COMPLETE",
+      "score": 95,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "zoom.us",
+      "scanId": "aaba7980-292b-4dd6-a077-7773ed88fea3",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [
+        "DOMAIN_EXPIRY was not assessed (Domain not found in RDAP directory)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "dropbox.com",
+      "scanId": "87f67dfa-6240-4c97-84ab-a4720d6e16aa",
+      "status": "COMPLETE",
+      "score": 93,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "box.com",
+      "scanId": "433173f8-e5d6-4033-9f44-de2dbbc83346",
+      "status": "COMPLETE",
+      "score": 96,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "atlassian.com",
+      "scanId": "93bcfa14-b727-4f35-9257-39507e78c023",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "twilio.com",
+      "scanId": "a8f90d16-1612-4bbc-9732-0e413e98095c",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "godaddy.com",
+      "scanId": "cb3adf79-d76b-4e48-8fd1-261843f9434d",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "namecheap.com",
+      "scanId": "5ec7beab-6dbc-42f9-b9eb-bb91a7b9bbe3",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "wix.com",
+      "scanId": "faa60028-b2c0-43e2-bb70-0c0a5898d8f3",
+      "status": "COMPLETE",
+      "score": 92,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "squarespace.com",
+      "scanId": "f6d19e17-59a7-4840-9fb7-c153cf36ac72",
+      "status": "COMPLETE",
+      "score": 84,
+      "grade": "B",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "hostinger.com",
+      "scanId": "5dfb8a51-2a95-4af3-b538-a56a0c482417",
+      "status": "COMPLETE",
+      "score": 96,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "cloudinary.com",
+      "scanId": "b4c3c38a-a25e-4a74-9391-d2f0f2c70772",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "canva.com",
+      "scanId": "b2bd7567-ed6a-46aa-b195-10683d02135c",
+      "status": "COMPLETE",
+      "score": 94,
+      "grade": "A",
+      "limitations": [],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "shop.app",
+      "scanId": "a4b10ba1-dff0-4748-b471-71453f7b79c8",
+      "status": "COMPLETE",
+      "score": 90,
+      "grade": "A",
+      "limitations": [
+        "DKIM was not assessed (No matching DKIM selector discovered from common selector list)"
+      ],
+      "classification": "Measured",
+      "discrepancy": null
+    },
+    {
+      "domain": "etsy.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "etsy.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "ebay.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "ebay.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "walmart.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "walmart.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "target.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "target.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "bestbuy.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "bestbuy.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "costco.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "costco.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "bbc.co.uk",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "bbc.co.uk: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "gov.uk",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "gov.uk: scan rejected (400) Domain must be a registrable name under a recognised public suffix (e.g. example.com)"
+    },
+    {
+      "domain": "bbc.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "bbc.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "example.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "External provider unavailable",
+      "discrepancy": "example.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    }
+  ]
+}

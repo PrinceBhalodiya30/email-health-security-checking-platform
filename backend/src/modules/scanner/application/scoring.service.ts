@@ -33,56 +33,56 @@ interface CheckWeightConfig {
 export const CHECK_WEIGHT_TABLE: Record<ScannerCheckType, CheckWeightConfig> = {
   MX: {
     category: 'DELIVERY',
-    maxScore: 30,
+    maxScore: 20,
     warnRatio: 0.6,
     countsTowardDelivery: true,
     countsTowardSecurity: false,
   },
   BLOCKLISTS: {
     category: 'DELIVERY',
-    maxScore: 10,
+    maxScore: 8,
     warnRatio: 0.5,
     countsTowardDelivery: true,
     countsTowardSecurity: false,
   },
   MTA_STS: {
     category: 'DELIVERY',
-    maxScore: 5,
+    maxScore: 4,
     warnRatio: 0.5,
     countsTowardDelivery: true,
     countsTowardSecurity: false,
   },
   TLS_RPT: {
     category: 'DELIVERY',
-    maxScore: 3,
+    maxScore: 2,
     warnRatio: 0.5,
     countsTowardDelivery: true,
     countsTowardSecurity: false,
   },
   DMARC: {
     category: 'SECURITY',
-    maxScore: 30,
+    maxScore: 20,
     warnRatio: 0.5,
     countsTowardDelivery: true,
     countsTowardSecurity: true,
   },
   SPF: {
     category: 'SECURITY',
-    maxScore: 25,
+    maxScore: 16,
     warnRatio: 0.6,
     countsTowardDelivery: true,
     countsTowardSecurity: true,
   },
   DKIM: {
     category: 'SECURITY',
-    maxScore: 20,
+    maxScore: 14,
     warnRatio: 0.5,
     countsTowardDelivery: true,
     countsTowardSecurity: true,
   },
   DNSSEC: {
     category: 'SECURITY',
-    maxScore: 3,
+    maxScore: 2,
     warnRatio: 0.5,
     countsTowardDelivery: false,
     countsTowardSecurity: true,
@@ -96,28 +96,28 @@ export const CHECK_WEIGHT_TABLE: Record<ScannerCheckType, CheckWeightConfig> = {
   },
   DOMAIN_EXPIRY: {
     category: 'SECURITY',
-    maxScore: 5,
+    maxScore: 4,
     warnRatio: 0.4,
     countsTowardDelivery: false,
     countsTowardSecurity: true,
   },
   TLS_CERTIFICATE: {
     category: 'SECURITY',
-    maxScore: 5,
+    maxScore: 4,
     warnRatio: 0.4,
     countsTowardDelivery: false,
     countsTowardSecurity: true,
   },
   FORGOTTEN_SERVICES: {
     category: 'SECURITY',
-    maxScore: 5,
+    maxScore: 3,
     warnRatio: 0.4,
     countsTowardDelivery: false,
     countsTowardSecurity: true,
   },
   LOOKALIKE_DOMAINS: {
     category: 'SECURITY',
-    maxScore: 5,
+    maxScore: 3,
     warnRatio: 0.6,
     countsTowardDelivery: false,
     countsTowardSecurity: true,
@@ -426,6 +426,18 @@ export class ScoringService {
       ? Math.round((totalEarned / totalMax) * 100)
       : null;
     let grade = gradeForScore(scoreTotal);
+    const dmarcLookupError = results.find(
+      (r) => r.checkType === 'DMARC',
+    );
+    if (
+      scoreTotal === null &&
+      (dmarcLookupError?.logicalStatus === 'ERROR' ||
+        dmarcLookupError?.logicalStatus === 'NOT_ASSESSED')
+    ) {
+      limitations.push(
+        'DMARC result is UNKNOWN/ERROR and is not proof that no DMARC record exists. An overall score is withheld until the lookup can be assessed.',
+      );
+    }
 
     if (scoreTotal !== null) {
       const dmarcResult = results.find((r) => r.checkType === 'DMARC');
@@ -452,6 +464,17 @@ export class ScoringService {
         grade = 'F';
         limitations.push(
           'Score capped at 59 (Grade F) because no DMARC record is published — anyone can spoof this domain.',
+        );
+      } else if (
+        dmarcResult?.logicalStatus === 'ERROR' ||
+        dmarcResult?.logicalStatus === 'NOT_ASSESSED'
+      ) {
+        if (scoreTotal > 59) {
+          scoreTotal = 59;
+        }
+        grade = 'F';
+        limitations.push(
+          'Score is conservatively capped at 59 (Grade F) because DMARC could not be determined. The result is UNKNOWN/ERROR, not proof that no DMARC record exists.',
         );
       } else if (effectiveDmarcPolicy === 'none') {
         if (scoreTotal > 79) {

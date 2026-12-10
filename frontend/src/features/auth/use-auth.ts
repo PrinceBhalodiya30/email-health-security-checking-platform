@@ -17,11 +17,12 @@ export interface AuthUser {
   emailVerifiedAt: string | null;
 }
 
-export function useAuthSession() {
+export function useAuthSession(options: { enabled?: boolean } = {}) {
   return useQuery<AuthUser>({
     queryKey: ['auth', 'me'],
     queryFn: () => apiRequest<AuthUser>('/auth/me'),
     retry: false,
+    enabled: options.enabled ?? true,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,

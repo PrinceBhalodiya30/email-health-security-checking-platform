@@ -48,6 +48,19 @@ export class ScanClaimService {
   ) {}
 
   async claimAnonymousScan(input: ClaimScanInput): Promise<ClaimScanResult> {
+    if (this.workspaceAccess) {
+      const workspaceId = await this.workspaceAccess.getActiveWorkspaceId(
+        input.userId,
+      );
+      if (workspaceId) {
+        const membership = await this.workspaceAccess.assertMembership(
+          input.userId,
+          workspaceId,
+        );
+        this.workspaceAccess.assertCanOperate(membership);
+      }
+    }
+
     const rawToken = input.capabilityToken.trim();
     if (!rawToken || rawToken.length < 16) {
       throw new ForbiddenException('Invalid scan capability token.');

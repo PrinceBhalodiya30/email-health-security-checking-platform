@@ -77,7 +77,7 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     recordHint: 'DNSBL',
     category: 'DELIVERY',
     description:
-      "Checks up to 3 of your mail servers' IPv4 addresses and up to 5 addresses written directly in your SPF record against the public spam blocklists we use. IPv6 is not checked.",
+      "Checks up to 3 of your mail servers' IPv4 and IPv6 addresses, direct SPF IPs, and your domain against public IP and domain-based spam blocklists.",
   },
   {
     checkType: 'LOOKALIKE_DOMAINS',
@@ -102,6 +102,14 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
     category: 'SECURITY',
     description:
       'Shows the registration expiry information we could retrieve. Renew with your registrar before the date shown.',
+  },
+  {
+    checkType: 'TLS_CERTIFICATE',
+    label: 'TLS Certificate',
+    recordHint: 'HTTPS :443',
+    category: 'SECURITY',
+    description:
+      'Checks whether your storefront domain serves a valid, trusted HTTPS certificate with more than 30 days until expiry.',
   },
 ];
 

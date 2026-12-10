@@ -9,6 +9,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   NOTIFICATION_JOBS,
@@ -16,6 +17,7 @@ import {
 } from '../../../infrastructure/queue/queue.constants';
 import { SendAlertEmailPayload } from '../../../infrastructure/queue/queue.types';
 import { sha256Hex } from '../../auth/domain/auth.types';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import {
   ListAlertsQueryDto,
   SendTestAlertDto,
@@ -33,11 +35,43 @@ export class NotificationsService {
     private readonly notificationsQueue: Queue<SendAlertEmailPayload>,
     @Optional()
     private readonly webhookChannels?: WebhookChannelService,
+    @Optional()
+    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
+  private async resolveAlertWhereScope(
+    userId: string,
+    requireWrite = false,
+  ): Promise<Prisma.alertsWhereInput> {
+    if (!this.workspaceAccess) {
+      return { user_id: userId };
+    }
+    const workspaceId = await this.workspaceAccess.getActiveWorkspaceId(userId);
+    if (!workspaceId) {
+      if (requireWrite) {
+        await this.workspaceAccess.ensurePersonalWorkspace(userId);
+      }
+      return { user_id: userId };
+    }
+    const membership = await this.workspaceAccess.assertMembership(
+      userId,
+      workspaceId,
+    );
+    if (requireWrite) {
+      this.workspaceAccess.assertCanOperate(membership);
+    }
+    return {
+      OR: [
+        { domains: { workspace_id: workspaceId, deleted_at: null } },
+        { domain_id: null, user_id: userId },
+      ],
+    };
+  }
+
   async listAlerts(userId: string, query: ListAlertsQueryDto) {
-    const where = {
-      user_id: userId,
+    const scopeWhere = await this.resolveAlertWhereScope(userId, false);
+    const where: Prisma.alertsWhereInput = {
+      ...scopeWhere,
       ...(query.domainId ? { domain_id: query.domainId } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.severity ? { severity: query.severity } : {}),
@@ -81,8 +115,9 @@ export class NotificationsService {
   }
 
   async getAlert(userId: string, alertId: string) {
+    const scopeWhere = await this.resolveAlertWhereScope(userId, false);
     const alert = await this.prisma.alerts.findFirst({
-      where: { id: alertId, user_id: userId },
+      where: { id: alertId, ...scopeWhere },
     });
     if (!alert) {
       throw new NotFoundException('Alert not found.');
@@ -111,9 +146,10 @@ export class NotificationsService {
   }
 
   async acknowledgeAlert(alertId: string, userId: string) {
+    const scopeWhere = await this.resolveAlertWhereScope(userId, true);
     const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
-      where: { id: alertId, user_id: userId },
+      where: { id: alertId, ...scopeWhere },
       data: {
         lifecycle_status: 'ACKNOWLEDGED',
         acknowledged_at: now,
@@ -131,9 +167,10 @@ export class NotificationsService {
   }
 
   async resolveAlert(alertId: string, userId: string) {
+    const scopeWhere = await this.resolveAlertWhereScope(userId, true);
     const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
-      where: { id: alertId, user_id: userId },
+      where: { id: alertId, ...scopeWhere },
       data: {
         lifecycle_status: 'RESOLVED',
         resolved_at: now,
@@ -151,9 +188,10 @@ export class NotificationsService {
   }
 
   async suppressAlert(userId: string, alertId: string) {
+    const scopeWhere = await this.resolveAlertWhereScope(userId, true);
     const now = new Date();
     const updated = await this.prisma.alerts.updateMany({
-      where: { id: alertId, user_id: userId },
+      where: { id: alertId, ...scopeWhere },
       data: {
         status: 'SUPPRESSED',
         lifecycle_status: 'DISMISSED',
@@ -464,16 +502,28 @@ export class NotificationsService {
     }
 
     // Persist notification log BEFORE enqueueing BullMQ delivery
-    const log = await this.prisma.notification_logs.create({
-      data: {
-        user_id: user.id,
-        alert_id: alert.id,
-        email: user.email,
-        template: `alert.${alert.type.toLowerCase()}`,
-        subject: `[${alert.severity}] ${alert.title}`,
-        status: 'QUEUED',
-      },
-    });
+    let log;
+    try {
+      log = await this.prisma.notification_logs.create({
+        data: {
+          user_id: user.id,
+          alert_id: alert.id,
+          channel: 'EMAIL',
+          email: user.email,
+          template: `alert.${alert.type.toLowerCase()}`,
+          subject: `[${alert.severity}] ${alert.title}`,
+          status: 'QUEUED',
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return 0;
+      }
+      throw error;
+    }
 
     const correlationId = randomUUID();
     try {
@@ -560,18 +610,29 @@ export class NotificationsService {
         continue;
       }
       const url = this.webhookChannels.decryptWebhookUrl(channel.encrypted);
-      const log = await this.prisma.notification_logs.create({
-        data: {
-          user_id: user.id,
-          alert_id: alert.id,
-          channel: channel.channel,
-          destination_hash: sha256Hex(url),
-          email: user.email,
-          template: `alert.${alert.type.toLowerCase()}`,
-          subject: `[${alert.severity}] ${alert.title}`,
-          status: 'QUEUED',
-        },
-      });
+      let log;
+      try {
+        log = await this.prisma.notification_logs.create({
+          data: {
+            user_id: user.id,
+            alert_id: alert.id,
+            channel: channel.channel,
+            destination_hash: sha256Hex(url),
+            email: user.email,
+            template: `alert.${alert.type.toLowerCase()}`,
+            subject: `[${alert.severity}] ${alert.title}`,
+            status: 'QUEUED',
+          },
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          continue;
+        }
+        throw error;
+      }
       try {
         await this.webhookChannels.send(
           channel.channel,

@@ -28,6 +28,12 @@ export interface FixPlanStepDomain {
   instructions: string[];
   verificationSteps: string[];
   recordText: string | null;
+  recordType?: string | null;
+  host?: string | null;
+  currentValue?: string | null;
+  recommendedValue?: string | null;
+  ttl?: string | null;
+  copyValue?: string | null;
   userConfirmedAt: Date | null;
   verifiedResolvedAt: Date | null;
   verificationScanId: string | null;

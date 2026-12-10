@@ -20,6 +20,7 @@ import {
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import {
+  DeleteAccountDto,
   UpdateUserProfileDto,
   UserProfileViewDto,
   UserSessionViewDto,
@@ -121,5 +122,15 @@ export class UsersController {
   ): Promise<{ revoked: true }> {
     await this.usersService.revokeSession(ctx.userId, sessionId);
     return { revoked: true };
+  }
+
+  @Delete('me')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Soft-delete the authenticated account and revoke access' })
+  async deleteAccount(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: DeleteAccountDto,
+  ) {
+    return this.usersService.deleteAccount(ctx.userId, dto.confirm);
   }
 }

@@ -107,6 +107,25 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  CAPTCHA_PROVIDER: string = '';
+
+  @IsString()
+  @IsOptional()
+  CAPTCHA_SITE_KEY: string = '';
+
+  @IsString()
+  @IsOptional()
+  CAPTCHA_SECRET_KEY: string = '';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  @IsOptional()
+  PUBLIC_SCAN_CAPTCHA_THRESHOLD_PER_HOUR: number = 20;
+
+  @IsString()
+  @IsOptional()
   IP_HASH_SECRET: string = DEV_IP_HASH_SECRET_DEFAULT;
 
   @Type(() => Number)
@@ -258,6 +277,14 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  EMAIL_PROVIDER: string = '';
+
+  @IsString()
+  @IsOptional()
+  POSTMARK_SERVER_TOKEN?: string;
+
+  @IsString()
+  @IsOptional()
   GOOGLE_CLIENT_ID?: string;
 
   @IsString()
@@ -280,6 +307,10 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   DMARC_INBOUND_DOMAIN: string = '';
+
+  @IsString()
+  @IsOptional()
+  DMARC_INBOUND_WEBHOOK_SECRET: string = '';
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -341,9 +372,20 @@ export function validateEnv(
   }
 
   if (validatedConfig.CAPTCHA_ENABLED) {
-    throw new Error(
-      'CAPTCHA_ENABLED is true but no CAPTCHA provider is implemented. Set CAPTCHA_ENABLED=false.',
-    );
+    const provider = validatedConfig.CAPTCHA_PROVIDER.trim().toLowerCase();
+    if (!['turnstile', 'hcaptcha'].includes(provider)) {
+      throw new Error(
+        'CAPTCHA_PROVIDER must be turnstile or hcaptcha when CAPTCHA_ENABLED=true.',
+      );
+    }
+    if (
+      validatedConfig.CAPTCHA_SITE_KEY.trim().length === 0 ||
+      validatedConfig.CAPTCHA_SECRET_KEY.trim().length === 0
+    ) {
+      throw new Error(
+        'CAPTCHA_SITE_KEY and CAPTCHA_SECRET_KEY are required when CAPTCHA_ENABLED=true.',
+      );
+    }
   }
 
   const rawIpSecret = config.IP_HASH_SECRET;

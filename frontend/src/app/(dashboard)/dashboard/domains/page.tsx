@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
+import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 
 interface ManagedDomain {
@@ -116,6 +117,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     const timer = setTimeout(() => setSuccessMsg(null), 4000);
     return () => clearTimeout(timer);
   }, [successMsg]);
+  const { isViewer } = useActiveWorkspace();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const orgScanMutation = useCreateUserScanMutation(userId);
@@ -317,17 +319,19 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
-              <button
-                type="button"
-                disabled={removeMutation.isPending}
-                onClick={() =>
-                  setPendingRemoveDomain({ id: dom.id, name: dom.name })
-                }
-                aria-label={`Remove ${dom.name}`}
-                className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              {!isViewer && (
+                <button
+                  type="button"
+                  disabled={removeMutation.isPending}
+                  onClick={() =>
+                    setPendingRemoveDomain({ id: dom.id, name: dom.name })
+                  }
+                  aria-label={`Remove ${dom.name}`}
+                  className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </td>
         </tr>
@@ -385,13 +389,14 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         </Card>
       </div>
 
-      <Card>
-        <div className="flex items-center gap-2">
-          <Plus className="h-4 w-4 text-primary" aria-hidden="true" />
-          <h2 className="text-[16px] font-semibold text-on-surface">
-            Add Managed Domain
-          </h2>
-        </div>
+      {!isViewer && (
+        <Card>
+          <div className="flex items-center gap-2">
+            <Plus className="h-4 w-4 text-primary" aria-hidden="true" />
+            <h2 className="text-[16px] font-semibold text-on-surface">
+              Add Managed Domain
+            </h2>
+          </div>
 
         {(errorMsg || domainsQuery.error) && (
           <div
@@ -483,6 +488,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </p>
         )}
       </Card>
+      )}
 
       <Card className="p-0 overflow-hidden">
         <div className="overflow-x-auto">

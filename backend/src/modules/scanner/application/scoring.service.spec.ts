@@ -137,6 +137,26 @@ describe('ScoringService', () => {
     expect(report.grade).toBe('A');
   });
 
+  it('conservatively caps unknown DMARC lookup results instead of treating errors as missing records', () => {
+    const dmarcError = makeResult('DMARC', 'ERROR');
+    dmarcError.errorReason = 'DNS SERVFAIL';
+    const report = service.calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        makeResult('DKIM', 'PASS'),
+        dmarcError,
+      ],
+      'v1.1.1',
+    );
+
+    expect(report.scoreTotal).toBeNull();
+    expect(report.grade).toBeNull();
+    expect(
+      report.limitations.some((l) => l.includes('UNKNOWN/ERROR')),
+    ).toBe(true);
+  });
+
   it('does not penalise NOT_ASSESSED or ERROR checks as failures', () => {
     const withPassOnly = service.calculate(
       [
@@ -245,12 +265,12 @@ describe('ScoringService', () => {
       'v1.0.0',
     );
 
-    // Delivery: (30 + 0 + 20 + 30) / (30 + 25 + 20 + 30) = 80 / 105 = 76
-    expect(report.scoreDelivery).toBe(76);
-    // Security: (0 + 20 + 30) / (25 + 20 + 30) = 50 / 75 = 67
-    expect(report.scoreSecurity).toBe(67);
-    // Total: (30 + 0 + 20 + 30) / (30 + 25 + 20 + 30) = 80 / 105 = 76
-    expect(report.scoreTotal).toBe(76);
+    // Delivery: (20 + 0 + 14 + 20) / (20 + 16 + 14 + 20) = 54 / 70 = 77
+    expect(report.scoreDelivery).toBe(77);
+    // Security: (0 + 14 + 20) / (16 + 14 + 20) = 34 / 50 = 68
+    expect(report.scoreSecurity).toBe(68);
+    // Total: (20 + 0 + 14 + 20) / (20 + 16 + 14 + 20) = 54 / 70 = 77
+    expect(report.scoreTotal).toBe(77);
   });
 
   it('keeps scan COMPLETE when only DKIM or DOMAIN_EXPIRY could not be assessed', () => {
@@ -415,7 +435,7 @@ describe('ScoringService', () => {
       ).toMatchObject({
         dbStatus: 'WARN',
         score: 0,
-        maxScore: 5,
+        maxScore: 4,
         includedInScore: true,
       });
     });
@@ -506,7 +526,7 @@ describe('ScoringService', () => {
       expect(mtaScore).toMatchObject({
         dbStatus: 'WARN',
         score: 0,
-        maxScore: 5,
+        maxScore: 4,
         includedInScore: true,
       });
       expect(mtaScore?.scoreReason).toContain('MTA-STS record not found');
@@ -514,7 +534,7 @@ describe('ScoringService', () => {
       expect(dnssecScore).toMatchObject({
         dbStatus: 'WARN',
         score: 0,
-        maxScore: 3,
+        maxScore: 2,
         includedInScore: true,
       });
       expect(caaScore).toMatchObject({
@@ -524,8 +544,8 @@ describe('ScoringService', () => {
         includedInScore: true,
       });
 
-      // Total: (30 + 25 + 30) / (30 + 25 + 30 + 5 + 3 + 2) = 85 / 95 = 89
-      expect(report.scoreTotal).toBe(89);
+      // Total: (20 + 16 + 20) / (20 + 16 + 20 + 4 + 2 + 2) = 56 / 64 = 88
+      expect(report.scoreTotal).toBe(88);
     });
 
     it('awards partial credit for MTA_STS in testing mode, full credit on PASS, and excludes ERROR/NOT_ASSESSED', () => {
@@ -551,8 +571,8 @@ describe('ScoringService', () => {
         testingReport.perCheckScores.find((c) => c.checkType === 'MTA_STS'),
       ).toMatchObject({
         dbStatus: 'WARN',
-        score: 3,
-        maxScore: 5,
+        score: 2,
+        maxScore: 4,
         includedInScore: true,
       });
 
@@ -569,10 +589,10 @@ describe('ScoringService', () => {
       );
       expect(
         passReport.perCheckScores.find((c) => c.checkType === 'MTA_STS')?.score,
-      ).toBe(5);
+      ).toBe(4);
       expect(
         passReport.perCheckScores.find((c) => c.checkType === 'DNSSEC')?.score,
-      ).toBe(3);
+      ).toBe(2);
       expect(
         passReport.perCheckScores.find((c) => c.checkType === 'CAA')?.score,
       ).toBe(2);
@@ -643,16 +663,44 @@ describe('ScoringService', () => {
 
       expect(
         report.perCheckScores.find((c) => c.checkType === 'MTA_STS')?.score,
-      ).toBe(3);
+      ).toBe(2);
       expect(
         report.perCheckScores.find((c) => c.checkType === 'TLS_RPT')?.score,
-      ).toBe(2);
+      ).toBe(1);
       expect(
         report.perCheckScores.find((c) => c.checkType === 'DNSSEC')?.score,
-      ).toBe(2);
+      ).toBe(1);
       expect(
         report.perCheckScores.find((c) => c.checkType === 'CAA')?.score,
       ).toBe(1);
+    });
+
+    it('sums all scored check max points to exactly 100', () => {
+      const report = service.calculate(
+        [
+          makeResult('MX', 'PASS'),
+          makeResult('BLOCKLISTS', 'PASS'),
+          makeResult('MTA_STS', 'PASS'),
+          makeResult('TLS_RPT', 'PASS'),
+          makeResult('DMARC', 'PASS'),
+          makeResult('SPF', 'PASS'),
+          makeResult('DKIM', 'PASS'),
+          makeResult('DNSSEC', 'PASS'),
+          makeResult('CAA', 'PASS'),
+          makeResult('DOMAIN_EXPIRY', 'PASS'),
+          makeResult('TLS_CERTIFICATE', 'PASS'),
+          makeResult('FORGOTTEN_SERVICES', 'PASS'),
+          makeResult('LOOKALIKE_DOMAINS', 'PASS'),
+        ],
+        CURRENT_SCORING_RULES_VERSION,
+      );
+
+      const totalMaxPoints = report.perCheckScores.reduce(
+        (sum, check) => sum + (check.includedInScore ? check.maxScore : 0),
+        0,
+      );
+      expect(totalMaxPoints).toBe(100);
+      expect(report.scoreTotal).toBe(100);
     });
   });
 });

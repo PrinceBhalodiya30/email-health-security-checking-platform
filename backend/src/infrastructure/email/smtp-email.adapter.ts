@@ -14,15 +14,20 @@ export class SmtpEmailAdapter implements EmailProvider {
   private readonly fromAddress: string;
 
   constructor(private readonly configService: ConfigService) {
-    const host = this.configService.get<string>('SMTP_HOST', '');
-    const port = this.configService.get<number>('SMTP_PORT', 587);
-    const secure = this.configService.get<boolean>('SMTP_SECURE', false);
-    const user = this.configService.get<string>('SMTP_USER');
-    const pass = this.configService.get<string>('SMTP_PASS');
-    this.fromAddress = this.configService.get<string>(
-      'SMTP_FROM',
-      'no-reply@emailhealth.local',
+    const host = this.configService.get<string>('SMTP_HOST', '').trim();
+    const rawPort = this.configService.get<number | string>('SMTP_PORT', 587);
+    const port = Number(rawPort) || 587;
+    const rawSecure = this.configService.get<boolean | string>(
+      'SMTP_SECURE',
+      false,
     );
+    const secure =
+      rawSecure === true || String(rawSecure).trim().toLowerCase() === 'true';
+    const user = this.configService.get<string>('SMTP_USER')?.trim();
+    const pass = this.configService.get<string>('SMTP_PASS')?.trim();
+    this.fromAddress = this.configService
+      .get<string>('SMTP_FROM', 'no-reply@emailhealth.local')
+      .trim();
 
     this.transporter = nodemailer.createTransport({
       host,

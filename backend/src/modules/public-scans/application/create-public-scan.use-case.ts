@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveIpHashSecret } from '../../../config/env.validation';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
@@ -26,6 +26,7 @@ import {
   PUBLIC_SCAN_REPOSITORY,
   PublicScanRepositoryPort,
 } from '../domain/public-scan.repository.port';
+import { RedisService } from '../../../infrastructure/redis/redis.service';
 
 export interface CreatePublicScanCommand {
   domain: string;
@@ -57,6 +58,8 @@ export class CreatePublicScanUseCase {
     private readonly scanRepository: PublicScanRepositoryPort,
     @Inject(PUBLIC_SCAN_QUEUE_PORT)
     private readonly scanQueue: PublicScanQueuePort,
+    @Optional()
+    private readonly redisService?: RedisService,
   ) {}
 
   async execute(
@@ -67,18 +70,54 @@ export class CreatePublicScanUseCase {
     );
     const enteredDomain = normalizedDomain;
 
-    const captchaResult = await this.captchaVerifier.verify(
-      command.captchaToken,
-      command.clientIp,
-    );
-    if (!captchaResult.passed) {
-      throw new CaptchaChallengeRequiredError(
-        captchaResult.reason ?? 'CAPTCHA verification failed',
-      );
-    }
-
     const ipHashSecret = resolveIpHashSecret(this.configService);
     const requesterIpHash = hashClientIp(command.clientIp, ipHashSecret);
+
+    const reuseWindowMinutes = this.configService.get<number>(
+      'PUBLIC_SCAN_REUSE_WINDOW_MINUTES',
+      0,
+    );
+    if (reuseWindowMinutes > 0 && this.redisService) {
+      const reusedKey = `public-scan:reuse:${requesterIpHash}:${normalizedDomain}`;
+      const cached = await this.redisService.getClient().get(reusedKey).catch(() => null);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached) as CreatePublicScanResult;
+          this.logger.log(`Reused recent anonymous scan scanId=${parsed.scanId} domain=${normalizedDomain}`);
+          return parsed;
+        } catch {
+          await this.redisService.getClient().del(reusedKey).catch(() => undefined);
+        }
+      }
+    }
+
+    const captchaEnabled =
+      this.configService.get<boolean>('CAPTCHA_ENABLED', false);
+    const captchaThreshold = this.configService.get<number>(
+      'PUBLIC_SCAN_CAPTCHA_THRESHOLD_PER_HOUR',
+      20,
+    );
+    let captchaRequired = captchaEnabled;
+    if (captchaEnabled) {
+      const captchaActivation =
+        await this.rateLimitService.consume(
+          `ratelimit:public_scan:captcha_activation:${requesterIpHash}`,
+          captchaThreshold,
+          3600,
+        );
+      captchaRequired = !captchaActivation.allowed;
+    }
+    if (captchaRequired) {
+      const captchaResult = await this.captchaVerifier.verify(
+        command.captchaToken,
+        command.clientIp,
+      );
+      if (!captchaResult.passed) {
+        throw new CaptchaChallengeRequiredError(
+          captchaResult.reason ?? 'CAPTCHA verification failed',
+        );
+      }
+    }
 
     const ipLimit = this.configService.get<number>(
       'PUBLIC_SCAN_RATE_LIMIT_PER_IP_PER_HOUR',
@@ -174,7 +213,7 @@ export class CreatePublicScanUseCase {
       `Queued anonymous public scan=${createdScan.id} domain=${normalizedDomain} correlationId=${correlationId}`,
     );
 
-    return {
+    const result: CreatePublicScanResult = {
       scanId: createdScan.id,
       domain: createdScan.normalizedDomain,
       enteredDomain,
@@ -183,5 +222,13 @@ export class CreatePublicScanUseCase {
       expiresAt: expiresAt.toISOString(),
       createdAt: createdScan.createdAt.toISOString(),
     };
+    if (reuseWindowMinutes > 0 && this.redisService) {
+      const reusedKey = `public-scan:reuse:${requesterIpHash}:${normalizedDomain}`;
+      await this.redisService
+        .getClient()
+        .set(reusedKey, JSON.stringify(result), 'EX', reuseWindowMinutes * 60)
+        .catch(() => undefined);
+    }
+    return result;
   }
 }

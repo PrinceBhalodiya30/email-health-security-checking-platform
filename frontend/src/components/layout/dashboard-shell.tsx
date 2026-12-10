@@ -55,16 +55,22 @@ export function DashboardShell({
 
     if (pendingInviteToken) {
       clearPendingInvite();
-      void apiRequest<{ workspaceName: string; role: string }>(
-        '/workspaces/invitations/accept',
-        { method: 'POST', body: { token: pendingInviteToken } },
-      )
+      void apiRequest<{
+        workspaceName: string;
+        role: string;
+        alreadyMember?: boolean;
+      }>('/workspaces/invitations/accept', {
+        method: 'POST',
+        body: { token: pendingInviteToken },
+      })
         .then((result) => {
           setPostAuthNotice(
-            `Joined ${result.workspaceName} as ${result.role}.`,
+            result.alreadyMember
+              ? `You are already a member of ${result.workspaceName}.`
+              : `Joined ${result.workspaceName} as ${result.role}.`,
           );
           void queryClient.invalidateQueries();
-          router.replace('/dashboard/clients');
+          router.replace('/dashboard');
         })
         .catch((error) => {
           setPostAuthError(

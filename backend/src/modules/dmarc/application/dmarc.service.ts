@@ -6,11 +6,12 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { Prisma } from '@prisma/client';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
 import { SENDER_PLATFORMS } from '../../scanner/domain/sender-platforms';
@@ -23,6 +24,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DMARC_REPORT_JOBS, DMARC_REPORTS_QUEUE } from '../../../infrastructure/queue/queue.constants';
 import { DmarcReportParserService, UnsafeDmarcReportError } from './dmarc-report-parser.service';
 import { registrableDomain } from '../../../common/domain/registrable-domain';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
 const MAX_PTR_LOOKUPS_PER_IMPORT = 10;
 const PTR_TIMEOUT_MS = 2000;
@@ -76,6 +78,8 @@ export class DmarcService {
     private readonly dnsResolver: DnsResolver,
     @Optional()
     private readonly configService?: ConfigService,
+    @Optional()
+    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
   private getInboundDomain(): string | null {
@@ -85,8 +89,12 @@ export class DmarcService {
     return trimmed.length > 0 ? trimmed : null;
   }
 
-  async getReportingAddress(domainId: string, userId: string) {
-    const domain = await this.assertDomain(domainId, userId);
+  async getReportingAddress(
+    domainId: string,
+    userId: string,
+    requireWrite = false,
+  ) {
+    const domain = await this.assertDomain(domainId, userId, requireWrite);
     const inboundDomain = this.getInboundDomain();
     if (!inboundDomain) {
       return {
@@ -102,8 +110,21 @@ export class DmarcService {
     let address = await this.prisma.dmarc_reporting_addresses.findUnique({
       where: { domain_id: domainId },
     });
+    if (!requireWrite && !address) {
+      return {
+        inboundConfigured: true,
+        reportingAddress: null,
+        localPart: null,
+        domain: domain.name,
+        instructions:
+          'Automatic inbound receiving is configured, but no reporting address has been generated. A workspace operator must generate the reporting address.',
+      };
+    }
     const expectedSuffix = `@${inboundDomain}`;
-    if (!address?.reporting_address.endsWith(expectedSuffix)) {
+    if (
+      requireWrite &&
+      !address?.reporting_address.endsWith(expectedSuffix)
+    ) {
       const localPart = address?.local_part ?? `dmarc-${randomBytes(9).toString('hex')}`;
       const reportingAddress = `${localPart}@${inboundDomain}`;
       address = address
@@ -120,6 +141,11 @@ export class DmarcService {
             },
           });
     }
+    if (!address) {
+      throw new BadRequestException(
+        'The DMARC reporting address could not be resolved.',
+      );
+    }
     return {
       inboundConfigured: true,
       reportingAddress: address.reporting_address,
@@ -131,7 +157,52 @@ export class DmarcService {
   }
 
   async uploadReport(domainId: string, userId: string, file: UploadedReportFile) {
-    await this.assertDomain(domainId, userId);
+    await this.assertDomain(domainId, userId, true);
+    return this.uploadReportInternal(domainId, userId, file, 'MANUAL_UPLOAD');
+  }
+
+  async uploadInboundReport(
+    domainId: string,
+    secret: string,
+    file: UploadedReportFile,
+  ) {
+    const configuredSecret =
+      this.configService?.get<string>('DMARC_INBOUND_WEBHOOK_SECRET', '') ?? '';
+    const inboundDomain =
+      this.configService?.get<string>('DMARC_INBOUND_DOMAIN', '') ?? '';
+    if (!configuredSecret || !inboundDomain) {
+      throw new UnauthorizedException('Automatic inbound DMARC receiving is not configured.');
+    }
+    if (
+      secret.length !== configuredSecret.length ||
+      !timingSafeEqual(
+        Buffer.from(secret, 'utf8'),
+        Buffer.from(configuredSecret, 'utf8'),
+      )
+    ) {
+      throw new UnauthorizedException('Invalid inbound DMARC webhook secret.');
+    }
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: domainId, deleted_at: null },
+      select: { id: true, user_id: true, name: true },
+    });
+    if (!domain || !domain.user_id) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+    return this.uploadReportInternal(
+      domainId,
+      domain.user_id,
+      file,
+      'INBOUND_EMAIL',
+    );
+  }
+
+  private async uploadReportInternal(
+    domainId: string,
+    userId: string,
+    file: UploadedReportFile,
+    source: 'MANUAL_UPLOAD' | 'INBOUND_EMAIL',
+  ) {
     if (!file?.buffer || file.size <= 0 || file.buffer.byteLength <= 0) {
       throw new BadRequestException('A non-empty report file is required.');
     }
@@ -165,7 +236,7 @@ export class DmarcService {
         id,
         domain_id: domainId,
         user_id: userId,
-        source: 'MANUAL_UPLOAD',
+        source,
         original_name: file.originalname.slice(0, 255),
         mime_type: file.mimetype || 'application/octet-stream',
         size_bytes: BigInt(metadata.sizeBytes),
@@ -359,7 +430,7 @@ export class DmarcService {
   }
 
   async updateSenderDecision(domainId: string, senderId: string, userId: string, status: 'APPROVED' | 'BLOCKED' | 'IGNORED' | 'UNREVIEWED', reason?: string) {
-    await this.assertDomain(domainId, userId);
+    await this.assertDomain(domainId, userId, true);
     const sender = await this.prisma.dmarc_senders.findFirst({ where: { id: senderId, domain_id: domainId } });
     if (!sender) throw new NotFoundException('Sender not found.');
     await this.prisma.dmarc_sender_decisions.upsert({
@@ -378,7 +449,7 @@ export class DmarcService {
 
   async getSetupHelper(domainId: string, userId: string) {
     const domain = await this.assertDomain(domainId, userId);
-    const address = await this.getReportingAddress(domainId, userId);
+    const address = await this.getReportingAddress(domainId, userId, true);
     const currentRecord = await this.fetchCurrentDmarcRecord(domain.name);
     const targetRua = address.reportingAddress
       ? `mailto:${address.reportingAddress}`
@@ -622,6 +693,10 @@ export class DmarcService {
 
     const status = this.resolveReadinessStatus({
       coverageDays,
+      meaningfulMessageCount: senders.reduce(
+        (sum, sender) => sum + (sender.total_messages ?? 0),
+        0,
+      ),
       nonBlockedCount: nonBlockedSenders.length,
       hasBlockers: actionableSenders.length > 0,
       currentPolicy,
@@ -692,6 +767,7 @@ export class DmarcService {
     } catch (error) {
       if (!isDnsNotFoundError(error)) {
         this.logger.warn(`Could not retrieve DMARC policy for readiness domainId=${domainId}`);
+        return 'unknown';
       }
       return 'none';
     }
@@ -780,11 +856,19 @@ export class DmarcService {
 
   private resolveReadinessStatus(input: {
     coverageDays: number;
+    meaningfulMessageCount: number;
     nonBlockedCount: number;
     hasBlockers: boolean;
     currentPolicy: string;
   }): 'INSUFFICIENT_DATA' | 'ACTION_REQUIRED' | 'READY_FOR_QUARANTINE' | 'READY_FOR_REJECT' {
-    if (input.coverageDays < 7 || input.nonBlockedCount === 0) {
+    if (input.currentPolicy === 'unknown') {
+      return 'INSUFFICIENT_DATA';
+    }
+    if (
+      input.coverageDays < 7 ||
+      input.meaningfulMessageCount < 100 ||
+      input.nonBlockedCount === 0
+    ) {
       return 'INSUFFICIENT_DATA';
     }
     if (input.hasBlockers) {
@@ -799,7 +883,8 @@ export class DmarcService {
   private resolveRecommendedNextPolicy(
     status: 'INSUFFICIENT_DATA' | 'ACTION_REQUIRED' | 'READY_FOR_QUARANTINE' | 'READY_FOR_REJECT',
     currentPolicy: string,
-  ): 'quarantine' | 'reject' {
+  ): 'quarantine' | 'reject' | null {
+    if (currentPolicy === 'unknown') return null;
     if (status === 'READY_FOR_REJECT') return 'reject';
     if (status === 'READY_FOR_QUARANTINE') return 'quarantine';
     return currentPolicy === 'none' ? 'quarantine' : 'reject';
@@ -1036,7 +1121,38 @@ export class DmarcService {
     return ['xml', 'gz', 'zip', 'eml'].includes(extension ?? '') ? extension! : 'bin';
   }
 
-  private async assertDomain(domainId: string, userId: string) {
+  private async assertDomain(
+    domainId: string,
+    userId: string,
+    requireWrite = false,
+  ) {
+    if (this.workspaceAccess) {
+      const workspaceId =
+        await this.workspaceAccess.getActiveWorkspaceId(userId);
+      if (!workspaceId) {
+        throw new NotFoundException('Managed domain not found.');
+      }
+      const membership = await this.workspaceAccess.assertMembership(
+        userId,
+        workspaceId,
+      );
+      if (requireWrite) {
+        this.workspaceAccess.assertCanOperate(membership);
+      }
+      const domain = await this.prisma.domains.findFirst({
+        where: {
+          id: domainId,
+          workspace_id: workspaceId,
+          deleted_at: null,
+        },
+        select: { id: true, name: true, workspace_id: true },
+      });
+      if (!domain) {
+        throw new NotFoundException('Managed domain not found.');
+      }
+      return domain;
+    }
+
     const domain = await this.prisma.domains.findFirst({
       where: { id: domainId, user_id: userId, deleted_at: null },
       select: { id: true, name: true },

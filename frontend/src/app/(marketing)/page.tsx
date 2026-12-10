@@ -385,7 +385,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 6. 12 Checks Coverage Grid */}
+        {/* 6. Checks Coverage Grid */}
         <section
           id="checks-covered"
           className="scroll-mt-[65px] bg-surface px-4 py-16 sm:px-8"
@@ -393,7 +393,7 @@ export default function LandingPage() {
           <div className="mx-auto flex max-w-6xl flex-col gap-8">
             <div className="max-w-2xl">
               <h2 className="text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
-                12 Essential Checks for Storefront Email &amp; Domain Health
+                Everything We Check for Your Store&apos;s Email &amp; Domain Health
               </h2>
               <p className="mt-2 text-[15px] text-on-surface-subtle">
                 Every check reports real observed records and distinguishes

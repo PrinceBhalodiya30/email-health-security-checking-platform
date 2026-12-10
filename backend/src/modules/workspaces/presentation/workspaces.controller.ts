@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -61,6 +62,15 @@ export class WorkspacesController {
     @Body() dto: UpdateWorkspaceDto,
   ) {
     return this.workspaces.updateWorkspace(ctx.userId, workspaceId, dto.name);
+  }
+
+  @Delete(':workspaceId')
+  @ApiOperation({ summary: 'Soft-delete a client workspace' })
+  delete(
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.workspaces.deleteWorkspace(ctx.userId, workspaceId);
   }
 
   @Post(':workspaceId/activate')
@@ -168,5 +178,20 @@ export class WorkspacesController {
       throw new BadRequestException('Invitation token is required.');
     }
     return this.workspaces.acceptInvitation(ctx.userId, dto.token);
+  }
+}
+
+@ApiTags('workspaces')
+@Controller('workspaces/invitations')
+export class PublicWorkspaceInvitationsController {
+  constructor(private readonly workspaces: WorkspacesService) {}
+
+  @Get('preview')
+  @ApiOperation({ summary: 'Preview non-sensitive metadata for a workspace invitation' })
+  previewInvitation(@Query('token') token?: string) {
+    if (!token) {
+      throw new BadRequestException('Invitation token is required.');
+    }
+    return this.workspaces.previewInvitation(token);
   }
 }

@@ -1,0 +1,460 @@
+{
+  "generatedAt": "2026-12-10T09:24:23.775Z",
+  "apiBase": "http://127.0.0.1:3000/api",
+  "domainCount": 50,
+  "measuredCount": 0,
+  "errorCount": 50,
+  "averageScore": null,
+  "results": [
+    {
+      "domain": "google.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "google.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "microsoft.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "microsoft.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "shopify.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "shopify.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "amazon.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "amazon.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "paypal.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "paypal.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "adobe.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "adobe.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "cloudflare.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "cloudflare.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "apple.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "apple.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "github.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "github.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "mozilla.org",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "mozilla.org: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "salesforce.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "salesforce.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "stripe.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "stripe.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "mailchimp.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "mailchimp.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "klaviyo.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "klaviyo.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "hubspot.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "hubspot.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "sendgrid.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "sendgrid.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "zoho.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "zoho.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "proton.me",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "proton.me: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "fastmail.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "fastmail.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "postmarkapp.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "postmarkapp.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "mailgun.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "mailgun.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "zendesk.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "zendesk.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "freshdesk.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "freshdesk.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "intercom.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "intercom.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "brevo.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "brevo.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "notion.so",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "notion.so: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "slack.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "slack.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "zoom.us",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "zoom.us: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "dropbox.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "dropbox.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "box.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "box.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "atlassian.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "atlassian.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "twilio.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "twilio.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "godaddy.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "godaddy.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "namecheap.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "namecheap.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "wix.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "wix.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "squarespace.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "squarespace.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "hostinger.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "hostinger.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "cloudinary.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "cloudinary.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "canva.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "canva.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "shop.app",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "shop.app: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "etsy.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "etsy.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "ebay.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "ebay.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "walmart.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "walmart.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "target.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "target.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "bestbuy.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "bestbuy.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "costco.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "costco.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "bbc.co.uk",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "bbc.co.uk: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "ico.org.uk",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "ico.org.uk: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "bbc.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "bbc.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    },
+    {
+      "domain": "example.com",
+      "status": "ERROR",
+      "score": null,
+      "grade": null,
+      "limitations": [],
+      "classification": "Abuse protection",
+      "discrepancy": "example.com: scan rejected (429) Too many scan requests from this IP address. Please try again later."
+    }
+  ]
+}

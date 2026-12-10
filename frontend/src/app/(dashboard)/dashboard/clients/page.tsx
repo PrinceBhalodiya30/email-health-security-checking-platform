@@ -7,6 +7,7 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
+import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 
 interface WorkspaceItem {
   id: string;
@@ -33,6 +34,7 @@ export default function ClientsPage() {
 
 function ClientsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
+  const { isViewer } = useActiveWorkspace();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const workspacesQuery = useQuery({
@@ -78,28 +80,30 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
         </div>
       </div>
 
-      <Card>
-        <h2 className="text-[17px] font-semibold text-on-surface">Create client</h2>
-        <form
-          className="mt-4 flex flex-col gap-3 sm:flex-row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim()) createMutation.mutate();
-          }}
-        >
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={100}
-            placeholder="Client name"
-            className="h-11 min-w-0 flex-1 rounded-lg border border-outline bg-surface px-3 text-[14px] text-on-surface"
-          />
-          <Button type="submit" disabled={!name.trim() || createMutation.isPending}>
-            {createMutation.isPending ? 'Creating...' : 'Create client'}
-          </Button>
-        </form>
-        {error && <p role="alert" className="mt-3 text-[13px] text-error">{error}</p>}
-      </Card>
+      {!isViewer && (
+        <Card>
+          <h2 className="text-[17px] font-semibold text-on-surface">Create client</h2>
+          <form
+            className="mt-4 flex flex-col gap-3 sm:flex-row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (name.trim()) createMutation.mutate();
+            }}
+          >
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={100}
+              placeholder="Client name"
+              className="h-11 min-w-0 flex-1 rounded-lg border border-outline bg-surface px-3 text-[14px] text-on-surface"
+            />
+            <Button type="submit" disabled={!name.trim() || createMutation.isPending}>
+              {createMutation.isPending ? 'Creating...' : 'Create client'}
+            </Button>
+          </form>
+          {error && <p role="alert" className="mt-3 text-[13px] text-error">{error}</p>}
+        </Card>
+      )}
 
       {workspacesQuery.isLoading ? (
         <Card><p className="text-[13px] text-on-surface-muted">Loading clients...</p></Card>
@@ -133,12 +137,14 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                     <div><dt className="text-on-surface-muted">Unread alerts</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.unreadAlerts ?? '—'}</dd></div>
                   </dl>
                 )}
-                <Link
-                  href={`/dashboard/workspaces/${client.id}/team`}
-                  className="mt-4 inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-[13px] font-semibold text-on-surface hover:bg-surface-muted"
-                >
-                  Manage team
-                </Link>
+                {(client.role === 'OWNER' || client.role === 'ADMIN') && (
+                  <Link
+                    href={`/dashboard/workspaces/${client.id}/team`}
+                    className="mt-4 inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-[13px] font-semibold text-on-surface hover:bg-surface-muted"
+                  >
+                    Manage team
+                  </Link>
+                )}
               </Card>
             );
           })}

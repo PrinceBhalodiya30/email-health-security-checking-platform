@@ -115,4 +115,32 @@ describe('UsersService', () => {
       new NotFoundException('Active session not found.'),
     );
   });
+
+  it('requires explicit confirmation and soft-deletes account-owned access', async () => {
+    const tx = {
+      users: { update: jest.fn().mockResolvedValue({ id: 'user-1' }) },
+      sessions: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      domains: { updateMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      monitoring_domains: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      workspace_memberships: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      workspaces: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      audit_logs: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (client: typeof tx) => Promise<unknown>) =>
+        callback(tx),
+      ),
+    } as unknown as PrismaService;
+    const service = new UsersService(prisma);
+
+    await expect(service.deleteAccount('user-1', false)).rejects.toThrow(
+      'Account deletion requires explicit confirmation.',
+    );
+    await expect(service.deleteAccount('user-1', true)).resolves.toEqual(
+      expect.objectContaining({ deleted: true, deletedAt: expect.any(String) }),
+    );
+    expect(tx.sessions.updateMany).toHaveBeenCalled();
+    expect(tx.domains.updateMany).toHaveBeenCalled();
+    expect(tx.workspace_memberships.deleteMany).toHaveBeenCalled();
+  });
 });

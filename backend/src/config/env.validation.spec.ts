@@ -47,7 +47,7 @@ describe('validateEnv', () => {
 
   it('fails when CAPTCHA is enabled without an implemented provider', () => {
     expect(() => validateEnv({ ...validEnv, CAPTCHA_ENABLED: 'true' })).toThrow(
-      'CAPTCHA_ENABLED is true but no CAPTCHA provider is implemented. Set CAPTCHA_ENABLED=false.',
+      'CAPTCHA_PROVIDER must be turnstile or hcaptcha',
     );
   });
 
