@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { apiRequest } from '@/lib/api/client';
 
 type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
@@ -48,6 +49,14 @@ function WorkspaceTeamContent() {
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'ADMIN' | 'MEMBER' | 'VIEWER'>('MEMBER');
   const [error, setError] = useState<string | null>(null);
+  const [memberNotice, setMemberNotice] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [pendingRoleChange, setPendingRoleChange] = useState<{
+    userId: string;
+    email: string;
+    currentRole: WorkspaceRole;
+    nextRole: WorkspaceRole;
+  } | null>(null);
 
   const workspaceQuery = useQuery({
     queryKey: ['workspace', workspaceId],
@@ -94,13 +103,105 @@ function WorkspaceTeamContent() {
         `/workspaces/${workspaceId}/members/${userId}`,
         { method: 'PATCH', body: { role } },
       ),
-    onSuccess: async () => {
+    onSuccess: async (res) => {
+      setPendingRoleChange(null);
+      setMemberError(null);
+      setMemberNotice(`Member role updated to ${res.role}.`);
       await queryClient.invalidateQueries({ queryKey: ['workspace-members', workspaceId] });
+    },
+    onError: (err) => {
+      setPendingRoleChange(null);
+      setMemberNotice(null);
+      setMemberError(err instanceof Error ? err.message : 'Could not update member role.');
     },
   });
 
   const workspaceRole = workspaceQuery.data?.role;
   const canManageTeam = workspaceRole === 'OWNER' || workspaceRole === 'ADMIN';
+
+  let membersContent: React.ReactNode;
+  if (membersQuery.isLoading) {
+    membersContent = (
+      <p className="mt-4 text-[13px] text-on-surface-muted">Loading members...</p>
+    );
+  } else if (membersQuery.isError) {
+    membersContent = (
+      <p role="alert" className="mt-4 text-[13px] text-error">Could not load workspace members.</p>
+    );
+  } else {
+    membersContent = (
+      <div className="mt-4 divide-y divide-outline-subtle">
+        {membersQuery.data?.map((member) => (
+          <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
+            <div>
+              <p className="text-[13px] font-medium text-on-surface">{member.name || member.email}</p>
+              <p className="text-[12px] text-on-surface-muted">{member.email}</p>
+            </div>
+            {canManageTeam && member.role !== 'OWNER' ? (
+              <select
+                aria-label={`Role for ${member.email}`}
+                value={member.role}
+                disabled={roleMutation.isPending}
+                onChange={(event) => {
+                  const nextRole = event.target.value as WorkspaceRole;
+                  if (nextRole === member.role) return;
+                  setMemberNotice(null);
+                  setMemberError(null);
+                  setPendingRoleChange({
+                    userId: member.id,
+                    email: member.email,
+                    currentRole: member.role,
+                    nextRole,
+                  });
+                }}
+                className="h-11 rounded-lg border border-outline bg-surface px-3 text-[13px] text-on-surface"
+              >
+                {workspaceRole === 'OWNER' && <option value="ADMIN">Admin</option>}
+                <option value="MEMBER">Member</option>
+                <option value="VIEWER">Viewer</option>
+              </select>
+            ) : (
+              <span className="text-[12px] font-semibold text-on-surface">{member.role}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  let invitationsContent: React.ReactNode;
+  if (invitationsQuery.isLoading) {
+    invitationsContent = (
+      <p className="mt-4 text-[13px] text-on-surface-muted">Loading invitations...</p>
+    );
+  } else if (invitationsQuery.data?.length === 0) {
+    invitationsContent = (
+      <p className="mt-4 text-[13px] text-on-surface-muted">No invitations have been sent.</p>
+    );
+  } else {
+    invitationsContent = (
+      <div className="mt-4 divide-y divide-outline-subtle">
+        {invitationsQuery.data?.map((invitation) => (
+          <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
+            <div>
+              <p className="text-[13px] font-medium text-on-surface">{invitation.email}</p>
+              <p className="text-[12px] text-on-surface-muted">{invitation.role} · {invitation.status}</p>
+            </div>
+            {invitation.status === 'PENDING' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={revokeMutation.isPending}
+                onClick={() => revokeMutation.mutate(invitation.id)}
+              >
+                Revoke
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -148,69 +249,45 @@ function WorkspaceTeamContent() {
 
       <Card>
         <h2 className="text-[17px] font-semibold text-on-surface">Members</h2>
-        {membersQuery.isLoading ? (
-          <p className="mt-4 text-[13px] text-on-surface-muted">Loading members...</p>
-        ) : membersQuery.isError ? (
-          <p role="alert" className="mt-4 text-[13px] text-error">Could not load workspace members.</p>
-        ) : (
-          <div className="mt-4 divide-y divide-outline-subtle">
-            {membersQuery.data?.map((member) => (
-              <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
-                <div>
-                  <p className="text-[13px] font-medium text-on-surface">{member.name || member.email}</p>
-                  <p className="text-[12px] text-on-surface-muted">{member.email}</p>
-                </div>
-                {canManageTeam && member.role !== 'OWNER' ? (
-                  <select
-                    value={member.role}
-                    disabled={roleMutation.isPending}
-                    onChange={(event) => roleMutation.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })}
-                    className="h-11 rounded-lg border border-outline bg-surface px-3 text-[13px] text-on-surface"
-                  >
-                    {workspaceRole === 'OWNER' && <option value="ADMIN">Admin</option>}
-                    <option value="MEMBER">Member</option>
-                    <option value="VIEWER">Viewer</option>
-                  </select>
-                ) : (
-                  <span className="text-[12px] font-semibold text-on-surface">{member.role}</span>
-                )}
-              </div>
-            ))}
-          </div>
+        {memberNotice && (
+          <p role="status" aria-live="polite" className="mt-3 text-[13px] font-medium text-pass">
+            {memberNotice}
+          </p>
         )}
+        {memberError && (
+          <p role="alert" className="mt-3 text-[13px] text-error">
+            {memberError}
+          </p>
+        )}
+        {membersContent}
       </Card>
 
       {canManageTeam && (
         <Card>
           <h2 className="text-[17px] font-semibold text-on-surface">Invitations</h2>
-          {invitationsQuery.isLoading ? (
-            <p className="mt-4 text-[13px] text-on-surface-muted">Loading invitations...</p>
-          ) : invitationsQuery.data?.length === 0 ? (
-            <p className="mt-4 text-[13px] text-on-surface-muted">No invitations have been sent.</p>
-          ) : (
-            <div className="mt-4 divide-y divide-outline-subtle">
-              {invitationsQuery.data?.map((invitation) => (
-                <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
-                  <div>
-                    <p className="text-[13px] font-medium text-on-surface">{invitation.email}</p>
-                    <p className="text-[12px] text-on-surface-muted">{invitation.role} · {invitation.status}</p>
-                  </div>
-                  {invitation.status === 'PENDING' && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={revokeMutation.isPending}
-                      onClick={() => revokeMutation.mutate(invitation.id)}
-                    >
-                      Revoke
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+          {invitationsContent}
         </Card>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingRoleChange)}
+        title="Change member role"
+        description={
+          pendingRoleChange
+            ? `Change workspace role for ${pendingRoleChange.email} from ${pendingRoleChange.currentRole} to ${pendingRoleChange.nextRole}?`
+            : ''
+        }
+        confirmLabel="Update role"
+        variant="primary"
+        isPending={roleMutation.isPending}
+        onCancel={() => setPendingRoleChange(null)}
+        onConfirm={() => {
+          if (!pendingRoleChange) return;
+          roleMutation.mutate({
+            userId: pendingRoleChange.userId,
+            role: pendingRoleChange.nextRole,
+          });
+        }}
+      />
     </div>
   );
 }

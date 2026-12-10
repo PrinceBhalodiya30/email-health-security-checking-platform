@@ -244,6 +244,70 @@ describe('Phase 10 Monitoring', () => {
       expect(addQueue).not.toHaveBeenCalled();
     });
 
+    it('updates a paused schedule without resuming monitoring', async () => {
+      const pausedRecord = {
+        id: 'mon-1',
+        domain_id: 'dom-1',
+        name: 'mystore.com',
+        user_id: 'user-1',
+        active: false,
+        status: 'PAUSED',
+        interval_hours: 24,
+        baseline_scan_id: 'scan-1',
+        current_score: null,
+        current_grade: null,
+        last_state: 'UNKNOWN',
+        last_scanned_at: null,
+        next_scan_at: null,
+      };
+      const updateMonitoring = jest.fn().mockResolvedValue({
+        ...pausedRecord,
+        interval_hours: 72,
+      });
+      const createAuditLog = jest.fn().mockResolvedValue({});
+      const prisma = {
+        domains: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'dom-1',
+            name: 'mystore.com',
+            user_id: 'user-1',
+            deleted_at: null,
+          }),
+        },
+        monitoring_domains: {
+          findFirst: jest.fn().mockResolvedValue(pausedRecord),
+          update: updateMonitoring,
+        },
+        audit_logs: { create: createAuditLog },
+      } as unknown as PrismaService;
+      const domainVerification = {
+        assertDomainVerified: jest.fn().mockResolvedValue(undefined),
+      } as unknown as DomainVerificationService;
+      const service = new MonitoringService(
+        prisma,
+        domainVerification,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        {} as Queue<RunMonitoringDomainPayload>,
+      );
+
+      const result = await service.updateMonitoringSchedule(
+        'dom-1',
+        'user-1',
+        72,
+      );
+
+      expect(updateMonitoring).toHaveBeenCalledWith({
+        where: { id: 'mon-1' },
+        data: { interval_hours: 72 },
+      });
+      expect(result).toEqual(
+        expect.objectContaining({ active: false, intervalHours: 72 }),
+      );
+      expect(createAuditLog).toHaveBeenCalledTimes(1);
+    });
+
     it('selects only active, verified, non-paused domains for due scan ticks', async () => {
       const findMany = jest.fn().mockResolvedValue([]);
       const prisma = {

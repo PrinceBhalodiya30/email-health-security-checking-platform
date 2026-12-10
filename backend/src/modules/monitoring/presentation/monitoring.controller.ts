@@ -34,6 +34,11 @@ class EnableMonitoringDto {
   intervalHours?: number;
 }
 
+class UpdateMonitoringScheduleDto {
+  @IsIn([12, 24, 72, 168])
+  intervalHours!: number;
+}
+
 @ApiTags('monitoring')
 @Controller('domains/:domainId/monitoring')
 @UseGuards(AuthGuard, CsrfGuard)
@@ -54,6 +59,23 @@ export class MonitoringController {
       domainId,
       ctx.userId,
       dto?.intervalHours,
+    );
+  }
+
+  @Patch()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update the monitoring interval without changing its active state',
+  })
+  async updateSchedule(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: UpdateMonitoringScheduleDto,
+  ) {
+    return this.monitoringService.updateMonitoringSchedule(
+      domainId,
+      ctx.userId,
+      dto.intervalHours,
     );
   }
 

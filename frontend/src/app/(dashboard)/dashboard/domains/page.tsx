@@ -228,7 +228,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     tableBody = (
       <tr>
         <td
-          colSpan={8}
+          colSpan={9}
           className="px-5 py-10 text-center text-on-surface-muted"
         >
           Loading managed domains...
@@ -239,7 +239,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     tableBody = (
       <tr>
         <td
-          colSpan={8}
+          colSpan={9}
           className="px-5 py-10 text-center text-on-surface-muted"
         >
           No managed domains yet. Add your storefront domain above.
@@ -502,6 +502,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                 <th className="px-5 py-3">DMARC</th>
                 <th className="px-5 py-3">Urgent Fixes</th>
                 <th className="px-5 py-3">Unread Alerts</th>
+                <th className="px-5 py-3">Providers</th>
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>

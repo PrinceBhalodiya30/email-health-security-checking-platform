@@ -337,8 +337,8 @@ export default function LandingPage() {
                     1. SCAN
                   </h3>
                   <p className="text-[15px] text-on-surface-subtle">
-                    Real DNS &amp; policy checks across 12 critical
-                    deliverability and security records.
+                    13 checks across email deliverability, domain security,
+                    and HTTPS.
                   </p>
                 </div>
                 <span className="text-[12px] font-semibold text-primary">

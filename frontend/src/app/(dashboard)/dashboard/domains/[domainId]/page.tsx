@@ -535,7 +535,7 @@ function MonitoringActionControls({
   intervalHours: number;
   onIntervalChange: (hours: number) => void;
   onPreflight: () => void;
-  onMonitorAction: (action: "enable" | "pause" | "resume" | "disable") => void;
+  onMonitorAction: (action: MonitorAction) => void;
 }>) {
   const [confirmDisableOpen, setConfirmDisableOpen] = useState(false);
 
@@ -588,28 +588,26 @@ function MonitoringActionControls({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {mon.active && (
-        <>
-          <select
-            aria-label="Update monitoring check interval"
-            value={intervalHours}
-            onChange={(e) => onIntervalChange(Number(e.target.value))}
-            disabled={isMonitorPending}
-            className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
-          >
-            <option value={24}>Check Daily</option>
-            <option value={168}>Check Weekly</option>
-          </select>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => onMonitorAction("enable")}
-            disabled={isMonitorPending}
-          >
-            Update Schedule
-          </Button>
-        </>
-      )}
+      <select
+        aria-label="Update monitoring check interval"
+        value={intervalHours}
+        onChange={(e) => onIntervalChange(Number(e.target.value))}
+        disabled={isMonitorPending}
+        className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
+      >
+        <option value={12}>Every 12 hours</option>
+        <option value={24}>Every 24 hours</option>
+        <option value={72}>Every 3 days</option>
+        <option value={168}>Weekly (7 days)</option>
+      </select>
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={() => onMonitorAction("updateSchedule")}
+        disabled={isMonitorPending}
+      >
+        Update Schedule
+      </Button>
       <Button
         size="sm"
         variant={mon.active ? "secondary" : "primary"}
@@ -644,7 +642,12 @@ function MonitoringActionControls({
   );
 }
 
-type MonitorAction = "enable" | "pause" | "resume" | "disable";
+type MonitorAction =
+  | "enable"
+  | "pause"
+  | "resume"
+  | "disable"
+  | "updateSchedule";
 
 function MonitoringControlCard({
   isVerified,
@@ -1872,6 +1875,12 @@ function DomainDetailContent({
       if (action === "disable") {
         return apiRequest(`/domains/${domainId}/monitoring`, {
           method: "DELETE",
+        });
+      }
+      if (action === "updateSchedule") {
+        return apiRequest(`/domains/${domainId}/monitoring`, {
+          method: "PATCH",
+          body: { intervalHours },
         });
       }
       return apiRequest(`/domains/${domainId}/monitoring/${action}`, {

@@ -186,7 +186,7 @@ export class DmarcService {
       where: { id: domainId, deleted_at: null },
       select: { id: true, user_id: true, name: true },
     });
-    if (!domain || !domain.user_id) {
+    if (!domain?.user_id) {
       throw new NotFoundException('Managed domain not found.');
     }
     return this.uploadReportInternal(

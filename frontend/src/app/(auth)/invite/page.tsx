@@ -93,7 +93,7 @@ export default function InvitePage() {
         </p>
         {message ? (
           <div className="mt-5 space-y-4">
-            <p role="status" className="text-[14px] font-medium text-pass">{message}</p>
+            <output className="block text-[14px] font-medium text-pass">{message}</output>
             <Link href="/dashboard/clients" className={getButtonClassName('primary', 'md')}>View clients</Link>
           </div>
         ) : (

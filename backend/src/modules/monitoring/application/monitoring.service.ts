@@ -199,6 +199,55 @@ export class MonitoringService {
     return this.mapMonitoringRecord(updated);
   }
 
+  async updateMonitoringSchedule(
+    domainId: string,
+    userId: string,
+    intervalHours: number,
+  ) {
+    await this.domainVerification.assertDomainVerified(domainId, userId);
+    const domain = await this.assertManagedDomain(domainId, userId, true);
+    if (!domain) {
+      throw new NotFoundException('Managed domain not found.');
+    }
+
+    const existing = await this.prisma.monitoring_domains.findFirst({
+      where: { domain_id: domain.id, user_id: userId },
+    });
+    if (!existing) {
+      throw new NotFoundException(
+        'Monitoring is not configured for this domain.',
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.monitoring_domains.update({
+      where: { id: existing.id },
+      data: {
+        interval_hours: intervalHours,
+        ...(existing.active
+          ? {
+              next_scan_at: new Date(
+                now.getTime() + intervalHours * 60 * 60 * 1000,
+              ),
+            }
+          : {}),
+      },
+    });
+
+    await this.prisma.audit_logs.create({
+      data: {
+        actor_user_id: userId,
+        action: 'monitoring.schedule_updated',
+        entity_type: 'monitoring_domain',
+        entity_id: updated.id,
+        before: { intervalHours: existing.interval_hours },
+        after: { intervalHours, active: existing.active },
+      },
+    });
+
+    return this.mapMonitoringRecord(updated);
+  }
+
   async disableMonitoring(domainId: string, userId: string) {
     await this.assertManagedDomain(domainId, userId, true);
     const existing = await this.prisma.monitoring_domains.findFirst({
