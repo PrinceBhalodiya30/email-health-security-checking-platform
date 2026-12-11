@@ -35,6 +35,8 @@ export interface MxStartTlsProbeOptions {
   /** Budget for each later protocol step. */
   stepTimeoutMs?: number;
   ehloHostname?: string;
+  /** Test seam: extra trusted CA so a fixture certificate can be verified as trusted. Defaults to the system store. */
+  ca?: string | Buffer;
   resolveHost?: HostResolver;
   now?: () => Date;
 }
@@ -130,6 +132,7 @@ function upgradeToTls(
   socket: net.Socket,
   host: string,
   timeoutMs: number,
+  ca?: string | Buffer,
 ): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
     const secure = tls.connect({
@@ -140,6 +143,7 @@ function upgradeToTls(
       rejectUnauthorized: false,
       minVersion: 'TLSv1',
       ciphers: 'DEFAULT:@SECLEVEL=0',
+      ...(ca ? { ca } : {}),
     });
     const timer = setTimeout(() => {
       secure.destroy();
@@ -151,7 +155,7 @@ function upgradeToTls(
     });
     secure.once('error', (error) => {
       clearTimeout(timer);
-      reject(error);
+      reject(error instanceof Error ? error : new Error(String(error)));
     });
   });
 }
@@ -244,7 +248,7 @@ export async function probeMxStartTls(
     }
 
     try {
-      secure = await upgradeToTls(socket, host, stepTimeout);
+      secure = await upgradeToTls(socket, host, stepTimeout, options.ca);
     } catch (error) {
       result.status = 'FAIL';
       result.detail = `STARTTLS was advertised but the TLS handshake failed: ${messageOf(error)}.`;

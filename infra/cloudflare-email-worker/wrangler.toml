@@ -1,0 +1,8 @@
+name = "domainpulse-dmarc-inbound"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Public HTTPS origin of the NestJS API (a Cloudflare Tunnel hostname works for development).
+API_URL = "https://REPLACE-ME.example.com"
+# INBOUND_SECRET is a secret: `npx wrangler secret put INBOUND_SECRET`

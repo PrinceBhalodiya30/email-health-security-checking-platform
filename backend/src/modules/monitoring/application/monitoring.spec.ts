@@ -311,6 +311,119 @@ describe('Phase 10 Monitoring', () => {
       expect(createAuditLog).toHaveBeenCalledTimes(1);
     });
 
+    type UpdateCall = {
+      where: { id: string };
+      data: {
+        status?: string;
+        interval_hours?: number;
+        next_scan_at?: Date;
+      };
+    };
+
+    function buildScheduleService(record: Record<string, unknown>) {
+      const update = jest
+        .fn<Promise<Record<string, unknown>>, [UpdateCall]>()
+        .mockImplementation(({ data }) =>
+          Promise.resolve({ ...record, ...data }),
+        );
+      const prisma = {
+        domains: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'dom-1',
+            name: 'mystore.com',
+            user_id: 'user-1',
+            deleted_at: null,
+          }),
+        },
+        monitoring_domains: {
+          findFirst: jest.fn().mockResolvedValue(record),
+          update,
+          delete: jest.fn(),
+        },
+        audit_logs: { create: jest.fn().mockResolvedValue({}) },
+      } as unknown as PrismaService;
+      const service = new MonitoringService(
+        prisma,
+        {
+          assertDomainVerified: jest.fn().mockResolvedValue(undefined),
+        } as unknown as DomainVerificationService,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        { add: jest.fn() } as unknown as Queue<RunMonitoringDomainPayload>,
+      );
+      return { service, update, prisma };
+    }
+
+    const baseRecord = {
+      id: 'mon-1',
+      domain_id: 'dom-1',
+      name: 'mystore.com',
+      user_id: 'user-1',
+      active: true,
+      status: 'ACTIVE',
+      interval_hours: 24,
+      baseline_scan_id: 'scan-1',
+      current_score: 80,
+      current_grade: 'B',
+      last_state: 'HEALTHY',
+    };
+
+    it('rebases the next run on the last scan when the interval changes', async () => {
+      const last = new Date(Date.now() - 2 * 3600 * 1000);
+      const { service, update } = buildScheduleService({
+        ...baseRecord,
+        last_scanned_at: last,
+        next_scan_at: new Date(last.getTime() + 24 * 3600 * 1000),
+      });
+
+      await service.updateMonitoringSchedule('dom-1', 'user-1', 72);
+
+      const { data } = update.mock.calls[0][0];
+      expect(data.interval_hours).toBe(72);
+      expect(data.next_scan_at?.getTime()).toBe(
+        last.getTime() + 72 * 3600 * 1000,
+      );
+    });
+
+    it('soft-disables monitoring and keeps data instead of deleting', async () => {
+      const { service, update, prisma } = buildScheduleService({
+        ...baseRecord,
+        last_scanned_at: new Date(),
+        next_scan_at: new Date(Date.now() + 3600 * 1000),
+      });
+
+      await service.disableMonitoring('dom-1', 'user-1');
+
+      expect(update).toHaveBeenCalledWith({
+        where: { id: 'mon-1' },
+        data: { active: false, status: 'INACTIVE' },
+      });
+      const deleteFn = (
+        prisma.monitoring_domains as unknown as { delete: jest.Mock }
+      ).delete;
+      expect(deleteFn).not.toHaveBeenCalled();
+    });
+
+    it('re-enables a disabled monitor with its baseline, interval and future schedule intact', async () => {
+      const future = new Date(Date.now() + 5 * 3600 * 1000);
+      const { service, update } = buildScheduleService({
+        ...baseRecord,
+        active: false,
+        status: 'INACTIVE',
+        interval_hours: 72,
+        last_scanned_at: new Date(),
+        next_scan_at: future,
+      });
+
+      await service.enableMonitoring('dom-1', 'user-1');
+
+      const { data } = update.mock.calls[0][0];
+      expect(data.status).toBe('ACTIVE');
+      expect(data.interval_hours).toBe(72);
+      expect(data.next_scan_at).toEqual(future);
+    });
+
     it('creates exactly one alert for an SPF/MX/DMARC/DKIM value change that still passes, and none for non-record checks', async () => {
       const create = jest.fn().mockResolvedValue({ id: 'alert-1' });
       const service = new MonitoringService(
@@ -444,9 +557,9 @@ describe('Phase 10 Monitoring', () => {
         {} as Queue<RunMonitoringDomainPayload>,
       );
 
-      await expect(
-        service.enableMonitoring('org-1', 'dom-1', 'user-1'),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.enableMonitoring('dom-1', 'user-1')).rejects.toThrow(
+        ForbiddenException,
+      );
 
       await expect(service.executeMonitoringRun('mon-1')).resolves.toEqual({
         outcome: 'skipped_inactive_or_unverified',

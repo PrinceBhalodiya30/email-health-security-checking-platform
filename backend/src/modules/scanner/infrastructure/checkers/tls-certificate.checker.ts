@@ -190,9 +190,28 @@ export class TlsCertificateChecker implements DomainChecker {
       websiteAssessed ? 'website certificate, HTTPS redirect and HSTS' : null,
       mailAssessed ? 'mail-server STARTTLS' : null,
     ].filter((part): part is string => part !== null);
+    const skippedMailHosts = mail.hosts.filter(
+      (h) => h.status === 'SKIPPED',
+    ).length;
+    // Website sub-checks that could not be assessed (for example a redirect check
+    // answered with 403 by a WAF) must be listed too, not only a wholly dead site.
+    const websiteNotAssessed = websiteAssessed
+      ? [
+          cert.status === 'NOT_ASSESSED' ? 'website certificate' : null,
+          website.redirect.status === 'NOT_ASSESSED'
+            ? 'HTTP-to-HTTPS redirect'
+            : null,
+          website.hsts.status === 'NOT_ASSESSED' ? 'HSTS' : null,
+        ].filter((part): part is string => part !== null)
+      : [];
     const skippedParts = [
       websiteAssessed ? null : 'website HTTPS (unreachable)',
-      mailAssessed ? null : 'mail-server STARTTLS (skipped)',
+      ...websiteNotAssessed.map((part) => `${part} (not assessed)`),
+      mailAssessed
+        ? skippedMailHosts > 0
+          ? `mail-server STARTTLS for ${skippedMailHosts} of ${mail.hosts.length} mail server(s) (skipped)`
+          : null
+        : 'mail-server STARTTLS (skipped)',
     ].filter((part): part is string => part !== null);
 
     const explanation =
@@ -212,6 +231,9 @@ export class TlsCertificateChecker implements DomainChecker {
         ...evidence,
         assessedParts,
         skippedParts,
+        // FULL only when every part was assessed; PASS with PARTIAL coverage means
+        // "nothing assessed was wrong", never "everything was verified".
+        coverage: skippedParts.length === 0 ? 'FULL' : 'PARTIAL',
       },
       source: 'https-tls',
       observedAt,

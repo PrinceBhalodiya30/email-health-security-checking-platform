@@ -2,6 +2,11 @@ import { NotFoundException } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { EmailProvider } from '../../../infrastructure/email/email-provider.interface';
+
+type SendEmailMock = jest.Mock<
+  ReturnType<EmailProvider['sendEmail']>,
+  Parameters<EmailProvider['sendEmail']>
+>;
 import { NOTIFICATION_JOBS } from '../../../infrastructure/queue/queue.constants';
 import {
   SendAlertEmailPayload,
@@ -327,7 +332,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     const processor = new NotificationsProcessor(
       prisma,
       {
-        sendEmail: jest.fn<EmailProvider['sendEmail']>().mockResolvedValue({
+        sendEmail: (jest.fn() as SendEmailMock).mockResolvedValue({
           providerMessageId: 'unused',
           accepted: true,
           status: 'SENT',
@@ -383,8 +388,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
       alerts: { updateMany: updateAlert },
     } as unknown as PrismaService;
     const emailProvider: EmailProvider = {
-      sendEmail: jest
-        .fn<EmailProvider['sendEmail']>()
+      sendEmail: (jest.fn() as SendEmailMock)
         .mockResolvedValueOnce({
           providerMessageId: 'temporary-failure',
           accepted: false,

@@ -179,29 +179,28 @@ export class DmarcService {
     return this.uploadReportInternal(domainId, userId, file, 'MANUAL_UPLOAD');
   }
 
+  /** Constant-time check of the shared inbound secret. Throws when inbound is not configured or the secret is wrong. */
+  private assertInboundSecret(secret: string): void {
+    const configuredSecret =
+      this.configService?.get<string>('DMARC_INBOUND_WEBHOOK_SECRET', '') ?? '';
+    if (!configuredSecret || !this.getInboundDomain()) {
+      throw new UnauthorizedException(
+        'Automatic inbound DMARC receiving is not configured.',
+      );
+    }
+    const given = Buffer.from(secret, 'utf8');
+    const expected = Buffer.from(configuredSecret, 'utf8');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw new UnauthorizedException('Invalid inbound DMARC webhook secret.');
+    }
+  }
+
   async uploadInboundReport(
     domainId: string,
     secret: string,
     file: UploadedReportFile,
   ) {
-    const configuredSecret =
-      this.configService?.get<string>('DMARC_INBOUND_WEBHOOK_SECRET', '') ?? '';
-    const inboundDomain =
-      this.configService?.get<string>('DMARC_INBOUND_DOMAIN', '') ?? '';
-    if (!configuredSecret || !inboundDomain) {
-      throw new UnauthorizedException(
-        'Automatic inbound DMARC receiving is not configured.',
-      );
-    }
-    if (
-      secret.length !== configuredSecret.length ||
-      !timingSafeEqual(
-        Buffer.from(secret, 'utf8'),
-        Buffer.from(configuredSecret, 'utf8'),
-      )
-    ) {
-      throw new UnauthorizedException('Invalid inbound DMARC webhook secret.');
-    }
+    this.assertInboundSecret(secret);
     const domain = await this.prisma.domains.findFirst({
       where: { id: domainId, deleted_at: null },
       select: { id: true, user_id: true, name: true },
@@ -213,6 +212,59 @@ export class DmarcService {
       domainId,
       domain.user_id,
       file,
+      'INBOUND_EMAIL',
+    );
+  }
+
+  /**
+   * Raw-MIME intake used by the Cloudflare Email Worker (or any MTA bridge).
+   * The recipient is the SMTP envelope RCPT TO; it must be a reporting address
+   * we generated under DMARC_INBOUND_DOMAIN. The raw message is stored as .eml
+   * and processed asynchronously by the existing import pipeline. The same
+   * bytes delivered twice (sender retry, Worker retry) resolve to DUPLICATE.
+   */
+  async uploadInboundEmail(
+    secret: string,
+    recipient: string,
+    file: UploadedReportFile,
+  ) {
+    this.assertInboundSecret(secret);
+    const inboundDomain = this.getInboundDomain();
+    const rcpt = recipient.trim().toLowerCase();
+    if (
+      rcpt.length > 254 ||
+      !/^[a-z0-9._-]{1,64}@[a-z0-9.-]+$/.test(rcpt) ||
+      !inboundDomain ||
+      !rcpt.endsWith(`@${inboundDomain}`)
+    ) {
+      throw new NotFoundException('Unknown reporting address.');
+    }
+    const address = await this.prisma.dmarc_reporting_addresses.findFirst({
+      where: { reporting_address: rcpt },
+      select: { domain_id: true },
+    });
+    const domain = address
+      ? await this.prisma.domains.findFirst({
+          where: { id: address.domain_id, deleted_at: null },
+          select: { id: true, user_id: true },
+        })
+      : null;
+    if (!domain?.user_id) {
+      throw new NotFoundException('Unknown reporting address.');
+    }
+    // A raw RFC 5322 message must start with a header field, not binary/XML.
+    const head = file.buffer.subarray(0, 4096).toString('latin1');
+    if (!/^(From |[!-9;-~]+:[ \t])/.test(head)) {
+      throw new BadRequestException('The body is not a raw email message.');
+    }
+    return this.uploadReportInternal(
+      domain.id,
+      domain.user_id,
+      {
+        ...file,
+        originalname: 'inbound.eml',
+        mimetype: 'message/rfc822',
+      },
       'INBOUND_EMAIL',
     );
   }

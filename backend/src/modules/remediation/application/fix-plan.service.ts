@@ -273,7 +273,10 @@ export class FixPlanService {
       })),
     });
 
-    if (result.outcome === 'FIXED' && !step.unlocked) {
+    if (
+      (result.outcome === 'FIXED' || result.outcome === 'ALREADY_OK') &&
+      !step.unlocked
+    ) {
       await this.prisma.fix_plan_steps.updateMany({
         where: { id: step.id, fix_plan_id: plan.id },
         data: { unlocked: true },
@@ -367,7 +370,9 @@ export class FixPlanService {
             generated?.copyValue ?? generated?.recordText ?? s.record_text,
           userConfirmed: s.unlocked,
           technicallyVerified:
-            s.unlocked && latestVerification?.outcome === 'FIXED',
+            s.unlocked &&
+            (latestVerification?.outcome === 'FIXED' ||
+              latestVerification?.outcome === 'ALREADY_OK'),
           requiresRescan: true,
           recheckHistory: s.scan_recheck_results
             .filter((result) => result.result_kind === 'SINGLE_CHECK')

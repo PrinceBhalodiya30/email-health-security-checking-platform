@@ -82,7 +82,8 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "setupFiles": [
-      "reflect-metadata"
+      "reflect-metadata",
+      "<rootDir>/../test/jest-env-safety.js"
     ],
     "transform": {
       "^.+\\.(t|j)s$": [

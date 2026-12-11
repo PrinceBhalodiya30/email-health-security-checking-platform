@@ -32,7 +32,8 @@ type SmtpMode =
   | 'silent'
   | 'bad-handshake'
   | 'starttls-refused'
-  | 'tls11';
+  | 'tls11'
+  | 'stall-handshake';
 
 function startSmtp(
   mode: SmtpMode,
@@ -71,6 +72,7 @@ function startSmtp(
           }
           socket.write('220 Ready to start TLS\r\n');
           socket.removeAllListeners('data');
+          if (mode === 'stall-handshake') return;
           if (mode === 'bad-handshake') {
             setTimeout(
               () => socket.write('this is not a tls server hello\r\n'),
@@ -91,7 +93,7 @@ function startSmtp(
               : {}),
           });
           secure.on('error', () => undefined);
-          secure.on('data', (d) =>
+          secure.on('data', (d: Buffer) =>
             commands.push(`[tls] ${d.toString().trim()}`),
           );
         } else if (/^QUIT/i.test(line)) {
@@ -258,6 +260,175 @@ describe('probeMxStartTls (fixture servers)', () => {
   });
 });
 
+describe('probeMxStartTls acceptance matrix (fixture servers, trusted-CA seam)', () => {
+  const base = (port: number) => ({
+    port,
+    resolveHost: loopback,
+    connectTimeoutMs: 800,
+    stepTimeoutMs: 1200,
+  });
+
+  it('SUCCESSFUL handshake: trusted cert + TLS 1.2/1.3 + STARTTLS is the only PASS', async () => {
+    const smtp = await startSmtp('starttls');
+    try {
+      const result = await probeMxStartTls('mx.fixture.test', {
+        ...base(smtp.port),
+        ca: cert,
+      });
+      expect(result.status).toBe('PASS');
+      expect(result.startTlsOffered).toBe(true);
+      expect(['TLSv1.2', 'TLSv1.3']).toContain(result.tlsVersion);
+      expect(result.certificate?.trusted).toBe(true);
+      expect(result.certificate?.daysRemaining).toBeGreaterThan(30);
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('INVALID certificate (hostname mismatch) never passes', async () => {
+    const smtp = await startSmtp('starttls');
+    try {
+      const result = await probeMxStartTls('other-host.fixture.test', {
+        ...base(smtp.port),
+        ca: cert,
+      });
+      expect(result.status).not.toBe('PASS');
+      expect(result.certificate?.trusted).toBe(false);
+      expect(result.detail).toContain('not publicly trusted');
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('INVALID certificate (untrusted issuer) never passes', async () => {
+    const smtp = await startSmtp('starttls');
+    try {
+      const result = await probeMxStartTls('mx.fixture.test', base(smtp.port));
+      expect(result.status).toBe('WARNING');
+      expect(result.certificate?.trusted).toBe(false);
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('EXPIRED certificate is a FAIL (clock moved past notAfter)', async () => {
+    const smtp = await startSmtp('starttls');
+    try {
+      const result = await probeMxStartTls('mx.fixture.test', {
+        ...base(smtp.port),
+        ca: cert,
+        now: () => new Date(Date.now() + 20 * 365 * 86_400_000),
+      });
+      expect(result.status).toBe('FAIL');
+      expect(result.detail).toContain('expired');
+      expect(result.certificate?.daysRemaining).toBeLessThan(0);
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('certificate close to expiry is a WARNING, not a PASS', async () => {
+    const smtp = await startSmtp('starttls');
+    try {
+      const probeNow = await probeMxStartTls('mx.fixture.test', {
+        ...base(smtp.port),
+        ca: cert,
+      });
+      const days = probeNow.certificate?.daysRemaining ?? 0;
+      const result = await probeMxStartTls('mx.fixture.test', {
+        ...base(smtp.port),
+        ca: cert,
+        now: () => new Date(Date.now() + (days - 5) * 86_400_000),
+      });
+      expect(result.status).toBe('WARNING');
+      expect(result.detail).toMatch(/expires in/i);
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('UNSUPPORTED / legacy TLS (server only speaks TLS 1.0-1.1) is never a PASS and never a false SKIPPED', async () => {
+    const smtp = await startSmtp('tls11');
+    try {
+      const result = await probeMxStartTls('mx.fixture.test', {
+        ...base(smtp.port),
+        ca: cert,
+      });
+      expect(result.status).not.toBe('PASS');
+      expect(result.status).not.toBe('SKIPPED');
+      if (result.tlsVersion) {
+        expect(['TLSv1', 'TLSv1.1']).toContain(result.tlsVersion);
+        expect(result.detail).toContain('TLS 1.2 or newer');
+      } else {
+        // This Node/OpenSSL build cannot speak TLS 1.0/1.1: reported as a failed handshake.
+        expect(result.status).toBe('FAIL');
+        expect(result.detail).toContain('handshake failed');
+      }
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('TIMEOUT before the banner is SKIPPED (blocked egress), not FAIL', async () => {
+    const smtp = await startSmtp('silent');
+    try {
+      const started = Date.now();
+      const result = await probeMxStartTls('mx.fixture.test', base(smtp.port));
+      expect(result.status).toBe('SKIPPED');
+      expect(result.skippedReason).toBeTruthy();
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('a stalled TLS handshake after "220 Ready" is bounded by the step timeout and is not a PASS', async () => {
+    const smtp = await startSmtp('stall-handshake');
+    try {
+      const started = Date.now();
+      const result = await probeMxStartTls('mx.fixture.test', base(smtp.port));
+      expect(result.status).toBe('FAIL');
+      expect(result.detail).toContain('timed out');
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      smtp.close();
+    }
+  });
+
+  it('BLOCKED port (nothing listening) is SKIPPED, not FAIL', async () => {
+    const closed = await new Promise<number>((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => {
+        const port = (s.address() as net.AddressInfo).port;
+        s.close(() => resolve(port));
+      });
+    });
+    const result = await probeMxStartTls('mx.fixture.test', base(closed));
+    expect(result.status).toBe('SKIPPED');
+  });
+
+  it('aggregation: one PASS host + one SKIPPED host never produces FAIL, and all-SKIPPED is never PASS', () => {
+    const mk = (status: 'PASS' | 'SKIPPED' | 'WARNING' | 'FAIL') =>
+      ({
+        host: 'h',
+        port: 25,
+        status,
+        startTlsOffered: null,
+        tlsVersion: null,
+        cipher: null,
+        certificate: null,
+        detail: '',
+        skippedReason: status === 'SKIPPED' ? 'blocked' : null,
+      }) as unknown as Parameters<typeof summariseMxProbes>[0][number];
+    expect(summariseMxProbes([mk('SKIPPED'), mk('SKIPPED')]).overall).toBe(
+      'SKIPPED',
+    );
+    expect(summariseMxProbes([mk('PASS'), mk('SKIPPED')]).overall).not.toBe(
+      'FAIL',
+    );
+    expect(summariseMxProbes([mk('PASS'), mk('FAIL')]).overall).toBe('FAIL');
+  });
+});
+
 describe('website HTTPS parsing and evaluation', () => {
   it('parses HSTS directives', () => {
     expect(parseHsts('max-age=31536000; includeSubDomains; preload')).toEqual({
@@ -298,6 +469,49 @@ describe('website HTTPS parsing and evaluation', () => {
         ?.statusCode,
     ).toBe(301);
     expect(parseHttpHead('garbage')).toBeNull();
+  });
+
+  it('does not claim "no redirect" when the server blocks or errors (WAF 403, 429, 503)', () => {
+    for (const statusCode of [403, 429, 503]) {
+      const result = evaluateRedirect('example.com', {
+        statusCode,
+        headers: {},
+      });
+      expect(result.status).toBe('NOT_ASSESSED');
+      expect(result.httpStatus).toBe(statusCode);
+    }
+    // a plain 404/200 with no redirect is still a genuine WARNING
+    expect(
+      evaluateRedirect('example.com', { statusCode: 404, headers: {} }).status,
+    ).toBe('WARNING');
+  });
+
+  it('treats a redirect to http:// (or a relative path) as not-HTTPS, and a different https host as a redirect with the target shown', () => {
+    expect(
+      evaluateRedirect('example.com', {
+        statusCode: 301,
+        headers: { location: 'http://www.example.com/' },
+      }).status,
+    ).toBe('WARNING');
+    const other = evaluateRedirect('example.com', {
+      statusCode: 308,
+      headers: { location: 'https://www.example.com/' },
+    });
+    expect(other.status).toBe('PASS');
+    expect(other.detail).toContain('https://www.example.com');
+  });
+
+  it('HSTS: PASS only for a trusted certificate with max-age >= 6 months; includeSubDomains/preload are reported, not required', () => {
+    const strong = evaluateHsts('max-age=31536000', true);
+    expect(strong.status).toBe('PASS');
+    expect(strong.includeSubDomains).toBe(false);
+    expect(
+      evaluateHsts('max-age=15552000; includeSubDomains; preload', true).status,
+    ).toBe('PASS');
+    expect(evaluateHsts('max-age=15551999', true).status).toBe('WARNING');
+    expect(evaluateHsts('max-age=31536000', false).status).toBe('WARNING');
+    expect(evaluateHsts('includeSubDomains', true).status).toBe('WARNING');
+    expect(evaluateHsts(null, true).status).toBe('WARNING');
   });
 });
 

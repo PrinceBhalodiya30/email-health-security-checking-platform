@@ -43,10 +43,10 @@ describe('API Process (e2e)', () => {
   const queueGetFailedMock = jest.fn(() => Promise.resolve([]));
 
   const inMemoryScanRepo: PublicScanRepositoryPort = {
+    findQueuedScansOlderThan: jest.fn().mockResolvedValue([]),
     createAnonymousScan: jest.fn((input: CreateAnonymousScanInput) => {
       const record: PublicScanRecord = {
         id: '00000000-0000-4000-8000-000000000001',
-        organisationId: null,
         userId: null,
         normalizedDomain: input.normalizedDomain,
         status: 'QUEUED',

@@ -3,7 +3,7 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
-  "setupFiles": ["reflect-metadata"],
+  "setupFiles": ["reflect-metadata", "<rootDir>/jest-env-safety.js"],
   "transform": {
     "^.+\\.(t|j)s$": [
       "ts-jest",

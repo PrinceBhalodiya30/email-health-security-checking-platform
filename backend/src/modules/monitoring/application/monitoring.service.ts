@@ -83,8 +83,11 @@ export class MonitoringService {
       where: { domain_id: domainRow.id, user_id: userId },
     });
 
+    // A previously disabled record keeps its saved interval unless the caller
+    // explicitly picks a new one.
     const effectiveInterval =
       intervalHours ??
+      existing?.interval_hours ??
       this.configService?.get<number>('MONITORING_INTERVAL_HOURS', 24) ??
       24;
     const now = new Date();
@@ -99,7 +102,11 @@ export class MonitoringService {
             active: true,
             status: initialStatus,
             interval_hours: effectiveInterval,
-            next_scan_at: now,
+            next_scan_at: this.resolveNextScanAt(
+              existing,
+              effectiveInterval,
+              now,
+            ),
             suspended_at: null,
             suspended_reason: null,
           },
@@ -131,13 +138,20 @@ export class MonitoringService {
       },
     });
 
-    // Enqueue initial baseline scan asynchronously via BullMQ Worker
+    // Enqueue the initial baseline scan only when no baseline exists yet. A
+    // re-enabled monitor with a baseline resumes its saved schedule; the
+    // recurring tick picks it up when it is due.
     const alreadyActive =
       existing?.active &&
       (existing.status === 'ACTIVE' ||
         existing.status === 'PENDING_INITIAL_SCAN');
+    const needsInitialScan = !existing?.baseline_scan_id;
 
-    if (!alreadyActive && typeof this.monitoringQueue?.add === 'function') {
+    if (
+      !alreadyActive &&
+      needsInitialScan &&
+      typeof this.monitoringQueue?.add === 'function'
+    ) {
       const idempotencyKey = `monitor-init-${record.id}-${now.getTime()}`;
       try {
         await this.monitoringQueue.add(
@@ -198,7 +212,11 @@ export class MonitoringService {
         status: nextStatus,
         ...(active
           ? {
-              next_scan_at: new Date(),
+              next_scan_at: this.resolveNextScanAt(
+                existing,
+                existing.interval_hours,
+                new Date(),
+              ),
               suspended_at: null,
               suspended_reason: null,
             }
@@ -238,15 +256,27 @@ export class MonitoringService {
       );
     }
 
+    if (existing.status === 'INACTIVE') {
+      throw new NotFoundException(
+        'Monitoring is disabled for this domain. Enable it first.',
+      );
+    }
+
     const now = new Date();
     const updated = await this.prisma.monitoring_domains.update({
       where: { id: existing.id },
       data: {
         interval_hours: intervalHours,
-        ...(existing.active
+        // Only an active monitor has a live schedule to rebase. The new
+        // cadence counts from the last completed scan, so the change never
+        // silently pushes the next run a whole new interval into the future.
+        ...(existing.active && intervalHours !== existing.interval_hours
           ? {
-              next_scan_at: new Date(
-                now.getTime() + intervalHours * 60 * 60 * 1000,
+              next_scan_at: this.resolveNextScanAt(
+                existing,
+                intervalHours,
+                now,
+                true,
               ),
             }
           : {}),
@@ -278,7 +308,12 @@ export class MonitoringService {
       );
     }
 
-    await this.prisma.monitoring_domains.delete({ where: { id: existing.id } });
+    // Soft-disable: keep baseline, history, findings, score and the saved
+    // schedule so enabling again resumes where monitoring left off.
+    await this.prisma.monitoring_domains.update({
+      where: { id: existing.id },
+      data: { active: false, status: 'INACTIVE' },
+    });
 
     await this.prisma.audit_logs.create({
       data: {
@@ -307,7 +342,7 @@ export class MonitoringService {
     }
 
     return {
-      enabled: true,
+      enabled: existing.status !== 'INACTIVE',
       ...this.mapMonitoringRecord(existing),
     };
   }
@@ -1579,6 +1614,33 @@ export class MonitoringService {
     } catch {
       // Best-effort lock release
     }
+  }
+
+  /**
+   * Next run for a monitor that is (re)activated or has its interval changed.
+   * - Interval changed: count from the last completed scan; if that moment has
+   *   already passed the monitor is genuinely overdue and runs now.
+   * - Otherwise keep the saved time when it is still in the future, else now.
+   */
+  private resolveNextScanAt(
+    existing: {
+      next_scan_at: Date | null;
+      last_scanned_at: Date | null;
+      interval_hours: number;
+    },
+    intervalHours: number,
+    now: Date,
+    rebase = intervalHours !== existing.interval_hours,
+  ): Date {
+    if (rebase && existing.last_scanned_at) {
+      const candidate = new Date(
+        existing.last_scanned_at.getTime() + intervalHours * 3600 * 1000,
+      );
+      return candidate > now ? candidate : now;
+    }
+    return existing.next_scan_at && existing.next_scan_at > now
+      ? existing.next_scan_at
+      : now;
   }
 
   private mapMonitoringRecord(row: {

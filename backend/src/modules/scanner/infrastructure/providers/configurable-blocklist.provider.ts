@@ -41,7 +41,7 @@ function expandIpv6ToReversedNibbles(ip: string): string | null {
   if (missing < 0) return null;
   if (!ip.includes('::') && leftParts.length !== 8) return null;
   const groups = ip.includes('::')
-    ? [...leftParts, ...Array<string>(missing).fill('0'), ...rightParts]
+    ? [...leftParts, ...new Array<string>(missing).fill('0'), ...rightParts]
     : leftParts;
   if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) {
     return null;
@@ -60,6 +60,65 @@ function reverseIpForDnsbl(ip: string): string | null {
   return null;
 }
 
+function isSpamhausPblCode(provider: string, answer: string): boolean {
+  return (
+    provider.includes('spamhaus') &&
+    (answer === '127.0.0.10' || answer === '127.0.0.11')
+  );
+}
+
+function classifyDnsblAnswers(
+  provider: string,
+  target: string,
+  answers: string[],
+): BlocklistProviderCheck {
+  const observedAt = new Date();
+  const informationalOnly =
+    answers.length > 0 && answers.every((a) => a.startsWith('127.255.255.'));
+  if (informationalOnly) {
+    return {
+      provider,
+      target,
+      status: 'UNAVAILABLE',
+      observedAt,
+      detail: `Provider returned informational/refused/rate-limit code ${answers.join(', ')}`,
+    };
+  }
+
+  const hasListingCode = answers.some((a) => a.startsWith('127.'));
+  if (answers.length > 0 && !hasListingCode) {
+    // A DNSBL only answers in 127.0.0.0/8. Anything else (for example a
+    // hijacked or wildcard NXDOMAIN rewrite) is not a trustworthy result and
+    // must never be presented as "clean".
+    return {
+      provider,
+      target,
+      status: 'UNAVAILABLE',
+      observedAt,
+      detail: `Unexpected non-DNSBL response ${answers.join(', ')}`,
+    };
+  }
+
+  const validListings = answers.filter(
+    (a) => a.startsWith('127.') && !a.startsWith('127.255.255.'),
+  );
+  if (validListings.length === 0) {
+    return { provider, target, status: 'NOT_LISTED', observedAt, detail: null };
+  }
+
+  const abuseListed = validListings.some(
+    (a) => !isSpamhausPblCode(provider, a),
+  );
+  const status = abuseListed ? 'ABUSE_LISTED' : 'POLICY_LISTED';
+  return {
+    provider,
+    target,
+    status,
+    observedAt,
+    detail: `Returned ${answers.join(', ')}`,
+  };
+}
+
 @Injectable()
 export class ConfigurableBlocklistProvider implements BlocklistProvider {
   constructor(
@@ -67,7 +126,7 @@ export class ConfigurableBlocklistProvider implements BlocklistProvider {
     @Inject(DNS_RESOLVER)
     private readonly dnsResolver: DnsResolver,
     private readonly prisma: PrismaService,
-  ) {}
+  ) { }
 
   async checkDomain(
     domain: string,
@@ -196,61 +255,7 @@ export class ConfigurableBlocklistProvider implements BlocklistProvider {
   ): Promise<BlocklistProviderCheck> {
     try {
       const answers = await this.dnsResolver.resolveA(query);
-      const informationalOnly =
-        answers.length > 0 &&
-        answers.every((a) => a.startsWith('127.255.255.'));
-      if (informationalOnly) {
-        return {
-          provider,
-          target,
-          status: 'UNAVAILABLE',
-          observedAt: new Date(),
-          detail: `Provider returned informational/refused/rate-limit code ${answers.join(', ')}`,
-        };
-      }
-      const hasListingCode = answers.some((a) => a.startsWith('127.'));
-      if (answers.length > 0 && !hasListingCode) {
-        // A DNSBL only answers in 127.0.0.0/8. Anything else (for example a
-        // hijacked or wildcard NXDOMAIN rewrite) is not a trustworthy result and
-        // must never be presented as "clean".
-        return {
-          provider,
-          target,
-          status: 'UNAVAILABLE',
-          observedAt: new Date(),
-          detail: `Unexpected non-DNSBL response ${answers.join(', ')}`,
-        };
-      }
-      const listed = answers.some(
-        (a) => a.startsWith('127.') && !a.startsWith('127.255.255.'),
-      );
-      const isPbl = answers.some(
-        (a) =>
-          provider.includes('spamhaus') &&
-          (a === '127.0.0.10' || a === '127.0.0.11'),
-      );
-      const abuseListed = answers.some(
-        (a) =>
-          a.startsWith('127.') &&
-          !a.startsWith('127.255.255.') &&
-          !(
-            provider.includes('spamhaus') &&
-            (a === '127.0.0.10' || a === '127.0.0.11')
-          ),
-      );
-      return {
-        provider,
-        target,
-        status: abuseListed
-          ? 'ABUSE_LISTED'
-          : isPbl
-            ? 'POLICY_LISTED'
-            : listed
-              ? 'ABUSE_LISTED'
-              : 'NOT_LISTED',
-        observedAt: new Date(),
-        detail: isPbl || abuseListed ? `Returned ${answers.join(', ')}` : null,
-      };
+      return classifyDnsblAnswers(provider, target, answers);
     } catch (error) {
       if (isDnsNotFoundError(error)) {
         return {

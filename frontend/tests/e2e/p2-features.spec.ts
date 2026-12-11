@@ -6,6 +6,8 @@ import { expect, test } from '@playwright/test';
 test('FAQ: every question opens to a non-empty answer', async ({ page }) => {
   await page.goto('/');
   const buttons = page.locator('button[aria-expanded][aria-controls^="faq"]');
+  // Wait for hydration/first compile before counting (the dev server renders this lazily).
+  await expect(buttons.first()).toBeAttached({ timeout: 30_000 });
   const count = await buttons.count();
   expect(count).toBeGreaterThanOrEqual(10);
   for (let i = 0; i < count; i++) {

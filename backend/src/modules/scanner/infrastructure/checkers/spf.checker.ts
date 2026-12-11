@@ -129,6 +129,13 @@ function parseSpfTokens(tokens: string[]): {
     }
   }
 
+  // RFC 7208 §6.1: redirect= is ignored when an "all" mechanism is present, wherever it
+  // appears, so it must neither be followed nor counted as a DNS lookup.
+  if (allQualifier !== null && redirectTarget !== null) {
+    redirectTarget = null;
+    lookupCount -= 1;
+  }
+
   return {
     invalidTokens,
     includes,

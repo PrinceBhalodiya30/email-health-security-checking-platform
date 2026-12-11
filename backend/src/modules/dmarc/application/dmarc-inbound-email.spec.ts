@@ -1,0 +1,184 @@
+import {
+  BadRequestException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Queue } from 'bullmq';
+import { DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { StoragePort } from '../../../infrastructure/storage/storage.port';
+import { DmarcReportParserService } from './dmarc-report-parser.service';
+import { DmarcService, UploadedReportFile } from './dmarc.service';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const gen = require('../../../../scripts/generate-dmarc-eml.js') as {
+  buildDmarcEml: (o: {
+    domain: string;
+    to: string;
+    format?: string;
+    day?: number;
+  }) => Buffer;
+};
+
+const SECRET = 's'.repeat(40);
+const RCPT = 'dmarc-abc123@dmarc-in.example';
+
+function setup(opts: { address?: boolean; existing?: boolean } = {}) {
+  const { address = true, existing = false } = opts;
+  const prisma = {
+    dmarc_reporting_addresses: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(address ? { domain_id: 'dom-1' } : null),
+    },
+    domains: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'dom-1', user_id: 'u-1' }),
+    },
+    dmarc_report_imports: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(
+          existing
+            ? { id: 'imp-0', status: 'QUEUED', received_at: new Date() }
+            : null,
+        ),
+      create: jest
+        .fn()
+        .mockResolvedValue({ id: 'imp-1', received_at: new Date() }),
+    },
+  };
+  const queue = { add: jest.fn().mockResolvedValue({}) };
+  const storage = {
+    putObject: jest.fn().mockResolvedValue({ storageKey: 'k', sizeBytes: 10 }),
+  };
+  const config = {
+    get: jest.fn((k: string, fallback: unknown) =>
+      k === 'DMARC_INBOUND_DOMAIN'
+        ? 'dmarc-in.example'
+        : k === 'DMARC_INBOUND_WEBHOOK_SECRET'
+          ? SECRET
+          : fallback,
+    ),
+  };
+  const service = new DmarcService(
+    prisma as unknown as PrismaService,
+    new DmarcReportParserService(),
+    queue as unknown as Queue,
+    storage as unknown as StoragePort,
+    {} as DnsResolver,
+    config as unknown as ConfigService,
+  );
+  return { service, prisma, queue, storage };
+}
+
+const fileOf = (buffer: Buffer): UploadedReportFile => ({
+  originalname: 'inbound.eml',
+  mimetype: 'message/rfc822',
+  size: buffer.length,
+  buffer,
+});
+
+describe('DmarcService.uploadInboundEmail', () => {
+  const eml = gen.buildDmarcEml({ domain: 'shop.example', to: RCPT });
+
+  it('stores raw MIME as .eml, queues one idempotent job', async () => {
+    const { service, queue, storage } = setup();
+    const res = await service.uploadInboundEmail(
+      SECRET,
+      RCPT.toUpperCase(),
+      fileOf(eml),
+    );
+    expect(res).toMatchObject({
+      importId: 'imp-1',
+      status: 'QUEUED',
+      duplicate: false,
+    });
+    const stored = storage.putObject.mock.calls as [{ storageKey: string }][];
+    expect(stored[0][0].storageKey).toMatch(/\.eml$/);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    const queued = queue.add.mock.calls as [
+      string,
+      unknown,
+      { jobId: string },
+    ][];
+    expect(queued[0][2].jobId).toBe('dmarc-import-imp-1');
+  });
+
+  it('returns DUPLICATE for identical bytes without storing or queueing again', async () => {
+    const { service, queue, storage } = setup({ existing: true });
+    const res = await service.uploadInboundEmail(SECRET, RCPT, fileOf(eml));
+    expect(res).toMatchObject({ status: 'DUPLICATE', duplicate: true });
+    expect(storage.putObject).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('rejects a wrong secret (constant-time path) and a missing config', async () => {
+    const { service, prisma } = setup();
+    await expect(
+      service.uploadInboundEmail('x'.repeat(40), RCPT, fileOf(eml)),
+    ).rejects.toThrow(UnauthorizedException);
+    await expect(
+      service.uploadInboundEmail('short', RCPT, fileOf(eml)),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(prisma.dmarc_reporting_addresses.findFirst).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'someone@other.example',
+    'dmarc-abc123@evil.dmarc-in.example',
+    'bad address@dmarc-in.example',
+    'a@dmarc-in.example@dmarc-in.example',
+    '',
+  ])(
+    'rejects recipient %j as unknown without a database lookup',
+    async (rcpt) => {
+      const { service, prisma } = setup();
+      await expect(
+        service.uploadInboundEmail(SECRET, rcpt, fileOf(eml)),
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.dmarc_reporting_addresses.findFirst).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a well-formed address that was never issued', async () => {
+    const { service } = setup({ address: false });
+    await expect(
+      service.uploadInboundEmail(SECRET, RCPT, fileOf(eml)),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('rejects a body that is not a raw email message', async () => {
+    const { service, storage } = setup();
+    await expect(
+      service.uploadInboundEmail(
+        SECRET,
+        RCPT,
+        fileOf(Buffer.from('<feedback/>')),
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(storage.putObject).not.toHaveBeenCalled();
+  });
+});
+
+describe('generated DMARC MIME → existing parser', () => {
+  const parser = new DmarcReportParserService();
+  it.each(['gzip', 'zip', 'xml'])(
+    'extracts and parses a %s attachment',
+    async (format) => {
+      const msg = gen.buildDmarcEml({
+        domain: 'shop.example',
+        to: RCPT,
+        format,
+      });
+      const { xmlBuffer, detectedType } = await parser.extractXmlBuffer(
+        msg,
+        'inbound.eml',
+      );
+      expect(detectedType).toBe('EML');
+      const parsed = parser.parseXml(xmlBuffer);
+      expect(parsed.headerFromDomain).toBe('shop.example');
+      expect(parsed.records.length).toBe(3);
+    },
+  );
+});

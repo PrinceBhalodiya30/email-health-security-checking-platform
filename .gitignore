@@ -62,3 +62,6 @@ desktop.ini
 .agents/skills/graphify/
 .cursor/rules/
 graphify-out/
+
+# Local live QA audit harness, sessions, mail captures, and logs
+qa-audit/

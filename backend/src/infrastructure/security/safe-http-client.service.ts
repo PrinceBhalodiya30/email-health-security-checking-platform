@@ -125,7 +125,7 @@ export class SafeHttpClientService {
           timeout: timeoutMs,
           headers,
           lookup: (_hostname, opts, cb) => {
-            if (opts && opts.all) {
+            if (opts?.all) {
               (
                 cb as unknown as (
                   err: NodeJS.ErrnoException | null,

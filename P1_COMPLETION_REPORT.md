@@ -115,19 +115,48 @@ Still required: delete the leftover `qa-*` users, domains and `backend/storage/a
 
 ---
 
-## J. Addendum – feature audit & implementation (see `FEATURE_IMPLEMENTATION_REPORT.md`)
+## J. Addendum – feature audit, implementation and stabilization (see `FEATURE_IMPLEMENTATION_REPORT.md`)
 
-| Feature | Status after this pass | Evidence |
-|---|---|---|
-| 1.3 | Fixed false-positive platform detection from shared DKIM selectors | UNIT + LIVE |
-| 1.5 | Fixed: non-127.x DNSBL answer is UNAVAILABLE, never clean | UNIT/FIXTURE + LIVE |
-| 1.7 | All 10 providers verified distinct | UNIT |
-| 1.8 | Fixed: fixes derive from existing records | UNIT + LIVE |
-| 1.9 | Implemented (SKIPPED path LIVE; positive path FIXTURE) | see report |
-| 1.10 | Implemented, LIVE | see report |
-| 1.12 | Implemented, LIVE | see report |
-| 1.13 | Implemented, LIVE to local sink only | see report |
-| 1.14 | Implemented, LIVE | see report |
-| 1.16 | 13 complete answers; inaccurate claim corrected | UNIT + Playwright |
+Roadmap IDs and names are preserved from section B above (an earlier addendum mislabelled 1.1/1.2; corrected: **1.1 Fairer scoring**, **1.2 DKIM selector entry**). Evidence labels: LIVE, PLAYWRIGHT (MOCKED-API where stated), FIXTURE, UNIT.
 
-Backend Jest 55 suites/417 tests; frontend Jest 10/62; Playwright p2-features 4/4; builds clean.
+| ID | Roadmap name | Status after this pass | Evidence | Remaining external dependency |
+|---|---|---|---|---|
+| 1.1 | Fairer scoring | Unchanged, VERIFIED | LIVE + UNIT | – |
+| 1.2 | DKIM selector entry | Unchanged, VERIFIED | LIVE + UNIT | – |
+| 1.3 | Who sends as you | Defect fixed (shared DKIM selectors no longer create a platform) | LIVE + UNIT | – |
+| 1.4 | Sender compliance | Unchanged; alignment/unsubscribe/spam rate stay `PLATFORM_CHECK` | LIVE + UNIT | Email-platform result |
+| 1.5 | Wider blocklists | Defect fixed (non-127 DNSBL answer is `UNAVAILABLE`) | LIVE + FIXTURE | – |
+| 1.6 | Check again | Controlled-DNS test + Playwright added | LIVE (NOT_YET, persisted) + FIXTURE with real DB (FIXED, score delta, regression) + PLAYWRIGHT (MOCKED-API for the Fixed/+8 display) | Authorised disposable domain for a real FIXED |
+| 1.7 | DNS provider instructions | All 10 providers verified in the browser | PLAYWRIGHT (live report) + UNIT | – |
+| 1.8 | Exact DNS fix records | Fixes derive from the existing record | UNIT + LIVE + PLAYWRIGHT (values in delivered email) | Publication needs an authorised domain |
+| 1.9 | MX STARTTLS / TLS version / certificate (port 25) | Implemented; acceptance matrix strengthened | LIVE for blocked-port SKIPPED; FIXTURE for PASS/WARNING/FAIL/expired/untrusted/legacy-TLS/timeout | Host with outbound port 25 |
+| 1.10 | Website certificate, redirect, HSTS | Implemented; false "no redirect" on 403/429/5xx fixed | LIVE + FIXTURE + UNIT | – |
+| 1.12 | 30-day / persistent report links | Implemented, reviewed | LIVE API + FIXTURE (expired) + PLAYWRIGHT | – |
+| 1.13 | Email fixes to developer | Implemented | LIVE + PLAYWRIGHT to the local SMTP sink only | Authorisation + mailbox for real relay delivery |
+| 1.14 | SPF / DMARC / MTA-STS / TLS-RPT generators | Implemented; SPF `redirect=`-with-`all` counting defect fixed | LIVE + UNIT + PLAYWRIGHT | – |
+| 1.16 | FAQ | 13 complete answers, inaccurate claims corrected | UNIT + PLAYWRIGHT | – |
+
+Latest results: backend Jest 55 suites passed + 1 DB-gated suite skipped (437 tests); controlled-DNS recheck integration 1/1 against real PostgreSQL; backend e2e 7/7; frontend Jest 10 suites; Playwright `p2-features` + `p2-authenticated` 8/8 (twice). `next build` has since been run in an isolated copy and passed (see below).
+
+---
+
+## K. Addendum – final production-readiness pass (2026-12-11; details in `FEATURE_IMPLEMENTATION_REPORT.md` section 11)
+
+- **Builds:** backend production compile clean (scratch outDir); frontend `next build` **passed** in an isolated copy (exit 0, 23/23 pages), the running `.next` and `dist` untouched.
+- **Tests:** backend Jest **55 suites + 1 skipped / 441 passed + 1 skipped**; backend e2e 7/7; frontend Jest 10 suites / 64 passed; frontend `tsc` exit 0; frontend ESLint 0 errors. Playwright and live scripts **not re-run**.
+- **Known failing gate:** `tsc -p tsconfig.json --noEmit` (includes specs) reports 16 errors in spec/e2e files; the production build excludes them.
+- **Changes:** 1.6 now distinguishes `ALREADY_OK` from `FIXED` (no migration; `outcome` is a plain string); `TLS_CERTIFICATE` lists every not-assessed website part and exposes `coverage` FULL/PARTIAL; `.gitignore` ignores `qa-audit/sessions/`.
+- **Security review:** share links, fix-email (Reply-To, limits), SSRF guards, rate limiting and secret exposure reviewed; no defect found. Open item: QA session cookies and magic-link emails are tracked in git history (`qa-audit/sessions/`, `qa-audit/mail/`).
+- **Not declared production-ready:** external verification (section F and the feature report) is still pending, and production config was not exercised.
+
+
+## Addendum: real email infrastructure pass (2026-12-11)
+
+Full detail is in section 12 of `FEATURE_IMPLEMENTATION_REPORT.md`. Summary:
+
+- **TCP 25: BLOCKED** by upstream (ISP) filtering; all MX probes time out, `smtp.gmail.com:25` connects, Windows Firewall has no block rules. Real MX STARTTLS **not** verified.
+- **Inbound DMARC:** raw-MIME endpoint `POST /api/dmarc-inbound/email` + Cloudflare Email Worker implemented; locally verified 20/20 and live-dmarc pass. **Real reception needs a domain: blocked.**
+- **Brevo:** SMTP connect/TLS/AUTH verified, nothing sent. Test runs are now forced to loopback SMTP.
+- **Fixed:** 16 spec/e2e type errors (R4 for type errors resolved; ESLint baseline remains). Added ALREADY_OK frontend unit + Playwright tests.
+- **Results:** backend Jest 459 passed, e2e 7/7, tsc incl. specs clean, frontend Jest 68, `next build` ok, Playwright 9/9.
+- **Open:** R1 (tracked QA sessions/mail, steps in section 12.6), `IP_HASH_SECRET` unset, Gmail delivery test awaiting your address and approval.

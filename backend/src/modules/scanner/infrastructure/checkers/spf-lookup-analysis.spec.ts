@@ -105,4 +105,65 @@ describe('SpfChecker.analyzeRecord (fixture DNS)', () => {
     }).analyzeRecord('shop.co.uk', 'v=spf1 redirect=base.test');
     expect(r.totalLookupCount).toBe(2);
   });
+  it('counts a shared (diamond) include once per evaluation, as receivers do', async () => {
+    const r = await checkerFor({
+      'b.test': 'v=spf1 include:d.test -all',
+      'c.test': 'v=spf1 include:d.test -all',
+      'd.test': 'v=spf1 a -all',
+    }).analyzeRecord('shop.co.uk', 'v=spf1 include:b.test include:c.test ~all');
+    // top: 2, b: 1 (include d), d: 1 (a), c: 1 (include d), d again: 1 (a) = 6
+    expect(r.totalLookupCount).toBe(6);
+    expect(r.loopDetected).toBe(false);
+  });
+
+  it('counts a duplicated include twice (and its nested lookups twice)', async () => {
+    const r = await checkerFor({
+      'b.test': 'v=spf1 a mx -all',
+    }).analyzeRecord('shop.co.uk', 'v=spf1 include:b.test include:b.test ~all');
+    expect(r.topLevelLookupCount).toBe(2);
+    expect(r.totalLookupCount).toBe(6); // 2 includes + 2 x (a, mx)
+  });
+
+  it('flags the limit when duplicated nested includes push a record over 10', async () => {
+    const r = await checkerFor({
+      'b.test': 'v=spf1 a a a a -all',
+    }).analyzeRecord(
+      'shop.co.uk',
+      'v=spf1 include:b.test include:b.test include:b.test ~all',
+    );
+    expect(r.totalLookupCount).toBeGreaterThan(10); // evaluation stops once the limit is exceeded
+    expect(r.exceedsLimit).toBe(true);
+  });
+
+  it('detects a deep include cycle (a -> b -> c -> a) without hanging', async () => {
+    const r = await checkerFor({
+      'a.test': 'v=spf1 include:b.test -all',
+      'b.test': 'v=spf1 include:c.test -all',
+      'c.test': 'v=spf1 include:a.test -all',
+    }).analyzeRecord('shop.co.uk', 'v=spf1 include:a.test ~all');
+    expect(r.loopDetected).toBe(true);
+    expect(r.loopChain.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('ignores redirect= (and does not count it) when an all term is present', async () => {
+    const r = await checkerFor({
+      'base.test': 'v=spf1 a a a -all',
+    }).analyzeRecord('shop.co.uk', 'v=spf1 redirect=base.test -all');
+    expect(r.totalLookupCount).toBe(0);
+    const before = await checkerFor({
+      'base.test': 'v=spf1 a a a -all',
+    }).analyzeRecord(
+      'shop.co.uk',
+      'v=spf1 redirect=base.test ip4:1.2.3.4 -all',
+    );
+    expect(before.totalLookupCount).toBe(0);
+  });
+
+  it('counts include on an unresolvable nested domain as a void lookup, not a crash', async () => {
+    const r = await checkerFor({
+      'b.test': 'v=spf1 include:missing.test -all',
+    }).analyzeRecord('shop.co.uk', 'v=spf1 include:b.test ~all');
+    expect(r.voidLookupCount).toBeGreaterThanOrEqual(1);
+    expect(r.valid).toBe(true);
+  });
 });

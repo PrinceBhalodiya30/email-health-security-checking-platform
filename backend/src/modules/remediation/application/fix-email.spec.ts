@@ -157,7 +157,7 @@ describe('FixEmailService', () => {
       stepCount: 2,
     });
     const audit = (
-      prisma.audit_logs.create as jest.Mock<
+      prisma.audit_logs.create as unknown as jest.Mock<
         unknown,
         [{ data: { after: { recipientDomain: string } } }]
       >

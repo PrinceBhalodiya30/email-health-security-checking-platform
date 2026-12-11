@@ -119,7 +119,7 @@ export interface RecheckCheckResult {
   checkType: string;
   previousStatus: string | null;
   currentStatus: string;
-  outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN';
+  outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'UNKNOWN';
   previousScore: number | null;
   newScore: number | null;
   scoreDelta: number | null;

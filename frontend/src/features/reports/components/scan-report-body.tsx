@@ -505,13 +505,21 @@ function CheckRow({
   );
 }
 
-function getRecheckDisplayMeta(outcome: RecheckCheckResult['outcome']) {
+export function getRecheckDisplayMeta(outcome: RecheckCheckResult['outcome']) {
   if (outcome === 'FIXED') {
     return {
       badgeClass: 'bg-pass-container text-on-pass-container',
       badgeLabel: 'Fixed',
       bannerClass: 'border-pass/30 bg-pass-container text-on-pass-container',
       bannerTitle: 'Fixed!',
+    };
+  }
+  if (outcome === 'ALREADY_OK') {
+    return {
+      badgeClass: 'bg-pass-container text-on-pass-container',
+      badgeLabel: 'Already OK',
+      bannerClass: 'border-pass/30 bg-pass-container text-on-pass-container',
+      bannerTitle: 'Already passing.',
     };
   }
   if (outcome === 'NOT_YET') {
@@ -1400,7 +1408,7 @@ function scoreBarColor(value: number | null): string {
   return 'bg-error';
 }
 
-function extractSavedRecheckState(
+export function extractSavedRecheckState(
   history: ScanRecheckHistoryItem[],
   domain: string,
 ): {
@@ -1415,7 +1423,11 @@ function extractSavedRecheckState(
         previousStatus: item.previousStatus,
         currentStatus: item.currentStatus,
         outcome:
-          item.outcome === 'FIXED' || item.outcome === 'NOT_YET' ? item.outcome : 'UNKNOWN',
+          item.outcome === 'FIXED' ||
+          item.outcome === 'ALREADY_OK' ||
+          item.outcome === 'NOT_YET'
+            ? item.outcome
+            : 'UNKNOWN',
         previousScore: item.previousScore,
         newScore: item.newScore,
         scoreDelta: item.scoreDelta,

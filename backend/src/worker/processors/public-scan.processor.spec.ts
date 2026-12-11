@@ -101,7 +101,6 @@ describe('PublicScanProcessor', () => {
   it('skips already processed scans idempotently', async () => {
     const scan: PublicScanRecord = {
       id: 'scan-1',
-      organisationId: null,
       userId: null,
       normalizedDomain: 'example.com',
       status: 'PARTIAL',
@@ -146,7 +145,6 @@ describe('PublicScanProcessor', () => {
     const lease = new Date('2026-11-30T12:00:00.000Z');
     const scan: PublicScanRecord = {
       id: 'scan-2',
-      organisationId: null,
       userId: null,
       normalizedDomain: 'example.com',
       status: 'QUEUED',
@@ -194,7 +192,6 @@ describe('PublicScanProcessor', () => {
     const lease = new Date('2026-11-30T12:05:00.000Z');
     const runningScan: PublicScanRecord = {
       id: 'scan-retry-1',
-      organisationId: null,
       userId: null,
       normalizedDomain: 'example.com',
       status: 'RUNNING',
@@ -246,7 +243,6 @@ describe('PublicScanProcessor', () => {
   it('fences out stale worker commit when lease timestamp was superseded', async () => {
     const scan: PublicScanRecord = {
       id: 'scan-fenced',
-      organisationId: null,
       userId: null,
       normalizedDomain: 'example.com',
       status: 'QUEUED',

@@ -24,7 +24,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       },
     } as unknown as PrismaService;
 
-    (scanRecheckService.isSupportedCheckType as jest.Mock).mockReturnValue(true);
+    (scanRecheckService.isSupportedCheckType as unknown as jest.Mock).mockReturnValue(true);
     recheckSingleCheck.mockResolvedValue({ outcome: 'FIXED' });
     const service = new FixPlanService(
       prisma,
@@ -80,7 +80,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     } as unknown as PrismaService;
-    (scanRecheckService.isSupportedCheckType as jest.Mock).mockReturnValue(true);
+    (scanRecheckService.isSupportedCheckType as unknown as jest.Mock).mockReturnValue(true);
     recheckSingleCheck.mockResolvedValue({ outcome: 'FIXED' });
     const service = new FixPlanService(
       prisma,
@@ -93,6 +93,65 @@ describe('Phase 8 FixPlanService Authorisation', () => {
     ).resolves.toMatchObject({ outcome: 'FIXED' });
     expect(recheckSingleCheck).toHaveBeenCalledTimes(1);
     expect(prisma.fix_plan_steps.updateMany).toHaveBeenCalledWith({
+      where: { id: 'step-1', fix_plan_id: 'plan-1' },
+      data: { unlocked: true },
+    });
+  });
+
+  it('unlocks the step when the recheck is ALREADY_OK (check was already passing)', async () => {
+    const prisma = {
+      scans: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'scan-1',
+          user_id: 'owner-user',
+          normalized_domain: 'example.com',
+          rules_version: 'v1.1.1',
+          score_total: 59,
+          scan_checks: [
+            {
+              id: 'chk-1',
+              check_type: 'DMARC',
+              category: 'SECURITY',
+              status: 'FAIL',
+              score: 0,
+              max_score: 20,
+              summary: 'No DMARC record found.',
+              observed_value: null,
+              expected_condition: 'Published DMARC policy',
+              recommendation_code: 'ADD_DMARC_RECORD',
+              error_reason: null,
+              details: {},
+            },
+          ],
+          findings: [],
+        }),
+      },
+      fix_plans: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'plan-1',
+          fix_plan_steps: [{ id: 'step-1', step_order: 1, unlocked: false }],
+        }),
+      },
+      fix_plan_steps: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    } as unknown as PrismaService;
+    (
+      scanRecheckService.isSupportedCheckType as unknown as jest.Mock
+    ).mockReturnValue(true);
+    recheckSingleCheck.mockResolvedValue({ outcome: 'ALREADY_OK' });
+    const service = new FixPlanService(
+      prisma,
+      new FixWizardGeneratorService(),
+      scanRecheckService,
+    );
+
+    await expect(
+      service.verifyStep('scan-1', 'step-1', 'owner-user'),
+    ).resolves.toMatchObject({ outcome: 'ALREADY_OK' });
+    expect(recheckSingleCheck).toHaveBeenCalled();
+    const updateMany = jest.spyOn(prisma.fix_plan_steps, 'updateMany');
+    expect(updateMany).toHaveBeenCalledWith({
       where: { id: 'step-1', fix_plan_id: 'plan-1' },
       data: { unlocked: true },
     });

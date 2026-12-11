@@ -52,7 +52,6 @@ describe('Public Scans Use Cases', () => {
     >((input) =>
       Promise.resolve({
         id: 'scan-uuid-1',
-        organisationId: null,
         userId: null,
         normalizedDomain: input.normalizedDomain,
         status: 'QUEUED',
@@ -262,7 +261,6 @@ describe('Public Scans Use Cases', () => {
     const validToken = 'a'.repeat(64);
     const baseScan: PublicScanRecord = {
       id: 'scan-1',
-      organisationId: null,
       userId: null,
       normalizedDomain: 'example.com',
       status: 'PARTIAL',
@@ -361,7 +359,6 @@ describe('Public Scans Use Cases', () => {
     const validToken = 'b'.repeat(64);
     const queuedScan: PublicScanRecord = {
       id: 'scan-2',
-      organisationId: null,
       userId: null,
       normalizedDomain: 'example.com',
       status: 'QUEUED',
@@ -397,7 +394,8 @@ describe('Public Scans Use Cases', () => {
 
   it('returns safe report with findings, recommendations, null-score explanation, and supports revocation', async () => {
     const validToken = 'c'.repeat(64);
-    const partialScan: PublicScanRecord = {
+    // Extra legacy field on purpose: it must never appear in the public output.
+    const partialScan = {
       id: 'scan-3',
       organisationId: 'org-secret-1',
       userId: 'user-secret-1',
@@ -416,7 +414,7 @@ describe('Public Scans Use Cases', () => {
       completedAt: new Date(),
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + 60_000),
-    };
+    } as unknown as PublicScanRecord;
 
     const { repo } = makeRepo({
       findWithReportById: jest.fn().mockResolvedValue({

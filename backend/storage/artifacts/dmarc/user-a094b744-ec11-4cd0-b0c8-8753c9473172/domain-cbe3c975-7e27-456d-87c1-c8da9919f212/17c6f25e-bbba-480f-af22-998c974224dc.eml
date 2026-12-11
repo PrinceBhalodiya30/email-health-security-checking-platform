@@ -1,0 +1,27 @@
+From: noreply-dmarc-support@google.com
+To: dmarc-d0d4e8bfe60c7a9e24@dmarc-in.test
+Subject: Report Domain: dmarc-inbound-1796989992635.example.com Submitter: google.com Report-ID: <1794009600812844492>
+Date: Sat, 07 Nov 2026 23:59:59 GMT
+Message-ID: <1794009600812844492@google.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="dpboundary"
+
+--dpboundary
+Content-Type: text/plain; charset=UTF-8
+
+This is an aggregate report for dmarc-inbound-1796989992635.example.com.
+--dpboundary
+Content-Type: application/gzip; name="google.com!dmarc-inbound-1796989992635.example.com!1794009600!1794095999.xml.gz"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="google.com!dmarc-inbound-1796989992635.example.com!1794009600!1794095999.xml.gz"
+
+H4sIAAAAAAAACuVVy27bMBD8lcB38yHLtghsmJ76Be1ZoKW1TFgiCZJy4r8vZEqOXAdBkvZQoCfu
+LrnDmR1IhKeXrn04oQ/amscFJ2zxgKaytTbN4+Lnj+/LYvEkYY9Y71R1lODRWR/LDqOqVVQSrG9K
+ozqUjbVNi6SyHdBrEbBTupXGenTteVl3ylfL0LsB5FvqqGxHIoYINJ2drtC15FuRMyY2jBU8K/I8
+FxnQ122oVcTSK9OghB022sw6gKYKoBmBxFoIAXTIgc5b6Z0oZ1tdnUvX71odDjhcZTuljUwCtNnZ
+3tRLvhUbUQghss1qTfBFdW6awHgeVH3UnfRAUwAquP0lHVZw0liDQJ2EMMXBSXBVlHzQMARA7+l4
+rKwfVvssIdjeV1hqJ7koyJoTzhjhDOjrBlS2N1HmGdAUTRLxpNpexYtEHZwNOmprRirzClz4OxUC
+0CRlUJDyixZ6j0gv9HSNJuq9Rh8kHFDV6Mu9t93HhzlvAnqDp/p4KD2Gvo1h5Dh5dWzVSZ/trR/p
+6Mh7TOaCpuaBU4XkExhpCLd86NWnt/3KmCDFmmQZIzl/wy++/Y/8+vS39VEv/xLw1wxeEUY4XxHx
+hr3rP3R3r3Q7F5zyf9Pd3hyNfTbLgKZGP/7xfxt44v+Ok18Aedc1en3YfgFZeo1jCQcAAA==
+--dpboundary--

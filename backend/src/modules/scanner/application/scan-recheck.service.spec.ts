@@ -93,6 +93,59 @@ describe('ScanRecheckService', () => {
     expect(res.scoreDelta).toBe(41);
   });
 
+  it('returns ALREADY_OK (not FIXED) when the check passed in the original scan and still passes', async () => {
+    const dmarcChecker: DomainChecker = {
+      checkType: 'DMARC',
+      execute: jest.fn().mockResolvedValue({
+        checkType: 'DMARC',
+        category: 'SECURITY',
+        logicalStatus: 'PASS',
+        severity: 'LOW',
+        observedValue: 'v=DMARC1; p=reject; rua=mailto:dmarc@example.com',
+        expectedCondition: 'Valid DMARC record',
+        evidence: { policy: 'reject' },
+        source: 'dns',
+        observedAt: new Date(),
+        explanation: 'DMARC policy is p=reject.',
+        recommendationCode: null,
+        errorReason: null,
+        checkerVersion: '1.0.0',
+        dnsRecords: [],
+      }),
+    };
+    const { prisma, create } = createPrismaMock();
+    const service = new ScanRecheckService(
+      [dmarcChecker],
+      {} as DkimChecker,
+      new ScoringService(),
+      prisma,
+    );
+    const res = await service.recheckSingleCheck({
+      scanId: 'scan-1',
+      domain: 'example.com',
+      checkType: 'DMARC',
+      rulesVersion: 'v1.1.1',
+      previousScoreTotal: 90,
+      previousChecks: [
+        {
+          checkType: 'DMARC',
+          category: 'SECURITY',
+          status: 'PASS',
+          observedValue: 'v=DMARC1; p=reject',
+          expectedCondition: null,
+          recommendationCode: null,
+          errorReason: null,
+          evidenceSummary: null,
+        },
+      ],
+    });
+    expect(res.outcome).toBe('ALREADY_OK');
+    expect(res.currentStatus).toBe('PASS');
+    expect(create).toHaveBeenCalledTimes(1);
+    const persisted = create.mock.calls[0][0];
+    expect(persisted.data.outcome).toBe('ALREADY_OK');
+  });
+
   it('returns NOT_YET when DMARC is still missing', async () => {
     const dmarcChecker: DomainChecker = {
       checkType: 'DMARC',

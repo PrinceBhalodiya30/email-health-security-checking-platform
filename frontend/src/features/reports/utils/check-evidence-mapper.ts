@@ -1024,9 +1024,17 @@ function mapTlsCertificateEvidence(
     if (header) rows.push({ label: "HSTS header", value: header, monospace: true });
   }
   if (mail) {
+    const mailHostList = Array.isArray(mail.hosts) ? mail.hosts : [];
+    const mailSkipped = mailHostList.filter(
+      (item) => asRecord(item)?.status === "SKIPPED",
+    ).length;
+    const mailLabel =
+      mail.overall === "PASS" && mailSkipped > 0
+        ? `Pass (partial: ${mailHostList.length - mailSkipped} of ${mailHostList.length} assessed)`
+        : describeProbeStatus(mail.overall);
     rows.push({
       label: "Mail-server TLS (port 25)",
-      value: `${describeProbeStatus(mail.overall)} - ${asString(mail.note) ?? ""}`.trim(),
+      value: `${mailLabel} - ${asString(mail.note) ?? ""}`.trim(),
       highlight:
         mail.overall === "FAIL" ? "error" : mail.overall === "WARNING" ? "warn" : undefined,
     });
@@ -1058,6 +1066,16 @@ function mapTlsCertificateEvidence(
           h.status === "FAIL" ? "error" : h.status === "WARNING" ? "warn" : undefined,
       });
     }
+  }
+  const skippedParts = Array.isArray(ev.skippedParts)
+    ? ev.skippedParts.filter((p): p is string => typeof p === "string")
+    : [];
+  if (skippedParts.length > 0) {
+    rows.push({
+      label: "Not assessed",
+      value: skippedParts.join("; "),
+      highlight: "warn",
+    });
   }
   return rows;
 }

@@ -34,7 +34,12 @@ export interface RecheckCheckResult {
   checkType: string;
   previousStatus: string | null;
   currentStatus: string;
-  outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN';
+  /**
+   * FIXED: failing/warning before, passes now. ALREADY_OK: it already passed in
+   * the original scan and still does (nothing was fixed). NOT_YET: still not
+   * passing. UNKNOWN: could not be assessed.
+   */
+  outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'UNKNOWN';
   previousScore: number | null;
   newScore: number | null;
   scoreDelta: number | null;
@@ -221,14 +226,21 @@ export class ScanRecheckService {
       Boolean(freshResult.observedValue?.trim()) ||
       Object.keys(freshResult.evidence).length > 0 ||
       freshResult.dnsRecords.length > 0;
-    let outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN' = 'NOT_YET';
+    let outcome: RecheckCheckResult['outcome'] = 'NOT_YET';
     if (
       freshResult.logicalStatus === 'ERROR' ||
       freshResult.logicalStatus === 'NOT_ASSESSED'
     ) {
       outcome = 'UNKNOWN';
     } else if (freshResult.logicalStatus === 'PASS') {
-      outcome = hasEvidence ? 'FIXED' : 'UNKNOWN';
+      if (!hasEvidence) {
+        outcome = 'UNKNOWN';
+      } else {
+        outcome =
+          mapDbStatusToLogical(previousCheck.status) === 'PASS'
+            ? 'ALREADY_OK'
+            : 'FIXED';
+      }
     }
 
     const scoreDelta =

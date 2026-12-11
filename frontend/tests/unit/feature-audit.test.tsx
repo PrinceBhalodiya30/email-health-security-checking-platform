@@ -290,3 +290,33 @@ describe('1.16 FAQ', () => {
     }
   });
 });
+
+describe('TLS_CERTIFICATE evidence is never presented as a complete PASS when parts were skipped', () => {
+  const host = (status: string) => ({ host: 'mx.example.com', status, skippedReason: status === 'SKIPPED' ? 'port 25 blocked' : null });
+  it('labels a partly assessed mail result as partial and lists what was not assessed', () => {
+    const rows = mapCheckEvidence('TLS_CERTIFICATE', {
+      website: { host: 'example.com', certificate: { status: 'PASS', detail: 'ok' } },
+      mailServers: {
+        overall: 'PASS',
+        note: '1 of 3 mail server(s) could be assessed; the rest were skipped.',
+        hosts: [host('PASS'), host('SKIPPED'), host('SKIPPED')],
+      },
+      skippedParts: ['mail-server STARTTLS for 2 of 3 mail server(s) (skipped)'],
+    });
+    const mail = rows?.find((r) => r.label === 'Mail-server TLS (port 25)');
+    expect(mail?.value).toContain('Pass (partial: 1 of 3 assessed)');
+    const notAssessed = rows?.find((r) => r.label === 'Not assessed');
+    expect(notAssessed?.value).toContain('2 of 3 mail server(s)');
+    expect(notAssessed?.highlight).toBe('warn');
+  });
+
+  it('shows an all-skipped mail result as skipped, not as a pass or a failure', () => {
+    const rows = mapCheckEvidence('TLS_CERTIFICATE', {
+      mailServers: { overall: 'SKIPPED', note: 'not a failure', hosts: [host('SKIPPED')] },
+      skippedParts: ['mail-server STARTTLS (skipped)'],
+    });
+    const mail = rows?.find((r) => r.label === 'Mail-server TLS (port 25)');
+    expect(mail?.value).not.toMatch(/^Pass/);
+    expect(mail?.highlight).toBeUndefined();
+  });
+});

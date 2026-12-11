@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -119,6 +120,33 @@ export class DmarcController {
 @Controller('dmarc-inbound')
 export class DmarcInboundController {
   constructor(private readonly dmarcService: DmarcService) {}
+
+  @Post('email')
+  @HttpCode(202)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary:
+      'Receive a raw MIME message from the Cloudflare Email Worker (shared-secret authenticated)',
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+    }),
+  )
+  async receiveEmail(
+    @Headers('x-domainpulse-inbound-secret') secret: string | undefined,
+    @Headers('x-domainpulse-envelope-to') recipient: string | undefined,
+    @UploadedFile() file: UploadedReportFile | undefined,
+  ) {
+    if (!secret) {
+      throw new BadRequestException('Inbound webhook secret is required.');
+    }
+    if (!recipient) {
+      throw new BadRequestException('Envelope recipient is required.');
+    }
+    if (!file) throw new BadRequestException('A raw message is required.');
+    return this.dmarcService.uploadInboundEmail(secret, recipient, file);
+  }
 
   @Post(':domainId')
   @ApiConsumes('multipart/form-data')

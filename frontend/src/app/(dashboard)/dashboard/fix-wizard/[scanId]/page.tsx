@@ -100,7 +100,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   const verifyStep = useMutation({
     mutationFn: (stepId: string) =>
       apiRequest<{
-        outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN';
+        outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'UNKNOWN';
         currentStatus: string;
         summary: string;
       }>(`/fix-plans/by-scan/${scanId}/steps/${stepId}/verify`, {
@@ -112,12 +112,14 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
     },
     onSuccess: (result) => {
       setStepErr(null);
+      const outcomeMessages: Record<string, string> = {
+        FIXED: 'The DNS check passed with fresh evidence.',
+        ALREADY_OK: 'This check was already passing, so nothing needed fixing.',
+        NOT_YET: 'The DNS change is not visible yet.',
+      };
       setStepStatusMsg(
-        result.outcome === 'FIXED'
-          ? 'The DNS check passed with fresh evidence.'
-          : result.outcome === 'NOT_YET'
-            ? 'The DNS change is not visible yet.'
-            : 'We could not confirm the change. See the verification details.',
+        outcomeMessages[result.outcome] ??
+          'We could not confirm the change. See the verification details.',
       );
       void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
     },
@@ -160,25 +162,28 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   } else {
     planContent = (
       <div className="space-y-4">
-        {steps.map((step) => (
-          <Card key={step.id}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[12px] font-bold text-primary">
-                    STEP {step.stepOrder}
-                  </span>
-                  {step.timing && (
-                    <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-on-surface-muted">
-                      {step.timing}
+        {steps.map((step) => {
+          let stepBadgeStatus: 'PASS' | 'INFO' | 'WARN' = 'WARN';
+          if (step.technicallyVerified) {
+            stepBadgeStatus = 'PASS';
+          } else if (step.userConfirmed) {
+            stepBadgeStatus = 'INFO';
+          }
+          return (
+            <Card key={step.id}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[12px] font-bold text-primary">
+                      STEP {step.stepOrder}
                     </span>
-                  )}
-                  <StatusBadge
-                    status={
-                      step.technicallyVerified ? 'PASS' : step.userConfirmed ? 'INFO' : 'WARN'
-                    }
-                  />
-                </div>
+                    {step.timing && (
+                      <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-on-surface-muted">
+                        {step.timing}
+                      </span>
+                    )}
+                    <StatusBadge status={stepBadgeStatus} />
+                  </div>
                 <h3 className="mt-1.5 text-[16px] font-semibold text-on-surface">{step.title}</h3>
                 {step.location && (
                   <p className="mt-0.5 font-mono text-[12px] text-on-surface-muted">
@@ -321,8 +326,9 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                 </button>
               </div>
             )}
-          </Card>
-        ))}
+            </Card>
+          );
+        })}
       </div>
     );
   }

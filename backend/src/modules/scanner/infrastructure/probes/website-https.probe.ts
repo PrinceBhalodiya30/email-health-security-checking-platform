@@ -129,7 +129,8 @@ function readHead(socket: net.Socket, timeoutMs: number): Promise<HttpHead> {
     const onClose = () =>
       done(() => {
         const head = parseHttpHead(buffer);
-        head ? resolve(head) : reject(new Error('Connection closed'));
+        if (head) resolve(head);
+        else reject(new Error('Connection closed'));
       });
     const timer = setTimeout(
       () => done(() => reject(new Error('Timed out waiting for response'))),
@@ -213,7 +214,7 @@ async function probeHttps(
     });
     s.once('error', (error) => {
       clearTimeout(timer);
-      reject(error);
+      reject(error instanceof Error ? error : new Error(String(error)));
     });
   });
 
@@ -355,7 +356,7 @@ export function evaluateRedirect(
   const location = head.headers.location ?? null;
   const isRedirect = [301, 302, 303, 307, 308].includes(head.statusCode);
   if (isRedirect && location) {
-    let target: URL | null = null;
+    let target: URL | null;
     try {
       target = new URL(location, `http://${host}/`);
     } catch {
@@ -379,6 +380,19 @@ export function evaluateRedirect(
       httpStatus: head.statusCode,
       location,
       permanent: null,
+    };
+  }
+  // A blocked/throttled/erroring answer (WAF bot challenge, rate limit, outage) says nothing
+  // about whether the site redirects real visitors, so it must not be reported as "no redirect".
+  if (
+    [401, 403, 407, 429].includes(head.statusCode) ||
+    head.statusCode >= 500
+  ) {
+    return {
+      ...notAssessedRedirect(
+        `The server answered the plain-HTTP check with status ${head.statusCode} (often bot protection or an outage), so the HTTP-to-HTTPS redirect could not be assessed.`,
+      ),
+      httpStatus: head.statusCode,
     };
   }
   return {

@@ -60,6 +60,7 @@ interface VerifyResponse {
 
 interface MonitoringStatus {
   enabled: boolean;
+  monitoringDomainId?: string;
   active: boolean;
   status?: string;
   intervalHours?: number;
@@ -747,7 +748,14 @@ function MonitoringControlCard({
         </pre>
       )}
 
-      {mon?.enabled && (
+      {mon?.status === "INACTIVE" && mon.monitoringDomainId && (
+        <p className="mt-4 text-[12px] text-on-surface-muted">
+          Monitoring is disabled. Saved results and schedule are kept and
+          resume when you enable it again.
+        </p>
+      )}
+
+      {(mon?.enabled || mon?.monitoringDomainId) && (
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div className="rounded-lg bg-surface-subtle p-3">
             <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
@@ -1792,7 +1800,7 @@ function DomainDetailContent({
   });
 
   useEffect(() => {
-    if (monitoringQuery.data?.enabled && monitoringQuery.data.intervalHours) {
+    if (monitoringQuery.data?.intervalHours) {
       setMonitorIntervalHours(monitoringQuery.data.intervalHours);
     }
   }, [monitoringQuery.data]);
@@ -1934,8 +1942,24 @@ function DomainDetailContent({
       setActionErr(null);
       setActionMsg(null);
     },
-    onSuccess: () => {
+    onSuccess: (data, variables) => {
       setActionErr(null);
+      const next = (data as { nextScanAt?: string | null } | undefined)
+        ?.nextScanAt;
+      const nextText = next
+        ? ` Next check: ${new Date(next).toLocaleString()}.`
+        : "";
+      const messages: Record<MonitorAction, string> = {
+        enable: "Monitoring enabled.",
+        resume: "Monitoring resumed.",
+        pause: "Monitoring paused.",
+        disable:
+          "Monitoring disabled. Your history and schedule are saved and will be restored when you enable it again.",
+        updateSchedule: `Check interval updated to every ${variables.intervalHours}h.`,
+      };
+      setActionMsg(
+        `${messages[variables.action]}${variables.action === "disable" ? "" : nextText}`,
+      );
       void queryClient.invalidateQueries({
         queryKey: ["monitoring", userId, domainId],
       });

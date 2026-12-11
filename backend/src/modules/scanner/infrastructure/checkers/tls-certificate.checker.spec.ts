@@ -130,6 +130,75 @@ describe('TlsCertificateChecker', () => {
       expect(result.explanation).toContain('mail-server STARTTLS (skipped)');
     });
 
+    it('never presents a partly-skipped mail assessment as a complete PASS', async () => {
+      const { checker } = makeChecker({
+        website: () => Promise.resolve(goodWebsite),
+        mxHost: (host) =>
+          Promise.resolve(
+            host === 'mx1.example.com'
+              ? {
+                  ...skippedMx(host),
+                  status: 'PASS' as const,
+                  skippedReason: null,
+                  startTlsOffered: true,
+                  tlsVersion: 'TLSv1.3',
+                }
+              : skippedMx(host),
+          ),
+      });
+      const result = await checker.execute(ctx);
+      expect(result.logicalStatus).toBe('PASS');
+      expect(result.evidence.skippedParts).toEqual([
+        'mail-server STARTTLS for 2 of 3 mail server(s) (skipped)',
+      ]);
+      expect(result.explanation).toContain('Not assessed');
+    });
+
+    it('lists a website redirect that could not be assessed (e.g. WAF 403) as not assessed, with PARTIAL coverage', async () => {
+      const { checker } = makeChecker({
+        website: () =>
+          Promise.resolve({
+            ...goodWebsite,
+            redirect: {
+              status: 'NOT_ASSESSED' as const,
+              detail: 'Answered 403 to the plain-HTTP check.',
+              httpStatus: 403,
+              location: null,
+              permanent: null,
+            },
+          }),
+        mxHost: (host) => Promise.resolve(skippedMx(host)),
+      });
+      const result = await checker.execute(ctx);
+      expect(result.logicalStatus).toBe('PASS');
+      expect(result.evidence.coverage).toBe('PARTIAL');
+      expect(result.evidence.skippedParts).toEqual(
+        expect.arrayContaining([
+          'HTTP-to-HTTPS redirect (not assessed)',
+          'mail-server STARTTLS (skipped)',
+        ]),
+      );
+      expect(result.explanation).toContain('Not assessed');
+    });
+
+    it('reports FULL coverage only when every part was assessed', async () => {
+      const { checker } = makeChecker({
+        website: () => Promise.resolve(goodWebsite),
+        mxHost: (host) =>
+          Promise.resolve({
+            ...skippedMx(host),
+            status: 'PASS' as const,
+            skippedReason: null,
+            startTlsOffered: true,
+            tlsVersion: 'TLSv1.3',
+          }),
+      });
+      const result = await checker.execute(ctx);
+      expect(result.logicalStatus).toBe('PASS');
+      expect(result.evidence.coverage).toBe('FULL');
+      expect(result.evidence.skippedParts).toEqual([]);
+    });
+
     it('WARNs for missing redirect and HSTS, with redirect taking priority', async () => {
       const { checker } = makeChecker({
         website: () =>
