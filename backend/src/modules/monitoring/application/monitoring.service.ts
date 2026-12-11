@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
@@ -28,6 +32,10 @@ import {
   MonitoringChangeDetectorService,
 } from './monitoring-change-detector.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+/** Shortest allowed cadence: each run performs many external DNS/TLS probes. */
+export const ALLOWED_INTERVAL_HOURS = [6, 12, 24, 72, 168] as const;
+/** Minimum gap between two manual "Check now" runs of the same domain. */
+const MIN_MANUAL_RUN_GAP_MS = 5 * 60 * 1000;
 
 /**
  * Normalised, de-duplicated nameserver list from a persisted scan summary
@@ -102,11 +110,7 @@ export class MonitoringService {
             active: true,
             status: initialStatus,
             interval_hours: effectiveInterval,
-            next_scan_at: this.resolveNextScanAt(
-              existing,
-              effectiveInterval,
-              now,
-            ),
+            next_scan_at: this.planNextRun(existing, effectiveInterval, now),
             suspended_at: null,
             suspended_reason: null,
           },
@@ -212,7 +216,7 @@ export class MonitoringService {
         status: nextStatus,
         ...(active
           ? {
-              next_scan_at: this.resolveNextScanAt(
+              next_scan_at: this.planNextRun(
                 existing,
                 existing.interval_hours,
                 new Date(),
@@ -255,28 +259,24 @@ export class MonitoringService {
         'Monitoring is not configured for this domain.',
       );
     }
-
     if (existing.status === 'INACTIVE') {
       throw new NotFoundException(
         'Monitoring is disabled for this domain. Enable it first.',
       );
     }
 
-    const now = new Date();
     const updated = await this.prisma.monitoring_domains.update({
       where: { id: existing.id },
       data: {
         interval_hours: intervalHours,
-        // Only an active monitor has a live schedule to rebase. The new
-        // cadence counts from the last completed scan, so the change never
-        // silently pushes the next run a whole new interval into the future.
+        // Only an active monitor has a live schedule to move. A paused one
+        // recomputes when it is resumed.
         ...(existing.active && intervalHours !== existing.interval_hours
           ? {
-              next_scan_at: this.resolveNextScanAt(
+              next_scan_at: this.planNextRun(
                 existing,
                 intervalHours,
-                now,
-                true,
+                new Date(),
               ),
             }
           : {}),
@@ -295,6 +295,88 @@ export class MonitoringService {
     });
 
     return this.mapMonitoringRecord(updated);
+  }
+
+  /**
+   * Starts a check right now without changing the configured schedule. The
+   * result is stored like any scheduled run; the next scheduled time is then
+   * counted from this run.
+   */
+  async runMonitoringNow(domainId: string, userId: string) {
+    await this.domainVerification.assertDomainVerified(domainId, userId);
+    await this.assertManagedDomain(domainId, userId, true);
+    const existing = await this.prisma.monitoring_domains.findFirst({
+      where: { domain_id: domainId, user_id: userId },
+    });
+    if (!existing || existing.status === 'INACTIVE') {
+      throw new NotFoundException(
+        'Monitoring is not enabled for this domain. Enable it first.',
+      );
+    }
+    if (!existing.active || existing.status === 'PAUSED') {
+      throw new BadRequestException(
+        'Resume monitoring before running a check.',
+      );
+    }
+
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - MIN_MANUAL_RUN_GAP_MS);
+    // Atomic claim: two concurrent clicks cannot both pass the throttle.
+    const claimed = await this.prisma.monitoring_domains.updateMany({
+      where: {
+        id: existing.id,
+        OR: [
+          { last_manual_run_at: null },
+          { last_manual_run_at: { lt: cutoff } },
+        ],
+      },
+      data: { last_manual_run_at: now },
+    });
+    if (claimed.count === 0) {
+      throw new HttpException(
+        'A check was started recently. Please wait a few minutes before running another.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const idempotencyKey = `monitor-manual-${existing.id}-${now.getTime()}`;
+    try {
+      await this.monitoringQueue.add(
+        MONITORING_JOBS.RUN_DOMAIN_CHECK,
+        {
+          monitoringDomainId: existing.id,
+          domainId: existing.domain_id,
+          userId: existing.user_id,
+          domain: existing.name,
+          correlationId: randomUUID(),
+          idempotencyKey,
+          requestedAt: now.toISOString(),
+        },
+        { jobId: idempotencyKey },
+      );
+    } catch (error) {
+      await this.prisma.monitoring_domains.update({
+        where: { id: existing.id },
+        data: { last_manual_run_at: existing.last_manual_run_at },
+      });
+      this.logger.warn(
+        `Failed to enqueue manual monitoring run for domain=${existing.name}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      throw new ServiceUnavailableException(
+        'Could not start the check right now. Please try again shortly.',
+      );
+    }
+
+    await this.prisma.audit_logs.create({
+      data: {
+        actor_user_id: userId,
+        action: 'monitoring.run_now',
+        entity_type: 'monitoring_domain',
+        entity_id: existing.id,
+      },
+    });
+
+    return { queued: true as const, requestedAt: now.toISOString() };
   }
 
   async disableMonitoring(domainId: string, userId: string) {
@@ -1617,12 +1699,12 @@ export class MonitoringService {
   }
 
   /**
-   * Next run for a monitor that is (re)activated or has its interval changed.
-   * - Interval changed: count from the last completed scan; if that moment has
-   *   already passed the monitor is genuinely overdue and runs now.
-   * - Otherwise keep the saved time when it is still in the future, else now.
+   * Next run for a monitor that is (re)activated or whose interval changes.
+   * - Interval unchanged: keep the saved time when still in the future,
+   *   otherwise it is overdue and runs now (once, not once per missed slot).
+   * - Interval changed: count from the last completed scan (overdue -> now).
    */
-  private resolveNextScanAt(
+  private planNextRun(
     existing: {
       next_scan_at: Date | null;
       last_scanned_at: Date | null;
@@ -1630,9 +1712,8 @@ export class MonitoringService {
     },
     intervalHours: number,
     now: Date,
-    rebase = intervalHours !== existing.interval_hours,
   ): Date {
-    if (rebase && existing.last_scanned_at) {
+    if (intervalHours !== existing.interval_hours && existing.last_scanned_at) {
       const candidate = new Date(
         existing.last_scanned_at.getTime() + intervalHours * 3600 * 1000,
       );

@@ -21,7 +21,10 @@ import {
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
-import { MonitoringService } from '../application/monitoring.service';
+import {
+  ALLOWED_INTERVAL_HOURS,
+  MonitoringService,
+} from '../application/monitoring.service';
 
 class UpdateLookalikeStatusDto {
   @IsIn(['NEW', 'REVIEWED', 'DISMISSED', 'REPORTED', 'TAKEN_DOWN'])
@@ -30,12 +33,12 @@ class UpdateLookalikeStatusDto {
 
 class EnableMonitoringDto {
   @IsOptional()
-  @IsIn([12, 24, 72, 168])
+  @IsIn([...ALLOWED_INTERVAL_HOURS])
   intervalHours?: number;
 }
 
 class UpdateMonitoringScheduleDto {
-  @IsIn([12, 24, 72, 168])
+  @IsIn([...ALLOWED_INTERVAL_HOURS])
   intervalHours!: number;
 }
 
@@ -77,6 +80,18 @@ export class MonitoringController {
       ctx.userId,
       dto.intervalHours,
     );
+  }
+
+  @Post('run-now')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Queue a monitoring check immediately (throttled per domain)',
+  })
+  async runNow(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.monitoringService.runMonitoringNow(domainId, ctx.userId);
   }
 
   @Post('pause')

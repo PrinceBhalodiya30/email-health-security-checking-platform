@@ -21,6 +21,14 @@ import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
+import {
+  MonitoringScheduleEditor,
+  ScheduleDraft,
+  defaultScheduleDraft,
+  describeSchedule,
+  scheduleDraftFromStatus,
+  toSchedulePayload,
+} from "@/features/protection/components/monitoring-schedule-editor";
 import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
@@ -538,8 +546,8 @@ function MonitoringActionControls({
   mon,
   isMonitorPending,
   isPreflightPending,
-  intervalHours,
-  onIntervalChange,
+  schedule,
+  onScheduleChange,
   onPreflight,
   onMonitorAction,
 }: Readonly<{
@@ -548,8 +556,8 @@ function MonitoringActionControls({
   mon: MonitoringStatus | undefined;
   isMonitorPending: boolean;
   isPreflightPending: boolean;
-  intervalHours: number;
-  onIntervalChange: (hours: number) => void;
+  schedule: ScheduleDraft;
+  onScheduleChange: (next: ScheduleDraft) => void;
   onPreflight: () => void;
   onMonitorAction: (action: MonitorAction) => void;
 }>) {
@@ -575,18 +583,12 @@ function MonitoringActionControls({
   if (!mon?.enabled) {
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="Monitoring check interval"
-          value={intervalHours}
-          onChange={(e) => onIntervalChange(Number(e.target.value))}
+        <MonitoringScheduleEditor
+          draft={schedule}
+          onChange={onScheduleChange}
           disabled={isMonitorPending}
-          className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
-        >
-          <option value={12}>Every 12 hours</option>
-          <option value={24}>Every 24 hours</option>
-          <option value={72}>Every 3 days</option>
-          <option value={168}>Weekly (7 days)</option>
-        </select>
+          intervalLabel="Monitoring check interval"
+        />
         <Button
           size="sm"
           variant="secondary"
@@ -607,29 +609,46 @@ function MonitoringActionControls({
     );
   }
 
+  // Changing the frequency counts from the last completed check, never from
+  // "now", so the saved next-check time is predictable.
+  let scheduleHint: string | null = null;
+  if (mon.active && schedule.intervalHours !== (mon.intervalHours ?? 24)) {
+    const base = mon.lastScannedAt ? new Date(mon.lastScannedAt) : null;
+    const candidate = base
+      ? new Date(base.getTime() + schedule.intervalHours * 3600 * 1000)
+      : null;
+    scheduleHint =
+      candidate && candidate.getTime() > Date.now()
+        ? `After saving, the next check will be ${candidate.toLocaleString()} (last check + ${describeSchedule(schedule).toLowerCase()}).`
+        : "After saving, the next check will run on the next worker cycle because the new frequency is already due.";
+  } else if (mon.active && mon.nextScanAt) {
+    scheduleHint = `Next check: ${new Date(mon.nextScanAt).toLocaleString()}.`;
+  }
+
   const action = mon.active ? "pause" : "resume";
   const ActionIcon = mon.active ? Pause : Play;
   const actionLabel = mon.active ? "Pause" : "Resume";
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select
-        aria-label="Update monitoring check interval"
-        value={intervalHours}
-        onChange={(e) => onIntervalChange(Number(e.target.value))}
+      <MonitoringScheduleEditor
+        draft={schedule}
+        onChange={onScheduleChange}
         disabled={isMonitorPending}
-        className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
-      >
-        <option value={12}>Every 12 hours</option>
-        <option value={24}>Every 24 hours</option>
-        <option value={72}>Every 3 days</option>
-        <option value={168}>Weekly (7 days)</option>
-      </select>
+        intervalLabel="Update monitoring check interval"
+      />
       <Button
         size="sm"
         variant="secondary"
         onClick={() => onMonitorAction("updateSchedule")}
-        disabled={isMonitorPending}
+        disabled={
+          isMonitorPending || schedule.intervalHours === (mon.intervalHours ?? 24)
+        }
+        title={
+          schedule.intervalHours === (mon.intervalHours ?? 24)
+            ? "Pick a different frequency to update the schedule"
+            : undefined
+        }
       >
         Update Schedule
       </Button>
@@ -642,6 +661,16 @@ function MonitoringActionControls({
         <ActionIcon className="h-3.5 w-3.5" />
         <span>{actionLabel}</span>
       </Button>
+      {mon.active && (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onMonitorAction("runNow")}
+          disabled={isMonitorPending}
+        >
+          Check Now
+        </Button>
+      )}
       <Button
         size="sm"
         variant="secondary"
@@ -650,6 +679,11 @@ function MonitoringActionControls({
       >
         Disable
       </Button>
+      {scheduleHint && (
+        <p className="w-full text-[11px] text-on-surface-muted">
+          {scheduleHint}
+        </p>
+      )}
       <ConfirmDialog
         open={confirmDisableOpen}
         title="Disable continuous monitoring?"
@@ -667,12 +701,18 @@ function MonitoringActionControls({
   );
 }
 
+interface MonitorNotice {
+  kind: "success" | "error";
+  text: string;
+}
+
 type MonitorAction =
   | "enable"
   | "pause"
   | "resume"
   | "disable"
-  | "updateSchedule";
+  | "updateSchedule"
+  | "runNow";
 
 function MonitoringControlCard({
   isVerified,
@@ -683,8 +723,10 @@ function MonitoringControlCard({
   isMonitorPending,
   isPreflightPending,
   preflightResult,
-  intervalHours,
-  onIntervalChange,
+  schedule,
+  notice,
+  checkInProgress,
+  onScheduleChange,
   onPreflight,
   onMonitorAction,
 }: Readonly<{
@@ -696,8 +738,10 @@ function MonitoringControlCard({
   isMonitorPending: boolean;
   isPreflightPending: boolean;
   preflightResult: Record<string, unknown> | null;
-  intervalHours: number;
-  onIntervalChange: (hours: number) => void;
+  schedule: ScheduleDraft;
+  notice: MonitorNotice | null;
+  checkInProgress: boolean;
+  onScheduleChange: (next: ScheduleDraft) => void;
   onPreflight: () => void;
   onMonitorAction: (action: MonitorAction) => void;
 }>) {
@@ -733,14 +777,38 @@ function MonitoringControlCard({
           mon={mon}
           isMonitorPending={isMonitorPending}
           isPreflightPending={isPreflightPending}
-          intervalHours={intervalHours}
-          onIntervalChange={onIntervalChange}
+          schedule={schedule}
+          onScheduleChange={onScheduleChange}
           onPreflight={onPreflight}
           onMonitorAction={onMonitorAction}
         />
       </div>
 
       {statusMessage}
+
+      {checkInProgress && (
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-4 text-[13px] text-on-surface-muted"
+        >
+          Check in progress… results will appear here automatically.
+        </p>
+      )}
+
+      {notice && (
+        <div
+          role={notice.kind === "error" ? "alert" : "status"}
+          aria-live="polite"
+          className={
+            notice.kind === "error"
+              ? "mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+              : "mt-4 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+          }
+        >
+          {notice.text}
+        </div>
+      )}
 
       {preflightResult && (
         <pre className="mt-4 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-3 font-mono text-[12px] text-on-surface">
@@ -765,7 +833,7 @@ function MonitoringControlCard({
               {getMonitoringStatusLabel(mon)}
             </p>
             <p className="mt-0.5 text-[11px] text-on-surface-muted">
-              Every {mon.intervalHours ?? 24}h
+              {describeSchedule(mon)}
               {mon.consecutiveFailures
                 ? ` · ${mon.consecutiveFailures} failures`
                 : ""}
@@ -1747,7 +1815,18 @@ function DomainDetailContent({
     string,
     unknown
   > | null>(null);
-  const [monitorIntervalHours, setMonitorIntervalHours] = useState(24);
+  const [monitorNotice, setMonitorNotice] = useState<MonitorNotice | null>(
+    null,
+  );
+  const [monitorSchedule, setMonitorSchedule] = useState<ScheduleDraft>(
+    defaultScheduleDraft,
+  );
+
+  useEffect(() => {
+    if (!monitorNotice) return;
+    const timer = setTimeout(() => setMonitorNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [monitorNotice]);
 
   useEffect(() => {
     if (!actionMsg) return;
@@ -1793,15 +1872,64 @@ function DomainDetailContent({
       ),
   });
 
+  // A manual or first check runs in the worker, so the result is not ready
+  // when the request returns. Poll until the monitor reports a new scan.
+  const [pendingCheck, setPendingCheck] = useState<{
+    since: number;
+    previousScannedAt: string | null;
+  } | null>(null);
+
   const monitoringQuery = useQuery({
     queryKey: ["monitoring", userId, domainId],
     queryFn: () =>
       apiRequest<MonitoringStatus>(`/domains/${domainId}/monitoring`),
+    refetchInterval: pendingCheck ? 3000 : false,
   });
 
   useEffect(() => {
-    if (monitoringQuery.data?.intervalHours) {
-      setMonitorIntervalHours(monitoringQuery.data.intervalHours);
+    if (!pendingCheck) return;
+    const lastScannedAt = monitoringQuery.data?.lastScannedAt ?? null;
+    if (lastScannedAt && lastScannedAt !== pendingCheck.previousScannedAt) {
+      setPendingCheck(null);
+      for (const key of [
+        "monitoring-history",
+        "monitoring-findings",
+        "monitoring-lookalikes",
+        "domain",
+        "domain-alerts",
+      ]) {
+        void queryClient.invalidateQueries({
+          queryKey: [key, userId, domainId],
+        });
+      }
+      const score = monitoringQuery.data?.currentScore;
+      setMonitorNotice({
+        kind: "success",
+        text:
+          score !== null && score !== undefined
+            ? `Check finished. Latest score: ${score}/100 (${monitoringQuery.data?.currentGrade ?? "—"}).`
+            : "Check finished, but the scan did not produce a score. See history for details.",
+      });
+    } else if (Date.now() - pendingCheck.since > 180_000) {
+      setPendingCheck(null);
+      setMonitorNotice({
+        kind: "error",
+        text: "The check is taking longer than expected. Make sure the worker is running, then refresh in a minute.",
+      });
+    }
+    // dataUpdatedAt changes on every poll, so the timeout is also evaluated.
+  }, [
+    pendingCheck,
+    monitoringQuery.data,
+    monitoringQuery.dataUpdatedAt,
+    queryClient,
+    userId,
+    domainId,
+  ]);
+
+  useEffect(() => {
+    if (monitoringQuery.data?.monitoringDomainId) {
+      setMonitorSchedule(scheduleDraftFromStatus(monitoringQuery.data));
     }
   }, [monitoringQuery.data]);
 
@@ -1915,10 +2043,10 @@ function DomainDetailContent({
   const monitorAction = useMutation({
     mutationFn: ({
       action,
-      intervalHours,
+      schedule,
     }: {
       action: MonitorAction;
-      intervalHours?: number;
+      schedule?: ScheduleDraft;
     }) => {
       if (action === "disable") {
         return apiRequest(`/domains/${domainId}/monitoring`, {
@@ -1928,19 +2056,25 @@ function DomainDetailContent({
       if (action === "updateSchedule") {
         return apiRequest(`/domains/${domainId}/monitoring`, {
           method: "PATCH",
-          body: { intervalHours },
+          body: schedule ? toSchedulePayload(schedule) : {},
+        });
+      }
+      if (action === "runNow") {
+        return apiRequest(`/domains/${domainId}/monitoring/run-now`, {
+          method: "POST",
         });
       }
       return apiRequest(`/domains/${domainId}/monitoring/${action}`, {
         method: "POST",
-        ...(action === "enable" && intervalHours
-          ? { body: { intervalHours } }
+        ...(action === "enable" && schedule
+          ? { body: toSchedulePayload(schedule) }
           : {}),
       });
     },
     onMutate: () => {
       setActionErr(null);
       setActionMsg(null);
+      setMonitorNotice(null);
     },
     onSuccess: (data, variables) => {
       setActionErr(null);
@@ -1955,11 +2089,32 @@ function DomainDetailContent({
         pause: "Monitoring paused.",
         disable:
           "Monitoring disabled. Your history and schedule are saved and will be restored when you enable it again.",
-        updateSchedule: `Check interval updated to every ${variables.intervalHours}h.`,
+        updateSchedule: variables.schedule
+          ? `Schedule updated: ${describeSchedule(variables.schedule)}.`
+          : "Schedule updated.",
+        runNow:
+          "Check started. This page updates automatically when it finishes.",
       };
-      setActionMsg(
-        `${messages[variables.action]}${variables.action === "disable" ? "" : nextText}`,
-      );
+      // Shown inside the monitoring card, next to the buttons, so the result
+      // is visible without scrolling to the top of the page.
+      setMonitorNotice({
+        kind: "success",
+        text: `${messages[variables.action]}${
+          variables.action === "disable" || variables.action === "runNow"
+            ? ""
+            : nextText
+        }`,
+      });
+      const firstScanQueued =
+        variables.action === "enable" &&
+        !(data as { baselineScanId?: string | null } | undefined)
+          ?.baselineScanId;
+      if (variables.action === "runNow" || firstScanQueued) {
+        setPendingCheck({
+          since: Date.now(),
+          previousScannedAt: monitoringQuery.data?.lastScannedAt ?? null,
+        });
+      }
       void queryClient.invalidateQueries({
         queryKey: ["monitoring", userId, domainId],
       });
@@ -1969,9 +2124,10 @@ function DomainDetailContent({
     },
     onError: (err: unknown) => {
       setActionMsg(null);
-      setActionErr(
-        err instanceof Error ? err.message : "Monitoring action failed.",
-      );
+      setMonitorNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Monitoring action failed.",
+      });
     },
   });
 
@@ -2231,17 +2387,16 @@ function DomainDetailContent({
             mon={monitoringQuery.data}
             isLoading={monitoringQuery.isLoading}
             error={monitoringQuery.error}
-            isMonitorPending={monitorAction.isPending}
+            isMonitorPending={monitorAction.isPending || pendingCheck !== null}
             isPreflightPending={preflightMutation.isPending}
             preflightResult={preflightResult}
-            intervalHours={monitorIntervalHours}
-            onIntervalChange={setMonitorIntervalHours}
+            schedule={monitorSchedule}
+            notice={monitorNotice}
+            checkInProgress={pendingCheck !== null}
+            onScheduleChange={setMonitorSchedule}
             onPreflight={() => preflightMutation.mutate()}
             onMonitorAction={(action) =>
-              monitorAction.mutate({
-                action,
-                intervalHours: monitorIntervalHours,
-              })
+              monitorAction.mutate({ action, schedule: monitorSchedule })
             }
           />
         </div>

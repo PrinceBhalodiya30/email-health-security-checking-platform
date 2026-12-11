@@ -480,6 +480,7 @@ model monitoring_domains {
   consecutive_failures                               Int                         @default(0)
   suspended_at                                       DateTime?                   @db.Timestamptz(6)
   suspended_reason                                   String?
+  last_manual_run_at                                 DateTime?                   @db.Timestamptz(6)
   user_id                                            String
   alerts                                             alerts[]
   scans                                              scans?                      @relation(fields: [baseline_scan_id], references: [id], onUpdate: NoAction)

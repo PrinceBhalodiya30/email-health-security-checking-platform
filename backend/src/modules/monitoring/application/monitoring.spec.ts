@@ -424,6 +424,37 @@ describe('Phase 10 Monitoring', () => {
       expect(data.next_scan_at).toEqual(future);
     });
 
+    it('throttles run-now when a check was started in the last few minutes', async () => {
+      const { service, prisma } = buildScheduleService({
+        ...baseRecord,
+        last_scanned_at: new Date(),
+        next_scan_at: new Date(Date.now() + 3600 * 1000),
+      });
+      (
+        prisma.monitoring_domains as unknown as { updateMany: jest.Mock }
+      ).updateMany = jest.fn().mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.runMonitoringNow('dom-1', 'user-1'),
+      ).rejects.toMatchObject({ status: 429 });
+    });
+
+    it('queues a run-now check without touching the schedule', async () => {
+      const { service, update, prisma } = buildScheduleService({
+        ...baseRecord,
+        last_scanned_at: new Date(),
+        next_scan_at: new Date(Date.now() + 3600 * 1000),
+      });
+      (
+        prisma.monitoring_domains as unknown as { updateMany: jest.Mock }
+      ).updateMany = jest.fn().mockResolvedValue({ count: 1 });
+
+      const result = await service.runMonitoringNow('dom-1', 'user-1');
+
+      expect(result.queued).toBe(true);
+      expect(update).not.toHaveBeenCalled();
+    });
+
     it('creates exactly one alert for an SPF/MX/DMARC/DKIM value change that still passes, and none for non-record checks', async () => {
       const create = jest.fn().mockResolvedValue({ id: 'alert-1' });
       const service = new MonitoringService(
