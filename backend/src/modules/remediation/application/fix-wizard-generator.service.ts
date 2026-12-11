@@ -4,6 +4,7 @@ import {
   BasicRecommendationCheckInput,
   BasicRecommendationFindingInput,
 } from '../domain/basic-recommendation.types';
+import { proposeDmarcFix, proposeSpfFix } from './record-generators';
 import {
   assertValidFixStepTransition,
   FixPlanDomain,
@@ -130,13 +131,7 @@ export class FixWizardGeneratorService {
     }
 
     if (check.checkType === 'DKIM') {
-      return this.buildDkimStep(
-        stepOrder,
-        domain,
-        check,
-        findingId,
-        timing,
-      );
+      return this.buildDkimStep(stepOrder, domain, check, findingId, timing);
     }
 
     return {
@@ -180,10 +175,13 @@ export class FixWizardGeneratorService {
     knownSenders: string[],
   ): FixPlanStepDomain {
     const hasMultiple = check.recommendationCode === 'MERGE_SPF_RECORDS';
-    const suggestedSpf =
-      !hasMultiple && knownSenders.length > 0 && knownSenders.length <= 8
-        ? `v=spf1 ${knownSenders.map((s) => `include:${s}`).join(' ')} ~all`
-        : null;
+    const existingRecords = Array.isArray(check.evidence?.spfRecords)
+      ? check.evidence.spfRecords.filter(
+          (r): r is string => typeof r === 'string',
+        )
+      : [];
+    // Derived from the record already published, so valid senders survive.
+    const suggestedSpf = proposeSpfFix(existingRecords, knownSenders);
 
     return {
       stepOrder,
@@ -236,10 +234,14 @@ export class FixWizardGeneratorService {
     timing: FixTiming,
   ): FixPlanStepDomain {
     const isMonitoring = check.observedValue?.includes('p=none') ?? false;
-    const replacementRecord = isMonitoring
-      ? check.observedValue?.replace(/(^|;)\s*p\s*=\s*none(?=\s*(?:;|$))/i, '$1p=quarantine') ??
-        null
-      : 'v=DMARC1; p=none';
+    const tags =
+      check.evidence?.tags &&
+      typeof check.evidence.tags === 'object' &&
+      !Array.isArray(check.evidence.tags)
+        ? (check.evidence.tags as Record<string, unknown>)
+        : null;
+    // null = the record already enforces; never downgrade or invent a value.
+    const replacementRecord = proposeDmarcFix(check.observedValue, tags);
     return {
       stepOrder,
       checkType: 'DMARC',

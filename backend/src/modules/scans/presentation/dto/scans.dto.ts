@@ -79,3 +79,13 @@ export class CompareScansQueryDto {
   @IsUUID()
   targetScanId!: string;
 }
+
+export class CreateShareLinkDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: 30, default: 30 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  expiresInDays?: number;
+}

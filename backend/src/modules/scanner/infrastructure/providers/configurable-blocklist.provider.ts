@@ -208,6 +208,19 @@ export class ConfigurableBlocklistProvider implements BlocklistProvider {
           detail: `Provider returned informational/refused/rate-limit code ${answers.join(', ')}`,
         };
       }
+      const hasListingCode = answers.some((a) => a.startsWith('127.'));
+      if (answers.length > 0 && !hasListingCode) {
+        // A DNSBL only answers in 127.0.0.0/8. Anything else (for example a
+        // hijacked or wildcard NXDOMAIN rewrite) is not a trustworthy result and
+        // must never be presented as "clean".
+        return {
+          provider,
+          target,
+          status: 'UNAVAILABLE',
+          observedAt: new Date(),
+          detail: `Unexpected non-DNSBL response ${answers.join(', ')}`,
+        };
+      }
       const listed = answers.some(
         (a) => a.startsWith('127.') && !a.startsWith('127.255.255.'),
       );

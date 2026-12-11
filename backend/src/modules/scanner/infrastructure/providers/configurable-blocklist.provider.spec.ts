@@ -103,4 +103,20 @@ describe('ConfigurableBlocklistProvider', () => {
       ),
     ).toBe(true);
   });
+
+  it('treats a non-127/8 answer (hijacked or wildcard resolver) as UNAVAILABLE, never clean', async () => {
+    const result = await makeProvider(['203.0.113.7']).checkDomain(
+      'example.com',
+      ['93.184.216.34'],
+    );
+    expect(result.results[0].status).toBe('UNAVAILABLE');
+    expect(result.results[0].detail).toContain('Unexpected non-DNSBL response');
+  });
+
+  it('treats resolver SERVFAIL as UNAVAILABLE, never clean', async () => {
+    const result = await makeProvider(
+      new DnsLookupError('SERVFAIL', 'resolver refused'),
+    ).checkDomain('example.com', ['93.184.216.34']);
+    expect(result.results[0].status).toBe('UNAVAILABLE');
+  });
 });

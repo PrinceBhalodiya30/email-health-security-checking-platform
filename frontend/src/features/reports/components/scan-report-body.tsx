@@ -50,6 +50,7 @@ import {
 const EXTRA_PROTECTION_CHECK_TYPES = new Set(['CAA', 'DNSSEC', 'MTA_STS', 'TLS_RPT']);
 
 const MAIN_FIX_CHECK_TYPES = new Set([
+  'TLS_CERTIFICATE',
   'SPF',
   'DKIM',
   'DMARC',
@@ -548,6 +549,7 @@ function RecommendedFixesSection({
   recheckingCheck,
   recheckErrors,
   onRecheckCheck,
+  readOnly = false,
 }: Readonly<{
   recommendations: ReportFixItem[];
   checks: PublicScanCheck[];
@@ -562,6 +564,7 @@ function RecommendedFixesSection({
   recheckingCheck: string | null;
   recheckErrors: Record<string, string>;
   onRecheckCheck: (checkType: string) => void;
+  readOnly?: boolean;
 }>) {
   if (recommendations.length === 0) return null;
 
@@ -668,19 +671,21 @@ function RecommendedFixesSection({
                   <p className="flex-1 text-[15px] leading-[22px] text-on-surface-subtle">
                     {rec.reason} {rec.suggestedAction}
                   </p>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={isRechecking}
-                    onClick={() => onRecheckCheck(rec.affectedCheck)}
-                    className="shrink-0 print:hidden"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${isRechecking ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    <span>{isRechecking ? 'Checking...' : 'Check again'}</span>
-                  </Button>
+                  {!readOnly && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={isRechecking}
+                      onClick={() => onRecheckCheck(rec.affectedCheck)}
+                      className="shrink-0 print:hidden"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${isRechecking ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{isRechecking ? 'Checking...' : 'Check again'}</span>
+                    </Button>
+                  )}
                 </div>
 
                 {recheckErr && (
@@ -1452,11 +1457,14 @@ export function ScanReportBody({
   enteredDomain,
   scanToken,
   actions,
+  readOnly = false,
 }: Readonly<{
   report: PublicScanReportResponse;
   enteredDomain?: string | null;
   scanToken?: string | null;
   actions?: ReactNode;
+  /** Shared-link view: no re-checks or selector tests (they need an owner session). */
+  readOnly?: boolean;
 }>) {
   const {
     mainRecommendations,
@@ -1517,6 +1525,7 @@ export function ScanReportBody({
   const [recheckErrors, setRecheckErrors] = useState<Record<string, string>>({});
   const historyQuery = useQuery({
     queryKey: ['scan-recheck-results', report.scanId, Boolean(scanToken)],
+    enabled: !readOnly,
     queryFn: () => {
       const endpoint = scanToken
         ? `/public/scans/${encodeURIComponent(report.scanId)}/recheck-results`
@@ -1887,6 +1896,7 @@ export function ScanReportBody({
         recheckResults={recheckResults}
         recheckingCheck={recheckingCheck}
         recheckErrors={recheckErrors}
+        readOnly={readOnly}
         onRecheckCheck={(checkType) => {
           void handleRecheckFix(checkType);
         }}
@@ -1912,7 +1922,7 @@ export function ScanReportBody({
         onToggleCheck={toggleCheck}
       />
 
-      {report.status !== 'FAILED' && (
+      {report.status !== 'FAILED' && !readOnly && (
         <CustomDkimSelectorBox
           selector={customSelector}
           onSelectorChange={setCustomSelector}

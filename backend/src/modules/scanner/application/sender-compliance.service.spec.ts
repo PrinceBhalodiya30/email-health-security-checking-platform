@@ -170,4 +170,83 @@ describe('SenderComplianceService', () => {
     expect(alignment?.status).toBe('PLATFORM_CHECK');
     expect(alignment?.verifiableViaDns).toBe(false);
   });
+
+  it('does not infer a platform from a DKIM selector shared by several platforms (s1)', () => {
+    const platforms = service.detectSendingPlatforms([
+      {
+        checkType: 'SPF',
+        status: 'PASS',
+        observedValue: 'v=spf1 include:_spf.google.com ~all',
+        evidenceSummary: { includeMechanisms: ['_spf.google.com'] },
+      },
+      {
+        checkType: 'DKIM',
+        status: 'PASS',
+        observedValue: 's1',
+        evidenceSummary: { foundSelectors: [{ selector: 's1' }] },
+      },
+    ]);
+    const names = platforms.map((p) => p.platform);
+    expect(names).toContain('Google Workspace');
+    expect(names).not.toContain('Shopify');
+    expect(names).not.toContain('Klaviyo');
+    expect(names).not.toContain('SendGrid');
+  });
+
+  it('still counts a shared selector when the platform is evidenced by SPF', () => {
+    const platforms = service.detectSendingPlatforms([
+      {
+        checkType: 'SPF',
+        status: 'PASS',
+        observedValue: 'v=spf1 include:sendgrid.net ~all',
+        evidenceSummary: { includeMechanisms: ['sendgrid.net'] },
+      },
+      {
+        checkType: 'DKIM',
+        status: 'PASS',
+        observedValue: 's1',
+        evidenceSummary: { foundSelectors: [{ selector: 's1' }] },
+      },
+    ]);
+    const sendgrid = platforms.find((p) => p.platform === 'SendGrid');
+    expect(sendgrid?.authStatus).toBe('FULLY_SET_UP');
+    expect(platforms.map((p) => p.platform)).not.toContain('Shopify');
+  });
+
+  it('detects Shopify, Mailchimp, Microsoft 365 and Google Workspace from SPF/MX evidence with setup steps', () => {
+    const platforms = service.detectSendingPlatforms([
+      {
+        checkType: 'SPF',
+        status: 'PASS',
+        observedValue: null,
+        evidenceSummary: {
+          includeMechanisms: [
+            'shops.shopify.com',
+            'servers.mcsv.net',
+            'spf.protection.outlook.com',
+          ],
+        },
+      },
+      {
+        checkType: 'MX',
+        status: 'PASS',
+        observedValue: null,
+        evidenceSummary: { exchanges: ['aspmx.l.google.com'] },
+      },
+    ]);
+    for (const name of [
+      'Shopify',
+      'Mailchimp',
+      'Microsoft 365',
+      'Google Workspace',
+    ]) {
+      const hit = platforms.find((p) => p.platform === name);
+      expect(hit).toBeDefined();
+      expect(hit?.setupSteps.length).toBeGreaterThan(40);
+      expect(hit?.evidence.length).toBeGreaterThan(0);
+    }
+    expect(
+      platforms.find((p) => p.platform === 'Google Workspace')?.authStatus,
+    ).toBe('NOT_AUTHENTICATED');
+  });
 });

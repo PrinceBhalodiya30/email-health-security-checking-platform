@@ -23,6 +23,14 @@ import { BasicRecommendationEngine } from '../../remediation/application/basic-r
 import { ListScanHistoryQueryDto } from '../presentation/dto/scans.dto';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
+type ReportRow = Prisma.scansGetPayload<{
+  include: {
+    scan_results: true;
+    scan_checks: true;
+    findings: { include: { scan_checks: { select: { check_type: true } } } };
+  };
+}>;
+
 export interface ClaimScanInput {
   scanId: string;
   capabilityToken: string;
@@ -310,6 +318,33 @@ export class ScanClaimService {
       throw new ForbiddenException('You do not have access to this scan.');
     }
 
+    return this.buildReportFromRow(row);
+  }
+
+  /**
+   * Report for a validated share link. Authorisation is the signed, unexpired,
+   * unrevoked link itself (checked by ShareLinkService), so no user session is
+   * involved. Only claimed scans can be shared.
+   */
+  async getReportForSharedScan(scanId: string): Promise<PublicScanReportView> {
+    const row = await this.prisma.scans.findUnique({
+      where: { id: scanId },
+      include: {
+        scan_results: true,
+        scan_checks: { orderBy: { check_type: 'asc' } },
+        findings: {
+          orderBy: { created_at: 'asc' },
+          include: { scan_checks: { select: { check_type: true } } },
+        },
+      },
+    });
+    if (!row?.user_id) {
+      throw new NotFoundException('Report not found.');
+    }
+    return this.buildReportFromRow(row);
+  }
+
+  private buildReportFromRow(row: ReportRow): PublicScanReportView {
     const checks = row.scan_checks.map(mapPrismaScanCheckToDomain);
     const findings = row.findings.map(mapPrismaFindingToDomain);
     const summaryRaw = row.scan_results?.summary;

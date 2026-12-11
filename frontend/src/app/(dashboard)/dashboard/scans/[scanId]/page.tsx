@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ShareReportControl } from '@/features/reports/components/share-report-control';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { apiRequest } from '@/lib/api/client';
 import { PublicScanReportResponse } from '@/types/public-scan';
@@ -73,6 +74,7 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
             <Wrench className="h-4 w-4" aria-hidden="true" />
             <span>Guided Fix Wizard</span>
           </Link>
+          <ShareReportControl scanId={scanId} />
         </>
       }
     />

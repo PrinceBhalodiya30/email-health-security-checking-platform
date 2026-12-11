@@ -101,9 +101,13 @@ export class PrismaPublicScanRepository implements PublicScanRepositoryPort {
     });
   }
 
+  /**
+   * Only scans that have not finished can be failed. A COMPLETE/PARTIAL scan
+   * whose BullMQ job later times out or is retried must keep its results.
+   */
   async markFailed(scanId: string, failureReason: string): Promise<void> {
-    await this.prisma.scans.update({
-      where: { id: scanId },
+    await this.prisma.scans.updateMany({
+      where: { id: scanId, status: { in: ['QUEUED', 'RUNNING'] } },
       data: {
         status: 'FAILED',
         failure_reason: failureReason,

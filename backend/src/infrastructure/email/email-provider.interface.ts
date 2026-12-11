@@ -5,6 +5,8 @@ export interface SendEmailInput {
   subject: string;
   textBody: string;
   htmlBody?: string;
+  /** Where replies should go (for example the user who asked us to send on their behalf). */
+  replyTo?: string;
   correlationId?: string;
 }
 

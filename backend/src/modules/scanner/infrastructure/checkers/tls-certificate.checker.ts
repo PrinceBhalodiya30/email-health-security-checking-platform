@@ -1,221 +1,335 @@
-import { Injectable } from '@nestjs/common';
-import * as tls from 'node:tls';
-import { lookup } from 'node:dns/promises';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  DNS_RESOLVER,
+  DnsResolver,
+} from '../../../../infrastructure/dns/dns-resolver.interface';
 import { DomainChecker } from '../../domain/checker.interface';
-import { CheckerContext, CheckerResult } from '../../domain/scanner.types';
+import {
+  CheckerContext,
+  CheckerResult,
+  FindingSeverity,
+  LogicalCheckStatus,
+} from '../../domain/scanner.types';
+import {
+  MxStartTlsHostResult,
+  MxStartTlsSummary,
+  probeMxStartTls,
+  summariseMxProbes,
+} from '../probes/mx-starttls.probe';
+import {
+  probeWebsiteHttps,
+  WebsiteHttpsProbeResult,
+} from '../probes/website-https.probe';
 import { DOMAIN_CHECKER_VERSION } from './checker.constants';
 
-const TLS_TIMEOUT_MS = 5_000;
+/** Never probe more than this many mail servers (lowest preference first). */
+const MAX_MX_HOSTS_PROBED = 3;
 
+export type TlsProbeOverrides = {
+  website?: (domain: string) => Promise<WebsiteHttpsProbeResult>;
+  mxHost?: (host: string) => Promise<MxStartTlsHostResult>;
+};
+
+/**
+ * TLS_CERTIFICATE covers the two TLS surfaces a seller depends on:
+ *  - the website (certificate trust and expiry, HTTP→HTTPS redirect, HSTS)
+ *  - the mail servers named in MX (STARTTLS on port 25, negotiated TLS version,
+ *    certificate)
+ * The persisted check type is unchanged (no schema change). Per-surface results
+ * live in `evidence.website` and `evidence.mailServers`. A mail-server probe that
+ * is blocked is reported as SKIPPED and never lowers the check status.
+ */
 @Injectable()
 export class TlsCertificateChecker implements DomainChecker {
   readonly checkType = 'TLS_CERTIFICATE' as const;
 
+  constructor(
+    @Optional()
+    @Inject(DNS_RESOLVER)
+    private readonly dnsResolver?: DnsResolver,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
+
+  /** Test seam: replaces the network probes with controlled fixtures. */
+  overrides: TlsProbeOverrides = {};
+
   async execute(context: CheckerContext): Promise<CheckerResult> {
     const observedAt = new Date();
-    try {
-      await this.assertPublicResolution(context.domain);
-    } catch (error) {
-      return this.unavailableResult(
-        observedAt,
-        error instanceof Error ? error.message : 'TLS DNS resolution failed',
-      );
+    const [website, mail] = await Promise.all([
+      this.runWebsiteProbe(context.domain),
+      this.runMailProbes(context.domain),
+    ]);
+
+    const cert = website.certificate;
+    const problems: Array<{
+      status: 'WARNING' | 'FAIL';
+      severity: FindingSeverity;
+      code: string;
+      text: string;
+    }> = [];
+
+    if (cert.status === 'FAIL') {
+      const expired = cert.daysRemaining !== null && cert.daysRemaining < 0;
+      problems.push({
+        status: 'FAIL',
+        severity: expired ? 'CRITICAL' : 'HIGH',
+        code: expired ? 'RENEW_TLS_CERTIFICATE' : 'FIX_TLS_CERTIFICATE',
+        text: expired
+          ? 'The HTTPS certificate has expired.'
+          : `The HTTPS certificate is not currently valid or trusted: ${cert.authorizationError ?? 'validity check failed'}.`,
+      });
+    } else if (cert.status === 'WARNING') {
+      problems.push({
+        status: 'WARNING',
+        severity: (cert.daysRemaining ?? 30) <= 7 ? 'HIGH' : 'MEDIUM',
+        code: 'RENEW_TLS_CERTIFICATE',
+        text: `The HTTPS certificate expires in ${cert.daysRemaining} day(s).`,
+      });
+    }
+    if (website.redirect.status === 'WARNING') {
+      problems.push({
+        status: 'WARNING',
+        severity: 'MEDIUM',
+        code: 'ENABLE_HTTPS_REDIRECT',
+        text: website.redirect.detail,
+      });
+    }
+    if (mail.overall === 'FAIL' || mail.overall === 'WARNING') {
+      problems.push({
+        status: 'WARNING',
+        severity: mail.overall === 'FAIL' ? 'HIGH' : 'MEDIUM',
+        code: 'FIX_MX_STARTTLS',
+        text: mail.hosts
+          .filter((h) => h.status === 'FAIL' || h.status === 'WARNING')
+          .map((h) => `${h.host}: ${h.detail}`)
+          .join(' '),
+      });
+    }
+    if (website.hsts.status === 'WARNING') {
+      problems.push({
+        status: 'WARNING',
+        severity: 'LOW',
+        code: 'ENABLE_HSTS',
+        text: website.hsts.detail,
+      });
     }
 
-    try {
-      const certificate = await this.connect(context.domain);
-      if (!certificate.valid_to) {
-        return this.unavailableResult(
-          observedAt,
-          'The HTTPS server returned no certificate expiry date.',
-        );
-      }
+    const websiteAssessed =
+      cert.status !== 'NOT_ASSESSED' ||
+      website.redirect.status !== 'NOT_ASSESSED' ||
+      website.hsts.status !== 'NOT_ASSESSED';
+    const mailAssessed = mail.overall !== 'SKIPPED';
 
-      const expiresAt = new Date(certificate.valid_to);
-      if (Number.isNaN(expiresAt.getTime())) {
-        return this.unavailableResult(
-          observedAt,
-          'The HTTPS server returned an invalid certificate expiry date.',
-        );
-      }
+    const evidence: Record<string, unknown> = {
+      // Fields consumed by monitoring and the report: certificate expiry.
+      validFrom: cert.validFrom,
+      validTo: cert.validTo,
+      expiresAt: cert.validTo,
+      daysRemaining: cert.daysRemaining,
+      subject: cert.subject,
+      authorizationError: cert.authorizationError,
+      selfSigned: cert.selfSigned,
+      website: {
+        host: website.host,
+        reachable: website.reachable,
+        certificate: cert,
+        httpToHttpsRedirect: website.redirect,
+        hsts: website.hsts,
+      },
+      mailServers: {
+        overall: mail.overall,
+        probedHostCount: mail.probedHostCount,
+        note: mail.note,
+        hosts: mail.hosts,
+      },
+    };
 
-      const daysRemaining = Math.floor(
-        (expiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000),
-      );
-      const validNow =
-        certificate.valid_from &&
-        new Date(certificate.valid_from).getTime() <= Date.now() &&
-        daysRemaining >= 0;
-
-      if (!validNow || certificate.authorizationError) {
-        return {
-          checkType: this.checkType,
-          category: 'SECURITY',
-          logicalStatus: 'FAIL',
-          severity: daysRemaining <= 0 ? 'CRITICAL' : 'HIGH',
-          observedValue: expiresAt.toISOString(),
-          expectedCondition: 'Valid, currently trusted TLS certificate',
-          evidence: {
-            validFrom: certificate.valid_from,
-            validTo: certificate.valid_to,
-            expiresAt: expiresAt.toISOString(),
-            daysRemaining,
-            subject: certificate.subject?.CN ?? null,
-            authorizationError: certificate.authorizationError ?? null,
-            selfSigned:
-              certificate.authorizationError === 'DEPTH_ZERO_SELF_SIGNED_CERT',
-          },
-          source: 'https-tls',
-          observedAt,
-          explanation:
-            daysRemaining <= 0
-              ? 'The HTTPS certificate has expired.'
-              : `The HTTPS certificate is not currently valid or trusted: ${certificate.authorizationError ?? 'validity check failed'}.`,
-          recommendationCode:
-            daysRemaining <= 0
-              ? 'RENEW_TLS_CERTIFICATE'
-              : 'FIX_TLS_CERTIFICATE',
-          errorReason: null,
-          checkerVersion: DOMAIN_CHECKER_VERSION,
-          dnsRecords: [],
-        };
-      }
-
-      if (daysRemaining <= 30) {
-        return {
-          checkType: this.checkType,
-          category: 'SECURITY',
-          logicalStatus: 'WARNING',
-          severity: daysRemaining <= 7 ? 'HIGH' : 'MEDIUM',
-          observedValue: expiresAt.toISOString(),
-          expectedCondition: 'TLS certificate expiry > 30 days',
-          evidence: {
-            validFrom: certificate.valid_from,
-            validTo: certificate.valid_to,
-            expiresAt: expiresAt.toISOString(),
-            daysRemaining,
-            subject: certificate.subject?.CN ?? null,
-            authorizationError: null,
-          },
-          source: 'https-tls',
-          observedAt,
-          explanation: `The HTTPS certificate expires in ${daysRemaining} day(s).`,
-          recommendationCode: 'RENEW_TLS_CERTIFICATE',
-          errorReason: null,
-          checkerVersion: DOMAIN_CHECKER_VERSION,
-          dnsRecords: [],
-        };
-      }
-
+    if (!websiteAssessed && !mailAssessed) {
       return {
         checkType: this.checkType,
         category: 'SECURITY',
-        logicalStatus: 'PASS',
+        logicalStatus: 'NOT_ASSESSED',
         severity: 'LOW',
-        observedValue: expiresAt.toISOString(),
-        expectedCondition: 'TLS certificate expiry > 30 days',
+        observedValue: null,
+        expectedCondition: 'HTTPS certificate connection completes',
         evidence: {
-          validFrom: certificate.valid_from,
-          validTo: certificate.valid_to,
-          expiresAt: expiresAt.toISOString(),
-          daysRemaining,
-          subject: certificate.subject?.CN ?? null,
-          authorizationError: null,
+          ...evidence,
+          unavailable: true,
+          reason: cert.detail,
         },
         source: 'https-tls',
         observedAt,
-        explanation: `The HTTPS certificate is valid for ${daysRemaining} more day(s).`,
+        explanation:
+          'TLS could not be assessed: the website connection was unavailable and no mail server could be probed.',
         recommendationCode: null,
-        errorReason: null,
+        errorReason: cert.detail,
         checkerVersion: DOMAIN_CHECKER_VERSION,
         dnsRecords: [],
       };
-    } catch (error) {
-      return this.unavailableResult(
-        observedAt,
-        error instanceof Error ? error.message : 'TLS connection failed',
-      );
     }
-  }
 
-  private unavailableResult(observedAt: Date, reason: string): CheckerResult {
+    const statusRank = { PASS: 0, WARNING: 1, FAIL: 2 } as const;
+    const worst = problems.reduce<'PASS' | 'WARNING' | 'FAIL'>(
+      (acc, p) => (statusRank[p.status] > statusRank[acc] ? p.status : acc),
+      'PASS',
+    );
+    const severityRank: Record<FindingSeverity, number> = {
+      LOW: 0,
+      MEDIUM: 1,
+      HIGH: 2,
+      CRITICAL: 3,
+    };
+    const topSeverity = problems.reduce<FindingSeverity>(
+      (acc, p) =>
+        severityRank[p.severity] > severityRank[acc] ? p.severity : acc,
+      'LOW',
+    );
+
+    const assessedParts = [
+      websiteAssessed ? 'website certificate, HTTPS redirect and HSTS' : null,
+      mailAssessed ? 'mail-server STARTTLS' : null,
+    ].filter((part): part is string => part !== null);
+    const skippedParts = [
+      websiteAssessed ? null : 'website HTTPS (unreachable)',
+      mailAssessed ? null : 'mail-server STARTTLS (skipped)',
+    ].filter((part): part is string => part !== null);
+
+    const explanation =
+      problems.length > 0
+        ? problems.map((p) => p.text).join(' ')
+        : `No problems found in the assessed TLS checks (${assessedParts.join(' and ')}).`;
+
     return {
       checkType: this.checkType,
       category: 'SECURITY',
-      logicalStatus: 'NOT_ASSESSED',
-      severity: 'LOW',
-      observedValue: null,
-      expectedCondition: 'HTTPS certificate connection completes',
-      evidence: { unavailable: true, reason },
+      logicalStatus: worst as LogicalCheckStatus,
+      severity: topSeverity,
+      observedValue: cert.validTo,
+      expectedCondition:
+        'Trusted website certificate with expiry > 30 days, HTTP redirects to HTTPS, HSTS enabled, and mail servers offering STARTTLS with TLS 1.2+',
+      evidence: {
+        ...evidence,
+        assessedParts,
+        skippedParts,
+      },
       source: 'https-tls',
       observedAt,
       explanation:
-        'The HTTPS certificate could not be assessed because the connection was unavailable.',
-      recommendationCode: null,
-      errorReason: reason,
+        skippedParts.length > 0 && problems.length === 0
+          ? `${explanation} Not assessed: ${skippedParts.join(', ')}.`
+          : explanation,
+      recommendationCode: problems[0]?.code ?? null,
+      errorReason: null,
       checkerVersion: DOMAIN_CHECKER_VERSION,
       dnsRecords: [],
     };
   }
 
-  private async assertPublicResolution(hostname: string): Promise<void> {
-    const addresses = await lookup(hostname, {
-      all: true,
-      verbatim: true,
-    });
-    if (
-      addresses.length === 0 ||
-      addresses.some((address) => this.isPrivateAddress(address.address))
-    ) {
-      throw new Error('TLS target resolved to a non-public address');
+  private async runWebsiteProbe(
+    domain: string,
+  ): Promise<WebsiteHttpsProbeResult> {
+    try {
+      return await (this.overrides.website ?? probeWebsiteHttps)(domain);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'probe failed';
+      return {
+        host: null,
+        reachable: false,
+        certificate: {
+          status: 'NOT_ASSESSED',
+          detail: `The website HTTPS certificate could not be assessed (${reason}).`,
+          subject: null,
+          issuer: null,
+          validFrom: null,
+          validTo: null,
+          daysRemaining: null,
+          trusted: null,
+          authorizationError: null,
+          selfSigned: false,
+          tlsVersion: null,
+        },
+        redirect: {
+          status: 'NOT_ASSESSED',
+          detail: 'Redirect not assessed.',
+          httpStatus: null,
+          location: null,
+          permanent: null,
+        },
+        hsts: {
+          status: 'NOT_ASSESSED',
+          detail: 'HSTS not assessed.',
+          present: null,
+          maxAgeSeconds: null,
+          includeSubDomains: null,
+          preload: null,
+          header: null,
+        },
+      };
     }
   }
 
-  private isPrivateAddress(address: string): boolean {
-    const value = address.toLowerCase();
-    return (
-      value === '::1' ||
-      value.startsWith('fe80:') ||
-      value.startsWith('fc') ||
-      value.startsWith('fd') ||
-      /^(10|127)\./.test(value) ||
-      /^169\.254\./.test(value) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(value) ||
-      /^192\.168\./.test(value) ||
-      /^0\./.test(value)
+  private async runMailProbes(domain: string): Promise<MxStartTlsSummary> {
+    const enabledRaw = this.configService?.get<string | boolean>(
+      'SCAN_MX_STARTTLS_ENABLED',
+      true,
     );
-  }
-
-  private connect(hostname: string): Promise<
-    tls.PeerCertificate & {
-      authorizationError?: Error | string | null;
+    if (enabledRaw === false || String(enabledRaw).toLowerCase() === 'false') {
+      return {
+        ...summariseMxProbes([]),
+        note: 'Mail-server TLS probing is disabled by the operator.',
+      };
     }
-  > {
-    return new Promise((resolve, reject) => {
-      const socket = tls.connect(
-        {
-          host: hostname,
-          port: 443,
-          servername: hostname,
-          rejectUnauthorized: false,
-        },
-        () => {
-          const certificate = socket.getPeerCertificate(
-            true,
-          ) as tls.PeerCertificate & {
-            authorizationError?: Error | string | null;
-          };
-          certificate.authorizationError =
-            (socket as tls.TLSSocket & { authorizationError?: Error | string })
-              .authorizationError ?? null;
-          socket.end();
-          resolve(certificate);
-        },
-      );
-      socket.setTimeout(TLS_TIMEOUT_MS, () =>
-        socket.destroy(new Error('TLS connection timed out')),
-      );
-      socket.once('error', reject);
-    });
+    if (!this.dnsResolver) {
+      return {
+        ...summariseMxProbes([]),
+        note: 'Mail-server TLS was not assessed: no DNS resolver is available.',
+      };
+    }
+
+    let hosts: string[];
+    try {
+      const records = await this.dnsResolver.resolveMx(domain);
+      hosts = [...records]
+        .sort((a, b) => a.priority - b.priority)
+        .map((r) => r.exchange.trim().replace(/\.$/, '').toLowerCase())
+        .filter((host) => host.length > 0 && host !== '.')
+        .filter((host, index, all) => all.indexOf(host) === index)
+        .slice(0, MAX_MX_HOSTS_PROBED);
+    } catch {
+      return {
+        ...summariseMxProbes([]),
+        note: 'Mail-server TLS was not assessed: the domain has no resolvable MX records.',
+      };
+    }
+    if (hosts.length === 0) {
+      return {
+        ...summariseMxProbes([]),
+        note: 'The domain publishes no mail servers to probe (null MX or none).',
+      };
+    }
+
+    const ehloHostname = this.configService?.get<string>(
+      'SCAN_MX_PROBE_EHLO_HOSTNAME',
+      'domainpulse-scanner.local',
+    );
+    const probe =
+      this.overrides.mxHost ??
+      ((host: string) => probeMxStartTls(host, { ehloHostname }));
+    const results = await Promise.all(
+      hosts.map((host) =>
+        probe(host).catch((error): MxStartTlsHostResult => ({
+          host,
+          status: 'SKIPPED',
+          detail: `Skipped: ${error instanceof Error ? error.message : 'probe error'}`,
+          skippedReason: error instanceof Error ? error.message : 'probe error',
+          startTlsOffered: null,
+          tlsVersion: null,
+          cipher: null,
+          certificate: null,
+        })),
+      ),
+    );
+    return summariseMxProbes(results);
   }
 }

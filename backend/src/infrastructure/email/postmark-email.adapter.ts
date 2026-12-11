@@ -39,6 +39,7 @@ export class PostmarkEmailAdapter implements EmailProvider {
           Subject: input.subject,
           TextBody: input.textBody,
           HtmlBody: input.htmlBody,
+          ...(input.replyTo ? { ReplyTo: input.replyTo } : {}),
           MessageStream: 'outbound',
         }),
         signal: controller.signal,

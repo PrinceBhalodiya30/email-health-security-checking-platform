@@ -45,7 +45,8 @@ const KNOWN_DNS_PROVIDERS: Array<{ pattern: RegExp; name: string }> = [
   { pattern: /(?:^|\.)nsone\.net$/i, name: "NS1" },
   { pattern: /(?:^|\.)digitalocean\.com$/i, name: "DigitalOcean" },
   { pattern: /(?:^|\.)123-reg\.co\.uk$/i, name: "123 Reg" },
-  { pattern: /(?:^|\.)fasthosts\.net\.uk$/i, name: "Fasthosts" },
+  { pattern: /(?:^|\.)fasthosts\.(?:net\.uk|co\.uk)$/i, name: "Fasthosts" },
+  { pattern: /(?:^|\.)livedns\.co\.uk$/i, name: "Fasthosts" },
   { pattern: /(?:^|\.)ui-dns\.(?:com|org|de|biz)$/i, name: "IONOS" },
   { pattern: /(?:^|\.)squarespacedns\.com$/i, name: "Squarespace" },
   { pattern: /(?:^|\.)wixdns\.net$/i, name: "Wix" },
@@ -954,6 +955,113 @@ function mapDomainExpiryEvidence(
   return rows;
 }
 
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+function describeProbeStatus(status: unknown): string {
+  switch (status) {
+    case "PASS":
+      return "Pass";
+    case "WARNING":
+      return "Needs attention";
+    case "FAIL":
+      return "Fail";
+    case "SKIPPED":
+      return "Skipped (not a failure)";
+    case "NOT_ASSESSED":
+      return "Not assessed";
+    default:
+      return "Unknown";
+  }
+}
+
+function mapTlsCertificateEvidence(
+  ev: Record<string, unknown>,
+): LabelledEvidenceRow[] {
+  const rows: LabelledEvidenceRow[] = [];
+  const website = asRecord(ev.website);
+  const cert = asRecord(website?.certificate);
+  const redirect = asRecord(website?.httpToHttpsRedirect);
+  const hsts = asRecord(website?.hsts);
+  const mail = asRecord(ev.mailServers);
+
+  const host = asString(website?.host);
+  if (host) rows.push({ label: "Website host checked", value: host });
+  if (cert) {
+    rows.push({
+      label: "Website certificate",
+      value: `${describeProbeStatus(cert.status)} - ${asString(cert.detail) ?? ""}`.trim(),
+      highlight:
+        cert.status === "FAIL" ? "error" : cert.status === "WARNING" ? "warn" : undefined,
+    });
+    const issuer = asString(cert.issuer);
+    if (issuer) rows.push({ label: "Issued by", value: issuer });
+    const validTo = asString(cert.validTo);
+    if (validTo) rows.push({ label: "Certificate expires", value: formatUkDate(validTo) });
+    if (typeof cert.daysRemaining === "number") {
+      rows.push({ label: "Days remaining", value: String(cert.daysRemaining) });
+    }
+    const protocol = asString(cert.tlsVersion);
+    if (protocol) rows.push({ label: "Website TLS version", value: protocol });
+  }
+  if (redirect) {
+    rows.push({
+      label: "HTTP to HTTPS redirect",
+      value: `${describeProbeStatus(redirect.status)} - ${asString(redirect.detail) ?? ""}`.trim(),
+      highlight: redirect.status === "WARNING" ? "warn" : undefined,
+    });
+  }
+  if (hsts) {
+    rows.push({
+      label: "HSTS (Strict-Transport-Security)",
+      value: `${describeProbeStatus(hsts.status)} - ${asString(hsts.detail) ?? ""}`.trim(),
+      highlight: hsts.status === "WARNING" ? "warn" : undefined,
+    });
+    const header = asString(hsts.header);
+    if (header) rows.push({ label: "HSTS header", value: header, monospace: true });
+  }
+  if (mail) {
+    rows.push({
+      label: "Mail-server TLS (port 25)",
+      value: `${describeProbeStatus(mail.overall)} - ${asString(mail.note) ?? ""}`.trim(),
+      highlight:
+        mail.overall === "FAIL" ? "error" : mail.overall === "WARNING" ? "warn" : undefined,
+    });
+    const hosts = Array.isArray(mail.hosts) ? mail.hosts : [];
+    for (const item of hosts) {
+      const h = asRecord(item);
+      const name = asString(h?.host);
+      if (!h || !name) continue;
+      const parts = [describeProbeStatus(h.status)];
+      if (h.status === "SKIPPED") {
+        const reason = asString(h.skippedReason);
+        if (reason) parts.push(reason);
+      } else {
+        if (h.startTlsOffered === true) parts.push("STARTTLS offered");
+        if (h.startTlsOffered === false) parts.push("STARTTLS not offered");
+        const version = asString(h.tlsVersion);
+        if (version) parts.push(`negotiated ${version}`);
+        const c = asRecord(h.certificate);
+        if (c?.trusted === true) parts.push("certificate trusted");
+        if (c?.trusted === false) parts.push("certificate not publicly trusted");
+        if (typeof c?.daysRemaining === "number") {
+          parts.push(`certificate valid ${c.daysRemaining} more day(s)`);
+        }
+      }
+      rows.push({
+        label: `Mail server ${name}`,
+        value: parts.join("; "),
+        highlight:
+          h.status === "FAIL" ? "error" : h.status === "WARNING" ? "warn" : undefined,
+      });
+    }
+  }
+  return rows;
+}
+
 const CHECK_EVIDENCE_MAPPERS: Record<
   string,
   (ev: Record<string, unknown>) => LabelledEvidenceRow[]
@@ -970,6 +1078,7 @@ const CHECK_EVIDENCE_MAPPERS: Record<
   LOOKALIKE_DOMAINS: mapLookalikeEvidence,
   FORGOTTEN_SERVICES: mapForgottenServicesEvidence,
   DOMAIN_EXPIRY: mapDomainExpiryEvidence,
+  TLS_CERTIFICATE: mapTlsCertificateEvidence,
 };
 
 export function mapCheckEvidence(
@@ -1217,11 +1326,15 @@ function suggestDmarcRecord(
       : null);
   const policy = typeof tags?.p === "string" ? tags.p.toLowerCase() : null;
   if (check.status === "FAIL" || !policy) {
+    // Keep any reporting/alignment settings that are already valid.
+    const kept = ["rua", "ruf", "sp", "pct", "adkim", "aspf", "fo"]
+      .filter((key) => typeof tags?.[key] === "string" && String(tags[key]).trim())
+      .map((key) => `${key}=${String(tags?.[key]).trim()}`);
     return {
       recordType: "TXT",
       host: "_dmarc",
       currentValue: currentRaw,
-      value: "v=DMARC1; p=none",
+      value: ["v=DMARC1", "p=none", ...kept].join("; "),
       ttl: "3600 (1 hour)",
     };
   }
@@ -1240,6 +1353,31 @@ function suggestDmarcRecord(
   return null;
 }
 
+/**
+ * Merges several v=spf1 records into one without dropping any authorised
+ * sender. Mechanisms are kept in their original order, duplicates removed.
+ * The final qualifier is -all only if every source record used -all;
+ * +all/?all/missing are never carried over.
+ */
+export function mergeSpfRecords(records: string[]): string {
+  const mechanisms: string[] = [];
+  let allStrict = true;
+  for (const record of records) {
+    const tokens = record.trim().split(/\s+/).slice(1);
+    let sawAll = false;
+    for (const token of tokens) {
+      if (/^[+\-~?]?all$/i.test(token)) {
+        sawAll = true;
+        if (token.toLowerCase() !== "-all") allStrict = false;
+        continue;
+      }
+      if (!mechanisms.includes(token)) mechanisms.push(token);
+    }
+    if (!sawAll) allStrict = false;
+  }
+  return ["v=spf1", ...mechanisms, allStrict ? "-all" : "~all"].join(" ");
+}
+
 function suggestSpfRecord(
   evidenceSummary: Record<string, unknown> | null,
 ): SuggestedDnsRecord | null {
@@ -1247,28 +1385,26 @@ function suggestSpfRecord(
   if (spfRecords.length === 0) {
     return null;
   }
-  if (spfRecords.length === 1 && /\s[+?~-]?all\b/i.test(spfRecords[0])) {
-    const updated = spfRecords[0].replace(/\s[+?]?all\b/i, " ~all");
-    if (updated !== spfRecords[0]) {
-      return {
-        recordType: "TXT",
-        host: "@",
-        currentValue: spfRecords[0],
-        value: updated,
-        ttl: "3600 (1 hour)",
-      };
-    }
+  const currentValue = spfRecords.join("  |  ");
+  let proposed: string;
+  if (spfRecords.length > 1) {
+    // A domain may publish only one SPF record: merge, never delete one.
+    proposed = mergeSpfRecords(spfRecords);
+  } else if (/\s[+?~-]?all\s*$/i.test(spfRecords[0])) {
+    proposed = spfRecords[0].replace(/\s(?:[+?]?all)\s*$/i, " ~all");
+  } else {
+    proposed = `${spfRecords[0].trim()} ~all`;
   }
-  if (spfRecords.length >= 1) {
-    return {
-      recordType: "TXT",
-      host: "@",
-      currentValue: spfRecords[0],
-      value: spfRecords[0],
-      ttl: "3600 (1 hour)",
-    };
+  if (proposed === spfRecords[0]) {
+    return null;
   }
-  return null;
+  return {
+    recordType: "TXT",
+    host: "@",
+    currentValue,
+    value: proposed,
+    ttl: "3600 (1 hour)",
+  };
 }
 
 export function getSuggestedDnsRecord(

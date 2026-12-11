@@ -9,6 +9,7 @@ import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
 
@@ -403,6 +404,8 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
           automatically. Run a new real scan to technically verify fixes.
         </span>
       </div>
+
+      {plan && plan.steps.length > 0 && <EmailFixesCard scanId={scanId} />}
 
       {planContent}
     </div>

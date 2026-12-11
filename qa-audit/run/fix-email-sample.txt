@@ -1,0 +1,65 @@
+From: no-reply@platform.example
+To: dev-1796982752778@agency.example
+Reply-To: qa-feat-owner-1796982752778@example.com
+Subject: DNS fixes needed for progressiveparts.com (requested by qa-feat-owner-1796982752778@example.com)
+Message-ID: <56ebbed0-bc68-3644-6e94-95aae68925f1@platform.example>
+Date: Fri, 11 Dec 2026 09:52:55 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="--_NmP-a08cdad7a7087cc2-Part_1"
+
+----_NmP-a08cdad7a7087cc2-Part_1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Hi,
+
+qa-feat-owner-1796982752778@example.com has asked you to apply the email security fixes below for progressiveparts.com.
+Nothing has been changed automatically. Reply to this email to reach them directly.
+
+Message from qa-feat-owner-1796982752778@example.com:
+Please apply these today.
+
+FIXES (6)
+========================================
+
+1. Review aggregate reports before enforcing DMARC [This week] Type: TXT Host / Name: _dmarc.progressiveparts.com Current value: v=DMARC1;  p=none; rua=mailto:14cf97bd4ab84aac9fc5dc7f47c84b99@dmarc-reports.cloudflare.net New value: v=DMARC1; p=quarantine; rua=mailto:14cf97bd4ab84aac9fc5dc7f47c84b99@dmarc-reports.cloudflare.net TTL: 3600 Where: TXT _dmarc.progressiveparts.com
+
+2. Remediate MTA_STS configuration [Later] Where: DNS (progressiveparts.com)
+
+3. Remediate TLS_RPT configuration [Later] Where: DNS (progressiveparts.com)
+
+4. Remediate DNSSEC configuration [Later] Where: DNS (progressiveparts.com)
+
+5. Remediate CAA configuration [Later] Where: DNS (progressiveparts.com)
+
+6. Remediate TLS_CERTIFICATE configuration [Later] Where: DNS (progressiveparts.com)
+
+Replace, do not duplicate: a domain can have only one SPF record and one DMARC record. Keep any existing valid values listed above as "Current value".
+After publishing, the sender can re-run the check in DomainPulse to= confirm each fix.
+
+Sent via DomainPulse on behalf of qa-feat-owner-1796982752778@example.com. You are receiving this because they entered your address.
+----_NmP-a08cdad7a7087cc2-Part_1
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<p>Hi,</p>
+<p><strong>qa-feat-owner-1796982752778@example.com</strong> has asked you to apply the email security fixes below for <strong>progressiveparts.com</strong>. Nothing has been changed automatically. Reply to this email to reach them directly.</p>
+<blockquote style="border-left:3px solid #ccc;margin:12px 0;padding:4px 12px;white-space:pre-wrap">Please apply these today.</blockquote>
+<h2 style="font-size:16px">Fixes (6)</h2>
+<h3 style="font-size:14px;margin-bottom:4px">1. Review aggregate reports before enforcing DMARC <small>[This week]</small></h3>
+<table style="border-collapse:collapse;font-size:13px"><tr><td style="padding:2px 12px 2px 0;color:#555">Type</td><td style="font-family:monospace;word-break:break-all">TXT</td></tr><tr><td style="padding:2px 12px 2px 0;color:#555">Host / Name</td><td style="font-family:monospace;word-break:break-all">_dmarc.progressiveparts.com</td></tr><tr><td style="padding:2px 12px 2px 0;color:#555">Current value</td><td style="font-family:monospace;word-break:break-all">v=DMARC1;  p=none; rua=mailto:14cf97bd4ab84aac9fc5dc7f47c84b99@dmarc-reports.cloudflare.net</td></tr><tr><td style="padding:2px 12px 2px 0;color:#555">New value</td><td style="font-family:monospace;word-break:break-all">v=DMARC1; p=quarantine; rua=mailto:14cf97bd4ab84aac9fc5dc7f47c84b99@dmarc-reports.cloudflare.net</td></tr><tr><td style="padding:2px 12px 2px 0;color:#555">TTL</td><td style="font-family:monospace;word-break:break-all">3600</td></tr></table>
+<p style="margin:4px 0">Where: TXT _dmarc.progressiveparts.com</p>
+<h3 style="font-size:14px;margin-bottom:4px">2. Remediate MTA_STS configuration <small>[Later]</small></h3>
+<p style="margin:4px 0">Where: DNS (progressiveparts.com)</p>
+<h3 style="font-size:14px;margin-bottom:4px">3. Remediate TLS_RPT configuration <small>[Later]</small></h3>
+<p style="margin:4px 0">Where: DNS (progressiveparts.com)</p>
+<h3 style="font-size:14px;margin-bottom:4px">4. Remediate DNSSEC configuration <small>[Later]</small></h3>
+<p style="margin:4px 0">Where: DNS (progressiveparts.com)</p>
+<h3 style="font-size:14px;margin-bottom:4px">5. Remediate CAA configuration <small>[Later]</small></h3>
+<p style="margin:4px 0">Where: DNS (progressiveparts.com)</p>
+<h3 style="font-size:14px;margin-bottom:4px">6. Remediate TLS_CERTIFICATE= configuration <small>[Later]</small></h3>
+<p style="margin:4px 0">Where:= DNS (progressiveparts.com)</p>
+<p>Replace, do not duplicate: a domain can have only one SPF record and one DMARC record. Keep any existing valid values listed above as &quot;Current value&quot;.</p>
+<p>After publishing, the sender can re-run the check in DomainPulse to confirm each fix.</p>
+<p style="color:#666;font-size:12px">Sent via DomainPulse on behalf of qa-feat-owner-1796982752778@example.com. You are receiving this because they entered your address.</p>
+----_NmP-a08cdad7a7087cc2-Part_1--

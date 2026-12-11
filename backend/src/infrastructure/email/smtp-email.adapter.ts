@@ -52,6 +52,7 @@ export class SmtpEmailAdapter implements EmailProvider {
         subject: input.subject,
         text: input.textBody,
         html: input.htmlBody,
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       });
 
       this.logger.log(

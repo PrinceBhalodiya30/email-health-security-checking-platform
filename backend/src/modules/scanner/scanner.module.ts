@@ -79,6 +79,7 @@ const CHECKER_CLASSES = [
     SenderComplianceService,
     ScanRecheckService,
     DkimChecker,
+    SpfChecker,
     SCANNER_CHECKERS,
   ],
 })

@@ -15,6 +15,7 @@ const RECHECKABLE_CHECK_TYPES: ScannerCheckType[] = [
   'LOOKALIKE_DOMAINS',
   'FORGOTTEN_SERVICES',
   'DOMAIN_EXPIRY',
+  'TLS_CERTIFICATE',
 ];
 
 export class CheckDkimSelectorDto {

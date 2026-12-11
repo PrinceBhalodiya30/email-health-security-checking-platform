@@ -1,0 +1,158 @@
+export interface FixEmailStep {
+  stepOrder: number;
+  title: string;
+  location: string | null;
+  timing: string | null;
+  recordType: string | null;
+  host: string | null;
+  currentValue: string | null;
+  recommendedValue: string | null;
+  ttl: string | null;
+  copyValue: string | null;
+  recordText: string | null;
+}
+
+export interface FixEmailInput {
+  domain: string;
+  senderName: string | null;
+  senderEmail: string;
+  note: string | null;
+  steps: FixEmailStep[];
+  dnsHost: string | null;
+}
+
+export interface RenderedFixEmail {
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/** Single-line, header-safe text. */
+export function sanitizeInline(value: string, max = 120): string {
+  return value
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+const TIMING_LABEL: Record<string, string> = {
+  NOW: 'Do now',
+  THIS_WEEK: 'This week',
+  LATER: 'Later',
+};
+
+/**
+ * Builds the "send these fixes to my developer" email. It contains the exact DNS
+ * values (type, host, current value, new value, TTL) for each fix and never
+ * claims that anything has been changed. Replies are expected to go to the
+ * sender through the Reply-To header.
+ */
+export function renderFixEmail(input: FixEmailInput): RenderedFixEmail {
+  const senderLabel = input.senderName
+    ? `${sanitizeInline(input.senderName, 80)} (${input.senderEmail})`
+    : input.senderEmail;
+  const subject = `DNS fixes needed for ${input.domain} (requested by ${sanitizeInline(input.senderName ?? input.senderEmail, 60)})`;
+
+  const text: string[] = [
+    `Hi,`,
+    ``,
+    `${senderLabel} has asked you to apply the email security fixes below for ${input.domain}.`,
+    `Nothing has been changed automatically. Reply to this email to reach them directly.`,
+  ];
+  if (input.dnsHost) {
+    text.push(`Their DNS appears to be hosted at: ${input.dnsHost}`);
+  }
+  if (input.note) {
+    text.push(
+      ``,
+      `Message from ${input.senderName ?? input.senderEmail}:`,
+      input.note,
+    );
+  }
+  text.push(``, `FIXES (${input.steps.length})`, `=`.repeat(40));
+
+  const html: string[] = [
+    `<p>Hi,</p>`,
+    `<p><strong>${escapeHtml(senderLabel)}</strong> has asked you to apply the email security fixes below for <strong>${escapeHtml(input.domain)}</strong>. Nothing has been changed automatically. Reply to this email to reach them directly.</p>`,
+  ];
+  if (input.dnsHost) {
+    html.push(
+      `<p>Their DNS appears to be hosted at: ${escapeHtml(input.dnsHost)}</p>`,
+    );
+  }
+  if (input.note) {
+    html.push(
+      `<blockquote style="border-left:3px solid #ccc;margin:12px 0;padding:4px 12px;white-space:pre-wrap">${escapeHtml(input.note)}</blockquote>`,
+    );
+  }
+  html.push(`<h2 style="font-size:16px">Fixes (${input.steps.length})</h2>`);
+
+  for (const step of input.steps) {
+    const timing = step.timing
+      ? (TIMING_LABEL[step.timing] ?? step.timing)
+      : null;
+    const newValue = step.copyValue ?? step.recommendedValue ?? step.recordText;
+    const hasDnsRecord = Boolean(step.recordType && step.host && newValue);
+
+    text.push(
+      ``,
+      `${step.stepOrder}. ${step.title}${timing ? ` [${timing}]` : ''}`,
+    );
+    html.push(
+      `<h3 style="font-size:14px;margin-bottom:4px">${step.stepOrder}. ${escapeHtml(step.title)}${timing ? ` <small>[${escapeHtml(timing)}]</small>` : ''}</h3>`,
+    );
+    if (hasDnsRecord) {
+      const rows: Array<[string, string]> = [
+        ['Type', step.recordType ?? ''],
+        ['Host / Name', step.host ?? ''],
+        ['Current value', step.currentValue ?? '(none - no existing record)'],
+        ['New value', newValue ?? ''],
+        ['TTL', step.ttl ?? '3600'],
+      ];
+      for (const [label, value] of rows) text.push(`   ${label}: ${value}`);
+      html.push(
+        `<table style="border-collapse:collapse;font-size:13px">${rows
+          .map(
+            ([label, value]) =>
+              `<tr><td style="padding:2px 12px 2px 0;color:#555">${escapeHtml(label)}</td><td style="font-family:monospace;word-break:break-all">${escapeHtml(value)}</td></tr>`,
+          )
+          .join('')}</table>`,
+      );
+    } else if (newValue) {
+      text.push(`   Value: ${newValue}`);
+      html.push(
+        `<p style="font-family:monospace;word-break:break-all">${escapeHtml(newValue)}</p>`,
+      );
+    }
+    if (step.location) {
+      text.push(`   Where: ${step.location}`);
+      html.push(
+        `<p style="margin:4px 0">Where: ${escapeHtml(step.location)}</p>`,
+      );
+    }
+  }
+
+  text.push(
+    ``,
+    `Replace, do not duplicate: a domain can have only one SPF record and one DMARC record. Keep any existing valid values listed above as "Current value".`,
+    `After publishing, the sender can re-run the check in DomainPulse to confirm each fix.`,
+    ``,
+    `Sent via DomainPulse on behalf of ${input.senderEmail}. You are receiving this because they entered your address.`,
+  );
+  html.push(
+    `<p>Replace, do not duplicate: a domain can have only one SPF record and one DMARC record. Keep any existing valid values listed above as &quot;Current value&quot;.</p>`,
+    `<p>After publishing, the sender can re-run the check in DomainPulse to confirm each fix.</p>`,
+    `<p style="color:#666;font-size:12px">Sent via DomainPulse on behalf of ${escapeHtml(input.senderEmail)}. You are receiving this because they entered your address.</p>`,
+  );
+
+  return { subject, textBody: text.join('\n'), htmlBody: html.join('\n') };
+}

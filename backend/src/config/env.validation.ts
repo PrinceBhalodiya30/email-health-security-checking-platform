@@ -177,6 +177,18 @@ export class EnvironmentVariables {
   @IsOptional()
   RDAP_CACHE_TTL_HOURS: number = 24;
 
+  @Transform(({ obj, key }) => {
+    const raw = (obj as Record<string, unknown>)[key];
+    return raw === undefined ? true : raw === true || raw === 'true';
+  })
+  @IsBoolean()
+  @IsOptional()
+  SCAN_MX_STARTTLS_ENABLED: boolean = true;
+
+  @IsString()
+  @IsOptional()
+  SCAN_MX_PROBE_EHLO_HOSTNAME: string = 'domainpulse-scanner.local';
+
   @IsString()
   @IsOptional()
   BLOCKLIST_PROVIDERS: string = '';

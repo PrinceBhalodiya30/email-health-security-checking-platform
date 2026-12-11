@@ -28,12 +28,14 @@ import {
   RecheckCheckDto,
 } from '../../public-scans/presentation/dto/recheck-scan.dto';
 import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
+import { ShareLinkService } from '../application/share-link.service';
 import {
   ClaimScanResult,
   ScanClaimService,
 } from '../application/scan-claim.service';
 import {
   ClaimScanDto,
+  CreateShareLinkDto,
   CompareScansQueryDto,
   LinkScanDomainDto,
   ListScanHistoryQueryDto,
@@ -47,6 +49,8 @@ export class ScansController {
     private readonly scanClaimService: ScanClaimService,
     @Optional()
     private readonly scanRecheckService?: ScanRecheckService,
+    @Optional()
+    private readonly shareLinkService?: ShareLinkService,
   ) {}
 
   @Post(':scanId/claim')
@@ -103,6 +107,42 @@ export class ScansController {
     @CurrentUser() ctx: AuthenticatedContext,
   ): Promise<PublicScanReportView> {
     return this.scanClaimService.getAuthenticatedScanReport(scanId, ctx.userId);
+  }
+
+  @Post(':scanId/share-links')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Create a read-only report link that expires in up to 30 days',
+  })
+  async createShareLink(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @Body() dto: CreateShareLinkDto,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    if (!this.shareLinkService) {
+      throw new ServiceUnavailableException('Share links unavailable.');
+    }
+    return this.shareLinkService.createShareLink(
+      scanId,
+      ctx.userId,
+      dto.expiresInDays,
+    );
+  }
+
+  @Delete(':scanId/share-links')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Revoke every share link issued so far for this report',
+  })
+  async revokeShareLinks(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    if (!this.shareLinkService) {
+      throw new ServiceUnavailableException('Share links unavailable.');
+    }
+    await this.shareLinkService.revokeShareLinks(scanId, ctx.userId);
+    return { revoked: true };
   }
 
   @Get(':scanId/recheck-results')

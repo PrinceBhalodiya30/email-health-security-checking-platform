@@ -122,6 +122,16 @@ const CHECK_RECOMMENDATION_RULES: Record<string, RecommendationTemplate> = {
     limitationsOrPrerequisites:
       'Delisting requests will fail unless the underlying sending issue is resolved first.',
   },
+  TLS_CERTIFICATE: {
+    title: 'Fix website HTTPS and mail-server TLS',
+    severity: 'MEDIUM',
+    suggestedAction:
+      'Review the website certificate, HTTP-to-HTTPS redirect, HSTS header and mail-server STARTTLS results in the evidence, then correct the issue shown.',
+    expectedBenefit:
+      'Keeps customers on a trusted HTTPS site and lets mail servers deliver your email encrypted.',
+    limitationsOrPrerequisites:
+      'These changes are made in your hosting, storefront platform or mail provider, not in DNS. Mail-server TLS results marked Skipped could not be assessed from our network and are not failures.',
+  },
   DOMAIN_EXPIRY: {
     title: 'Renew domain registration and enable auto-renew',
     severity: 'HIGH',
@@ -133,7 +143,39 @@ const CHECK_RECOMMENDATION_RULES: Record<string, RecommendationTemplate> = {
   },
 };
 
+const TLS_CODE_ACTIONS: Record<
+  string,
+  { title: string; suggestedAction: string }
+> = {
+  RENEW_TLS_CERTIFICATE: {
+    title: 'Renew your website HTTPS certificate',
+    suggestedAction:
+      'Renew or replace the HTTPS certificate with your host or storefront platform (most platforms, including Shopify, renew automatically once the domain points to them) and confirm the new certificate is served for the domain and its www variant.',
+  },
+  FIX_TLS_CERTIFICATE: {
+    title: 'Fix your website HTTPS certificate',
+    suggestedAction:
+      'The certificate is not trusted or does not match the domain. Install a certificate from a public authority that covers the domain name, including its full chain, with your host or storefront platform.',
+  },
+  ENABLE_HTTPS_REDIRECT: {
+    title: 'Redirect HTTP visitors to HTTPS',
+    suggestedAction:
+      'Turn on "redirect HTTP to HTTPS" (a permanent 301) in your hosting or storefront settings so http:// links never serve the site unencrypted.',
+  },
+  ENABLE_HSTS: {
+    title: 'Enable HSTS on your website',
+    suggestedAction:
+      'Send the header Strict-Transport-Security: max-age=31536000 from your HTTPS site once the HTTP-to-HTTPS redirect works. Add includeSubDomains only if every subdomain supports HTTPS.',
+  },
+  FIX_MX_STARTTLS: {
+    title: 'Enable modern TLS (STARTTLS) on your mail servers',
+    suggestedAction:
+      'Ask your mail provider to enable STARTTLS with TLS 1.2 or newer and a valid certificate on the mail servers listed in your MX records. If you use a hosted provider such as Google Workspace or Microsoft 365 this is normally already on, so confirm with their support.',
+  },
+};
+
 const MAIN_FIX_CHECKS = new Set<string>([
+  'TLS_CERTIFICATE',
   'SPF',
   'DKIM',
   'DMARC',
@@ -163,6 +205,7 @@ const FIX_PRIORITY_ORDER: Record<string, number> = {
   DMARC: 3,
   MX: 4,
   DOMAIN_EXPIRY: 5,
+  TLS_CERTIFICATE: 5,
   BLOCKLISTS: 6,
   FORGOTTEN_SERVICES: 7,
   LOOKALIKE_DOMAINS: 8,
@@ -345,6 +388,16 @@ export class BasicRecommendationEngine {
         limitationsOrPrerequisites:
           'Removing an existing include: mechanism without checking which service uses it can break legitimate email delivery.',
       };
+    }
+
+    if (check.checkType === 'TLS_CERTIFICATE') {
+      const tls = TLS_CODE_ACTIONS[check.recommendationCode ?? ''];
+      if (tls) {
+        return {
+          ...tls,
+          limitationsOrPrerequisites: template.limitationsOrPrerequisites,
+        };
+      }
     }
 
     if (

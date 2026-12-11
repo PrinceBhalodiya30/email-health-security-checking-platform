@@ -106,10 +106,10 @@ export const DIAGNOSTIC_CHECKS: CheckMetadata[] = [
   {
     checkType: 'TLS_CERTIFICATE',
     label: 'TLS Certificate',
-    recordHint: 'HTTPS :443',
+    recordHint: 'HTTPS :443 + SMTP :25',
     category: 'SECURITY',
     description:
-      'Checks whether your storefront domain serves a valid, trusted HTTPS certificate with more than 30 days until expiry.',
+      'Checks your website certificate (trusted, more than 30 days to expiry), that http:// redirects to https:// and sends HSTS, and that your mail servers offer STARTTLS with TLS 1.2+. Mail-server tests are shown as Skipped if port 25 is blocked from our network.',
   },
 ];
 

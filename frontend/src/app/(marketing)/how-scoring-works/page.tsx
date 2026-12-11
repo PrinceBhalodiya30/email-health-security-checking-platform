@@ -80,7 +80,7 @@ const SECURITY_ROWS: WeightRow[] = [
     name: 'TLS Certificate',
     maxPoints: 4,
     countsToward: 'Security',
-    rule: '4 for a valid, trusted HTTPS certificate with more than 30 days left; 2 when 30 days or fewer remain; 0 if expired or untrusted.',
+    rule: '4 when the website certificate is trusted with more than 30 days left, http:// redirects to https://, HSTS is sent, and every mail server we could test offers STARTTLS with TLS 1.2 or newer; 2 when any of those needs attention; 0 if the certificate is expired or untrusted. Mail-server tests that cannot run because port 25 is blocked are shown as Skipped and never lower the score.',
   },
   {
     name: 'Forgotten Services',

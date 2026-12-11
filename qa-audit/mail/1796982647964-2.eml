@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<no-reply@platform.example>",
+    "to": [
+      "<qa-feat-other-1796982633156@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T09:50:47.964Z",
+  "raw": "From: no-reply@platform.example\r\nTo: qa-feat-other-1796982633156@example.com\r\nSubject: Your sign-in link and verification code\r\nMessage-ID: <25bd5c39-6d50-7c10-036a-ec56bbf5ce90@platform.example>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Fri, 11 Dec 2026 09:50:47 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSign in using your one-time code: 393749\r\n\r\nOr open this link (expires in 15 =\r\nminutes): http://localhost:3101/login?token=3DlwQxtQ0rsIENrapEzvGx6c1WcVRkr=\r\nOJxJZiiAJe_lm0\r\n\r\nIf you did not request this, you can safely ignore this =\r\nemail.\r\n"
+}

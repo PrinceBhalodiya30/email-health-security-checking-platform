@@ -45,6 +45,31 @@ interface SpfRecursiveState {
   redirectedAllQualifier: string | null;
   mxNameLimitExceeded: boolean;
   ptrMechanismPresent: boolean;
+  /** Per-record DNS-lookup contribution, in evaluation order (nested includes included). */
+  breakdown?: Array<{ domain: string; depth: number; lookups: number }>;
+}
+
+export interface SpfRecordAnalysis {
+  valid: boolean;
+  invalidTokens: string[];
+  allQualifier: string | null;
+  /** Lookup-causing mechanisms written directly in the supplied record. */
+  topLevelLookupCount: number;
+  /** Lookups across the record and every nested include/redirect (RFC 7208 §4.6.4). */
+  totalLookupCount: number;
+  lookupLimit: 10;
+  exceedsLimit: boolean;
+  /** True when evaluation stopped early, so the real total may be higher. */
+  truncated: boolean;
+  voidLookupCount: number;
+  loopDetected: boolean;
+  loopChain: string[];
+  ptrMechanismPresent: boolean;
+  mxNameLimitExceeded: boolean;
+  lookupErrors: Array<{ domain: string; reason: string }>;
+  breakdown: Array<{ domain: string; depth: number; lookups: number }>;
+  /** Raw length of the record text. */
+  recordLength: number;
 }
 
 function isValidSpfMechanism(token: string): boolean {
@@ -519,6 +544,98 @@ export class SpfChecker implements DomainChecker {
     }
   }
 
+  /**
+   * Counts DNS lookups for an arbitrary SPF record text, following nested
+   * include/redirect targets through DNS exactly like the scanner does. Used by
+   * the record generators so a draft record can be checked against the
+   * 10-lookup limit before it is published.
+   */
+  async analyzeRecord(
+    domain: string,
+    record: string,
+  ): Promise<SpfRecordAnalysis> {
+    const trimmed = record.trim().replace(/^"+|"+$/g, '');
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    const empty: SpfRecordAnalysis = {
+      valid: false,
+      invalidTokens: [],
+      allQualifier: null,
+      topLevelLookupCount: 0,
+      totalLookupCount: 0,
+      lookupLimit: 10,
+      exceedsLimit: false,
+      truncated: false,
+      voidLookupCount: 0,
+      loopDetected: false,
+      loopChain: [],
+      ptrMechanismPresent: false,
+      mxNameLimitExceeded: false,
+      lookupErrors: [],
+      breakdown: [],
+      recordLength: trimmed.length,
+    };
+    if (tokens.length === 0 || tokens[0].toLowerCase() !== 'v=spf1') {
+      return { ...empty, invalidTokens: tokens.slice(0, 1) };
+    }
+    const parsed = parseSpfTokens(tokens.slice(1));
+    if (parsed.invalidTokens.length > 0) {
+      return {
+        ...empty,
+        invalidTokens: parsed.invalidTokens,
+        allQualifier: parsed.allQualifier,
+        topLevelLookupCount: parsed.lookupCount,
+        totalLookupCount: parsed.lookupCount,
+        exceedsLimit: parsed.lookupCount > 10,
+      };
+    }
+    const state: SpfRecursiveState = {
+      totalLookupCount: parsed.lookupCount,
+      voidLookupCount: 0,
+      loopDetected: false,
+      loopChain: [],
+      lookupErrors: [],
+      evaluatedDomains: [],
+      macroTargetsSkipped: [],
+      truncatedAtLimit: false,
+      redirectedAllQualifier: null,
+      mxNameLimitExceeded: false,
+      ptrMechanismPresent: parsed.ptrMechanismPresent,
+      breakdown: [
+        { domain: domain.toLowerCase(), depth: 0, lookups: parsed.lookupCount },
+      ],
+    };
+    await this.checkMxMechanismNames(domain, parsed.mxMechanisms, state);
+    await this.evaluateSpfTargets(
+      [
+        ...parsed.includes.map((d) => ({ domain: d, isRedirect: false })),
+        ...(parsed.redirectTarget && parsed.allQualifier === null
+          ? [{ domain: parsed.redirectTarget, isRedirect: true }]
+          : []),
+      ],
+      1,
+      new Set([domain.toLowerCase()]),
+      state,
+    );
+    return {
+      valid: true,
+      invalidTokens: [],
+      allQualifier: parsed.allQualifier,
+      topLevelLookupCount: parsed.lookupCount,
+      totalLookupCount: state.totalLookupCount,
+      lookupLimit: 10,
+      exceedsLimit: state.totalLookupCount > 10,
+      truncated: state.truncatedAtLimit,
+      voidLookupCount: state.voidLookupCount,
+      loopDetected: state.loopDetected,
+      loopChain: state.loopChain,
+      ptrMechanismPresent: state.ptrMechanismPresent,
+      mxNameLimitExceeded: state.mxNameLimitExceeded,
+      lookupErrors: state.lookupErrors,
+      breakdown: state.breakdown ?? [],
+      recordLength: trimmed.length,
+    };
+  }
+
   private detectSenders(includes: string[]): string[] {
     return detectSpfSenders(includes);
   }
@@ -612,6 +729,11 @@ export class SpfChecker implements DomainChecker {
 
       const parsed = parseSpfTokens(spf.trim().split(/\s+/).slice(1));
       state.totalLookupCount += parsed.lookupCount;
+      state.breakdown?.push({
+        domain: target,
+        depth,
+        lookups: parsed.lookupCount,
+      });
       if (parsed.ptrMechanismPresent) {
         state.ptrMechanismPresent = true;
       }

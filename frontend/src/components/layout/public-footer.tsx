@@ -51,6 +51,14 @@ export function PublicFooter() {
               </li>
               <li>
                 <Link
+                  href="/tools/record-generators"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  DNS record generators
+                </Link>
+              </li>
+              <li>
+                <Link
                   href="/#faq"
                   className="text-on-surface-subtle hover:text-primary hover:underline"
                 >

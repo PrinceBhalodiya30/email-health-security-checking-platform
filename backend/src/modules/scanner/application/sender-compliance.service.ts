@@ -57,6 +57,19 @@ const PLATFORM_SETUP_STEPS: Record<string, string> = {
     'In Zendesk Admin Center → Channels → Email → DKIM, enable custom DKIM signing and publish the zendesk1/zendesk2 CNAME records in your DNS host.',
 };
 
+/** Selector names used by more than one known platform. */
+const AMBIGUOUS_SELECTORS: ReadonlySet<string> = (() => {
+  const counts = new Map<string, number>();
+  for (const platform of SENDER_PLATFORMS) {
+    for (const sel of new Set(platform.selectors.map((x) => x.toLowerCase()))) {
+      counts.set(sel, (counts.get(sel) ?? 0) + 1);
+    }
+  }
+  return new Set(
+    [...counts.entries()].filter(([, n]) => n > 1).map(([sel]) => sel),
+  );
+})();
+
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string');
@@ -186,16 +199,23 @@ export class SenderComplianceService {
       }
     }
 
-    // Check DKIM selectors found
+    // Check DKIM selectors found. Selector names shared by several platforms
+    // (for example s1/s2) cannot identify a platform on their own, so they are
+    // only counted for platforms already evidenced by SPF or MX.
     for (const p of SENDER_PLATFORMS) {
       if (p.selectors.length === 0) continue;
       const matchedSelectors = p.selectors.filter((sel) =>
         foundSelectors.has(sel.toLowerCase()),
       );
-      if (matchedSelectors.length > 0) {
+      const uniqueMatches = matchedSelectors.filter(
+        (sel) => !AMBIGUOUS_SELECTORS.has(sel.toLowerCase()),
+      );
+      const alreadyDetected = detected.has(p.platform);
+      const usable = alreadyDetected ? matchedSelectors : uniqueMatches;
+      if (usable.length > 0) {
         const entry = ensureEntry(p.platform, p.selectors);
         entry.hasDkim = true;
-        entry.evidence.add(`DKIM selector(s): ${matchedSelectors.join(', ')}`);
+        entry.evidence.add(`DKIM selector(s): ${usable.join(', ')}`);
       }
     }
 

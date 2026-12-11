@@ -112,3 +112,22 @@ Still required: delete the leftover `qa-*` users, domains and `backend/storage/a
 ## I. Final sign-off
 
 **P1 is not fully verified.** 11 of 22 features are VERIFIED and 11 are PARTIALLY VERIFIED, with the remaining gaps limited to the external dependencies in section F. Implementation is complete, locally testable behaviour was exercised against real PostgreSQL, Redis, API, worker and browser, and all defects found were fixed with regression tests. The project-wide lint baseline remains unclean in untouched legacy files.
+
+---
+
+## J. Addendum – feature audit & implementation (see `FEATURE_IMPLEMENTATION_REPORT.md`)
+
+| Feature | Status after this pass | Evidence |
+|---|---|---|
+| 1.3 | Fixed false-positive platform detection from shared DKIM selectors | UNIT + LIVE |
+| 1.5 | Fixed: non-127.x DNSBL answer is UNAVAILABLE, never clean | UNIT/FIXTURE + LIVE |
+| 1.7 | All 10 providers verified distinct | UNIT |
+| 1.8 | Fixed: fixes derive from existing records | UNIT + LIVE |
+| 1.9 | Implemented (SKIPPED path LIVE; positive path FIXTURE) | see report |
+| 1.10 | Implemented, LIVE | see report |
+| 1.12 | Implemented, LIVE | see report |
+| 1.13 | Implemented, LIVE to local sink only | see report |
+| 1.14 | Implemented, LIVE | see report |
+| 1.16 | 13 complete answers; inaccurate claim corrected | UNIT + Playwright |
+
+Backend Jest 55 suites/417 tests; frontend Jest 10/62; Playwright p2-features 4/4; builds clean.
