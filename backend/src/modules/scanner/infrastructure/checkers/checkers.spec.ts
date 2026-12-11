@@ -1515,7 +1515,7 @@ describe('Scanner Checkers', () => {
     );
   });
 
-  it('BlocklistsChecker does not reduce score on partial provider outage and ConfigurableBlocklistProvider never treats 127.255.255.x as LISTED', async () => {
+  it('BlocklistsChecker reports WARNING (never a clean PASS) on partial provider outage and ConfigurableBlocklistProvider never treats 127.255.255.x as LISTED', async () => {
     const partialOutage = await new BlocklistsChecker(
       makeDns({
         resolveMx: jest
@@ -1548,8 +1548,9 @@ describe('Scanner Checkers', () => {
       },
     ).execute(ctx);
 
-    expect(partialOutage.logicalStatus).toBe('PASS');
-    expect(partialOutage.explanation).toContain('score was not reduced');
+    expect(partialOutage.logicalStatus).toBe('WARNING');
+    expect(partialOutage.explanation).toContain('coverage is incomplete');
+    expect(partialOutage.evidence).toMatchObject({ coverage: 'PARTIAL' });
 
     const { ConfigurableBlocklistProvider } =
       await import('../providers/configurable-blocklist.provider');

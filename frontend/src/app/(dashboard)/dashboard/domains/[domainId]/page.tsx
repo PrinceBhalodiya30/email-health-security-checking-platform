@@ -23,6 +23,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
 import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
+import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import {
   DomainVerificationStatusResponse,
   LookalikeDomainItem,
@@ -201,12 +202,14 @@ function ChallengeInstructionsBox({
   onCopy,
   isVerifying,
   onVerifyNow,
+  canEdit,
 }: Readonly<{
   challenge: ChallengeResponse;
   copiedKey: string | null;
   onCopy: (key: string, val: string) => void;
   isVerifying: boolean;
   onVerifyNow: () => void;
+  canEdit: boolean;
 }>) {
   return (
     <div className="space-y-3 rounded-xl border border-outline-subtle bg-surface-subtle p-4">
@@ -252,9 +255,11 @@ function ChallengeInstructionsBox({
         <span className="text-[12px] text-on-surface-muted">
           Expires: {new Date(challenge.expiresAt).toLocaleString()}
         </span>
-        <Button size="sm" onClick={onVerifyNow} disabled={isVerifying}>
-          {isVerifying ? "Checking DNS..." : "Verify DNS Now"}
-        </Button>
+        {canEdit && (
+          <Button size="sm" onClick={onVerifyNow} disabled={isVerifying}>
+            {isVerifying ? "Checking DNS..." : "Verify DNS Now"}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -269,6 +274,7 @@ function VerificationCard({
   isVerifying,
   onIssueChallenge,
   onVerifyNow,
+  canEdit,
 }: Readonly<{
   dom: DomainDetail | undefined;
   ver: DomainVerificationStatusResponse | undefined;
@@ -278,6 +284,7 @@ function VerificationCard({
   isVerifying: boolean;
   onIssueChallenge: () => void;
   onVerifyNow: () => void;
+  canEdit: boolean;
 }>) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -305,7 +312,7 @@ function VerificationCard({
             DNS TXT Domain Ownership Verification
           </h2>
         </div>
-        {!dom?.isVerified && (
+        {canEdit && !dom?.isVerified && (
           <Button size="sm" onClick={onIssueChallenge} disabled={isIssuing}>
             {getChallengeButtonLabel(
               isIssuing,
@@ -330,6 +337,7 @@ function VerificationCard({
         onCopy={copyValue}
         isVerifying={isVerifying}
         onVerifyNow={onVerifyNow}
+        canEdit={canEdit}
       />
     </Card>
   );
@@ -345,6 +353,7 @@ function VerificationStatusContent({
   onCopy,
   isVerifying,
   onVerifyNow,
+  canEdit,
 }: Readonly<{
   isVerified: boolean;
   verifiedAt: string | null;
@@ -355,6 +364,7 @@ function VerificationStatusContent({
   onCopy: (key: string, value: string) => void;
   isVerifying: boolean;
   onVerifyNow: () => void;
+  canEdit: boolean;
 }>) {
   if (isVerified) {
     return (
@@ -397,6 +407,7 @@ function VerificationStatusContent({
       onCopy={onCopy}
       isVerifying={isVerifying}
       onVerifyNow={onVerifyNow}
+      canEdit={canEdit}
     />
   );
 }
@@ -409,6 +420,7 @@ function UnverifiedDomainContent({
   onCopy,
   isVerifying,
   onVerifyNow,
+  canEdit,
 }: Readonly<{
   ver: DomainVerificationStatusResponse | undefined;
   challenge: ChallengeResponse | null;
@@ -417,6 +429,7 @@ function UnverifiedDomainContent({
   onCopy: (key: string, value: string) => void;
   isVerifying: boolean;
   onVerifyNow: () => void;
+  canEdit: boolean;
 }>) {
   const activeChallengeWithoutDetails = !challenge && ver?.hasActiveChallenge;
   return (
@@ -448,6 +461,7 @@ function UnverifiedDomainContent({
           onCopy={onCopy}
           isVerifying={isVerifying}
           onVerifyNow={onVerifyNow}
+          canEdit={canEdit}
         />
       )}
 
@@ -473,12 +487,11 @@ function UnverifiedDomainContent({
             </div>
           </div>
           <p className="text-[12px] text-on-surface-subtle">
-            An active verification challenge is already waiting. If you already
-            published the TXT record in DNS, click{" "}
-            <strong>Verify DNS Now</strong>. If you need a new token, click{" "}
-            <strong>Regenerate TXT Challenge</strong> above.
+            {canEdit
+              ? "An active verification challenge is already waiting. If you already published the TXT record in DNS, click Verify DNS Now. If you need a new token, regenerate the TXT challenge above."
+              : "An active verification challenge is already waiting. A workspace member with edit access can verify it or generate a new challenge."}
           </p>
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          {canEdit && <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-[12px] text-on-surface-muted">
               {ver.challengeExpiresAt
                 ? `Expires: ${new Date(ver.challengeExpiresAt).toLocaleString()}`
@@ -487,7 +500,7 @@ function UnverifiedDomainContent({
             <Button size="sm" onClick={onVerifyNow} disabled={isVerifying}>
               {isVerifying ? "Checking DNS..." : "Verify DNS Now"}
             </Button>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -520,6 +533,7 @@ function getMonitoringStatusLabel(
 
 function MonitoringActionControls({
   isVerified,
+  canEdit,
   mon,
   isMonitorPending,
   isPreflightPending,
@@ -529,6 +543,7 @@ function MonitoringActionControls({
   onMonitorAction,
 }: Readonly<{
   isVerified: boolean;
+  canEdit: boolean;
   mon: MonitoringStatus | undefined;
   isMonitorPending: boolean;
   isPreflightPending: boolean;
@@ -543,6 +558,15 @@ function MonitoringActionControls({
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-[12px] font-semibold text-on-surface-muted">
         <Lock className="h-3.5 w-3.5" /> Verify Domain First
+      </span>
+    );
+  }
+
+  if (!canEdit) {
+    return (
+      <span className="text-[12px] text-on-surface-muted">
+        Monitoring status: {getMonitoringStatusLabel(mon)}. A workspace member
+        with edit access can change monitoring settings.
       </span>
     );
   }
@@ -651,6 +675,7 @@ type MonitorAction =
 
 function MonitoringControlCard({
   isVerified,
+  canEdit,
   mon,
   isLoading,
   error,
@@ -663,6 +688,7 @@ function MonitoringControlCard({
   onMonitorAction,
 }: Readonly<{
   isVerified: boolean;
+  canEdit: boolean;
   mon: MonitoringStatus | undefined;
   isLoading: boolean;
   error: unknown;
@@ -702,6 +728,7 @@ function MonitoringControlCard({
         </div>
         <MonitoringActionControls
           isVerified={isVerified}
+          canEdit={canEdit}
           mon={mon}
           isMonitorPending={isMonitorPending}
           isPreflightPending={isPreflightPending}
@@ -1260,6 +1287,7 @@ function getLookalikeBadge(status: LookalikeStatus): string {
 
 function LookalikeWatchCard({
   items,
+  canEdit,
   isLoading,
   error,
   isFetching,
@@ -1271,6 +1299,7 @@ function LookalikeWatchCard({
   onStatusChange,
 }: Readonly<{
   items: LookalikeDomainItem[];
+  canEdit: boolean;
   isLoading: boolean;
   error: unknown;
   isFetching: boolean;
@@ -1334,7 +1363,7 @@ function LookalikeWatchCard({
                 seen {new Date(item.lastSeenAt).toLocaleString()}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            {canEdit && <div className="flex items-center gap-2">
               {item.status !== "REVIEWED" && (
                 <Button
                   size="sm"
@@ -1355,7 +1384,7 @@ function LookalikeWatchCard({
                   Dismiss
                 </Button>
               )}
-            </div>
+            </div>}
           </div>
         ))}
       </div>
@@ -1386,7 +1415,10 @@ function LookalikeWatchCard({
   );
 }
 
-function DmarcReportsPanel({ domainId }: Readonly<{ domainId: string }>) {
+function DmarcReportsPanel({
+  domainId,
+  canEdit,
+}: Readonly<{ domainId: string; canEdit: boolean }>) {
   const queryClient = useQueryClient();
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [decisionError, setDecisionError] = useState<string | null>(null);
@@ -1520,19 +1552,26 @@ function DmarcReportsPanel({ domainId }: Readonly<{ domainId: string }>) {
       <Card>
         <h2 className="text-[17px] font-semibold text-on-surface">Import aggregate reports</h2>
         <p className="mt-2 text-[13px] text-on-surface-subtle">Upload XML, GZIP, ZIP or saved EML reports. Files are processed in the background.</p>
-        <label className="mt-4 flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-outline px-4 py-3 hover:border-primary">
-          <span className="text-[13px] text-on-surface">Choose a DMARC report</span>
-          <input
-            type="file"
-            accept=".xml,.gz,.zip,.eml,application/xml,application/gzip,application/zip,message/rfc822"
-            className="sr-only"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) uploadMutation.mutate(file);
-              event.target.value = "";
-            }}
-          />
-        </label>
+        {canEdit ? (
+          <label className="mt-4 flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-outline px-4 py-3 hover:border-primary">
+            <span className="text-[13px] text-on-surface">Choose a DMARC report</span>
+            <input
+              type="file"
+              accept=".xml,.gz,.zip,.eml,application/xml,application/gzip,application/zip,message/rfc822"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) uploadMutation.mutate(file);
+                event.target.value = "";
+              }}
+            />
+          </label>
+        ) : (
+          <p className="mt-4 text-[12px] text-on-surface-muted">
+            Workspace viewers can review imported reports but cannot upload or
+            change sender decisions.
+          </p>
+        )}
         {uploadMutation.isPending && <p className="mt-3 text-[13px] text-on-surface-muted">Uploading and queuing report...</p>}
         {uploadError && <p role="alert" className="mt-3 text-[13px] text-error">{uploadError}</p>}
         {importsQuery.isLoading ? (
@@ -1615,12 +1654,12 @@ function DmarcReportsPanel({ domainId }: Readonly<{ domainId: string }>) {
                   <span>{sender.passingMessages} passing</span>
                   <span>{sender.failingMessages} failing</span>
                 </div>
-                <div className="mt-3 flex flex-wrap gap-2">
+                {canEdit && <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "APPROVED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "APPROVED" })}>This is mine</Button>
                   <Button size="sm" variant="danger" disabled={decisionMutation.isPending || sender.status === "BLOCKED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "BLOCKED" })}>Not mine (spoofing)</Button>
                   <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "IGNORED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "IGNORED" })}>Ignore</Button>
                   <Button size="sm" variant="ghost" disabled={decisionMutation.isPending || sender.status === "UNREVIEWED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "UNREVIEWED" })}>Reset</Button>
-                </div>
+                </div>}
               </div>
             ))}
           </div>
@@ -1679,6 +1718,7 @@ function DomainDetailContent({
 }: Readonly<{ userId: string; domainId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { canEdit } = useActiveWorkspace();
   const [activeTab, setActiveTab] = useState<DomainDetailTab>("overview");
   const [comparePair, setComparePair] = useState<{
     baselineScanId: string;
@@ -2011,7 +2051,7 @@ function DomainDetailContent({
             {dom && <StatusBadge status={dom.isVerified ? "PASS" : "WARN"} />}
           </div>
         </div>
-        {dom && (
+        {dom && canEdit && (
           <Button
             size="sm"
             onClick={() =>
@@ -2113,6 +2153,7 @@ function DomainDetailContent({
                   type="text"
                   value={dnsProvider}
                   onChange={(e) => setDnsProvider(e.target.value)}
+                  readOnly={!canEdit}
                   placeholder="DNS Provider (e.g. Cloudflare)"
                   className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
                 />
@@ -2124,13 +2165,16 @@ function DomainDetailContent({
                   type="text"
                   value={mailProvider}
                   onChange={(e) => setMailProvider(e.target.value)}
+                  readOnly={!canEdit}
                   placeholder="Mail Provider (e.g. Google Workspace)"
                   className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
                 />
               </label>
-              <Button type="submit" disabled={updateMetaMutation.isPending}>
-                {updateMetaMutation.isPending ? "Saving..." : "Save Metadata"}
-              </Button>
+              {canEdit && (
+                <Button type="submit" disabled={updateMetaMutation.isPending}>
+                  {updateMetaMutation.isPending ? "Saving..." : "Save Metadata"}
+                </Button>
+              )}
             </form>
           </Card>
 
@@ -2143,6 +2187,7 @@ function DomainDetailContent({
             isVerifying={verifyNow.isPending}
             onIssueChallenge={() => issueChallenge.mutate()}
             onVerifyNow={() => verifyNow.mutate()}
+            canEdit={canEdit}
           />
 
           <FindingsCard
@@ -2158,6 +2203,7 @@ function DomainDetailContent({
 
           <MonitoringControlCard
             isVerified={Boolean(dom?.isVerified)}
+            canEdit={canEdit}
             mon={monitoringQuery.data}
             isLoading={monitoringQuery.isLoading}
             error={monitoringQuery.error}
@@ -2186,6 +2232,7 @@ function DomainDetailContent({
         >
           <LookalikeWatchCard
             items={lookalikesQuery.data?.items ?? []}
+            canEdit={canEdit}
             isLoading={lookalikesQuery.isLoading}
             error={lookalikesQuery.error}
             isFetching={lookalikesQuery.isFetching}
@@ -2238,7 +2285,7 @@ function DomainDetailContent({
           aria-labelledby="domain-tab-dmarc"
           className="space-y-6"
         >
-          <DmarcReportsPanel domainId={domainId} />
+          <DmarcReportsPanel domainId={domainId} canEdit={canEdit} />
         </div>
       )}
 

@@ -123,7 +123,10 @@ describe('ScoringService', () => {
 
   it('does not cap DMARC quarantine or reject policies', () => {
     const dmarcQuarantine = makeResult('DMARC', 'PASS');
-    dmarcQuarantine.evidence = { policy: 'quarantine', tags: { p: 'quarantine' } };
+    dmarcQuarantine.evidence = {
+      policy: 'quarantine',
+      tags: { p: 'quarantine' },
+    };
     const report = service.calculate(
       [
         makeResult('MX', 'PASS'),
@@ -152,9 +155,24 @@ describe('ScoringService', () => {
 
     expect(report.scoreTotal).toBeNull();
     expect(report.grade).toBeNull();
-    expect(
-      report.limitations.some((l) => l.includes('UNKNOWN/ERROR')),
-    ).toBe(true);
+    expect(report.limitations.some((l) => l.includes('UNKNOWN/ERROR'))).toBe(
+      true,
+    );
+  });
+
+  it('does not penalise or reward partial blocklist coverage (WARNING)', () => {
+    const base = [
+      makeResult('MX', 'PASS'),
+      makeResult('SPF', 'PASS'),
+      makeResult('DKIM', 'PASS'),
+      makeResult('DMARC', 'PASS'),
+    ];
+    const partial = service.calculate(
+      [...base, makeResult('BLOCKLISTS', 'WARNING')],
+      'v1.1.1',
+    );
+    const without = service.calculate(base, 'v1.1.1');
+    expect(partial.scoreTotal).toBe(without.scoreTotal);
   });
 
   it('does not penalise NOT_ASSESSED or ERROR checks as failures', () => {

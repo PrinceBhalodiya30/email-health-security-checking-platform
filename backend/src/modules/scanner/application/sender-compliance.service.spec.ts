@@ -61,6 +61,28 @@ describe('SenderComplianceService', () => {
     expect(platforms[0]?.missingAuth).toBeNull();
   });
 
+  it('does not call a platform fully set up when SPF is only a warning', () => {
+    const platforms = service.detectSendingPlatforms([
+      {
+        checkType: 'SPF',
+        status: 'WARN',
+        observedValue: 'v=spf1 include:klaviyo.com',
+        evidenceSummary: { includeMechanisms: ['klaviyo.com'] },
+      },
+      {
+        checkType: 'DKIM',
+        status: 'PASS',
+        observedValue: 'kl',
+        evidenceSummary: { foundSelectors: [{ selector: 'kl' }] },
+      },
+    ]);
+
+    const klaviyo = platforms.find(
+      (platform) => platform.platform === 'Klaviyo',
+    );
+    expect(klaviyo?.authStatus).toBe('PARTLY_SET_UP');
+  });
+
   it('flags missing DMARC as failing Gmail/Yahoo/Outlook sender rules and marks platform-only rules clearly', () => {
     const rules = service.evaluateBulkSenderRules([
       {
@@ -92,5 +114,60 @@ describe('SenderComplianceService', () => {
 
     const spam = rules.find((r) => r.id === 'spam-complaint-rate');
     expect(spam?.status).toBe('PLATFORM_CHECK');
+  });
+
+  it('does not claim message alignment from valid SPF, DKIM, and DMARC DNS records', () => {
+    const rules = service.evaluateBulkSenderRules([
+      {
+        checkType: 'SPF',
+        status: 'PASS',
+        observedValue: 'v=spf1 include:mail.example ~all',
+        evidenceSummary: null,
+      },
+      {
+        checkType: 'DKIM',
+        status: 'PASS',
+        observedValue: 's1',
+        evidenceSummary: null,
+      },
+      {
+        checkType: 'DMARC',
+        status: 'PASS',
+        observedValue: 'v=DMARC1; p=quarantine',
+        evidenceSummary: { policy: 'quarantine' },
+      },
+    ]);
+
+    const alignment = rules.find((r) => r.id === 'alignment');
+    expect(alignment?.status).toBe('PLATFORM_CHECK');
+    expect(alignment?.statusLabel).toBe('Check in your email platform');
+    expect(alignment?.verifiableViaDns).toBe(false);
+  });
+
+  it('does not label message alignment as failed solely because DMARC is missing', () => {
+    const rules = service.evaluateBulkSenderRules([
+      {
+        checkType: 'SPF',
+        status: 'PASS',
+        observedValue: 'v=spf1 ~all',
+        evidenceSummary: null,
+      },
+      {
+        checkType: 'DKIM',
+        status: 'PASS',
+        observedValue: 's1',
+        evidenceSummary: null,
+      },
+      {
+        checkType: 'DMARC',
+        status: 'FAIL',
+        observedValue: null,
+        evidenceSummary: null,
+      },
+    ]);
+
+    const alignment = rules.find((r) => r.id === 'alignment');
+    expect(alignment?.status).toBe('PLATFORM_CHECK');
+    expect(alignment?.verifiableViaDns).toBe(false);
   });
 });

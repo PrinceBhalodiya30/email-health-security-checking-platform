@@ -16,6 +16,9 @@ import {
 } from '../domain/auth.repository.port';
 import { MagicLinkPurpose, PlatformRole } from '../domain/auth.types';
 
+const ADMIN_MAX_SESSION_MS = 12 * 60 * 60 * 1000;
+const ADMIN_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+
 function mapUserRow(row: {
   id: string;
   email: string;
@@ -41,7 +44,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly configService?: ConfigService,
-  ) { }
+  ) {}
 
   private isAllowlistedAdminEmail(email: string): boolean {
     const raw = this.configService?.get<string>('ADMIN_EMAILS', '') ?? '';
@@ -50,6 +53,21 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       .map((item) => item.trim().toLowerCase())
       .filter((item) => item.length > 0);
     return allowlist.includes(email.trim().toLowerCase());
+  }
+
+  private getSessionExpiry(
+    role: string,
+    createdAt: Date,
+    requestedExpiry: Date,
+  ): Date {
+    if (role !== 'ADMIN') {
+      return requestedExpiry;
+    }
+
+    const adminExpiry = new Date(createdAt.getTime() + ADMIN_MAX_SESSION_MS);
+    return adminExpiry.getTime() < requestedExpiry.getTime()
+      ? adminExpiry
+      : requestedExpiry;
   }
 
   private async ensurePersonalWorkspace(
@@ -147,18 +165,18 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     return this.prisma.$transaction(async (tx) => {
       const tokenRow = input.tokenHash
         ? await tx.magic_link_tokens.findUnique({
-          where: { token_hash: input.tokenHash },
-        })
+            where: { token_hash: input.tokenHash },
+          })
         : await tx.magic_link_tokens.findFirst({
-          where: {
-            email: input.email,
-            otp_hash: input.otpHash,
-            purpose: input.purpose,
-            used_at: null,
-            expires_at: { gt: now },
-          },
-          orderBy: { created_at: 'desc' },
-        });
+            where: {
+              email: input.email,
+              otp_hash: input.otpHash,
+              purpose: input.purpose,
+              used_at: null,
+              expires_at: { gt: now },
+            },
+            orderBy: { created_at: 'desc' },
+          });
 
       if (
         tokenRow?.purpose !== input.purpose ||
@@ -217,7 +235,11 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           refresh_token_hash: input.refreshTokenHash,
           user_agent: input.userAgent,
           ip_hash: input.ipHash,
-          expires_at: input.sessionExpiresAt,
+          expires_at: this.getSessionExpiry(
+            user.role,
+            now,
+            input.sessionExpiresAt,
+          ),
           last_seen_at: now,
         },
       });
@@ -290,7 +312,11 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           refresh_token_hash: input.refreshTokenHash,
           user_agent: input.userAgent,
           ip_hash: input.ipHash,
-          expires_at: input.sessionExpiresAt,
+          expires_at: this.getSessionExpiry(
+            user.role,
+            now,
+            input.sessionExpiresAt,
+          ),
           last_seen_at: now,
         },
       });
@@ -354,17 +380,78 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         return null;
       }
 
+      const isAdmin = current.users.role === 'ADMIN';
+      const sessionExpiresAt = this.getSessionExpiry(
+        current.users.role,
+        current.created_at,
+        current.expires_at,
+      );
+      const idleCutoff = new Date(now.getTime() - ADMIN_IDLE_TIMEOUT_MS);
+      const lastSeenAt = current.last_seen_at ?? current.created_at;
+      const idleExpired =
+        isAdmin && lastSeenAt.getTime() <= idleCutoff.getTime();
+      const lifetimeExpired =
+        isAdmin && sessionExpiresAt.getTime() <= now.getTime();
+
+      if (idleExpired || lifetimeExpired) {
+        const revoked = await tx.sessions.updateMany({
+          where: {
+            id: current.id,
+            refresh_token_hash: input.currentRefreshHash,
+            revoked_at: null,
+            ...(idleExpired
+              ? current.last_seen_at
+                ? { last_seen_at: { lte: idleCutoff } }
+                : {
+                    last_seen_at: null,
+                    created_at: { lte: idleCutoff },
+                  }
+              : {}),
+          },
+          data: {
+            revoked_at: now,
+            ...(sessionExpiresAt.getTime() < current.expires_at.getTime()
+              ? { expires_at: sessionExpiresAt }
+              : {}),
+          },
+        });
+
+        if (revoked.count === 1) {
+          await tx.audit_logs.create({
+            data: {
+              actor_user_id: current.user_id,
+              action: idleExpired
+                ? 'auth.admin_session_idle_timeout'
+                : 'auth.admin_session_max_lifetime',
+              entity_type: 'session',
+              entity_id: current.id,
+            },
+          });
+        }
+        return null;
+      }
+
       const rotated = await tx.sessions.updateMany({
         where: {
           id: current.id,
           refresh_token_hash: input.currentRefreshHash,
           revoked_at: null,
+          expires_at: { gt: now },
+          ...(isAdmin
+            ? {
+                OR: [
+                  { last_seen_at: { gt: idleCutoff } },
+                  { last_seen_at: null, created_at: { gt: idleCutoff } },
+                ],
+              }
+            : {}),
         },
         data: {
           token_hash: input.newAccessHash,
           previous_refresh_token_hash: input.currentRefreshHash,
           refresh_token_hash: input.newRefreshHash,
-          last_seen_at: now,
+          ...(input.recordActivity ? { last_seen_at: now } : {}),
+          expires_at: sessionExpiresAt,
         },
       });
 
@@ -375,14 +462,14 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       return {
         sessionId: current.id,
         user: mapUserRow(current.users),
-        expiresAt: current.expires_at,
+        expiresAt: sessionExpiresAt,
       };
     });
   }
 
   async findActiveSessionByAccessTokenHash(
     accessTokenHash: string,
-    minIssuedAt?: Date,
+    recordActivity: boolean,
   ): Promise<ActiveSessionRecord | null> {
     const now = new Date();
     const row = await this.prisma.sessions.findFirst({
@@ -391,20 +478,74 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         revoked_at: null,
         expires_at: { gt: now },
         users: { deleted_at: null },
-        ...(minIssuedAt
-          ? {
-            OR: [
-              { last_seen_at: { gt: minIssuedAt } },
-              { last_seen_at: null, created_at: { gt: minIssuedAt } },
-            ],
-          }
-          : {}),
       },
       include: { users: true },
     });
 
     if (!row) {
       return null;
+    }
+
+    if (row.users.role === 'ADMIN') {
+      const sessionExpiresAt = this.getSessionExpiry(
+        row.users.role,
+        row.created_at,
+        row.expires_at,
+      );
+      const idleCutoff = new Date(now.getTime() - ADMIN_IDLE_TIMEOUT_MS);
+      const lastSeenAt = row.last_seen_at ?? row.created_at;
+      const idleExpired = lastSeenAt.getTime() <= idleCutoff.getTime();
+      const lifetimeExpired = sessionExpiresAt.getTime() <= now.getTime();
+
+      if (idleExpired || lifetimeExpired) {
+        const revoked = await this.prisma.sessions.updateMany({
+          where: {
+            id: row.id,
+            token_hash: accessTokenHash,
+            revoked_at: null,
+            ...(idleExpired
+              ? row.last_seen_at
+                ? { last_seen_at: { lte: idleCutoff } }
+                : {
+                    last_seen_at: null,
+                    created_at: { lte: idleCutoff },
+                  }
+              : {}),
+          },
+          data: {
+            revoked_at: now,
+            ...(sessionExpiresAt.getTime() < row.expires_at.getTime()
+              ? { expires_at: sessionExpiresAt }
+              : {}),
+          },
+        });
+
+        if (revoked.count === 1) {
+          await this.prisma.audit_logs.create({
+            data: {
+              actor_user_id: row.user_id,
+              action: idleExpired
+                ? 'auth.admin_session_idle_timeout'
+                : 'auth.admin_session_max_lifetime',
+              entity_type: 'session',
+              entity_id: row.id,
+            },
+          });
+        }
+        return null;
+      }
+
+      if (recordActivity) {
+        await this.prisma.sessions.updateMany({
+          where: {
+            id: row.id,
+            token_hash: accessTokenHash,
+            revoked_at: null,
+            OR: [{ last_seen_at: null }, { last_seen_at: { lt: now } }],
+          },
+          data: { last_seen_at: now },
+        });
+      }
     }
 
     return {

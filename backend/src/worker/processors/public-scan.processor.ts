@@ -1,9 +1,14 @@
-import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Logger } from '@nestjs/common';
-import { Job, UnrecoverableError } from 'bullmq';
 import {
-  DEFAULT_JOB_TIMEOUT_MS,
+  InjectQueue,
+  OnWorkerEvent,
+  Processor,
+  WorkerHost,
+} from '@nestjs/bullmq';
+import { Inject, Logger, Optional } from '@nestjs/common';
+import { Job, Queue, UnrecoverableError } from 'bullmq';
+import {
   DEFAULT_WORKER_CONCURRENCY,
+  PUBLIC_SCAN_JOB_TIMEOUT_MS,
   PUBLIC_SCAN_JOBS,
   PUBLIC_SCANS_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
@@ -22,6 +27,9 @@ import {
 } from '../../modules/public-scans/domain/public-scan.repository.port';
 import { ScanOrchestratorService } from '../../modules/scanner/application/scan-orchestrator.service';
 
+const QUEUED_RECOVERY_GRACE_MINUTES = 2;
+const QUEUED_GIVE_UP_MINUTES = 15;
+
 type PublicScanQueueData = RunPublicScanPayload | CleanupExpiredScansPayload;
 
 @Processor(PUBLIC_SCANS_QUEUE, {
@@ -34,6 +42,9 @@ export class PublicScanProcessor extends WorkerHost {
     @Inject(PUBLIC_SCAN_REPOSITORY)
     private readonly scanRepository: PublicScanRepositoryPort,
     private readonly scanOrchestrator: ScanOrchestratorService,
+    @Optional()
+    @InjectQueue(PUBLIC_SCANS_QUEUE)
+    private readonly publicScansQueue?: Queue,
   ) {
     super();
   }
@@ -45,7 +56,7 @@ export class PublicScanProcessor extends WorkerHost {
 
     return this.withTimeout(
       this.handleJob(job),
-      DEFAULT_JOB_TIMEOUT_MS,
+      PUBLIC_SCAN_JOB_TIMEOUT_MS,
       job.id ?? 'unknown',
     );
   }
@@ -55,6 +66,12 @@ export class PublicScanProcessor extends WorkerHost {
   ): Promise<{ outcome: string; deletedCount?: number }> {
     if (job.name === PUBLIC_SCAN_JOBS.CLEANUP_EXPIRED_SCANS) {
       return this.handleCleanupJob(job.data as CleanupExpiredScansPayload);
+    }
+
+    if (job.name === PUBLIC_SCAN_JOBS.RECOVER_QUEUED_SCANS) {
+      return this.handleRecoverQueuedScans(
+        job.data as CleanupExpiredScansPayload,
+      );
     }
 
     if (job.name === PUBLIC_SCAN_JOBS.RUN_PUBLIC_SCAN) {
@@ -85,6 +102,68 @@ export class PublicScanProcessor extends WorkerHost {
       `Expired anonymous scan cleanup complete deletedCount=${deletedCount} recoveredStaleCount=${recoveredCount} correlationId=${data.correlationId}`,
     );
     return { outcome: 'cleaned', deletedCount };
+  }
+
+  /**
+   * Safety net for scans left QUEUED without a live BullMQ job (for example the
+   * worker died before the terminal-failure handler could persist FAILED, or the
+   * job was lost). Idempotent: the job id is deterministic per scan, so a
+   * re-enqueue never creates a second run.
+   */
+  private async handleRecoverQueuedScans(
+    data: CleanupExpiredScansPayload,
+  ): Promise<{ outcome: string; deletedCount?: number }> {
+    if (!this.publicScansQueue) {
+      return { outcome: 'skipped_no_queue' };
+    }
+    const batchSize =
+      typeof data.batchSize === 'number' && data.batchSize > 0
+        ? data.batchSize
+        : 200;
+    const candidates = await this.scanRepository.findQueuedScansOlderThan(
+      QUEUED_RECOVERY_GRACE_MINUTES,
+      batchSize,
+    );
+    let requeued = 0;
+    let failed = 0;
+
+    for (const scan of candidates) {
+      const jobId = `public-scan-${scan.id}`;
+      const job = await this.publicScansQueue.getJob(jobId);
+      const state = job ? await job.getState() : 'missing';
+      if (state !== 'missing' && state !== 'failed') {
+        continue; // waiting/active/delayed/completed: normal lifecycle owns it
+      }
+      const ageMs = Date.now() - scan.createdAt.getTime();
+      if (state === 'failed' || ageMs >= QUEUED_GIVE_UP_MINUTES * 60_000) {
+        await this.scanRepository.markFailed(
+          scan.id,
+          state === 'failed'
+            ? 'Scan processing failed after maximum retry attempts'
+            : 'Scan timed out or failed to start; please retry',
+        );
+        failed += 1;
+        continue;
+      }
+      const payload: RunPublicScanPayload = {
+        scanId: scan.id,
+        normalizedDomain: scan.normalizedDomain,
+        correlationId: scan.correlationId ?? `recovered-${scan.id}`,
+        idempotencyKey: jobId,
+        requestedAt: scan.createdAt.toISOString(),
+      };
+      await this.publicScansQueue.add(
+        PUBLIC_SCAN_JOBS.RUN_PUBLIC_SCAN,
+        payload,
+        { jobId },
+      );
+      requeued += 1;
+    }
+
+    this.logger.log(
+      `Queued public scan recovery checked=${candidates.length} requeued=${requeued} markedFailed=${failed} correlationId=${data.correlationId}`,
+    );
+    return { outcome: 'recovered', deletedCount: failed };
   }
 
   private async handleRunPublicScanJob(

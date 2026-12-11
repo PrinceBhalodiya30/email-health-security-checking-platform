@@ -2,17 +2,30 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { gzipSync } from 'node:zlib';
-import { DnsLookupError, DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface';
+import {
+  DnsLookupError,
+  DnsResolver,
+} from '../../../infrastructure/dns/dns-resolver.interface';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
 import { DmarcService } from './dmarc.service';
 
+/** Jest asymmetric matchers are typed `any`; keep them `unknown` when nested. */
+const asMatcher = (matcher: unknown): unknown => matcher;
+/** View the mocked Prisma client as plain jest mocks (avoids unbound-method on assertions). */
+const mp = (client: PrismaService) =>
+  client as unknown as Record<string, Record<string, jest.Mock>>;
+
 function makeMocks() {
   const prisma = {
     domains: {
-      findFirst: jest.fn().mockResolvedValue({ id: 'dom-1', name: 'seller.example' }),
-      findUnique: jest.fn().mockResolvedValue({ id: 'dom-1', name: 'seller.example' }),
+      findFirst: jest
+        .fn()
+        .mockResolvedValue({ id: 'dom-1', name: 'seller.example' }),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'dom-1', name: 'seller.example' }),
     },
     dmarc_reporting_addresses: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -23,7 +36,9 @@ function makeMocks() {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
-      create: jest.fn().mockResolvedValue({ id: 'imp-1', received_at: new Date() }),
+      create: jest
+        .fn()
+        .mockResolvedValue({ id: 'imp-1', received_at: new Date() }),
       update: jest.fn().mockResolvedValue({}),
       delete: jest.fn().mockResolvedValue({}),
     },
@@ -40,6 +55,7 @@ function makeMocks() {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn(),
       upsert: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     dmarc_sender_decisions: {
       upsert: jest.fn().mockResolvedValue({}),
@@ -47,7 +63,9 @@ function makeMocks() {
     dmarc_readiness_snapshots: {
       create: jest.fn().mockResolvedValue({}),
     },
-    $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+    $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn(prisma),
+    ),
   } as unknown as PrismaService;
 
   const queue = {
@@ -55,13 +73,17 @@ function makeMocks() {
   } as unknown as Queue;
 
   const storage = {
-    putObject: jest.fn().mockResolvedValue({ storageKey: 'k1', sizeBytes: 100 }),
+    putObject: jest
+      .fn()
+      .mockResolvedValue({ storageKey: 'k1', sizeBytes: 100 }),
     getObject: jest.fn(),
     deleteObject: jest.fn().mockResolvedValue(undefined),
   } as unknown as StoragePort;
 
   const dns = {
-    resolveTxt: jest.fn().mockRejectedValue(new DnsLookupError('NXDOMAIN', 'missing')),
+    resolveTxt: jest
+      .fn()
+      .mockRejectedValue(new DnsLookupError('NXDOMAIN', 'missing')),
     resolvePtr: jest.fn().mockResolvedValue(['mail.klaviyo.com']),
   } as unknown as DnsResolver;
 
@@ -119,7 +141,9 @@ describe('DmarcService', () => {
       storage_key: 'k2',
       status: 'QUEUED',
     });
-    (storage.getObject as jest.Mock).mockResolvedValue(gzipSync(Buffer.from(xml)));
+    (storage.getObject as jest.Mock).mockResolvedValue(
+      gzipSync(Buffer.from(xml)),
+    );
     (prisma.dmarc_reports.findFirst as jest.Mock).mockResolvedValue({
       id: 'rep-existing',
       import_id: 'imp-1',
@@ -127,12 +151,14 @@ describe('DmarcService', () => {
 
     const outcome = await service.processImport('imp-2');
     expect(outcome).toEqual({ outcome: 'DUPLICATE' });
-    expect(prisma.dmarc_report_imports.update).toHaveBeenCalledWith(
+    expect(mp(prisma).dmarc_report_imports.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({
-          status: 'DUPLICATE',
-          duplicate_of_id: 'imp-1',
-        }),
+        data: asMatcher(
+          expect.objectContaining({
+            status: 'DUPLICATE',
+            duplicate_of_id: 'imp-1',
+          }),
+        ),
       }),
     );
   });
@@ -152,10 +178,34 @@ describe('DmarcService', () => {
       storage_key: 'k3',
       status: 'QUEUED',
     });
-    (storage.getObject as jest.Mock).mockResolvedValue(gzipSync(Buffer.from(xml)));
+    (storage.getObject as jest.Mock).mockResolvedValue(
+      gzipSync(Buffer.from(xml)),
+    );
 
     const outcome = await service.processImport('imp-3');
     expect(outcome).toEqual({ outcome: 'FAILED', permanent: true });
+  });
+
+  it('rejects reports whose published policy domain differs from the managed domain', async () => {
+    const { service, prisma, storage } = makeMocks();
+    const xml = `<feedback>
+      <report_metadata><org_name>Agg</org_name><report_id>r-policy-mismatch</report_id><date_range><begin>1760000000</begin><end>1760086400</end></date_range></report_metadata>
+      <policy_published><domain>other.example</domain><p>none</p></policy_published>
+      <record><row><source_ip>198.51.100.10</source_ip><count>5</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>seller.example</header_from></identifiers><auth_results><dkim><domain>seller.example</domain><result>pass</result></dkim></auth_results></record>
+    </feedback>`;
+
+    (prisma.dmarc_report_imports.findUnique as jest.Mock).mockResolvedValue({
+      id: 'imp-policy-mismatch',
+      domain_id: 'dom-1',
+      original_name: 'mismatch.xml',
+      storage_key: 'k-mismatch',
+      status: 'QUEUED',
+    });
+    (storage.getObject as jest.Mock).mockResolvedValue(Buffer.from(xml));
+
+    const outcome = await service.processImport('imp-policy-mismatch');
+    expect(outcome).toEqual({ outcome: 'FAILED', permanent: true });
+    expect(mp(prisma).dmarc_reports.create).not.toHaveBeenCalled();
   });
 
   it('enforces domain ownership on sender decisions', async () => {
@@ -196,7 +246,7 @@ describe('DmarcService', () => {
     expect(shortCoverage.status).toBe('INSUFFICIENT_DATA');
     expect(shortCoverage.coverageDays).toBe(2);
     // GET readiness must NOT create a snapshot
-    expect(prisma.dmarc_readiness_snapshots.create).not.toHaveBeenCalled();
+    expect(mp(prisma).dmarc_readiness_snapshots.create).not.toHaveBeenCalled();
 
     // Now 7+ distinct days, with an APPROVED passing sender and a BLOCKED spoofer
     (prisma.dmarc_reports.findMany as jest.Mock).mockResolvedValue([
@@ -263,10 +313,13 @@ describe('DmarcService', () => {
 
   it('preserves existing tags, deduplicates rua case-insensitively, and warns on malformed DMARC records', async () => {
     const mocks = makeMocks();
-    (mocks.config.get as jest.Mock).mockImplementation((key: string, fb: unknown) =>
-      key === 'DMARC_INBOUND_DOMAIN' ? 'reports.domainpulse.test' : fb,
+    (mocks.config.get as jest.Mock).mockImplementation(
+      (key: string, fb: unknown) =>
+        key === 'DMARC_INBOUND_DOMAIN' ? 'reports.domainpulse.test' : fb,
     );
-    (mocks.prisma.dmarc_reporting_addresses.create as jest.Mock).mockResolvedValue({
+    (
+      mocks.prisma.dmarc_reporting_addresses.create as jest.Mock
+    ).mockResolvedValue({
       id: 'addr-1',
       local_part: 'dmarc-abc',
       reporting_address: 'dmarc-abc@reports.domainpulse.test',
@@ -297,5 +350,29 @@ describe('DmarcService', () => {
     expect(malformed.newRecord).toBe(
       'v=DMARC1; p=none; rua=mailto:dmarc-abc@reports.domainpulse.test',
     );
+  });
+  it('retention purge deletes expired imports/files and prunes sender aggregates that lost all supporting records', async () => {
+    const { service, prisma, storage } = makeMocks();
+    const p = mp(prisma);
+    p.dmarc_report_imports.findMany.mockResolvedValue([
+      { id: 'imp-old', storage_key: 'k-old', domain_id: 'dom-1' },
+    ]);
+    p.dmarc_report_imports.deleteMany = jest
+      .fn()
+      .mockResolvedValue({ count: 1 });
+    p.dmarc_report_records.findMany.mockResolvedValue([]);
+
+    await expect(service.purgeExpiredImports(100)).resolves.toEqual({
+      deletedCount: 1,
+    });
+    expect(
+      mp(storage as unknown as PrismaService).deleteObject,
+    ).toHaveBeenCalledWith('k-old');
+    expect(p.dmarc_report_imports.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['imp-old'] } },
+    });
+    expect(p.dmarc_senders.deleteMany).toHaveBeenCalledWith({
+      where: { domain_id: 'dom-1', provider_key: { notIn: [] } },
+    });
   });
 });

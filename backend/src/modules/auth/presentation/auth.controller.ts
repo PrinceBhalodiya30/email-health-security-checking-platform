@@ -252,7 +252,10 @@ export class AuthController {
     }
 
     try {
-      const result = await this.authService.refreshSession(refreshToken);
+      const result = await this.authService.refreshSession(
+        refreshToken,
+        req.headers['x-user-activity'] === 'true',
+      );
       this.setSessionCookies(res, result.credentials, result.session.expiresAt);
       return { refreshed: true, csrfToken: result.credentials.csrfToken };
     } catch (error) {
@@ -345,7 +348,10 @@ export class AuthController {
     );
     const maxRefreshMs = refreshDays * 24 * 3600 * 1000;
     const remainingSessionMs = sessionExpiresAt
-      ? Math.max(0, Math.min(maxRefreshMs, sessionExpiresAt.getTime() - Date.now()))
+      ? Math.max(
+          0,
+          Math.min(maxRefreshMs, sessionExpiresAt.getTime() - Date.now()),
+        )
       : maxRefreshMs;
 
     res.cookie(ACCESS_COOKIE_NAME, credentials.accessToken, {

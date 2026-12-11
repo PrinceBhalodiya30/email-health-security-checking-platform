@@ -34,7 +34,9 @@ import {
 } from '../domain/auth.repository.port';
 import {
   generateNumericOtp,
+  generateAccessToken,
   generateOpaqueToken,
+  getAccessTokenIssuedAt,
   hashIp,
   isValidOpaqueTokenFormat,
   SessionCredentials,
@@ -83,7 +85,7 @@ export class AuthService {
     private readonly emailProvider: EmailProvider,
     @Inject(AUTH_REPOSITORY)
     private readonly authRepository: AuthRepositoryPort,
-  ) { }
+  ) {}
 
   async requestMagicLink(
     input: RequestMagicLinkInput,
@@ -462,7 +464,10 @@ export class AuthService {
     return { session, credentials };
   }
 
-  async refreshSession(rawRefreshToken: string): Promise<AuthSessionResult> {
+  async refreshSession(
+    rawRefreshToken: string,
+    recordActivity = false,
+  ): Promise<AuthSessionResult> {
     if (!rawRefreshToken || !isValidOpaqueTokenFormat(rawRefreshToken)) {
       throw new UnauthorizedException('Invalid refresh token.');
     }
@@ -472,6 +477,7 @@ export class AuthService {
       currentRefreshHash: sha256Hex(rawRefreshToken),
       newAccessHash: sha256Hex(credentials.accessToken),
       newRefreshHash: sha256Hex(credentials.refreshToken),
+      recordActivity,
     });
 
     if (outcome === 'REUSE_DETECTED') {
@@ -504,18 +510,29 @@ export class AuthService {
 
   async authenticateAccessToken(
     rawAccessToken: string,
+    recordActivity = false,
   ): Promise<ActiveSessionRecord | null> {
     if (!rawAccessToken || !isValidOpaqueTokenFormat(rawAccessToken)) {
       return null;
     }
+
+    const issuedAt = getAccessTokenIssuedAt(rawAccessToken);
+    if (issuedAt === null) {
+      return null;
+    }
+
     const accessTtlMinutes = this.configService.get<number>(
       'AUTH_ACCESS_TOKEN_TTL_MINUTES',
       15,
     );
-    const minIssuedAt = new Date(Date.now() - accessTtlMinutes * 60 * 1000);
+    const tokenAgeMs = Date.now() - issuedAt;
+    if (tokenAgeMs < 0 || tokenAgeMs >= accessTtlMinutes * 60 * 1000) {
+      return null;
+    }
+
     return this.authRepository.findActiveSessionByAccessTokenHash(
       sha256Hex(rawAccessToken),
-      minIssuedAt,
+      recordActivity,
     );
   }
 
@@ -537,7 +554,7 @@ export class AuthService {
       30,
     );
     return {
-      accessToken: generateOpaqueToken(32),
+      accessToken: generateAccessToken(),
       refreshToken: generateOpaqueToken(32),
       csrfToken: generateOpaqueToken(24),
       expiresAt: new Date(Date.now() + refreshDays * 24 * 3600 * 1000),

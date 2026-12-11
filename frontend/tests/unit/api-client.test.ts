@@ -117,6 +117,31 @@ describe('apiRequest', () => {
     expect(refreshCalls).toBe(2);
   });
 
+  it('does not count scripted browser events as user activity', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+    } as Response);
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: fetchMock,
+    });
+
+    await apiRequest('/domains');
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty(
+      'X-User-Activity',
+    );
+
+    window.dispatchEvent(new Event('pointerdown'));
+
+    await apiRequest('/domains');
+    expect(fetchMock.mock.calls[1][1].headers).not.toHaveProperty(
+      'X-User-Activity',
+    );
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });

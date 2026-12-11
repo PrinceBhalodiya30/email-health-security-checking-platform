@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<qa-res-reconnect-1796972732270@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T07:05:32.296Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: qa-res-reconnect-1796972732270@example.com\r\nSubject: [HIGH] QA reconnect\r\nMessage-ID: <f5159999-734e-d038-f896-8e979d9fa9c1@gmail.com>\r\nContent-Transfer-Encoding: 7bit\r\nDate: Fri, 11 Dec 2026 07:05:32 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nQA body\r\n"
+}

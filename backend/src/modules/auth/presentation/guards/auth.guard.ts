@@ -40,7 +40,10 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required.');
     }
 
-    const session = await this.authService.authenticateAccessToken(rawToken);
+    const session = await this.authService.authenticateAccessToken(
+      rawToken,
+      req.headers['x-user-activity'] === 'true',
+    );
     if (!session) {
       throw new UnauthorizedException('Session is invalid or expired.');
     }

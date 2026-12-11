@@ -25,6 +25,12 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Authentication session policy
+
+- `USER` sessions use 15-minute access tokens and rotating refresh tokens, with a 30-day absolute lifetime.
+- `ADMIN` sessions expire after 12 hours maximum or 60 minutes without recent browser input, whichever comes first.
+- Background requests and refreshes do not reset admin inactivity unless a trusted browser input event occurred within the previous minute.
+
 ## Project setup
 
 ```bash

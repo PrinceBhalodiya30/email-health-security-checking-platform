@@ -81,6 +81,7 @@ describe('Public Scans Use Cases', () => {
       markRunning: jest.fn().mockResolvedValue(new Date()),
       markPartialOrchestrationComplete: jest.fn().mockResolvedValue(true),
       recoverStaleScans: jest.fn().mockResolvedValue(0),
+      findQueuedScansOlderThan: jest.fn().mockResolvedValue([]),
       deleteExpiredAnonymousScans: jest.fn().mockResolvedValue(0),
       ...overrides,
     };

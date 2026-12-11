@@ -5,6 +5,7 @@ import {
   CreateAnonymousScanInput,
   PublicScanRepositoryPort,
   PublicScanWithReportData,
+  QueuedScanSummary,
 } from '../domain/public-scan.repository.port';
 import {
   mapPrismaFindingToDomain,
@@ -192,6 +193,30 @@ export class PrismaPublicScanRepository implements PublicScanRepositoryPort {
     });
 
     return result.count;
+  }
+
+  async findQueuedScansOlderThan(
+    minutes: number,
+    batchSize: number,
+  ): Promise<QueuedScanSummary[]> {
+    const cutoff = new Date(Date.now() - minutes * 60 * 1000);
+    const rows = await this.prisma.scans.findMany({
+      where: { status: 'QUEUED', created_at: { lt: cutoff } },
+      select: {
+        id: true,
+        normalized_domain: true,
+        correlation_id: true,
+        created_at: true,
+      },
+      take: batchSize,
+      orderBy: { created_at: 'asc' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      normalizedDomain: row.normalized_domain,
+      correlationId: row.correlation_id,
+      createdAt: row.created_at,
+    }));
   }
 
   async deleteExpiredAnonymousScans(batchSize: number): Promise<number> {

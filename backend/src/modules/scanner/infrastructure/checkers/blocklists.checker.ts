@@ -109,7 +109,8 @@ export class BlocklistsChecker implements DomainChecker {
         Promise.all(
           exchanges.map((ex) =>
             (
-              this.dnsResolver.resolveAaaa?.(ex) ?? Promise.resolve([] as string[])
+              this.dnsResolver.resolveAaaa?.(ex) ??
+              Promise.resolve([] as string[])
             ).catch(() => [] as string[]),
           ),
         ),
@@ -316,17 +317,20 @@ export class BlocklistsChecker implements DomainChecker {
     return {
       checkType: this.checkType,
       category: 'DELIVERY',
-      logicalStatus: 'PASS',
+      logicalStatus: unavailable.length > 0 ? 'WARNING' : 'PASS',
       severity: 'LOW',
       observedValue:
-        policyListed.length > 0
-          ? `No abuse listing; ${policyListed.length} policy-list result(s)`
-          : `Not listed on any of the ${notListed.length} checks`,
+        unavailable.length > 0
+          ? `Not listed on ${notListed.length} of ${lookup.results.length} checks; ${unavailable.length} could not be checked (incomplete coverage)`
+          : policyListed.length > 0
+            ? `No abuse listing; ${policyListed.length} policy-list result(s)`
+            : `Not listed on any of the ${notListed.length} checks`,
       expectedCondition: 'Not listed on configured blocklists',
       evidence: {
         configuredProviders: lookup.configuredProviders,
         results: lookup.results,
         unavailableCount: unavailable.length,
+        coverage: unavailable.length > 0 ? 'PARTIAL' : 'COMPLETE',
         policyListedCount: policyListed.length,
         policyNote:
           policyListed.length > 0
@@ -340,7 +344,7 @@ export class BlocklistsChecker implements DomainChecker {
         policyListed.length > 0
           ? 'This address is in a range that is not supposed to send mail directly. That is normal if you send through a mail provider.'
           : unavailable.length > 0
-            ? `Not listed on ${notListed.length} check(s). Note: ${unavailable.length} provider check(s) were unavailable due to a provider outage; score was not reduced.`
+            ? `Not listed on ${notListed.length} check(s). Note: ${unavailable.length} provider check(s) were unavailable, so coverage is incomplete and this is not reported as a clean pass. Re-run later to confirm.`
             : `Not listed on ${notListed.length} configured blocklist check(s). ${lookup.limitationNote}`,
       recommendationCode: null,
       errorReason: null,

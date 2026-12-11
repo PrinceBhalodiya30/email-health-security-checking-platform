@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Logger } from '@nestjs/common';
+import { Inject, Logger, Optional } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import {
@@ -13,9 +13,12 @@ import {
 } from '../../infrastructure/queue/queue.constants';
 import {
   SendAlertEmailPayload,
+  SendAlertWebhookPayload,
   SendWeeklySummaryPayload,
   SendWorkspaceInvitationPayload,
 } from '../../infrastructure/queue/queue.types';
+import { NotificationsService } from '../../modules/notifications/application/notifications.service';
+import { WebhookChannelService } from '../../modules/notifications/application/webhook-channel.service';
 
 @Processor(NOTIFICATIONS_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
@@ -27,6 +30,10 @@ export class NotificationsProcessor extends WorkerHost {
     private readonly prisma: PrismaService,
     @Inject(EMAIL_PROVIDER)
     private readonly emailProvider: EmailProvider,
+    @Optional()
+    private readonly webhookChannels?: WebhookChannelService,
+    @Optional()
+    private readonly notifications?: NotificationsService,
   ) {
     super();
   }
@@ -34,10 +41,23 @@ export class NotificationsProcessor extends WorkerHost {
   async process(
     job: Job<
       | SendAlertEmailPayload
+      | SendAlertWebhookPayload
       | SendWeeklySummaryPayload
       | SendWorkspaceInvitationPayload
     >,
   ): Promise<{ outcome: string; sent?: number }> {
+    if (job.name === NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK) {
+      return this.sendAlertWebhook(job as Job<SendAlertWebhookPayload>);
+    }
+
+    if (job.name === NOTIFICATION_JOBS.RECOVER_PENDING) {
+      if (!this.notifications) {
+        throw new UnrecoverableError('Notification service unavailable');
+      }
+      const r = await this.notifications.recoverPendingNotifications();
+      return { outcome: 'recovery_complete', sent: r.requeued };
+    }
+
     if (job.name === NOTIFICATION_JOBS.SEND_WORKSPACE_INVITATION) {
       const payload = job.data as SendWorkspaceInvitationPayload;
       if (!payload.invitationId || !payload.email || !payload.inviteUrl) {
@@ -121,10 +141,20 @@ export class NotificationsProcessor extends WorkerHost {
       await this.prisma.notification_logs.update({
         where: { id: notificationLogId },
         data: {
-          status: 'FAILED',
+          status:
+            delivery.status === 'FAILED' &&
+            (job.opts.attempts ?? 1) > job.attemptsMade + 1
+              ? 'QUEUED'
+              : 'FAILED',
           error: errMsg,
         },
       });
+      if (
+        delivery.status === 'FAILED' &&
+        (job.opts.attempts ?? 1) > job.attemptsMade + 1
+      ) {
+        throw new Error(errMsg);
+      }
       await this.prisma.alerts.updateMany({
         where: { id: alertId, status: 'PENDING' },
         data: { status: 'FAILED' },
@@ -153,6 +183,60 @@ export class NotificationsProcessor extends WorkerHost {
     return { outcome: 'sent' };
   }
 
+  private async sendAlertWebhook(
+    job: Job<SendAlertWebhookPayload>,
+  ): Promise<{ outcome: string }> {
+    const { notificationLogId, channel, encryptedUrl, text } = job.data;
+    if (
+      !notificationLogId ||
+      (channel !== 'SLACK' && channel !== 'TEAMS') ||
+      !encryptedUrl ||
+      !text
+    ) {
+      throw new UnrecoverableError('Invalid webhook notification payload');
+    }
+    if (!this.webhookChannels) {
+      throw new Error('Webhook delivery service is unavailable');
+    }
+
+    const existing = await this.prisma.notification_logs.findUnique({
+      where: { id: notificationLogId },
+    });
+    if (
+      !existing ||
+      existing.status === 'SENT' ||
+      existing.status === 'DELIVERED'
+    ) {
+      return { outcome: 'skipped_already_sent' };
+    }
+
+    try {
+      await this.webhookChannels.send(channel, encryptedUrl, text);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Webhook delivery failed';
+      const hasAttemptsRemaining =
+        (job.opts.attempts ?? 1) > job.attemptsMade + 1;
+      await this.prisma.notification_logs.update({
+        where: { id: notificationLogId },
+        data: {
+          status: hasAttemptsRemaining ? 'QUEUED' : 'FAILED',
+          error: message,
+        },
+      });
+      this.logger.warn(
+        `Webhook notification log=${notificationLogId} ${hasAttemptsRemaining ? 'will retry' : 'failed'}: ${message}`,
+      );
+      throw error;
+    }
+
+    await this.prisma.notification_logs.update({
+      where: { id: notificationLogId },
+      data: { status: 'SENT', sent_at: new Date(), error: null },
+    });
+    return { outcome: 'sent' };
+  }
+
   private async sendWeeklySummaries(batchSize: number): Promise<number> {
     const preferences = await this.prisma.notification_preferences.findMany({
       where: { weekly_summary: true, email_enabled: true },
@@ -174,10 +258,23 @@ export class NotificationsProcessor extends WorkerHost {
       },
     });
 
+    // Idempotency: BullMQ schedulers fire immediately when (re)registered, e.g.
+    // after a Redis flush, so never send a second summary inside the window.
+    const recent = await this.prisma.notification_logs.findMany({
+      where: {
+        template: 'notification.weekly-summary',
+        status: { in: ['QUEUED', 'SENT', 'DELIVERED'] },
+        created_at: { gt: new Date(Date.now() - 6 * 24 * 3_600_000) },
+        user_id: { in: preferences.map((p) => p.user_id) },
+      },
+      select: { user_id: true },
+    });
+    const recentlySummarised = new Set(recent.map((r) => r.user_id));
+
     let sent = 0;
     for (const preference of preferences) {
       const user = preference.users;
-      if (user.deleted_at) {
+      if (user.deleted_at || recentlySummarised.has(user.id)) {
         continue;
       }
       const domainLines =

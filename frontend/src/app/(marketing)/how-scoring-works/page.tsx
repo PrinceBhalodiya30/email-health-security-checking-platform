@@ -35,7 +35,7 @@ const DELIVERY_ROWS: WeightRow[] = [
     name: 'Blocklists',
     maxPoints: 8,
     countsToward: 'Delivery',
-    rule: "8 if not listed for abuse; 0 if listed. Addresses only in a range not meant to send mail directly, and provider outages or refused queries, don't reduce the score. Configured IPv4, IPv6, and domain-based blocklists are checked.",
+    rule: "8 if not listed for abuse; 0 if listed. Addresses only in a range not meant to send mail directly, and provider outages or refused queries, don't reduce the score; if some providers are unavailable the check shows a warning and is left out of the score rather than shown as clean. Configured IPv4, IPv6, and domain-based blocklists are checked.",
   },
   {
     name: 'MTA-STS',

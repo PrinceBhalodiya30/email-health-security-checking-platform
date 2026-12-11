@@ -526,13 +526,13 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
     expect(host.provider).toBe('Cloudflare');
     expect(host.steps).toContain('Cloudflare');
 
-    const dmarcRecord = getSuggestedDnsRecord('DMARC', 'shop.co.uk', [
+    const dmarcRecord = getSuggestedDnsRecord('DMARC', [
       { checkType: 'DMARC', status: 'FAIL', evidenceSummary: null },
     ]);
     expect(dmarcRecord).toEqual({
       recordType: 'TXT',
       host: '_dmarc',
-      value: 'v=DMARC1; p=none; rua=mailto:dmarc@shop.co.uk',
+      value: 'v=DMARC1; p=none',
       currentValue: null,
       ttl: '3600 (1 hour)',
     });
@@ -541,6 +541,7 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
       detectedSenders: ['other service'],
       includes: ['spf.custom-esp.co.uk'],
     });
+
     expect(spfRows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -549,6 +550,18 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
         }),
       ]),
     );
+  });
+
+  it('does not present provider-dependent DNS placeholders as exact records', () => {
+    const checks = [
+      { checkType: 'MX', status: 'FAIL', evidenceSummary: null },
+      { checkType: 'DKIM', status: 'FAIL', evidenceSummary: null },
+      { checkType: 'SPF', status: 'FAIL', evidenceSummary: null },
+    ];
+
+    expect(getSuggestedDnsRecord('MX', checks)).toBeNull();
+    expect(getSuggestedDnsRecord('DKIM', checks)).toBeNull();
+    expect(getSuggestedDnsRecord('SPF', checks)).toBeNull();
   });
 
   it('renders real discovered subdomains and suspected dangling details without dumping static probes', () => {

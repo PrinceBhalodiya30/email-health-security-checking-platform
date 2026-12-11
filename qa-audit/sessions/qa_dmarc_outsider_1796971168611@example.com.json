@@ -1,0 +1,12 @@
+{
+  "email": "qa-dmarc-outsider-1796971168611@example.com",
+  "userId": "e1d8615a-f48d-4c60-920e-d27170a7a247",
+  "platformRole": "USER",
+  "csrfToken": "LcVtI8Oh-uKRX9KgM28CifM0PYtA2Zdb",
+  "cookies": {
+    "ehp_access": "0mxim8jr4lCclb1Bo2QeqCzAPXcNHjNRTig9ZAWNVzZskF3HYzVM",
+    "ehp_refresh": "IMAaoe2JdQUfdai8arccPyMgUkzZifEuga_J6g0KwFg",
+    "ehp_csrf": "LcVtI8Oh-uKRX9KgM28CifM0PYtA2Zdb"
+  },
+  "base": "http://127.0.0.1:3100"
+}

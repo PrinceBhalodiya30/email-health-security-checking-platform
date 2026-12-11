@@ -6,6 +6,7 @@ import {
   Cpu,
   Loader2,
   LogOut,
+  Radar,
   ShieldAlert,
   ShieldCheck,
   ShieldEllipsis,
@@ -32,6 +33,12 @@ function AdminSidebarNav() {
       label: 'Platform Overview',
       icon: Activity,
       active: pathname === '/admin',
+    },
+    {
+      href: '/admin/scans',
+      label: 'Domain Scans',
+      icon: Radar,
+      active: pathname === '/admin/scans',
     },
     {
       href: '/admin/users',

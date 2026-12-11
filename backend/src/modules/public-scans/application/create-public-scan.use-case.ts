@@ -79,32 +79,41 @@ export class CreatePublicScanUseCase {
     );
     if (reuseWindowMinutes > 0 && this.redisService) {
       const reusedKey = `public-scan:reuse:${requesterIpHash}:${normalizedDomain}`;
-      const cached = await this.redisService.getClient().get(reusedKey).catch(() => null);
+      const cached = await this.redisService
+        .getClient()
+        .get(reusedKey)
+        .catch(() => null);
       if (cached) {
         try {
           const parsed = JSON.parse(cached) as CreatePublicScanResult;
-          this.logger.log(`Reused recent anonymous scan scanId=${parsed.scanId} domain=${normalizedDomain}`);
+          this.logger.log(
+            `Reused recent anonymous scan scanId=${parsed.scanId} domain=${normalizedDomain}`,
+          );
           return parsed;
         } catch {
-          await this.redisService.getClient().del(reusedKey).catch(() => undefined);
+          await this.redisService
+            .getClient()
+            .del(reusedKey)
+            .catch(() => undefined);
         }
       }
     }
 
-    const captchaEnabled =
-      this.configService.get<boolean>('CAPTCHA_ENABLED', false);
+    const captchaEnabled = this.configService.get<boolean>(
+      'CAPTCHA_ENABLED',
+      false,
+    );
     const captchaThreshold = this.configService.get<number>(
       'PUBLIC_SCAN_CAPTCHA_THRESHOLD_PER_HOUR',
       20,
     );
     let captchaRequired = captchaEnabled;
     if (captchaEnabled) {
-      const captchaActivation =
-        await this.rateLimitService.consume(
-          `ratelimit:public_scan:captcha_activation:${requesterIpHash}`,
-          captchaThreshold,
-          3600,
-        );
+      const captchaActivation = await this.rateLimitService.consume(
+        `ratelimit:public_scan:captcha_activation:${requesterIpHash}`,
+        captchaThreshold,
+        3600,
+      );
       captchaRequired = !captchaActivation.allowed;
     }
     if (captchaRequired) {

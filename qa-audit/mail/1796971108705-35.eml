@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<qa-chg-1796971103161@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T06:38:28.705Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: qa-chg-1796971103161@example.com\r\nSubject: [MEDIUM] example.com: DMARC record changed\r\nMessage-ID: <75709522-97fd-6b4b-8976-b2247a076e2f@gmail.com>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Fri, 11 Dec 2026 06:38:28 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSecurity Alert (MEDIUM): example.com: DMARC record changed\r\n\r\nWhat happened: DMARC for example.com changed from \"v=3Ddmarc1;p=3Dquarantin=\r\ne\" to \"v=3Ddmarc1;p=3Dreject;sp=3Dreject;adkim=3Ds;aspf=3Ds\". The check =\r\nstatus is still PASS.\r\nWhen it happened: 2026-12-11T06:38:28.581Z\r\nWhy it matters: Unresolved DNS or email authentication issues can affect =\r\nemail deliverability or allow unauthorized senders to impersonate your =\r\ndomain.\r\nObserved evidence: {\"kind\":\"MODIFIED\",\"newValue\":\"v=3Ddmarc1;p=3Dre=\r\nject;sp=3Dreject;adkim=3Ds;aspf=3Ds\",\"checkType\":\"DMARC\",\"newStatus\":\"PASS\"=\r\n,\"previousValue\":\"v=3Ddmarc1;p=3Dquarantine\",\"classification\":\"CONFIRMED_CH=\r\nANGE\",\"previousStatus\":\"PASS\"}\r\nWhat to do next: Review the DMARC DNS record=\r\n for example.com and verify whether this change was authorized.\r\nReference ID: 7aa9f99d-6657-46da-8d55-b028ff6dd6cc\r\n"
+}

@@ -45,7 +45,7 @@ describe('API Process (e2e)', () => {
   const inMemoryScanRepo: PublicScanRepositoryPort = {
     createAnonymousScan: jest.fn((input: CreateAnonymousScanInput) => {
       const record: PublicScanRecord = {
-        id: `scan-${inMemoryScans.size + 1}`,
+        id: '00000000-0000-4000-8000-000000000001',
         organisationId: null,
         userId: null,
         normalizedDomain: input.normalizedDomain,
@@ -192,31 +192,22 @@ describe('API Process (e2e)', () => {
     expect(typeof body.timestamp).toBe('string');
   });
 
-  it('POST /api/diagnostics/ping enqueues a job and returns 202', async () => {
+  it('POST /api/diagnostics/ping requires platform-admin authentication', async () => {
     const response = await request(app.getHttpServer())
       .post('/api/diagnostics/ping')
       .send({ message: 'test-ping', idempotencyKey: 'e2e-ping-1' })
-      .expect(202);
+      .expect(401);
 
-    const body = response.body as Record<string, unknown>;
-    expect(body.jobId).toBe('e2e-ping-1');
-    expect(body.queueName).toBe('diagnostics');
-    expect(typeof body.correlationId).toBe('string');
-    expect(queueAddMock).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(401);
+    expect(queueAddMock).not.toHaveBeenCalled();
   });
 
-  it('GET /api/diagnostics/queue-health returns queue health snapshot', async () => {
+  it('GET /api/diagnostics/queue-health requires platform-admin authentication', async () => {
     const response = await request(app.getHttpServer())
       .get('/api/diagnostics/queue-health')
-      .expect(200);
+      .expect(401);
 
-    const body = response.body as {
-      health: { redisConnected: boolean; queueName: string };
-      recentFailedJobs: unknown[];
-    };
-    expect(body.health.redisConnected).toBe(false);
-    expect(body.health.queueName).toBe('diagnostics');
-    expect(Array.isArray(body.recentFailedJobs)).toBe(true);
+    expect(response.status).toBe(401);
   });
 
   it('POST /api/public/scans rejects invalid URLs and IP literals with 400', async () => {

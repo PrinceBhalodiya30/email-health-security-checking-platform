@@ -2,9 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { SENDER_PLATFORMS } from '../domain/sender-platforms';
 
 export type PlatformAuthStatus =
-  | 'FULLY_SET_UP'
-  | 'PARTLY_SET_UP'
-  | 'NOT_AUTHENTICATED';
+  'FULLY_SET_UP' | 'PARTLY_SET_UP' | 'NOT_AUTHENTICATED';
 
 export interface DetectedPlatformAssessment {
   platform: string;
@@ -14,11 +12,7 @@ export interface DetectedPlatformAssessment {
   setupSteps: string;
 }
 
-export type SenderRuleStatus =
-  | 'PASS'
-  | 'FAIL'
-  | 'UNKNOWN'
-  | 'PLATFORM_CHECK';
+export type SenderRuleStatus = 'PASS' | 'FAIL' | 'UNKNOWN' | 'PLATFORM_CHECK';
 
 export interface SenderRuleChecklistItem {
   id: string;
@@ -100,7 +94,9 @@ function extractMxExchanges(
   if (Array.isArray(ev?.records)) {
     return ev.records
       .map((r) =>
-        r && typeof r === 'object' && typeof (r as Record<string, unknown>).exchange === 'string'
+        r &&
+        typeof r === 'object' &&
+        typeof (r as Record<string, unknown>).exchange === 'string'
           ? String((r as Record<string, unknown>).exchange)
           : null,
       )
@@ -205,8 +201,7 @@ export class SenderComplianceService {
 
     const assessments: DetectedPlatformAssessment[] = [];
     for (const [platform, info] of detected.entries()) {
-      const spfPasses =
-        spfCheck?.status === 'PASS' || spfCheck?.status === 'WARN';
+      const spfPasses = spfCheck?.status === 'PASS';
 
       let authStatus: PlatformAuthStatus = 'NOT_AUTHENTICATED';
       let missingAuth: string | null = null;
@@ -277,25 +272,9 @@ export class SenderComplianceService {
           ? 'PASS'
           : 'UNKNOWN';
 
-    let alignmentStatus: SenderRuleStatus = 'UNKNOWN';
-    let alignmentDetail =
-      'SPF or DKIM could not be fully verified via public DNS to confirm From-domain alignment.';
-    if (dmarcStatus === 'FAIL') {
-      alignmentStatus = 'FAIL';
-      alignmentDetail =
-        'DMARC is missing, so From-domain alignment (SPF/DKIM) is not enforced for Gmail, Yahoo, and Outlook.';
-    } else if (spfStatus === 'FAIL' && dkimStatus === 'FAIL') {
-      alignmentStatus = 'FAIL';
-      alignmentDetail =
-        'Both SPF and DKIM are failing, preventing aligned authentication.';
-    } else if (
-      (spfStatus === 'PASS' || dkimStatus === 'PASS') &&
-      dmarcStatus === 'PASS'
-    ) {
-      alignmentStatus = 'PASS';
-      alignmentDetail =
-        'At least one authenticated mechanism (SPF or DKIM) is configured alongside a DMARC record.';
-    }
+    const alignmentStatus: SenderRuleStatus = 'PLATFORM_CHECK';
+    const alignmentDetail =
+      'Public DNS cannot confirm whether SPF or DKIM aligns with the visible From domain for actual messages. Verify alignment using message headers or DMARC reports in your email platform.';
 
     return [
       {
@@ -356,14 +335,9 @@ export class SenderComplianceService {
         id: 'alignment',
         rule: 'SPF or DKIM aligned with the visible From domain',
         status: alignmentStatus,
-        statusLabel:
-          alignmentStatus === 'PASS'
-            ? 'Pass'
-            : alignmentStatus === 'FAIL'
-              ? 'Fail'
-              : 'Unknown',
+        statusLabel: 'Check in your email platform',
         detail: alignmentDetail,
-        verifiableViaDns: true,
+        verifiableViaDns: false,
       },
       {
         id: 'one-click-unsubscribe',

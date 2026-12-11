@@ -1,0 +1,25 @@
+From: dmarc@receiver.test
+To: rua@x.test
+Subject: Report
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=BB
+
+--BB
+Content-Type: text/plain
+
+report attached
+--BB
+Content-Type: application/gzip; name="r.xml.gz"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="r.xml.gz"
+
+H4sIAAAAAAAACt1V226jMBD9larv8QWSEKRZ92l/oD+AHBgSK2B7bZO2f1+BkxQ2KMqmD5X2yTPj
+uZzjMwh4eW+bpyM6r4z+9cwJe34RUCNWW1keBDi0xoWixSArGaQA43aFli2K3++ytQ0+vWKJ6ogO
+6OXqXKUq4RY8y9d5xhOepatkkQL9uoRKBiyc1DsUsMWd0oJneZqt2JIxoDECqKshvEnXWZ4D7X2g
+41J6hdKaRpUfhe22jfJ77EeZViotqla6cvFHTmERjGRIaVqgp1SQ1UG1wgGNBkhv68HtT7BCG41A
+rQBbBsF7xL0B9Hq4w9K4/jRvArzpXImFsoLnG7LihDNGOAP6dQGl6XQQSwY0WmdCeJRNJ8NASHlr
+vArK6BOScQQGyFZ6DzSi70FHf4BPrzvSAZ6qUAdVK3RewB5lha6onWnverpxPqA+YmMsRndrOl0i
+OTTyqD5MTJ9mAJ3Mll3YFw591wR/4nNWcdLkLFdMPXE8OWPy5+I5ILd7xAeb4qEXTee1TVhONiuS
+JIws+Yy2yeo/0vae8ke1/pcv9t4V+H7Px1YiJYxwnpJ8ZiHW39yHWqpmzDX6P7MPnT5o86YXHnWF
+jgT04fEFmG32lzqR7A3FH2hyU2J6+UV+Alwn81xCBwAA
+--BB--

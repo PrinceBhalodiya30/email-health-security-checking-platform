@@ -117,9 +117,9 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     const timer = setTimeout(() => setSuccessMsg(null), 4000);
     return () => clearTimeout(timer);
   }, [successMsg]);
-  const { isViewer } = useActiveWorkspace();
+  const { canEdit } = useActiveWorkspace();
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState(25);
   const orgScanMutation = useCreateUserScanMutation(userId);
 
   const domainsQuery = useQuery({
@@ -289,27 +289,29 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </td>
           <td className="px-5 py-3.5">
             <div className="flex items-center justify-end gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={orgScanMutation.isPending}
-                onClick={async () => {
-                  setErrorMsg(null);
-                  try {
-                    const res = await orgScanMutation.mutateAsync(dom.name);
-                    router.push(`/scans/${res.scanId}`);
-                  } catch (err: unknown) {
-                    setErrorMsg(
-                      err instanceof Error
-                        ? err.message
-                        : "Unable to start scan.",
-                    );
-                  }
-                }}
-              >
-                <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Scan</span>
-              </Button>
+              {canEdit && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={orgScanMutation.isPending}
+                  onClick={async () => {
+                    setErrorMsg(null);
+                    try {
+                      const res = await orgScanMutation.mutateAsync(dom.name);
+                      router.push(`/scans/${res.scanId}`);
+                    } catch (err: unknown) {
+                      setErrorMsg(
+                        err instanceof Error
+                          ? err.message
+                          : "Unable to start scan.",
+                      );
+                    }
+                  }}
+                >
+                  <Radar className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Scan</span>
+                </Button>
+              )}
               <Link
                 href={`/dashboard/domains/${dom.id}`}
                 className={getButtonClassName("secondary", "sm")}
@@ -319,7 +321,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
-              {!isViewer && (
+              {canEdit && (
                 <button
                   type="button"
                   disabled={removeMutation.isPending}
@@ -389,7 +391,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         </Card>
       </div>
 
-      {!isViewer && (
+      {canEdit && (
         <Card>
           <div className="flex items-center gap-2">
             <Plus className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -520,7 +522,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             setLimit(l);
             setPage(1);
           }}
-          pageSizeOptions={[10, 20, 50]}
+          pageSizeOptions={[25]}
           isLoading={domainsQuery.isFetching}
         />
       </Card>

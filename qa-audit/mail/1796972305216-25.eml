@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<qa-pw-admin-1796972302090@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T06:58:25.216Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: qa-pw-admin-1796972302090@example.com\r\nSubject: You have been invited to a DomainPulse workspace\r\nMessage-ID: <42fab5a6-7502-0828-48f8-dc7b610f828f@gmail.com>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Fri, 11 Dec 2026 06:58:25 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nYou have been invited to join a DomainPulse workspace.\r\n\r\nRole: ADMIN\r\nAccept invitation: http://localhost:3001/invite?token=3DBu0fG9cGLb7uC3jL-Tu=\r\nXnGA4y6Soa5FKRDX88LD_UNs\r\n\r\nThis invitation expires in 7 days and can only be=\r\n used once.\r\n"
+}

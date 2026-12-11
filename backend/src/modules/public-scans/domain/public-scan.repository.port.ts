@@ -7,6 +7,13 @@ import {
 
 export const PUBLIC_SCAN_REPOSITORY = Symbol('PUBLIC_SCAN_REPOSITORY');
 
+export interface QueuedScanSummary {
+  id: string;
+  normalizedDomain: string;
+  correlationId: string | null;
+  createdAt: Date;
+}
+
 export interface CreateAnonymousScanInput {
   normalizedDomain: string;
   requesterIpHash: string;
@@ -41,6 +48,10 @@ export interface PublicScanRepositoryPort {
     expectedStartedAt: Date,
   ): Promise<boolean>;
   recoverStaleScans(staleMinutes: number, batchSize: number): Promise<number>;
+  findQueuedScansOlderThan(
+    minutes: number,
+    batchSize: number,
+  ): Promise<QueuedScanSummary[]>;
   revokeAccessToken?(scanId: string): Promise<void>;
   updateStatus?(scanId: string, status: PublicScanStatus): Promise<void>;
   deleteExpiredAnonymousScans(batchSize: number): Promise<number>;

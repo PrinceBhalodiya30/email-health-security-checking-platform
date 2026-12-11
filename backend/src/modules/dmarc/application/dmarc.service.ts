@@ -11,7 +11,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { Prisma } from '@prisma/client';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import { isIP } from 'node:net';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
 import { SENDER_PLATFORMS } from '../../scanner/domain/sender-platforms';
@@ -19,10 +24,19 @@ import {
   DNS_RESOLVER,
   DnsResolver,
 } from '../../../infrastructure/dns/dns-resolver.interface';
-import { STORAGE_PORT, StoragePort } from '../../../infrastructure/storage/storage.port';
+import {
+  STORAGE_PORT,
+  StoragePort,
+} from '../../../infrastructure/storage/storage.port';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import { DMARC_REPORT_JOBS, DMARC_REPORTS_QUEUE } from '../../../infrastructure/queue/queue.constants';
-import { DmarcReportParserService, UnsafeDmarcReportError } from './dmarc-report-parser.service';
+import {
+  DMARC_REPORT_JOBS,
+  DMARC_REPORTS_QUEUE,
+} from '../../../infrastructure/queue/queue.constants';
+import {
+  DmarcReportParserService,
+  UnsafeDmarcReportError,
+} from './dmarc-report-parser.service';
 import { registrableDomain } from '../../../common/domain/registrable-domain';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
@@ -121,16 +135,17 @@ export class DmarcService {
       };
     }
     const expectedSuffix = `@${inboundDomain}`;
-    if (
-      requireWrite &&
-      !address?.reporting_address.endsWith(expectedSuffix)
-    ) {
-      const localPart = address?.local_part ?? `dmarc-${randomBytes(9).toString('hex')}`;
+    if (requireWrite && !address?.reporting_address.endsWith(expectedSuffix)) {
+      const localPart =
+        address?.local_part ?? `dmarc-${randomBytes(9).toString('hex')}`;
       const reportingAddress = `${localPart}@${inboundDomain}`;
       address = address
         ? await this.prisma.dmarc_reporting_addresses.update({
             where: { id: address.id },
-            data: { reporting_address: reportingAddress, updated_at: new Date() },
+            data: {
+              reporting_address: reportingAddress,
+              updated_at: new Date(),
+            },
           })
         : await this.prisma.dmarc_reporting_addresses.create({
             data: {
@@ -151,12 +166,15 @@ export class DmarcService {
       reportingAddress: address.reporting_address,
       localPart: address.local_part,
       domain: domain.name,
-      instructions:
-        `Add mailto:${address.reporting_address} to the rua= tag at _dmarc.${domain.name}. Preserve existing rua destinations and other DMARC tags.`,
+      instructions: `Add mailto:${address.reporting_address} to the rua= tag at _dmarc.${domain.name}. Preserve existing rua destinations and other DMARC tags.`,
     };
   }
 
-  async uploadReport(domainId: string, userId: string, file: UploadedReportFile) {
+  async uploadReport(
+    domainId: string,
+    userId: string,
+    file: UploadedReportFile,
+  ) {
     await this.assertDomain(domainId, userId, true);
     return this.uploadReportInternal(domainId, userId, file, 'MANUAL_UPLOAD');
   }
@@ -171,7 +189,9 @@ export class DmarcService {
     const inboundDomain =
       this.configService?.get<string>('DMARC_INBOUND_DOMAIN', '') ?? '';
     if (!configuredSecret || !inboundDomain) {
-      throw new UnauthorizedException('Automatic inbound DMARC receiving is not configured.');
+      throw new UnauthorizedException(
+        'Automatic inbound DMARC receiving is not configured.',
+      );
     }
     if (
       secret.length !== configuredSecret.length ||
@@ -206,8 +226,13 @@ export class DmarcService {
     if (!file?.buffer || file.size <= 0 || file.buffer.byteLength <= 0) {
       throw new BadRequestException('A non-empty report file is required.');
     }
-    if (file.size > 10 * 1024 * 1024 || file.buffer.byteLength > 10 * 1024 * 1024) {
-      throw new BadRequestException('The uploaded report exceeds the 10 MB limit.');
+    if (
+      file.size > 10 * 1024 * 1024 ||
+      file.buffer.byteLength > 10 * 1024 * 1024
+    ) {
+      throw new BadRequestException(
+        'The uploaded report exceeds the 10 MB limit.',
+      );
     }
     if (!this.isSupportedUpload(file)) {
       throw new BadRequestException(
@@ -217,10 +242,22 @@ export class DmarcService {
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     const existing = await this.prisma.dmarc_report_imports.findFirst({
       where: { domain_id: domainId, sha256 },
-      select: { id: true, status: true, error_code: true, error_detail: true, received_at: true, processed_at: true },
+      select: {
+        id: true,
+        status: true,
+        error_code: true,
+        error_detail: true,
+        received_at: true,
+        processed_at: true,
+      },
     });
     if (existing) {
-      return { importId: existing.id, status: 'DUPLICATE', duplicate: true, receivedAt: existing.received_at };
+      return {
+        importId: existing.id,
+        status: 'DUPLICATE',
+        duplicate: true,
+        receivedAt: existing.received_at,
+      };
     }
 
     const id = randomUUID();
@@ -255,9 +292,18 @@ export class DmarcService {
         domainId,
         userId,
       },
-      { jobId: `dmarc-import-${created.id}`, removeOnComplete: { count: 500 }, removeOnFail: { count: 1000 } },
+      {
+        jobId: `dmarc-import-${created.id}`,
+        removeOnComplete: { count: 500 },
+        removeOnFail: { count: 1000 },
+      },
     );
-    return { importId: created.id, status: 'QUEUED', duplicate: false, receivedAt: created.received_at };
+    return {
+      importId: created.id,
+      status: 'QUEUED',
+      duplicate: false,
+      receivedAt: created.received_at,
+    };
   }
 
   async listImports(domainId: string, userId: string) {
@@ -321,9 +367,12 @@ export class DmarcService {
   }
 
   async processImport(importId: string) {
-    const importRow = await this.prisma.dmarc_report_imports.findUnique({ where: { id: importId } });
+    const importRow = await this.prisma.dmarc_report_imports.findUnique({
+      where: { id: importId },
+    });
     if (!importRow) return { outcome: 'NOT_FOUND' };
-    if (importRow.status === 'PROCESSED' || importRow.status === 'DUPLICATE') return { outcome: 'ALREADY_PROCESSED' };
+    if (importRow.status === 'PROCESSED' || importRow.status === 'DUPLICATE')
+      return { outcome: 'ALREADY_PROCESSED' };
 
     await this.prisma.dmarc_report_imports.update({
       where: { id: importId },
@@ -333,7 +382,8 @@ export class DmarcService {
       return await this.executeImportPipeline(importRow);
     } catch (error) {
       const unsafe = error instanceof UnsafeDmarcReportError;
-      const message = error instanceof Error ? error.message : 'DMARC report parsing failed.';
+      const message =
+        error instanceof Error ? error.message : 'DMARC report parsing failed.';
       await this.prisma.dmarc_report_imports.update({
         where: { id: importId },
         data: {
@@ -342,7 +392,9 @@ export class DmarcService {
           error_detail: unsafe ? message : 'DMARC report processing failed.',
         },
       });
-      this.logger.error(`DMARC report processing failed importId=${importId} code=${unsafe ? 'INVALID_REPORT' : 'PROCESSING_FAILED'}`);
+      this.logger.error(
+        `DMARC report processing failed importId=${importId} code=${unsafe ? 'INVALID_REPORT' : 'PROCESSING_FAILED'}`,
+      );
       if (unsafe) return { outcome: 'FAILED', permanent: true };
       throw error;
     }
@@ -358,16 +410,23 @@ export class DmarcService {
       where: { id: importRow.domain_id },
       select: { id: true, name: true },
     });
-    if (!domain) throw new BadRequestException('Managed domain no longer exists.');
+    if (!domain)
+      throw new BadRequestException('Managed domain no longer exists.');
     const raw = await this.storage.getObject(importRow.storage_key);
-    if (!raw) throw new UnsafeDmarcReportError('Stored report content is unavailable.');
+    if (!raw)
+      throw new UnsafeDmarcReportError('Stored report content is unavailable.');
 
-    const extracted = await this.parser.extractXmlBuffer(raw, importRow.original_name);
+    const extracted = await this.parser.extractXmlBuffer(
+      raw,
+      importRow.original_name,
+    );
     const parsed = this.parser.parseXml(extracted.xmlBuffer);
 
-    const allMatchDomain = parsed.records.every((record) =>
-      this.recordMatchesDomain(record.headerFrom, domain.name),
-    );
+    const allMatchDomain =
+      this.recordMatchesDomain(parsed.headerFromDomain, domain.name) &&
+      parsed.records.every((record) =>
+        this.recordMatchesDomain(record.headerFrom, domain.name),
+      );
     if (!allMatchDomain) {
       throw new UnsafeDmarcReportError(
         'The report contains records for a domain that does not match this managed domain.',
@@ -399,9 +458,16 @@ export class DmarcService {
     await this.recalculateReadiness(domain.id, { persistSnapshot: true });
     await this.prisma.dmarc_report_imports.update({
       where: { id: importRow.id },
-      data: { status: 'PROCESSED', processed_at: new Date(), error_code: null, error_detail: null },
+      data: {
+        status: 'PROCESSED',
+        processed_at: new Date(),
+        error_code: null,
+        error_detail: null,
+      },
     });
-    this.logger.log(`DMARC report processed importId=${importRow.id} domainId=${domain.id}`);
+    this.logger.log(
+      `DMARC report processed importId=${importRow.id} domainId=${domain.id}`,
+    );
     return { outcome: 'PROCESSED' };
   }
 
@@ -429,13 +495,27 @@ export class DmarcService {
     }));
   }
 
-  async updateSenderDecision(domainId: string, senderId: string, userId: string, status: 'APPROVED' | 'BLOCKED' | 'IGNORED' | 'UNREVIEWED', reason?: string) {
+  async updateSenderDecision(
+    domainId: string,
+    senderId: string,
+    userId: string,
+    status: 'APPROVED' | 'BLOCKED' | 'IGNORED' | 'UNREVIEWED',
+    reason?: string,
+  ) {
     await this.assertDomain(domainId, userId, true);
-    const sender = await this.prisma.dmarc_senders.findFirst({ where: { id: senderId, domain_id: domainId } });
+    const sender = await this.prisma.dmarc_senders.findFirst({
+      where: { id: senderId, domain_id: domainId },
+    });
     if (!sender) throw new NotFoundException('Sender not found.');
     await this.prisma.dmarc_sender_decisions.upsert({
       where: { sender_id: senderId },
-      create: { domain_id: domainId, sender_id: senderId, user_id: userId, status, reason: reason ?? null },
+      create: {
+        domain_id: domainId,
+        sender_id: senderId,
+        user_id: userId,
+        status,
+        reason: reason ?? null,
+      },
       update: { status, reason: reason ?? null, updated_at: new Date() },
     });
     await this.recalculateReadiness(domainId, { persistSnapshot: true });
@@ -473,7 +553,9 @@ export class DmarcService {
     };
   }
 
-  private async fetchCurrentDmarcRecord(domainName: string): Promise<string | null> {
+  private async fetchCurrentDmarcRecord(
+    domainName: string,
+  ): Promise<string | null> {
     try {
       const rows = await this.dnsResolver.resolveTxt(`_dmarc.${domainName}`);
       return (
@@ -496,7 +578,11 @@ export class DmarcService {
       : 'v=DMARC1; p=none';
 
     if (!currentRecord) {
-      return { newRecord: fallbackRecord, malformedRecord: false, warning: null };
+      return {
+        newRecord: fallbackRecord,
+        malformedRecord: false,
+        warning: null,
+      };
     }
 
     const trimmed = currentRecord.trim();
@@ -510,16 +596,20 @@ export class DmarcService {
     }
 
     return {
-      newRecord: targetRua ? this.appendRuaToValidRecord(trimmed, targetRua) : trimmed,
+      newRecord: targetRua
+        ? this.appendRuaToValidRecord(trimmed, targetRua)
+        : trimmed,
       malformedRecord: false,
       warning: null,
     };
   }
 
-  async purgeExpiredImports(batchSize = 500): Promise<{ deletedCount: number }> {
+  async purgeExpiredImports(
+    batchSize = 500,
+  ): Promise<{ deletedCount: number }> {
     const expired = await this.prisma.dmarc_report_imports.findMany({
       where: { expires_at: { lt: new Date() } },
-      select: { id: true, storage_key: true },
+      select: { id: true, storage_key: true, domain_id: true },
       take: Math.max(1, Math.min(batchSize, 5000)),
     });
     if (expired.length === 0) return { deletedCount: 0 };
@@ -530,22 +620,41 @@ export class DmarcService {
     await this.prisma.dmarc_report_imports.deleteMany({
       where: { id: { in: expired.map((item) => item.id) } },
     });
+    // Sender aggregates are derived from report records. Cascade-deleted
+    // records must not leave stale per-sender totals (or whole senders) behind.
+    const affectedDomains = [...new Set(expired.map((item) => item.domain_id))];
+    for (const domainId of affectedDomains) {
+      await this.aggregateSenders(domainId);
+    }
     return { deletedCount: expired.length };
   }
 
   private async aggregateSenders(domainId: string) {
-    const records = await this.prisma.dmarc_report_records.findMany({ where: { domain_id: domainId } });
+    const records = await this.prisma.dmarc_report_records.findMany({
+      where: { domain_id: domainId },
+    });
     const grouped = this.groupSenderRecords(records);
+    // Senders with no remaining supporting records (e.g. after the 120-day
+    // retention purge) are removed together with their decisions.
+    await this.prisma.dmarc_senders.deleteMany({
+      where: {
+        domain_id: domainId,
+        provider_key: { notIn: [...grouped.keys()] },
+      },
+    });
     await Promise.all(
       [...grouped.entries()].map(([key, value]) =>
         this.prisma.dmarc_senders.upsert({
-          where: { domain_id_provider_key: { domain_id: domainId, provider_key: key } },
+          where: {
+            domain_id_provider_key: { domain_id: domainId, provider_key: key },
+          },
           create: {
             domain_id: domainId,
             provider_key: key,
             provider_name: value.name,
             source_ips: [...value.ips],
-            classification: value.name === 'Unknown sender' ? 'UNKNOWN' : 'IDENTIFIED',
+            classification:
+              value.name === 'Unknown sender' ? 'UNKNOWN' : 'IDENTIFIED',
             total_messages: value.total,
             passing_messages: value.passing,
             failing_messages: value.failing,
@@ -557,7 +666,8 @@ export class DmarcService {
           update: {
             provider_name: value.name,
             source_ips: [...value.ips],
-            classification: value.name === 'Unknown sender' ? 'UNKNOWN' : 'IDENTIFIED',
+            classification:
+              value.name === 'Unknown sender' ? 'UNKNOWN' : 'IDENTIFIED',
             total_messages: value.total,
             passing_messages: value.passing,
             failing_messages: value.failing,
@@ -647,8 +757,14 @@ export class DmarcService {
       where: { domain_id: domainId },
       include: { dmarc_sender_decisions: true },
     });
-    const domain = await this.prisma.domains.findUnique({ where: { id: domainId }, select: { name: true } });
-    const currentPolicy = await this.fetchCurrentDmarcPolicy(domain?.name ?? null, domainId);
+    const domain = await this.prisma.domains.findUnique({
+      where: { id: domainId },
+      select: { name: true },
+    });
+    const currentPolicy = await this.fetchCurrentDmarcPolicy(
+      domain?.name ?? null,
+      domainId,
+    );
     const { coverageStart, coverageEnd, coverageDays } =
       this.computeCoverageWindow(reports);
 
@@ -763,10 +879,14 @@ export class DmarcService {
       const record = rows
         .map((row) => row.join(''))
         .find((item) => /^v\s*=\s*dmarc1/i.test(item.trim()));
-      return record ? (this.parseDmarcTags(record).p?.toLowerCase() ?? 'none') : 'none';
+      return record
+        ? (this.parseDmarcTags(record).p?.toLowerCase() ?? 'none')
+        : 'none';
     } catch (error) {
       if (!isDnsNotFoundError(error)) {
-        this.logger.warn(`Could not retrieve DMARC policy for readiness domainId=${domainId}`);
+        this.logger.warn(
+          `Could not retrieve DMARC policy for readiness domainId=${domainId}`,
+        );
         return 'unknown';
       }
       return 'none';
@@ -775,7 +895,11 @@ export class DmarcService {
 
   private computeCoverageWindow(
     reports: Array<{ begin_date: Date; end_date: Date }>,
-  ): { coverageStart: Date | null; coverageEnd: Date | null; coverageDays: number } {
+  ): {
+    coverageStart: Date | null;
+    coverageEnd: Date | null;
+    coverageDays: number;
+  } {
     const coverageStart = reports[0]?.begin_date ?? null;
     const coverageEnd = reports.at(-1)?.end_date ?? null;
     const distinctUtcDays = new Set<string>();
@@ -785,7 +909,9 @@ export class DmarcService {
         report.begin_date.getUTCMonth(),
         report.begin_date.getUTCDate(),
       );
-      const endDate = new Date(Math.max(startDay, report.end_date.getTime() - 1));
+      const endDate = new Date(
+        Math.max(startDay, report.end_date.getTime() - 1),
+      );
       const endDay = Date.UTC(
         endDate.getUTCFullYear(),
         endDate.getUTCMonth(),
@@ -799,14 +925,38 @@ export class DmarcService {
   }
 
   private buildActionableSenders(
-    failingNonBlocked: Array<{ id: string; provider_name: string; failing_messages: number; dmarc_sender_decisions: { status: string } | null }>,
-    unknownNonBlocked: Array<{ id: string; provider_name: string; failing_messages: number; dmarc_sender_decisions: { status: string } | null }>,
-    unresolvedDecisions: Array<{ id: string; provider_name: string; failing_messages: number }>,
-    ignoredUnauthenticated: Array<{ id: string; provider_name: string; failing_messages: number }>,
+    failingNonBlocked: Array<{
+      id: string;
+      provider_name: string;
+      failing_messages: number;
+      dmarc_sender_decisions: { status: string } | null;
+    }>,
+    unknownNonBlocked: Array<{
+      id: string;
+      provider_name: string;
+      failing_messages: number;
+      dmarc_sender_decisions: { status: string } | null;
+    }>,
+    unresolvedDecisions: Array<{
+      id: string;
+      provider_name: string;
+      failing_messages: number;
+    }>,
+    ignoredUnauthenticated: Array<{
+      id: string;
+      provider_name: string;
+      failing_messages: number;
+    }>,
   ) {
     const actionableMap = new Map<
       string,
-      { id: string; providerName: string; status: string; failingMessages: number; reason: string }
+      {
+        id: string;
+        providerName: string;
+        status: string;
+        failingMessages: number;
+        reason: string;
+      }
     >();
     for (const s of failingNonBlocked) {
       actionableMap.set(s.id, {
@@ -827,7 +977,8 @@ export class DmarcService {
           providerName: s.provider_name,
           status: s.dmarc_sender_decisions?.status ?? 'UNREVIEWED',
           failingMessages: s.failing_messages,
-          reason: 'Unknown sender — identify and approve if legitimate, or block if spoofing.',
+          reason:
+            'Unknown sender — identify and approve if legitimate, or block if spoofing.',
         });
       }
     }
@@ -848,7 +999,8 @@ export class DmarcService {
         providerName: s.provider_name,
         status: 'IGNORED',
         failingMessages: s.failing_messages,
-        reason: 'Ignored sender is not passing DMARC authentication; resolve or block before enforcing.',
+        reason:
+          'Ignored sender is not passing DMARC authentication; resolve or block before enforcing.',
       });
     }
     return [...actionableMap.values()];
@@ -860,7 +1012,11 @@ export class DmarcService {
     nonBlockedCount: number;
     hasBlockers: boolean;
     currentPolicy: string;
-  }): 'INSUFFICIENT_DATA' | 'ACTION_REQUIRED' | 'READY_FOR_QUARANTINE' | 'READY_FOR_REJECT' {
+  }):
+    | 'INSUFFICIENT_DATA'
+    | 'ACTION_REQUIRED'
+    | 'READY_FOR_QUARANTINE'
+    | 'READY_FOR_REJECT' {
     if (input.currentPolicy === 'unknown') {
       return 'INSUFFICIENT_DATA';
     }
@@ -874,14 +1030,21 @@ export class DmarcService {
     if (input.hasBlockers) {
       return 'ACTION_REQUIRED';
     }
-    if (input.currentPolicy === 'reject' || input.currentPolicy === 'quarantine') {
+    if (
+      input.currentPolicy === 'reject' ||
+      input.currentPolicy === 'quarantine'
+    ) {
       return 'READY_FOR_REJECT';
     }
     return 'READY_FOR_QUARANTINE';
   }
 
   private resolveRecommendedNextPolicy(
-    status: 'INSUFFICIENT_DATA' | 'ACTION_REQUIRED' | 'READY_FOR_QUARANTINE' | 'READY_FOR_REJECT',
+    status:
+      | 'INSUFFICIENT_DATA'
+      | 'ACTION_REQUIRED'
+      | 'READY_FOR_QUARANTINE'
+      | 'READY_FOR_REJECT',
     currentPolicy: string,
   ): 'quarantine' | 'reject' | null {
     if (currentPolicy === 'unknown') return null;
@@ -892,7 +1055,12 @@ export class DmarcService {
 
   private async findDuplicateReport(
     domainId: string,
-    parsed: { xmlSha256: string; reportId: string; beginDate: Date; endDate: Date },
+    parsed: {
+      xmlSha256: string;
+      reportId: string;
+      beginDate: Date;
+      endDate: Date;
+    },
   ) {
     return this.prisma.dmarc_reports.findFirst({
       where: {
@@ -910,7 +1078,10 @@ export class DmarcService {
     });
   }
 
-  private async markImportDuplicate(importId: string, duplicateOfId: string | null) {
+  private async markImportDuplicate(
+    importId: string,
+    duplicateOfId: string | null,
+  ) {
     await this.prisma.dmarc_report_imports.update({
       where: { id: importId },
       data: {
@@ -948,7 +1119,8 @@ export class DmarcService {
           data: parsed.records.map((record) => {
             const ptr = ptrMap.get(record.sourceIp) ?? null;
             const providerHint =
-              record.providerHint ?? (ptr ? this.identifyProviderFromHost(ptr) : null);
+              record.providerHint ??
+              (ptr ? this.identifyProviderFromHost(ptr) : null);
             return {
               report_id: report.id,
               domain_id: domainId,
@@ -1033,7 +1205,9 @@ export class DmarcService {
   }
 
   private identifyProviderFromHost(hostname: string): string | null {
-    const match = SENDER_PLATFORMS.find((entry) => entry.pattern.test(hostname));
+    const match = SENDER_PLATFORMS.find((entry) =>
+      entry.pattern.test(hostname),
+    );
     return match ? match.platform : null;
   }
 
@@ -1048,7 +1222,8 @@ export class DmarcService {
     if (parts.length === 0 || !/^v\s*=\s*dmarc1$/i.test(parts[0])) {
       return {
         valid: false,
-        warning: 'Existing DMARC record is malformed (must start with v=DMARC1). Replaced with a clean record.',
+        warning:
+          'Existing DMARC record is malformed (must start with v=DMARC1). Replaced with a clean record.',
       };
     }
     const seen = new Set<string>();
@@ -1058,7 +1233,8 @@ export class DmarcService {
       if (eq <= 0) {
         return {
           valid: false,
-          warning: 'Existing DMARC record has invalid tag syntax. Replaced with a clean record.',
+          warning:
+            'Existing DMARC record has invalid tag syntax. Replaced with a clean record.',
         };
       }
       const key = part.slice(0, eq).trim().toLowerCase();
@@ -1077,7 +1253,8 @@ export class DmarcService {
     if (!policy || !['none', 'quarantine', 'reject'].includes(policy)) {
       return {
         valid: false,
-        warning: 'Existing DMARC record is missing a valid policy (p=none|quarantine|reject). Replaced with a clean record.',
+        warning:
+          'Existing DMARC record is missing a valid policy (p=none|quarantine|reject). Replaced with a clean record.',
       };
     }
     return { valid: true, warning: null };
@@ -1088,16 +1265,24 @@ export class DmarcService {
     if (/\.(xml|gz|zip|eml)$/.test(ext)) return true;
     const head = file.buffer.subarray(0, 1024);
     if (head.subarray(0, 2).equals(Buffer.from([0x1f, 0x8b]))) return true;
-    if (head.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) return true;
+    if (head.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])))
+      return true;
     const text = head.toString('utf8');
     return text.includes('<feedback') || text.startsWith('From ');
   }
 
-  private recordMatchesDomain(headerFrom: string, managedDomain: string): boolean {
+  private recordMatchesDomain(
+    headerFrom: string,
+    managedDomain: string,
+  ): boolean {
     const lowerHeader = headerFrom.toLowerCase();
     const lowerManaged = managedDomain.toLowerCase();
     if (lowerHeader === lowerManaged) return true;
-    if (lowerHeader.endsWith(`.${lowerManaged}`) || lowerManaged.endsWith(`.${lowerHeader}`)) return true;
+    if (
+      lowerHeader.endsWith(`.${lowerManaged}`) ||
+      lowerManaged.endsWith(`.${lowerHeader}`)
+    )
+      return true;
     const headerRoot = registrableDomain(lowerHeader);
     const managedRoot = registrableDomain(lowerManaged);
     return Boolean(headerRoot && managedRoot && headerRoot === managedRoot);
@@ -1108,8 +1293,9 @@ export class DmarcService {
     for (const part of record.split(';')) {
       const index = part.indexOf('=');
       if (index > 0) {
-        tags[part.slice(0, index).trim().toLowerCase()] =
-          part.slice(index + 1).trim();
+        tags[part.slice(0, index).trim().toLowerCase()] = part
+          .slice(index + 1)
+          .trim();
       }
     }
     return tags;
@@ -1118,7 +1304,9 @@ export class DmarcService {
   private safeExtension(fileName: string): string {
     const match = /\.([a-z0-9]{1,8})$/i.exec(fileName);
     const extension = match?.[1]?.toLowerCase();
-    return ['xml', 'gz', 'zip', 'eml'].includes(extension ?? '') ? extension! : 'bin';
+    return ['xml', 'gz', 'zip', 'eml'].includes(extension ?? '')
+      ? extension!
+      : 'bin';
   }
 
   private async assertDomain(

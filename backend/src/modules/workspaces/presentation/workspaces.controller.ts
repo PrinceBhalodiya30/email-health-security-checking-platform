@@ -13,7 +13,10 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
-import { AuthGuard, CurrentUser } from '../../auth/presentation/guards/auth.guard';
+import {
+  AuthGuard,
+  CurrentUser,
+} from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { WorkspacesService } from '../application/workspaces.service';
 import {
@@ -74,7 +77,9 @@ export class WorkspacesController {
   }
 
   @Post(':workspaceId/activate')
-  @ApiOperation({ summary: 'Activate a workspace for the current session context' })
+  @ApiOperation({
+    summary: 'Activate a workspace for the current session context',
+  })
   activate(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
     @CurrentUser() ctx: AuthenticatedContext,
@@ -123,11 +128,7 @@ export class WorkspacesController {
     @Param('memberUserId', new ParseUUIDPipe()) memberUserId: string,
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
-    return this.workspaces.removeMember(
-      ctx.userId,
-      workspaceId,
-      memberUserId,
-    );
+    return this.workspaces.removeMember(ctx.userId, workspaceId, memberUserId);
   }
 
   @Post(':workspaceId/invitations')
@@ -187,7 +188,9 @@ export class PublicWorkspaceInvitationsController {
   constructor(private readonly workspaces: WorkspacesService) {}
 
   @Get('preview')
-  @ApiOperation({ summary: 'Preview non-sensitive metadata for a workspace invitation' })
+  @ApiOperation({
+    summary: 'Preview non-sensitive metadata for a workspace invitation',
+  })
   previewInvitation(@Query('token') token?: string) {
     if (!token) {
       throw new BadRequestException('Invitation token is required.');

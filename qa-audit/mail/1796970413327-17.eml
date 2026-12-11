@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<qa-p1-outsider@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T06:26:53.327Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: qa-p1-outsider@example.com\r\nSubject: DomainPulse weekly security summary\r\nMessage-ID: <ba38b8fd-907a-173e-0682-5441c0e69556@gmail.com>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Fri, 11 Dec 2026 06:26:53 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDomainPulse weekly security summary\r\n\r\nNo monitored domains are currently =\r\nmanaged.\r\n\r\nDMARC aggregate volume and pass rate are unavailable because =\r\nDMARC aggregate report processing is not enabled.\r\n"
+}

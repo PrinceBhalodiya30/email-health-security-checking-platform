@@ -14,7 +14,10 @@ import {
   NOTIFICATIONS_QUEUE,
 } from '../../../infrastructure/queue/queue.constants';
 import { SendWorkspaceInvitationPayload } from '../../../infrastructure/queue/queue.types';
-import { WorkspaceAccessService, WorkspaceRole } from './workspace-access.service';
+import {
+  WorkspaceAccessService,
+  WorkspaceRole,
+} from './workspace-access.service';
 
 @Injectable()
 export class WorkspacesService {
@@ -35,7 +38,10 @@ export class WorkspacesService {
         workspace: { deleted_at: null },
       },
       include: { workspace: true },
-      orderBy: [{ workspace: { workspace_type: 'asc' } }, { workspace: { name: 'asc' } }],
+      orderBy: [
+        { workspace: { workspace_type: 'asc' } },
+        { workspace: { name: 'asc' } },
+      ],
     });
     if (memberships.length === 0) {
       await this.access.ensurePersonalWorkspace(userId);
@@ -45,7 +51,10 @@ export class WorkspacesService {
           workspace: { deleted_at: null },
         },
         include: { workspace: true },
-        orderBy: [{ workspace: { workspace_type: 'asc' } }, { workspace: { name: 'asc' } }],
+        orderBy: [
+          { workspace: { workspace_type: 'asc' } },
+          { workspace: { name: 'asc' } },
+        ],
       });
     }
     const activeWorkspaceId = await this.access.getActiveWorkspaceId(userId);
@@ -158,30 +167,40 @@ export class WorkspacesService {
         current_score: true,
         current_grade: true,
         verified_at: true,
+        scans_scans_domain_idTodomains: {
+          orderBy: { created_at: 'desc' },
+          take: 1,
+          select: {
+            findings: {
+              where: { severity: { in: ['HIGH', 'CRITICAL'] } },
+              select: { id: true },
+            },
+          },
+        },
       },
     });
     const domainIds = domains.map((domain) => domain.id);
-    const [openAlerts, urgentFindings] = await Promise.all([
-      this.prisma.alerts.count({
-        where: {
-          domain_id: { in: domainIds },
-          lifecycle_status: 'OPEN',
-        },
-      }),
-      this.prisma.findings.count({
-        where: {
-          severity: { in: ['HIGH', 'CRITICAL'] },
-          scans: { domain_id: { in: domainIds } },
-        },
-      }),
-    ]);
+    const openAlerts = await this.prisma.alerts.count({
+      where: {
+        domain_id: { in: domainIds },
+        lifecycle_status: 'OPEN',
+      },
+    });
+    const urgentFindings = domains.reduce(
+      (total, domain) =>
+        total +
+        (domain.scans_scans_domain_idTodomains[0]?.findings.length ?? 0),
+      0,
+    );
     const scores = domains
       .map((domain) => domain.current_score)
       .filter((score): score is number => typeof score === 'number');
     const averageHealthScore =
       scores.length === 0
         ? null
-        : Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
+        : Math.round(
+            scores.reduce((sum, score) => sum + score, 0) / scores.length,
+          );
     return {
       domainCount: domains.length,
       averageHealthScore,
@@ -230,7 +249,9 @@ export class WorkspacesService {
       throw new ConflictException('The workspace OWNER cannot be demoted.');
     }
     if (target.role === 'ADMIN' && actor.role !== 'OWNER') {
-      throw new ConflictException('Only an OWNER can demote or change an ADMIN role.');
+      throw new ConflictException(
+        'Only an OWNER can demote or change an ADMIN role.',
+      );
     }
     if (actor.role === 'ADMIN' && role === 'ADMIN') {
       throw new ConflictException('ADMIN users cannot assign the ADMIN role.');
@@ -256,7 +277,9 @@ export class WorkspacesService {
     const actor = await this.access.assertMembership(userId, workspaceId);
     this.access.assertRoles(actor, ['OWNER', 'ADMIN']);
     if (memberUserId === userId) {
-      throw new ConflictException('Use workspace transfer or leave-workspace flow.');
+      throw new ConflictException(
+        'Use workspace transfer or leave-workspace flow.',
+      );
     }
     const target = await this.prisma.workspace_memberships.findFirst({
       where: { workspace_id: workspaceId, user_id: memberUserId },
@@ -268,7 +291,9 @@ export class WorkspacesService {
     if (actor.role === 'ADMIN' && target.role === 'ADMIN') {
       throw new ConflictException('ADMIN users cannot remove another ADMIN.');
     }
-    await this.prisma.workspace_memberships.delete({ where: { id: target.id } });
+    await this.prisma.workspace_memberships.delete({
+      where: { id: target.id },
+    });
     return { removed: true, userId: memberUserId };
   }
 
@@ -292,10 +317,14 @@ export class WorkspacesService {
       },
     });
     if (duplicate) {
-      throw new ConflictException('An active invitation already exists for this email.');
+      throw new ConflictException(
+        'An active invitation already exists for this email.',
+      );
     }
     const rawToken = randomBytes(32).toString('base64url');
-    const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const tokenHash = createHash('sha256')
+      .update(rawToken, 'utf8')
+      .digest('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invitation = await this.prisma.workspace_invitations.create({
       data: {
@@ -379,7 +408,11 @@ export class WorkspacesService {
     }
     await this.prisma.workspace_invitations.update({
       where: { id: invitation.id },
-      data: { status: 'REVOKED', revoked_at: new Date(), updated_at: new Date() },
+      data: {
+        status: 'REVOKED',
+        revoked_at: new Date(),
+        updated_at: new Date(),
+      },
     });
     return { revoked: true, invitationId: invitation.id };
   }
@@ -393,7 +426,9 @@ export class WorkspacesService {
 
   async previewInvitation(rawToken: string) {
     if (!rawToken) throw new NotFoundException('Invitation not found.');
-    const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const tokenHash = createHash('sha256')
+      .update(rawToken, 'utf8')
+      .digest('hex');
     const invitation = await this.prisma.workspace_invitations.findUnique({
       where: { token_hash: tokenHash },
       include: { workspace: { select: { name: true, deleted_at: true } } },
@@ -414,15 +449,20 @@ export class WorkspacesService {
 
   async acceptInvitation(userId: string, rawToken: string) {
     if (!rawToken) throw new NotFoundException('Invitation not found.');
-    const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const tokenHash = createHash('sha256')
+      .update(rawToken, 'utf8')
+      .digest('hex');
     const now = new Date();
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const invitation = await tx.workspace_invitations.findUnique({
         where: { token_hash: tokenHash },
         include: { workspace: true },
       });
       if (!invitation) throw new NotFoundException('Invitation not found.');
+      if (invitation.workspace.deleted_at) {
+        throw new NotFoundException('Invitation not found.');
+      }
 
       const user = await tx.users.findUnique({
         where: { id: userId },
@@ -430,7 +470,9 @@ export class WorkspacesService {
       });
       if (!user) throw new NotFoundException('Authenticated user not found.');
       if (user.email.toLowerCase() !== invitation.invited_email.toLowerCase()) {
-        throw new ConflictException('This invitation was sent to a different email address.');
+        throw new ConflictException(
+          'This invitation was sent to a different email address.',
+        );
       }
 
       if (invitation.status === 'ACCEPTED') {
@@ -448,10 +490,13 @@ export class WorkspacesService {
             data: { active_workspace_id: invitation.workspace_id },
           });
           return {
-            workspaceId: invitation.workspace_id,
-            workspaceName: invitation.workspace.name,
-            role: existingMembership.role,
-            alreadyMember: true,
+            kind: 'accepted' as const,
+            value: {
+              workspaceId: invitation.workspace_id,
+              workspaceName: invitation.workspace.name,
+              role: existingMembership.role,
+              alreadyMember: true,
+            },
           };
         }
       }
@@ -464,7 +509,7 @@ export class WorkspacesService {
           where: { id: invitation.id },
           data: { status: 'EXPIRED', updated_at: now },
         });
-        throw new ConflictException('This invitation has expired.');
+        return { kind: 'expired' as const };
       }
 
       const accepted = await tx.workspace_invitations.updateMany({
@@ -480,30 +525,55 @@ export class WorkspacesService {
         throw new ConflictException('This invitation is no longer pending.');
       }
 
-      await tx.workspace_memberships.upsert({
+      // An invitation may add a member or raise an existing member's role, but
+      // it must never lower it (e.g. an OWNER accepting a VIEWER invite).
+      const ROLE_RANK: Record<string, number> = {
+        VIEWER: 1,
+        MEMBER: 2,
+        ADMIN: 3,
+        OWNER: 4,
+      };
+      const current = await tx.workspace_memberships.findUnique({
         where: {
           workspace_id_user_id: {
             workspace_id: invitation.workspace_id,
             user_id: user.id,
           },
         },
-        create: {
-          workspace_id: invitation.workspace_id,
-          user_id: user.id,
-          role: invitation.role,
-        },
-        update: { role: invitation.role, updated_at: now },
       });
+      if (!current) {
+        await tx.workspace_memberships.create({
+          data: {
+            workspace_id: invitation.workspace_id,
+            user_id: user.id,
+            role: invitation.role,
+          },
+        });
+      } else if (
+        (ROLE_RANK[invitation.role] ?? 0) > (ROLE_RANK[current.role] ?? 0)
+      ) {
+        await tx.workspace_memberships.update({
+          where: { id: current.id },
+          data: { role: invitation.role, updated_at: now },
+        });
+      }
       await tx.users.update({
         where: { id: user.id },
         data: { active_workspace_id: invitation.workspace_id },
       });
       return {
-        workspaceId: invitation.workspace_id,
-        workspaceName: invitation.workspace.name,
-        role: invitation.role,
-        alreadyMember: false,
+        kind: 'accepted' as const,
+        value: {
+          workspaceId: invitation.workspace_id,
+          workspaceName: invitation.workspace.name,
+          role: invitation.role,
+          alreadyMember: false,
+        },
       };
     });
+    if (result.kind === 'expired') {
+      throw new ConflictException('This invitation has expired.');
+    }
+    return result.value;
   }
 }

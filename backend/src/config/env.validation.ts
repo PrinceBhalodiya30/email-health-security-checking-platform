@@ -50,6 +50,13 @@ export class EnvironmentVariables {
   @IsOptional()
   REDIS_PASSWORD?: string;
 
+  /** Logical Redis database index; lets integration tests isolate their queues. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(15)
+  REDIS_DB: number = 0;
+
   @IsString()
   @IsOptional()
   CORS_ORIGINS?: string;

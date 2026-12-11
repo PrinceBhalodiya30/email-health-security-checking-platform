@@ -39,6 +39,7 @@ export interface RotateRefreshInput {
   currentRefreshHash: string;
   newAccessHash: string;
   newRefreshHash: string;
+  recordActivity: boolean;
 }
 
 export interface AuthUserRecord {
@@ -84,7 +85,7 @@ export interface AuthRepositoryPort {
   ): Promise<ActiveSessionRecord | 'REUSE_DETECTED' | null>;
   findActiveSessionByAccessTokenHash(
     accessTokenHash: string,
-    minIssuedAt?: Date,
+    recordActivity: boolean,
   ): Promise<ActiveSessionRecord | null>;
   revokeSessionById(sessionId: string, actorUserId: string): Promise<void>;
   softDeleteUserAccount?(userId: string): Promise<void>;

@@ -1,4 +1,4 @@
-import { Job, UnrecoverableError } from 'bullmq';
+import { Job, UnrecoverableError, Queue } from 'bullmq';
 import { PUBLIC_SCAN_JOBS } from '../../infrastructure/queue/queue.constants';
 import {
   CleanupExpiredScansPayload,
@@ -38,6 +38,7 @@ describe('PublicScanProcessor', () => {
       markRunning: jest.fn().mockResolvedValue(new Date()),
       markPartialOrchestrationComplete,
       recoverStaleScans,
+      findQueuedScansOlderThan: jest.fn().mockResolvedValue([]),
       deleteExpiredAnonymousScans,
       ...overrides,
     };
@@ -364,5 +365,106 @@ describe('PublicScanProcessor', () => {
     await expect(
       processor.process(makeRunJob({ correlationId: 'c1' })),
     ).rejects.toThrow(UnrecoverableError);
+  });
+
+  describe('queued scan recovery', () => {
+    function recoverJob(): Job<CleanupExpiredScansPayload> {
+      return {
+        id: 'recover-1',
+        name: PUBLIC_SCAN_JOBS.RECOVER_QUEUED_SCANS,
+        data: {
+          correlationId: 'corr-rec',
+          idempotencyKey: 'recover',
+          requestedAt: new Date().toISOString(),
+          batchSize: 50,
+        },
+        attemptsMade: 0,
+      } as unknown as Job<CleanupExpiredScansPayload>;
+    }
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+    function setup(
+      scans: Array<{ id: string; createdAt: Date }>,
+      states: Record<string, string>,
+    ) {
+      const markFailed = jest.fn().mockResolvedValue(undefined);
+      const { repo } = makeRepo({
+        markFailed,
+        findQueuedScansOlderThan: jest.fn().mockResolvedValue(
+          scans.map((s) => ({
+            ...s,
+            normalizedDomain: 'example.com',
+            correlationId: 'corr',
+          })),
+        ),
+      });
+      const add = jest.fn().mockResolvedValue(undefined);
+      const getJob = jest.fn().mockImplementation((jobId: string) => {
+        const state = states[jobId];
+        return Promise.resolve(
+          state ? { getState: () => Promise.resolve(state) } : undefined,
+        );
+      });
+      const queue = { add, getJob } as unknown as Queue;
+      const processor = new PublicScanProcessor(
+        repo,
+        makeOrchestrator(false).orchestrator,
+        queue,
+      );
+      return { processor, add, markFailed };
+    }
+
+    it('marks a QUEUED scan FAILED when its job already failed terminally', async () => {
+      const { processor, add, markFailed } = setup(
+        [{ id: 's1', createdAt: minutesAgo(5) }],
+        { 'public-scan-s1': 'failed' },
+      );
+      await processor.process(recoverJob());
+      expect(markFailed).toHaveBeenCalledWith(
+        's1',
+        'Scan processing failed after maximum retry attempts',
+      );
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('re-enqueues a recent QUEUED scan whose job is missing, using the same job id', async () => {
+      const { processor, add, markFailed } = setup(
+        [{ id: 's2', createdAt: minutesAgo(5) }],
+        {},
+      );
+      await processor.process(recoverJob());
+      expect(add).toHaveBeenCalledWith(
+        PUBLIC_SCAN_JOBS.RUN_PUBLIC_SCAN,
+        expect.objectContaining({
+          scanId: 's2',
+          idempotencyKey: 'public-scan-s2',
+        }),
+        { jobId: 'public-scan-s2' },
+      );
+      expect(markFailed).not.toHaveBeenCalled();
+    });
+
+    it('fails an old QUEUED scan whose job is missing instead of retrying forever', async () => {
+      const { processor, add, markFailed } = setup(
+        [{ id: 's3', createdAt: minutesAgo(30) }],
+        {},
+      );
+      await processor.process(recoverJob());
+      expect(markFailed).toHaveBeenCalledTimes(1);
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('leaves scans with a waiting or active job alone', async () => {
+      const { processor, add, markFailed } = setup(
+        [
+          { id: 's4', createdAt: minutesAgo(5) },
+          { id: 's5', createdAt: minutesAgo(5) },
+        ],
+        { 'public-scan-s4': 'waiting', 'public-scan-s5': 'active' },
+      );
+      await processor.process(recoverJob());
+      expect(add).not.toHaveBeenCalled();
+      expect(markFailed).not.toHaveBeenCalled();
+    });
   });
 });

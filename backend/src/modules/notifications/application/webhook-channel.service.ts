@@ -157,12 +157,11 @@ export class WebhookChannelService {
     await this.resolveValidatedAddress(parsed);
   }
 
-  private async resolveValidatedAddress(
-    parsed: URL,
-  ): Promise<string> {
+  private async resolveValidatedAddress(parsed: URL): Promise<string> {
     if (this.ssrfGuard) {
-      const resolved =
-        await this.ssrfGuard.resolveAndValidatePublicHost(parsed.hostname);
+      const resolved = await this.ssrfGuard.resolveAndValidatePublicHost(
+        parsed.hostname,
+      );
       return resolved.addresses[0].address;
     }
 

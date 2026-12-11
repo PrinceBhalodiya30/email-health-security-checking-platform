@@ -35,7 +35,7 @@ export class WorkspaceAccessService {
     membership: { role: WorkspaceRole },
     allowedRoles: WorkspaceRole[],
   ): void {
-    if (!allowedRoles.includes(membership.role as WorkspaceRole)) {
+    if (!allowedRoles.includes(membership.role)) {
       throw new ForbiddenException(
         'Your workspace role cannot perform this operation.',
       );

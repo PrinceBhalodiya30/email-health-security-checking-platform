@@ -6,10 +6,12 @@ export function buildRedisOptions(configService: ConfigService): RedisOptions {
   const host = configService.get<string>('REDIS_HOST', 'localhost');
   const port = configService.get<number>('REDIS_PORT', 6379);
   const password = configService.get<string>('REDIS_PASSWORD');
+  const db = Number(configService.get<number>('REDIS_DB', 0)) || 0;
 
   return {
     host,
     port,
+    ...(db > 0 ? { db } : {}),
     ...(password && password.trim().length > 0 ? { password } : {}),
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
@@ -23,10 +25,12 @@ export function buildBullmqConnectionOptions(
   const host = configService.get<string>('REDIS_HOST', 'localhost');
   const port = configService.get<number>('REDIS_PORT', 6379);
   const password = configService.get<string>('REDIS_PASSWORD');
+  const db = Number(configService.get<number>('REDIS_DB', 0)) || 0;
 
   return {
     host,
     port,
+    ...(db > 0 ? { db } : {}),
     ...(password && password.trim().length > 0 ? { password } : {}),
     maxRetriesPerRequest: null,
     enableReadyCheck: false,

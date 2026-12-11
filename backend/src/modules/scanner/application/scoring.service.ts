@@ -274,6 +274,17 @@ function evaluateV1_1OutcomeScore(
 
   // WARNING: outcome-specific rules
   switch (result.checkType) {
+    case 'BLOCKLISTS':
+      // WARNING here means incomplete provider coverage (no listing found).
+      // A provider outage must not cost the customer points, but the check is
+      // not scored as a clean pass either.
+      return {
+        includedInScore: false,
+        score: null,
+        maxScore: 0,
+        scoreReason:
+          'Some blocklist providers were unavailable; coverage is incomplete, so this check is not scored.',
+      };
     case 'MTA_STS': {
       const mta = evaluateMtaStsWarning(
         result,
@@ -426,9 +437,7 @@ export class ScoringService {
       ? Math.round((totalEarned / totalMax) * 100)
       : null;
     let grade = gradeForScore(scoreTotal);
-    const dmarcLookupError = results.find(
-      (r) => r.checkType === 'DMARC',
-    );
+    const dmarcLookupError = results.find((r) => r.checkType === 'DMARC');
     if (
       scoreTotal === null &&
       (dmarcLookupError?.logicalStatus === 'ERROR' ||

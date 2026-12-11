@@ -29,6 +29,25 @@ import {
 } from './monitoring-change-detector.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 
+/**
+ * Normalised, de-duplicated nameserver list from a persisted scan summary
+ * (`scan_results.summary.domainBasics.nameservers`).
+ */
+export function extractNameservers(summary: unknown): string[] {
+  const basics = (
+    summary as { domainBasics?: { nameservers?: unknown } } | null
+  )?.domainBasics;
+  const raw: unknown[] = Array.isArray(basics?.nameservers)
+    ? (basics.nameservers as unknown[])
+    : [];
+  return raw
+    .filter((answer): answer is string => typeof answer === 'string')
+    .map((answer) => answer.toLowerCase().replace(/\.$/, '').trim())
+    .filter((answer) => answer.length > 0)
+    .filter((answer, index, all) => all.indexOf(answer) === index)
+    .sort();
+}
+
 @Injectable()
 export class MonitoringService {
   private readonly logger = new Logger(MonitoringService.name);
@@ -415,7 +434,11 @@ export class MonitoringService {
     const hourBucket = now.toISOString().slice(0, 13);
     const results = await Promise.all(
       due.map(async (item) => {
-        const idempotencyKey = `monitor-${item.id}-${hourBucket}`;
+        // One job per scheduled occurrence: next_scan_at changes after every
+        // run/resume, so duplicates are still prevented but a resume or
+        // schedule change inside the same hour is not swallowed by a stale job.
+        const occurrence = item.next_scan_at?.getTime() ?? hourBucket;
+        const idempotencyKey = `monitor-${item.id}-${occurrence}`;
         try {
           await this.monitoringQueue.add(
             MONITORING_JOBS.RUN_DOMAIN_CHECK,
@@ -523,20 +546,13 @@ export class MonitoringService {
       const previousSnapshot =
         (monitor.last_good_state as MonitoredObservationSnapshot | null) ??
         null;
-      const nameserverRows = await this.prisma.dns_records.findMany({
-        where: {
-          scan_id: scan.id,
-          record_type: 'NS',
-        },
-        select: { answers: true },
+      // The scanner persists the delegated nameservers in the scan summary
+      // (scan_results.summary.domainBasics), not as dns_records rows.
+      const scanResult = await this.prisma.scan_results.findUnique({
+        where: { scan_id: scan.id },
+        select: { summary: true },
       });
-      const nameservers = nameserverRows
-        .flatMap((row) => row.answers as unknown[])
-        .filter((answer): answer is string => typeof answer === 'string')
-        .map((answer) => answer.toLowerCase().replace(/\.$/, '').trim())
-        .filter((answer) => answer.length > 0)
-        .filter((answer, index, all) => all.indexOf(answer) === index)
-        .sort();
+      const nameservers = extractNameservers(scanResult?.summary);
 
       // Never overwrite a valid baseline with an incomplete/failed scan
       const changes = isScanFailed
@@ -830,8 +846,15 @@ export class MonitoringService {
       this.configService?.get<number>('ALERT_COOLDOWN_MINUTES', 1440) ?? 1440;
     const now = new Date();
     const cooldownUntil = new Date(now.getTime() + cooldownMinutes * 60 * 1000);
+    // Email-authentication / routing records must alert on any value change,
+    // even when the check still passes (e.g. an SPF include was swapped).
+    const RECORD_CHANGE_ALERT_CHECKS = new Set(['SPF', 'DKIM', 'DMARC', 'MX']);
     const alertableChanges = changes.filter(
-      (change) => change.kind === 'DEGRADED' || change.kind === 'RECOVERED',
+      (change) =>
+        change.kind === 'DEGRADED' ||
+        change.kind === 'RECOVERED' ||
+        (change.kind === 'MODIFIED' &&
+          RECORD_CHANGE_ALERT_CHECKS.has(change.checkType)),
     );
     const alertIds = await Promise.all(
       alertableChanges.map((change) =>
@@ -879,12 +902,17 @@ export class MonitoringService {
     }
 
     const isRecovered = change.kind === 'RECOVERED';
+    const isRecordChange = change.kind === 'MODIFIED';
     const title = isRecovered
       ? `${input.domainName}: ${change.checkType} recovered`
-      : `${input.domainName}: ${change.checkType} changed to ${change.newStatus}`;
+      : isRecordChange
+        ? `${input.domainName}: ${change.checkType} record changed`
+        : `${input.domainName}: ${change.checkType} changed to ${change.newStatus}`;
     const body = isRecovered
       ? `${change.checkType} for ${input.domainName} improved from ${change.previousStatus} to ${change.newStatus}.`
-      : `${change.checkType} for ${input.domainName} changed from ${change.previousStatus} to ${change.newStatus}.`;
+      : isRecordChange
+        ? `${change.checkType} for ${input.domainName} changed from "${change.previousValue ?? 'not set'}" to "${change.newValue ?? 'not set'}". The check status is still ${change.newStatus}.`
+        : `${change.checkType} for ${input.domainName} changed from ${change.previousStatus} to ${change.newStatus}.`;
     const recommendedAction = isRecovered
       ? 'No action required. Continue monitoring.'
       : `Review the ${change.checkType} DNS record for ${input.domainName} and verify whether this change was authorized.`;

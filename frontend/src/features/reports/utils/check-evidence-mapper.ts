@@ -1140,6 +1140,13 @@ export const SELECTABLE_DNS_PROVIDERS = [
   "Fasthosts",
   "Shopify",
   "IONOS",
+  "CSC",
+  "Google Cloud DNS",
+  "Microsoft Azure DNS",
+  "UltraDNS",
+  "Akamai",
+  "NS1",
+  "DigitalOcean",
 ] as const;
 
 export function getDnsHostInstructionsForProvider(provider: string): {
@@ -1196,7 +1203,6 @@ function suggestDmarcRecord(
     observedValue?: string | null;
     evidenceSummary: Record<string, unknown> | null;
   },
-  domain: string,
 ): SuggestedDnsRecord | null {
   const tags =
     check.evidenceSummary?.tags &&
@@ -1215,14 +1221,14 @@ function suggestDmarcRecord(
       recordType: "TXT",
       host: "_dmarc",
       currentValue: currentRaw,
-      value: `v=DMARC1; p=none; rua=mailto:dmarc@${domain}`,
+      value: "v=DMARC1; p=none",
       ttl: "3600 (1 hour)",
     };
   }
   if (policy === "none") {
     const upgraded = currentRaw
       ? currentRaw.replace(/\bp\s*=\s*none\b/i, "p=quarantine")
-      : `v=DMARC1; p=quarantine; rua=mailto:dmarc@${domain}`;
+      : "v=DMARC1; p=quarantine";
     return {
       recordType: "TXT",
       host: "_dmarc",
@@ -1239,13 +1245,7 @@ function suggestSpfRecord(
 ): SuggestedDnsRecord | null {
   const spfRecords = asStringList(evidenceSummary?.spfRecords);
   if (spfRecords.length === 0) {
-    return {
-      recordType: "TXT",
-      host: "@",
-      currentValue: null,
-      value: "v=spf1 ~all",
-      ttl: "3600 (1 hour)",
-    };
+    return null;
   }
   if (spfRecords.length === 1 && /\s[+?~-]?all\b/i.test(spfRecords[0])) {
     const updated = spfRecords[0].replace(/\s[+?]?all\b/i, " ~all");
@@ -1273,7 +1273,6 @@ function suggestSpfRecord(
 
 export function getSuggestedDnsRecord(
   affectedCheck: string,
-  domain: string,
   checks: Array<{
     checkType: string;
     status: string;
@@ -1284,58 +1283,9 @@ export function getSuggestedDnsRecord(
   const check = checks.find((c) => c.checkType === affectedCheck);
   if (!check) return null;
 
-  if (affectedCheck === "DMARC") return suggestDmarcRecord(check, domain);
+  if (affectedCheck === "DMARC") return suggestDmarcRecord(check);
   if (affectedCheck === "SPF") return suggestSpfRecord(check.evidenceSummary);
   if (check.status === "PASS") return null;
 
-  const currentObserved =
-    typeof check.observedValue === "string" && check.observedValue.trim()
-      ? check.observedValue.trim()
-      : null;
-
-  const staticSuggestions: Record<string, SuggestedDnsRecord> = {
-    MX: {
-      recordType: "MX",
-      host: "@",
-      currentValue: currentObserved,
-      value: `10 mail.${domain}`,
-      ttl: "3600 (1 hour)",
-    },
-    DKIM: {
-      recordType: "TXT / CNAME",
-      host: "<selector>._domainkey",
-      currentValue: currentObserved,
-      value: "v=DKIM1; k=rsa; p=<public-key-from-your-email-provider>",
-      ttl: "3600 (1 hour)",
-    },
-    TLS_RPT: {
-      recordType: "TXT",
-      host: "_smtp._tls",
-      currentValue: currentObserved,
-      value: `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`,
-      ttl: "3600 (1 hour)",
-    },
-    MTA_STS: {
-      recordType: "TXT",
-      host: "_mta-sts",
-      currentValue: currentObserved,
-      value: "v=STSv1; id=20260101T000000",
-      ttl: "3600 (1 hour)",
-    },
-    CAA: {
-      recordType: "CAA",
-      host: "@",
-      currentValue: currentObserved,
-      value: '0 issue "letsencrypt.org"',
-      ttl: "3600 (1 hour)",
-    },
-    FORGOTTEN_SERVICES: {
-      recordType: "CNAME",
-      host: "<dangling-subdomain>",
-      currentValue: currentObserved,
-      value: "Remove unused CNAME record or re-point to active target",
-      ttl: "3600 (1 hour)",
-    },
-  };
-  return staticSuggestions[affectedCheck] ?? null;
+  return null;
 }

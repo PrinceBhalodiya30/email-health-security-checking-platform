@@ -15,7 +15,10 @@ import {
   NOTIFICATION_JOBS,
   NOTIFICATIONS_QUEUE,
 } from '../../../infrastructure/queue/queue.constants';
-import { SendAlertEmailPayload } from '../../../infrastructure/queue/queue.types';
+import {
+  SendAlertEmailPayload,
+  SendAlertWebhookPayload,
+} from '../../../infrastructure/queue/queue.types';
 import { sha256Hex } from '../../auth/domain/auth.types';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import {
@@ -32,7 +35,9 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue(NOTIFICATIONS_QUEUE)
-    private readonly notificationsQueue: Queue<SendAlertEmailPayload>,
+    private readonly notificationsQueue: Queue<
+      SendAlertEmailPayload | SendAlertWebhookPayload
+    >,
     @Optional()
     private readonly webhookChannels?: WebhookChannelService,
     @Optional()
@@ -449,6 +454,34 @@ export class NotificationsService {
     };
   }
 
+  /**
+   * BullMQ producers share the worker's connection settings, so with Redis down
+   * `queue.add` waits in the offline queue instead of failing. Bound it so an
+   * outage leaves the persisted intent for the recovery sweep rather than
+   * hanging the caller. Re-adding later is idempotent (deterministic jobId).
+   */
+  private async enqueueBounded(
+    name: string,
+    data: SendAlertEmailPayload | SendAlertWebhookPayload,
+    opts: { jobId: string },
+    timeoutMs = 5_000,
+  ): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        this.notificationsQueue.add(name, data, opts),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Queue unavailable (enqueue timed out)')),
+            timeoutMs,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async dispatchAlertNotifications(alertId: string): Promise<number> {
     const alert = await this.prisma.alerts.findUnique({
       where: { id: alertId },
@@ -527,7 +560,7 @@ export class NotificationsService {
 
     const correlationId = randomUUID();
     try {
-      await this.notificationsQueue.add(
+      await this.enqueueBounded(
         NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
         {
           notificationLogId: log.id,
@@ -593,7 +626,7 @@ export class NotificationsService {
         encrypted: preference?.teams_webhook_url_encrypted ?? null,
       },
     ];
-    let delivered = 0;
+    let queued = 0;
     const text = `${alert.title}\n\n${alert.body}`;
     for (const channel of channels) {
       if (!channel.enabled || !channel.encrypted) {
@@ -634,30 +667,172 @@ export class NotificationsService {
         throw error;
       }
       try {
-        await this.webhookChannels.send(
-          channel.channel,
-          channel.encrypted,
-          text,
-        );
-        await this.prisma.notification_logs.update({
-          where: { id: log.id },
-          data: { status: 'SENT', sent_at: new Date(), error: null },
-        });
-        delivered++;
-      } catch (error) {
-        await this.prisma.notification_logs.update({
-          where: { id: log.id },
-          data: {
-            status: 'FAILED',
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Webhook delivery failed',
+        const idempotencyKey = `notify-webhook-${log.id}`;
+        await this.enqueueBounded(
+          NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
+          {
+            notificationLogId: log.id,
+            channel: channel.channel,
+            encryptedUrl: channel.encrypted,
+            text,
+            correlationId: randomUUID(),
+            idempotencyKey,
+            requestedAt: new Date().toISOString(),
           },
-        });
+          { jobId: idempotencyKey },
+        );
+        queued++;
+      } catch (error) {
+        // Intent stays persisted as QUEUED; recoverPendingNotifications()
+        // re-enqueues it idempotently once the queue is reachable again.
+        const message =
+          error instanceof Error ? error.message : 'Webhook queue unavailable';
+        this.logger.warn(
+          `Webhook notification log=${log.id} not enqueued; awaiting recovery sweep: ${message}`,
+        );
       }
     }
-    return delivered;
+    return queued;
+  }
+
+  /**
+   * Recovery sweep for notification intents that were persisted (status
+   * QUEUED) but never reached BullMQ, e.g. Redis was down at insertion time
+   * or the API crashed between the DB write and queue.add().
+   *
+   * State model (no schema change): QUEUED + no BullMQ job = pending,
+   * QUEUED + job present = queued/processing, SENT/DELIVERED = delivered,
+   * FAILED = terminal. Jobs use a deterministic jobId, so re-adding is
+   * idempotent and can never duplicate a delivery. Intents older than
+   * maxAgeHours are marked FAILED so retries are bounded.
+   */
+  async recoverPendingNotifications(
+    options: {
+      minAgeMinutes?: number;
+      maxAgeHours?: number;
+      batchSize?: number;
+    } = {},
+  ): Promise<{ requeued: number; expired: number; skipped: number }> {
+    const minAge = options.minAgeMinutes ?? 2;
+    const maxAgeHours = options.maxAgeHours ?? 24;
+    const now = Date.now();
+    const logs = await this.prisma.notification_logs.findMany({
+      where: {
+        status: 'QUEUED',
+        created_at: { lt: new Date(now - minAge * 60_000) },
+      },
+      orderBy: { created_at: 'asc' },
+      take: options.batchSize ?? 100,
+    });
+    const result = { requeued: 0, expired: 0, skipped: 0 };
+    for (const log of logs) {
+      const expired = now - log.created_at.getTime() > maxAgeHours * 3_600_000;
+      const isWebhook = log.channel === 'SLACK' || log.channel === 'TEAMS';
+      const jobId = isWebhook ? `notify-webhook-${log.id}` : `notify-${log.id}`;
+      try {
+        if (await this.notificationsQueue.getJob(jobId)) {
+          // Already known to BullMQ (waiting/active/delayed/failed): it owns retries.
+          if (expired) {
+            await this.markExpired(log.id);
+            result.expired++;
+          } else {
+            result.skipped++;
+          }
+          continue;
+        }
+        if (expired || !log.alert_id || !log.user_id) {
+          if (expired) {
+            await this.markExpired(log.id);
+            result.expired++;
+          } else {
+            result.skipped++;
+          }
+          continue;
+        }
+        const alert = await this.prisma.alerts.findUnique({
+          where: { id: log.alert_id },
+        });
+        if (!alert || alert.status === 'SUPPRESSED') {
+          await this.prisma.notification_logs.update({
+            where: { id: log.id },
+            data: { status: 'FAILED', error: 'Alert no longer deliverable' },
+          });
+          result.expired++;
+          continue;
+        }
+        if (isWebhook) {
+          const pref = await this.prisma.notification_preferences.findUnique({
+            where: { user_id: log.user_id },
+          });
+          const encrypted =
+            log.channel === 'SLACK'
+              ? pref?.slack_webhook_url_encrypted
+              : pref?.teams_webhook_url_encrypted;
+          const enabled =
+            log.channel === 'SLACK' ? pref?.slack_enabled : pref?.teams_enabled;
+          if (!encrypted || !enabled) {
+            await this.prisma.notification_logs.update({
+              where: { id: log.id },
+              data: { status: 'FAILED', error: 'Channel no longer configured' },
+            });
+            result.expired++;
+            continue;
+          }
+          await this.enqueueBounded(
+            NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
+            {
+              notificationLogId: log.id,
+              channel: log.channel as 'SLACK' | 'TEAMS',
+              encryptedUrl: encrypted,
+              text: `${alert.title}\n\n${alert.body}`,
+              correlationId: randomUUID(),
+              idempotencyKey: jobId,
+              requestedAt: new Date().toISOString(),
+            },
+            { jobId },
+          );
+        } else {
+          await this.enqueueBounded(
+            NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
+            {
+              notificationLogId: log.id,
+              alertId: alert.id,
+              userId: log.user_id,
+              email: log.email,
+              subject: log.subject,
+              textBody: this.buildPlainEnglishAlertEmail(alert),
+              correlationId: randomUUID(),
+              idempotencyKey: jobId,
+              requestedAt: new Date().toISOString(),
+            },
+            { jobId },
+          );
+        }
+        result.requeued++;
+      } catch (error) {
+        // Queue still unavailable: leave QUEUED for the next sweep.
+        result.skipped++;
+        this.logger.warn(
+          `Recovery could not enqueue log=${log.id}: ${error instanceof Error ? error.message : 'unknown'}`,
+        );
+      }
+    }
+    if (result.requeued || result.expired) {
+      this.logger.log(
+        `Notification recovery: requeued=${result.requeued} expired=${result.expired} skipped=${result.skipped}`,
+      );
+    }
+    return result;
+  }
+
+  private async markExpired(logId: string): Promise<void> {
+    await this.prisma.notification_logs.updateMany({
+      where: { id: logId, status: 'QUEUED' },
+      data: {
+        status: 'FAILED',
+        error: 'Not delivered within the retry window',
+      },
+    });
   }
 
   private buildPlainEnglishAlertEmail(alert: {

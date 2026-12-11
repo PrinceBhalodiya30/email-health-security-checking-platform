@@ -24,7 +24,10 @@ export const RequireWorkspaceRole = (...roles: WorkspaceRole[]) =>
   SetMetadata(WORKSPACE_ROLES_KEY, roles);
 
 export const CurrentWorkspace = createParamDecorator(
-  (_data: unknown, ctx: ExecutionContext): WorkspaceRequestContext | undefined => {
+  (
+    _data: unknown,
+    ctx: ExecutionContext,
+  ): WorkspaceRequestContext | undefined => {
     const req = ctx.switchToHttp().getRequest<{
       workspaceContext?: WorkspaceRequestContext;
     }>();
@@ -83,7 +86,7 @@ export class WorkspaceRoleGuard implements CanActivate {
 
     req.workspaceContext = {
       workspaceId,
-      role: membership.role as WorkspaceRole,
+      role: membership.role,
     };
     return true;
   }

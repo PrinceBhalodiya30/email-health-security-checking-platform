@@ -26,6 +26,8 @@ import { RedisService } from '../../infrastructure/redis/redis.service';
 
 export const DIAGNOSTICS_HEARTBEAT_SCHEDULER_ID =
   'diagnostics-heartbeat-scheduler';
+export const PUBLIC_SCANS_RECOVERY_SCHEDULER_ID =
+  'public-scans-queued-recovery-scheduler';
 export const PUBLIC_SCANS_CLEANUP_SCHEDULER_ID =
   'public-scans-cleanup-scheduler';
 export const MONITORING_SCAN_TICK_SCHEDULER_ID =
@@ -34,6 +36,8 @@ export const VERIFICATION_RECHECK_SCHEDULER_ID =
   'verification-recheck-scheduler';
 export const MONITORING_RECOVERY_SCHEDULER_ID = 'monitoring-recovery-scheduler';
 export const WEEKLY_SUMMARY_SCHEDULER_ID = 'weekly-summary-scheduler';
+export const NOTIFICATION_RECOVERY_SCHEDULER_ID =
+  'notification-recovery-scheduler';
 export const DMARC_PURGE_SCHEDULER_ID = 'dmarc-purge-scheduler';
 
 /**
@@ -103,6 +107,20 @@ export class RecurringJobsScheduler implements OnModuleInit {
       {
         name: PUBLIC_SCAN_JOBS.CLEANUP_EXPIRED_SCANS,
         data: cleanupPayload,
+      },
+    );
+
+    await this.publicScansQueue.upsertJobScheduler(
+      PUBLIC_SCANS_RECOVERY_SCHEDULER_ID,
+      { every: 5 * 60 * 1_000 },
+      {
+        name: PUBLIC_SCAN_JOBS.RECOVER_QUEUED_SCANS,
+        data: {
+          ...cleanupPayload,
+          correlationId: 'scheduled-public-scan-recovery',
+          idempotencyKey: PUBLIC_SCANS_RECOVERY_SCHEDULER_ID,
+          batchSize: 200,
+        },
       },
     );
 
@@ -183,6 +201,21 @@ export class RecurringJobsScheduler implements OnModuleInit {
         {
           name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY,
           data: summaryPayload,
+        },
+      );
+    }
+
+    if (this.notificationsQueue) {
+      await this.notificationsQueue.upsertJobScheduler(
+        NOTIFICATION_RECOVERY_SCHEDULER_ID,
+        { every: 5 * 60 * 1_000 },
+        {
+          name: NOTIFICATION_JOBS.RECOVER_PENDING,
+          data: {
+            correlationId: 'scheduled-notification-recovery',
+            idempotencyKey: NOTIFICATION_RECOVERY_SCHEDULER_ID,
+            requestedAt: new Date().toISOString(),
+          },
         },
       );
     }

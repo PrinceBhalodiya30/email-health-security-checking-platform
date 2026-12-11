@@ -102,6 +102,7 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin: corsOrigins.length > 0 ? corsOrigins : false,
     credentials: true,
+    maxAge: 600,
   });
 
   if (nodeEnv !== 'production') {

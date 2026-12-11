@@ -536,7 +536,6 @@ function formatScoreDeltaLabel(scoreDelta: number | null): string {
 
 function RecommendedFixesSection({
   recommendations,
-  domain,
   checks,
   dnsHostGuide,
   selectedProvider,
@@ -551,7 +550,6 @@ function RecommendedFixesSection({
   onRecheckCheck,
 }: Readonly<{
   recommendations: ReportFixItem[];
-  domain: string;
   checks: PublicScanCheck[];
   dnsHostGuide: { provider: string | null; steps: string };
   selectedProvider: string;
@@ -615,7 +613,11 @@ function RecommendedFixesSection({
         {recommendations.map((rec, index) => {
           const fixKey = `${rec.affectedCheck}-${rec.title}`;
           const isOpen = expandedFixes.has(fixKey);
-          const dnsRecord = getSuggestedDnsRecord(rec.affectedCheck, domain, checks);
+          const dnsRecord = getSuggestedDnsRecord(rec.affectedCheck, checks);
+          const needsProviderValue =
+            ['MX', 'DKIM', 'SPF', 'TLS_RPT', 'MTA_STS', 'CAA', 'FORGOTTEN_SERVICES'].includes(
+              rec.affectedCheck,
+            ) && !dnsRecord;
           const providerTitle = dnsHostGuide.provider ? ` in ${dnsHostGuide.provider}` : '';
           const recheck = recheckResults[rec.affectedCheck];
           const recheckMeta = recheck ? getRecheckDisplayMeta(recheck.outcome) : null;
@@ -768,6 +770,14 @@ function RecommendedFixesSection({
                       )}
                     </div>
                   </div>
+                )}
+
+                {needsProviderValue && (
+                  <p className="rounded-lg border border-warn/30 bg-warn-container px-4 py-3 text-[12px] text-on-warn-container">
+                    The exact DNS value depends on your email or DNS provider.
+                    Use the provider-generated record; no generic copyable
+                    placeholder is shown.
+                  </p>
                 )}
 
                 <div className="flex items-start gap-2.5 rounded-lg bg-primary-container px-4 py-3 text-on-primary-container">
@@ -1866,7 +1876,6 @@ export function ScanReportBody({
       {/* 3. Recommended Fixes */}
       <RecommendedFixesSection
         recommendations={mainRecommendations}
-        domain={report.domain}
         checks={report.checks}
         dnsHostGuide={dnsHostGuide}
         selectedProvider={selectedDnsProvider}

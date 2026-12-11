@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<qa-pw-member-1796972494919@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T07:01:35.232Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: qa-pw-member-1796972494919@example.com\r\nSubject: Your sign-in link and verification code\r\nMessage-ID: <12bbedd7-33b3-b5ba-027b-e46c31ba9ef6@gmail.com>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Fri, 11 Dec 2026 07:01:35 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSign in using your one-time code: 662888\r\n\r\nOr open this link (expires in 15 =\r\nminutes): http://localhost:3001/login?token=3Dgg8ezPoE8QNHVO2RDC6XgPO4-Lz0R=\r\n-NxNq0_mq5-Pvw\r\n\r\nIf you did not request this, you can safely ignore this =\r\nemail.\r\n"
+}

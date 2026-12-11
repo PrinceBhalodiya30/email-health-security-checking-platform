@@ -40,6 +40,40 @@ export interface RequestOptions {
   skipAuthRefresh?: boolean;
 }
 
+const USER_ACTIVITY_WINDOW_MS = 60_000;
+let lastUserActivityAt = 0;
+
+if (typeof window !== 'undefined') {
+  let lastPointerMoveAt = 0;
+  const recordUserActivity = (event: Event) => {
+    if (!event.isTrusted) {
+      return;
+    }
+
+    const now = Date.now();
+    if (event.type === 'pointermove' && now - lastPointerMoveAt < 1000) {
+      return;
+    }
+
+    lastPointerMoveAt = now;
+    lastUserActivityAt = now;
+  };
+
+  for (const eventName of [
+    'pointerdown',
+    'pointermove',
+    'keydown',
+    'touchstart',
+    'wheel',
+  ]) {
+    window.addEventListener(eventName, recordUserActivity, { passive: true });
+  }
+}
+
+function hasRecentUserActivity(): boolean {
+  return Date.now() - lastUserActivityAt < USER_ACTIVITY_WINDOW_MS;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
@@ -75,6 +109,10 @@ function buildRequestHeaders(
 
   if (options.scanToken) {
     headers['X-Scan-Token'] = options.scanToken;
+  }
+
+  if (hasRecentUserActivity()) {
+    headers['X-User-Activity'] = 'true';
   }
 
   if (method !== 'GET') {
@@ -123,7 +161,7 @@ async function retryAfterAuthRefresh(
     return null;
   }
 
-  const refreshed = await tryRefreshSession();
+  const refreshed = await tryRefreshSession(hasRecentUserActivity());
   if (!refreshed) {
     return null;
   }
@@ -157,7 +195,7 @@ async function createApiError(response: Response): Promise<ApiError> {
 
 let refreshInFlight: Promise<boolean> | null = null;
 
-async function tryRefreshSession(): Promise<boolean> {
+async function tryRefreshSession(recordActivity: boolean): Promise<boolean> {
   if (refreshInFlight) {
     return refreshInFlight;
   }
@@ -170,6 +208,7 @@ async function tryRefreshSession(): Promise<boolean> {
         credentials: 'include',
         headers: {
           Accept: 'application/json',
+          ...(recordActivity ? { 'X-User-Activity': 'true' } : {}),
           ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
         },
         cache: 'no-store',

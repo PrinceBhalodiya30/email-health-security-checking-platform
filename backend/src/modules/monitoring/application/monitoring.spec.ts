@@ -7,7 +7,10 @@ import { NotificationsService } from '../../notifications/application/notificati
 import { ScanOrchestratorService } from '../../scanner/application/scan-orchestrator.service';
 import { CheckerResult } from '../../scanner/domain/scanner.types';
 import { MonitoringChangeDetectorService } from './monitoring-change-detector.service';
-import { MonitoringService } from './monitoring.service';
+import { extractNameservers, MonitoringService } from './monitoring.service';
+
+/** Jest asymmetric matchers are typed `any`; keep them `unknown` when nested. */
+const asMatcher = (matcher: unknown): unknown => matcher;
 
 function makeCheckerResult(
   checkType: CheckerResult['checkType'],
@@ -238,7 +241,7 @@ describe('Phase 10 Monitoring', () => {
 
       expect(updateMonitoring).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ interval_hours: 168 }),
+          data: asMatcher(expect.objectContaining({ interval_hours: 168 })),
         }),
       );
       expect(addQueue).not.toHaveBeenCalled();
@@ -308,6 +311,87 @@ describe('Phase 10 Monitoring', () => {
       expect(createAuditLog).toHaveBeenCalledTimes(1);
     });
 
+    it('creates exactly one alert for an SPF/MX/DMARC/DKIM value change that still passes, and none for non-record checks', async () => {
+      const create = jest.fn().mockResolvedValue({ id: 'alert-1' });
+      const service = new MonitoringService(
+        {
+          alerts: { findUnique: jest.fn().mockResolvedValue(null), create },
+        } as unknown as PrismaService,
+        {} as DomainVerificationService,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        {} as Queue<RunMonitoringDomainPayload>,
+      );
+      const base = {
+        previousStatus: 'PASS',
+        newStatus: 'PASS',
+        kind: 'MODIFIED',
+        classification: 'CONFIRMED_CHANGE',
+      };
+      const ids = await (
+        service as unknown as {
+          createDeduplicatedAlerts: (...a: unknown[]) => Promise<string[]>;
+        }
+      ).createDeduplicatedAlerts(
+        'mon-1',
+        'dom-1',
+        'user-1',
+        'a.com',
+        'scan-1',
+        [
+          {
+            ...base,
+            checkType: 'SPF',
+            previousValue: 'v=spf1 a ~all',
+            newValue: 'v=spf1 -all',
+          },
+          {
+            ...base,
+            checkType: 'TLS_CERTIFICATE',
+            previousValue: '2027-01-01',
+            newValue: '2027-04-01',
+          },
+        ],
+      );
+      expect(ids).toEqual(['alert-1']);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect((create.mock.calls[0] as [{ data: unknown }])[0].data).toEqual(
+        expect.objectContaining({
+          type: 'DNS_RECORD_CHANGED',
+          user_id: 'user-1',
+          domain_id: 'dom-1',
+          title: 'a.com: SPF record changed',
+        }),
+      );
+    });
+
+    it('keys the due-scan job on the scheduled occurrence so a resume in the same hour is not swallowed', async () => {
+      const due = new Date('2026-12-11T10:05:00.000Z');
+      const findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'mon-1',
+          domain_id: 'd1',
+          user_id: 'u1',
+          name: 'a.com',
+          next_scan_at: due,
+        },
+      ]);
+      const add = jest.fn().mockResolvedValue({});
+      const service = new MonitoringService(
+        { monitoring_domains: { findMany } } as unknown as PrismaService,
+        {} as DomainVerificationService,
+        new MonitoringChangeDetectorService(),
+        {} as ScanOrchestratorService,
+        {} as NotificationsService,
+        { add } as unknown as Queue<RunMonitoringDomainPayload>,
+      );
+      await expect(service.enqueueDueMonitoringScans(25)).resolves.toBe(1);
+      expect(add).toHaveBeenCalledWith(expect.any(String), expect.any(Object), {
+        jobId: `monitor-mon-1-${due.getTime()}`,
+      });
+    });
+
     it('selects only active, verified, non-paused domains for due scan ticks', async () => {
       const findMany = jest.fn().mockResolvedValue([]);
       const prisma = {
@@ -325,10 +409,12 @@ describe('Phase 10 Monitoring', () => {
       await expect(service.enqueueDueMonitoringScans(25)).resolves.toBe(0);
       expect(findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({
-            active: true,
-            status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
-          }),
+          where: asMatcher(
+            expect.objectContaining({
+              active: true,
+              status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
+            }),
+          ),
         }),
       );
     });
@@ -366,5 +452,30 @@ describe('Phase 10 Monitoring', () => {
         outcome: 'skipped_inactive_or_unverified',
       });
     });
+  });
+});
+
+describe('extractNameservers (regression: NS data lives in scan_results.summary)', () => {
+  it('normalises, de-duplicates and sorts persisted nameservers', () => {
+    expect(
+      extractNameservers({
+        domainBasics: {
+          nameservers: [
+            'NS2.Example.net.',
+            'ns1.example.net',
+            'ns1.example.net.',
+            42,
+          ],
+        },
+      }),
+    ).toEqual(['ns1.example.net', 'ns2.example.net']);
+  });
+
+  it('returns an empty list when the summary has no nameserver data', () => {
+    expect(extractNameservers(null)).toEqual([]);
+    expect(extractNameservers({})).toEqual([]);
+    expect(extractNameservers({ domainBasics: { nameservers: 'x' } })).toEqual(
+      [],
+    );
   });
 });

@@ -6,12 +6,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { ProtectionController } from './presentation/protection.controller';
 
 @Module({
-  imports: [
-    AuthModule,
-    DomainsModule,
-    MonitoringModule,
-    NotificationsModule,
-  ],
+  imports: [AuthModule, DomainsModule, MonitoringModule, NotificationsModule],
   controllers: [ProtectionController],
 })
 export class ProtectionModule {}

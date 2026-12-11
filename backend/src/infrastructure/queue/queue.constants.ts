@@ -14,6 +14,7 @@ export const DIAGNOSTICS_JOBS = {
 export const PUBLIC_SCAN_JOBS = {
   RUN_PUBLIC_SCAN: 'public-scan.run',
   CLEANUP_EXPIRED_SCANS: 'public-scan.cleanup',
+  RECOVER_QUEUED_SCANS: 'public-scan.recover-queued',
 } as const;
 
 export const MONITORING_JOBS = {
@@ -25,8 +26,10 @@ export const MONITORING_JOBS = {
 
 export const NOTIFICATION_JOBS = {
   SEND_ALERT_EMAIL: 'notifications.send-alert-email',
+  SEND_ALERT_WEBHOOK: 'notifications.send-alert-webhook',
   SEND_WEEKLY_SUMMARY: 'notifications.send-weekly-summary',
   SEND_WORKSPACE_INVITATION: 'notifications.send-workspace-invitation',
+  RECOVER_PENDING: 'notifications.recover-pending',
 } as const;
 
 export const DMARC_REPORT_JOBS = {
@@ -36,6 +39,7 @@ export const DMARC_REPORT_JOBS = {
 
 export const DEFAULT_WORKER_CONCURRENCY = 5;
 export const DEFAULT_JOB_TIMEOUT_MS = 30_000;
+export const PUBLIC_SCAN_JOB_TIMEOUT_MS = 120_000;
 
 /**
  * Conservative defaults suitable for DNS and external provider limits.

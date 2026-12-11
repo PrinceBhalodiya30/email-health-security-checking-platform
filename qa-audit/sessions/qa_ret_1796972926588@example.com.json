@@ -1,0 +1,12 @@
+{
+  "email": "qa-ret-1796972926588@example.com",
+  "userId": "3b2030e0-b2ef-489b-99eb-f7008ee8a68b",
+  "platformRole": "USER",
+  "csrfToken": "BkVy_nLv5ls5lEIZ1s22fXUrJwZsHzkv",
+  "cookies": {
+    "ehp_access": "0mxina88tpwp5C0adxWl-UyWuiXQTSGcl1Mf851worpbOrxHtShY",
+    "ehp_refresh": "RGZxUhRmOi6uuZF1xLox_cEtgU6fN7b6q0WjF0zC-UE",
+    "ehp_csrf": "BkVy_nLv5ls5lEIZ1s22fXUrJwZsHzkv"
+  },
+  "base": "http://127.0.0.1:3100"
+}

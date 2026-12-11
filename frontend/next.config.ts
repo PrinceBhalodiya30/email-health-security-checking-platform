@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
 function resolveApiOrigin(rawUrl: string | undefined): string {
@@ -52,6 +53,11 @@ export function buildSecurityHeaders(
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // The repository root also has a package-lock.json; pin tracing to this app
+  // so Next.js stops inferring the wrong workspace root.
+  outputFileTracingRoot: path.join(__dirname),
+  // Lets verification builds avoid clobbering a running `next dev` (.next).
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   async headers() {
     return [
       {

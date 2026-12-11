@@ -5,10 +5,15 @@ import { EmailProvider } from '../../../infrastructure/email/email-provider.inte
 import { NOTIFICATION_JOBS } from '../../../infrastructure/queue/queue.constants';
 import {
   SendAlertEmailPayload,
+  SendAlertWebhookPayload,
   SendWeeklySummaryPayload,
 } from '../../../infrastructure/queue/queue.types';
 import { NotificationsProcessor } from '../../../worker/processors/notifications.processor';
 import { NotificationsService } from './notifications.service';
+import { WebhookChannelService } from './webhook-channel.service';
+
+/** Jest asymmetric matchers are typed `any`; keep them `unknown` when nested. */
+const asMatcher = (matcher: unknown): unknown => matcher;
 
 describe('Phase 10 Notifications & Delivery Reliability', () => {
   it('filters domain alerts without exposing alerts for another domain', async () => {
@@ -26,14 +31,16 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
       domainId: 'dom-1',
       page: 1,
       limit: 20,
-    } as never);
+    });
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          user_id: 'user-1',
-          domain_id: 'dom-1',
-        }),
+        where: asMatcher(
+          expect.objectContaining({
+            user_id: 'user-1',
+            domain_id: 'dom-1',
+          }),
+        ),
       }),
     );
   });
@@ -94,11 +101,51 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     expect(createLogMock).not.toHaveBeenCalled();
   });
 
+  it('does not re-send a weekly summary inside the window (scheduler fires on Redis re-registration)', async () => {
+    const create = jest.fn();
+    const prisma = {
+      notification_preferences: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            user_id: 'user-1',
+            users: {
+              id: 'user-1',
+              email: 'owner@example.com',
+              deleted_at: null,
+              domains: [],
+            },
+          },
+        ]),
+      },
+      notification_logs: {
+        findMany: jest.fn().mockResolvedValue([{ user_id: 'user-1' }]),
+        create,
+        update: jest.fn(),
+      },
+    } as unknown as PrismaService;
+    const sendEmail = jest.fn();
+    const emailProvider: EmailProvider = { sendEmail };
+    const processor = new NotificationsProcessor(prisma, emailProvider);
+    const result = await processor.process({
+      name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY,
+      data: {
+        batchSize: 100,
+        correlationId: 'c',
+        idempotencyKey: 'weekly-summary',
+        requestedAt: new Date().toISOString(),
+      },
+    } as unknown as Job<SendWeeklySummaryPayload>);
+    expect(result).toEqual({ outcome: 'weekly_summary_complete', sent: 0 });
+    expect(create).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
   it('sends weekly summaries only for opted-in users and marks unavailable DMARC metrics honestly', async () => {
     const prisma = {
       notification_preferences: {
         findMany: jest.fn().mockResolvedValue([
           {
+            user_id: 'user-1',
             users: {
               id: 'user-1',
               email: 'owner@example.com',
@@ -117,17 +164,17 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
         ]),
       },
       notification_logs: {
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockResolvedValue({ id: 'summary-log-1' }),
         update: jest.fn().mockResolvedValue({}),
       },
     } as unknown as PrismaService;
-    const emailProvider: EmailProvider = {
-      sendEmail: jest.fn().mockResolvedValue({
-        accepted: true,
-        status: 'SENT',
-        providerMessageId: 'summary-message-1',
-      }),
-    };
+    const sendEmail = jest.fn().mockResolvedValue({
+      accepted: true,
+      status: 'SENT',
+      providerMessageId: 'summary-message-1',
+    });
+    const emailProvider: EmailProvider = { sendEmail };
     const processor = new NotificationsProcessor(prisma, emailProvider);
 
     const result = await processor.process({
@@ -137,15 +184,17 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
         correlationId: 'summary-1',
         idempotencyKey: 'weekly-summary',
         requestedAt: new Date().toISOString(),
-      } as SendWeeklySummaryPayload,
+      },
     } as unknown as Job<SendWeeklySummaryPayload>);
 
     expect(result).toEqual({ outcome: 'weekly_summary_complete', sent: 1 });
-    expect(emailProvider.sendEmail).toHaveBeenCalledWith(
+    expect(sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'owner@example.com',
-        textBody: expect.stringContaining(
-          'DMARC aggregate volume and pass rate are unavailable',
+        textBody: asMatcher(
+          expect.stringContaining(
+            'DMARC aggregate volume and pass rate are unavailable',
+          ),
         ),
       }),
     );
@@ -194,5 +243,193 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
       where: { id: 'log-1' },
       data: { status: 'FAILED', error: 'Email provider is NOT_CONFIGURED' },
     });
+  });
+
+  it('queues webhook notifications instead of delivering them in the monitoring request', async () => {
+    const add = jest.fn().mockResolvedValue({});
+    const queue = { add } as unknown as Queue<
+      SendAlertEmailPayload | SendAlertWebhookPayload
+    >;
+    const prisma = {
+      alerts: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'alert-1',
+          user_id: 'user-1',
+          type: 'DNS_RECORD_CHANGED',
+          severity: 'HIGH',
+          title: 'DNS changed',
+          body: 'SPF changed',
+          status: 'PENDING',
+        }),
+      },
+      users: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'user-1',
+          email: 'owner@example.com',
+          deleted_at: null,
+        }),
+      },
+      notification_preferences: {
+        findUnique: jest.fn().mockResolvedValue({
+          slack_enabled: true,
+          slack_webhook_url_encrypted: 'encrypted-url',
+          teams_enabled: false,
+          teams_webhook_url_encrypted: null,
+        }),
+      },
+      notification_logs: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'log-1' }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    } as unknown as PrismaService;
+    const sendWebhook = jest.fn();
+    const webhookChannels = {
+      decryptWebhookUrl: jest
+        .fn()
+        .mockReturnValue('https://hooks.slack.com/services/example'),
+      send: sendWebhook,
+    } as unknown as WebhookChannelService;
+    const service = new NotificationsService(prisma, queue, webhookChannels);
+
+    await expect(service.dispatchWebhookNotifications('alert-1')).resolves.toBe(
+      1,
+    );
+    expect(sendWebhook).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledWith(
+      NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
+      expect.objectContaining({
+        notificationLogId: 'log-1',
+        channel: 'SLACK',
+        encryptedUrl: 'encrypted-url',
+        text: 'DNS changed\n\nSPF changed',
+      }),
+      { jobId: 'notify-webhook-log-1' },
+    );
+  });
+
+  it('retries transient webhook delivery failures and records success after retry', async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      notification_logs: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'log-1', status: 'QUEUED' }),
+        update,
+      },
+    } as unknown as PrismaService;
+    const webhookChannels = {
+      send: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('temporary provider failure'))
+        .mockResolvedValueOnce(undefined),
+    } as unknown as WebhookChannelService;
+    const processor = new NotificationsProcessor(
+      prisma,
+      {
+        sendEmail: jest.fn<EmailProvider['sendEmail']>().mockResolvedValue({
+          providerMessageId: 'unused',
+          accepted: true,
+          status: 'SENT',
+        }),
+      },
+      webhookChannels,
+    );
+    const job = {
+      name: NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
+      data: {
+        notificationLogId: 'log-1',
+        channel: 'SLACK',
+        encryptedUrl: 'encrypted-url',
+        text: 'Alert',
+        correlationId: 'correlation-1',
+        idempotencyKey: 'notify-webhook-log-1',
+        requestedAt: new Date().toISOString(),
+      } satisfies SendAlertWebhookPayload,
+      opts: { attempts: 3 },
+      attemptsMade: 0,
+    } as unknown as Job<SendAlertWebhookPayload>;
+
+    await expect(processor.process(job)).rejects.toThrow(
+      'temporary provider failure',
+    );
+    expect(update).toHaveBeenLastCalledWith({
+      where: { id: 'log-1' },
+      data: { status: 'QUEUED', error: 'temporary provider failure' },
+    });
+
+    job.attemptsMade = 1;
+    await expect(processor.process(job)).resolves.toEqual({ outcome: 'sent' });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { id: 'log-1' },
+        data: asMatcher(
+          expect.objectContaining({ status: 'SENT', error: null }),
+        ),
+      }),
+    );
+  });
+
+  it('retries transient email-provider failures instead of completing the job', async () => {
+    const updateLog = jest.fn().mockResolvedValue({});
+    const updateAlert = jest.fn().mockResolvedValue({});
+    const prisma = {
+      notification_logs: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'log-email', status: 'QUEUED' }),
+        update: updateLog,
+      },
+      alerts: { updateMany: updateAlert },
+    } as unknown as PrismaService;
+    const emailProvider: EmailProvider = {
+      sendEmail: jest
+        .fn<EmailProvider['sendEmail']>()
+        .mockResolvedValueOnce({
+          providerMessageId: 'temporary-failure',
+          accepted: false,
+          status: 'FAILED',
+        })
+        .mockResolvedValueOnce({
+          providerMessageId: 'email-message-1',
+          accepted: true,
+          status: 'SENT',
+        }),
+    };
+    const processor = new NotificationsProcessor(prisma, emailProvider);
+    const job = {
+      name: NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
+      data: {
+        notificationLogId: 'log-email',
+        alertId: 'alert-email',
+        userId: 'user-1',
+        email: 'owner@example.com',
+        subject: 'Security alert',
+        textBody: 'Alert details',
+        correlationId: 'correlation-email',
+        idempotencyKey: 'notify-log-email',
+        requestedAt: new Date().toISOString(),
+      } satisfies SendAlertEmailPayload,
+      opts: { attempts: 3 },
+      attemptsMade: 0,
+    } as unknown as Job<SendAlertEmailPayload>;
+
+    await expect(processor.process(job)).rejects.toThrow(
+      'Email delivery failed',
+    );
+    expect(updateLog).toHaveBeenLastCalledWith({
+      where: { id: 'log-email' },
+      data: { status: 'QUEUED', error: 'Email delivery failed' },
+    });
+    expect(updateAlert).not.toHaveBeenCalled();
+
+    job.attemptsMade = 1;
+    await expect(processor.process(job)).resolves.toEqual({ outcome: 'sent' });
+    expect(updateAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'alert-email', status: 'PENDING' },
+        data: asMatcher(expect.objectContaining({ status: 'SENT' })),
+      }),
+    );
   });
 });

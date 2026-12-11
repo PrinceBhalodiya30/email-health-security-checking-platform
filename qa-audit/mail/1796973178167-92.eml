@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<qa-chg2-1796973164393@example.com>"
+    ]
+  },
+  "receivedAt": "2026-12-11T07:12:58.167Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: qa-chg2-1796973164393@example.com\r\nSubject: [MEDIUM] progressiveparts.com: overall score dropped\r\nMessage-ID: <ac6f1445-bd93-4344-650c-b1c54e43d48b@gmail.com>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Fri, 11 Dec 2026 07:12:58 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSecurity Alert (MEDIUM): progressiveparts.com: overall score dropped\r\n\r\nWhat happened: progressiveparts.com overall score changed from 100 to 79 =\r\n(-21 points).\r\nWhen it happened: 2026-12-11T07:12:57.918Z\r\nWhy it matters: Unresolved DNS or email authentication issues can affect =\r\nemail deliverability or allow unauthorized senders to impersonate your =\r\ndomain.\r\nObserved evidence: {\"delta\":-21,\"change\":\"DROPPED\",\"newScore\":79,=\r\n\"previousScore\":100}\r\nWhat to do next: Review urgent findings and remediate =\r\nthe checks that caused the score drop.\r\nReference ID: =\r\n7bc02bfc-d611-421b-a931-147c2ee9dfa4\r\n"
+}

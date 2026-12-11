@@ -105,10 +105,10 @@ function RecentScansCard({
           Latest Domain Scans
         </h2>
         <Link
-          href="/admin/monitoring"
+          href="/admin/scans"
           className="text-[12px] font-medium text-primary hover:underline"
         >
-          Monitoring →
+          All Scans →
         </Link>
       </div>
       <div className="divide-y divide-outline-subtle">{content}</div>
@@ -196,6 +196,7 @@ function AdminOverviewContent() {
     queryKey: ['admin-overview-scans'],
     queryFn: () =>
       apiRequest<{ items: RecentScanRow[] }>('/admin/scans?limit=5&page=1'),
+    refetchInterval: 10_000,
   });
 
   const recentAuditQuery = useQuery({
