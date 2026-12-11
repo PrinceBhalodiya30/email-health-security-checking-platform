@@ -334,6 +334,40 @@ describe('Scanner Checkers', () => {
     expect(unknown.logicalStatus).toBe('NOT_ASSESSED');
   });
 
+  it('DkimChecker reports CNAME delegation and diagnoses a target without TXT', async () => {
+    const record = `v=DKIM1; k=rsa; p=${rsaPkcs1Base64(2048)}`;
+    const valid = await new DkimChecker(
+      makeDns({
+        resolveTxt: jest.fn().mockResolvedValue([[record]]),
+        resolveCname: jest.fn().mockResolvedValue(['keys.provider.example.']),
+      }),
+      mockConfig,
+    ).checkCustomSelector('example.com', 'selector1');
+
+    expect(valid.status).toBe('VALID');
+    expect(valid.cnameTarget).toBe('keys.provider.example');
+    expect(valid.detail).toContain('CNAME delegates');
+
+    const broken = await new DkimChecker(
+      makeDns({
+        resolveTxt: jest
+          .fn()
+          .mockRejectedValue(new DnsLookupError('NODATA', 'no TXT record')),
+        resolveCname: jest
+          .fn()
+          .mockResolvedValue(['missing.provider.example.']),
+      }),
+      mockConfig,
+    ).checkCustomSelector('example.com', 'selector1');
+
+    expect(broken.status).toBe('NOT_FOUND');
+    expect(broken.cnameTarget).toBe('missing.provider.example');
+    expect(broken.detail).toContain(
+      'CNAME at selector1._domainkey.example.com points to missing.provider.example',
+    );
+    expect(broken.detail).toContain('target does not resolve to TXT records');
+  });
+
   it('DkimChecker validates revoked, RSA, Ed25519, tags, and TXT chunking', async () => {
     const executeRecord = async (record: string | string[][]) => {
       const dns = makeDns({

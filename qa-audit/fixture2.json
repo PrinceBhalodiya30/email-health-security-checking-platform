@@ -1,0 +1,77 @@
+{
+  "workspaceC": {
+    "id": "b365a0dd-bd9d-4429-b614-4467de0b7876",
+    "name": "QA Role Workspace C",
+    "workspaceType": "CLIENT",
+    "role": "OWNER",
+    "createdAt": "2026-12-10T11:54:13.312Z",
+    "memberCount": 1,
+    "invitationCount": 0,
+    "domainCount": 0
+  },
+  "workspaceD": {
+    "id": "1f992b5e-9267-455e-91f5-eff46f0ef85c",
+    "name": "QA Isolation Workspace D",
+    "workspaceType": "CLIENT",
+    "role": "OWNER",
+    "createdAt": "2026-12-10T11:54:13.348Z",
+    "memberCount": 1,
+    "invitationCount": 0,
+    "domainCount": 0
+  },
+  "invites": {
+    "qa-p1-admin@example.com": {
+      "id": "62258f42-db5d-4de4-8837-770b9a10bfd8",
+      "email": "qa-p1-admin@example.com",
+      "role": "ADMIN",
+      "status": "PENDING",
+      "expiresAt": "2026-12-17T11:54:13.372Z",
+      "createdAt": "2026-12-10T11:54:13.373Z"
+    },
+    "qa-p1-member@example.com": {
+      "id": "bece20ef-31db-493c-8a21-34667d3149cb",
+      "email": "qa-p1-member@example.com",
+      "role": "MEMBER",
+      "status": "PENDING",
+      "expiresAt": "2026-12-17T11:54:13.385Z",
+      "createdAt": "2026-12-10T11:54:13.386Z"
+    },
+    "qa-p1-viewer@example.com": {
+      "id": "526f87d3-5e70-4688-b273-454a41600cbd",
+      "email": "qa-p1-viewer@example.com",
+      "role": "VIEWER",
+      "status": "PENDING",
+      "expiresAt": "2026-12-17T11:54:13.399Z",
+      "createdAt": "2026-12-10T11:54:13.400Z"
+    }
+  },
+  "results": {
+    "qa-p1-admin@example.com": {
+      "status": 201,
+      "body": {
+        "workspaceId": "b365a0dd-bd9d-4429-b614-4467de0b7876",
+        "workspaceName": "QA Role Workspace C",
+        "role": "ADMIN",
+        "alreadyMember": false
+      }
+    },
+    "qa-p1-member@example.com": {
+      "status": 201,
+      "body": {
+        "workspaceId": "b365a0dd-bd9d-4429-b614-4467de0b7876",
+        "workspaceName": "QA Role Workspace C",
+        "role": "MEMBER",
+        "alreadyMember": false
+      }
+    },
+    "qa-p1-viewer@example.com": {
+      "status": 201,
+      "body": {
+        "workspaceId": "b365a0dd-bd9d-4429-b614-4467de0b7876",
+        "workspaceName": "QA Role Workspace C",
+        "role": "VIEWER",
+        "alreadyMember": false
+      }
+    }
+  }
+}

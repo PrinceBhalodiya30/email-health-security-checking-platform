@@ -70,4 +70,17 @@ export class FixWizardController {
       dto.userConfirmed,
     );
   }
+
+  @Post('by-scan/:scanId/steps/:stepId/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Recheck a fix step after the user marks it as applied',
+  })
+  async verifyStep(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @Param('stepId', new ParseUUIDPipe()) stepId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.fixPlanService.verifyStep(scanId, stepId, ctx.userId);
+  }
 }

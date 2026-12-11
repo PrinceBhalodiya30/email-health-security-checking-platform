@@ -1,0 +1,155 @@
+{
+  "results": [
+    {
+      "label": "viewer-uses-admin-token",
+      "email": "qa-p1-viewer@example.com",
+      "status": 409,
+      "body": {
+        "statusCode": 409,
+        "error": "Conflict",
+        "message": "This invitation was sent to a different email address.",
+        "timestamp": "2026-12-10T11:46:43.045Z",
+        "path": "/api/workspaces/invitations/accept"
+      },
+      "expect": "409"
+    },
+    {
+      "label": "admin-accepts",
+      "email": "qa-p1-admin@example.com",
+      "status": 201,
+      "body": {
+        "workspaceId": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+        "workspaceName": "QA Client A",
+        "role": "ADMIN",
+        "alreadyMember": true
+      },
+      "expect": "201"
+    },
+    {
+      "label": "admin-reuses-token",
+      "email": "qa-p1-admin@example.com",
+      "status": 201,
+      "body": {
+        "workspaceId": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+        "workspaceName": "QA Client A",
+        "role": "ADMIN",
+        "alreadyMember": true
+      },
+      "expect": "refused/one-time"
+    },
+    {
+      "label": "member-accepts",
+      "email": "qa-p1-member@example.com",
+      "status": 201,
+      "body": {
+        "workspaceId": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+        "workspaceName": "QA Client A",
+        "role": "MEMBER",
+        "alreadyMember": true
+      },
+      "expect": "201"
+    },
+    {
+      "label": "viewer-accepts",
+      "email": "qa-p1-viewer@example.com",
+      "status": 201,
+      "body": {
+        "workspaceId": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+        "workspaceName": "QA Client A",
+        "role": "VIEWER",
+        "alreadyMember": true
+      },
+      "expect": "201"
+    },
+    {
+      "label": "outsider-uses-member-token",
+      "email": "qa-p1-outsider@example.com",
+      "status": 409,
+      "body": {
+        "statusCode": 409,
+        "error": "Conflict",
+        "message": "This invitation was sent to a different email address.",
+        "timestamp": "2026-12-10T11:46:43.140Z",
+        "path": "/api/workspaces/invitations/accept"
+      },
+      "expect": "409"
+    },
+    {
+      "label": "accept-revoked",
+      "email": "qa-p1-member@example.com",
+      "status": 409,
+      "body": {
+        "statusCode": 409,
+        "error": "Conflict",
+        "message": "This invitation is no longer pending.",
+        "timestamp": "2026-12-10T11:46:43.171Z",
+        "path": "/api/workspaces/invitations/accept"
+      },
+      "expect": "409"
+    }
+  ],
+  "bInvite": {
+    "id": "02f196e2-b233-468d-92d8-0e28a8737e46",
+    "email": "qa-p1-member@example.com",
+    "role": "MEMBER",
+    "status": "PENDING",
+    "expiresAt": "2026-12-17T11:46:17.102Z",
+    "acceptedAt": null,
+    "revokedAt": null,
+    "createdAt": "2026-12-10T11:46:17.104Z"
+  },
+  "revoke": {
+    "revoked": true,
+    "invitationId": "02f196e2-b233-468d-92d8-0e28a8737e46"
+  },
+  "concurrent": [
+    {
+      "status": 201,
+      "body": {
+        "workspaceId": "10b77408-7bae-4805-9f98-398cff0cbb18",
+        "workspaceName": "QA Client B",
+        "role": "VIEWER",
+        "alreadyMember": false
+      }
+    },
+    {
+      "status": 201,
+      "body": {
+        "workspaceId": "10b77408-7bae-4805-9f98-398cff0cbb18",
+        "workspaceName": "QA Client B",
+        "role": "VIEWER",
+        "alreadyMember": true
+      }
+    }
+  ],
+  "members": [
+    {
+      "id": "ff667d06-bedd-428f-864b-625bb892745c",
+      "email": "qa-p1-owner@example.com",
+      "name": null,
+      "role": "OWNER",
+      "joinedAt": "2026-12-10T11:45:50.217Z"
+    },
+    {
+      "id": "23ed1d54-54fd-4903-b0f9-2cafc7688f71",
+      "email": "qa-p1-admin@example.com",
+      "name": null,
+      "role": "ADMIN",
+      "joinedAt": "2026-12-10T11:46:17.043Z"
+    },
+    {
+      "id": "8dcf6956-a0a4-4320-b321-c9eb64f79715",
+      "email": "qa-p1-member@example.com",
+      "name": null,
+      "role": "MEMBER",
+      "joinedAt": "2026-12-10T11:46:17.070Z"
+    },
+    {
+      "id": "f1b69119-ca27-499c-a7e4-0993f6561a40",
+      "email": "qa-p1-viewer@example.com",
+      "name": null,
+      "role": "VIEWER",
+      "joinedAt": "2026-12-10T11:46:17.080Z"
+    }
+  ]
+}

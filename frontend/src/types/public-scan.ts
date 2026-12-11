@@ -1,9 +1,4 @@
-export type PublicScanStatus =
-  | 'QUEUED'
-  | 'RUNNING'
-  | 'COMPLETE'
-  | 'PARTIAL'
-  | 'FAILED';
+export type PublicScanStatus = 'QUEUED' | 'RUNNING' | 'COMPLETE' | 'PARTIAL' | 'FAILED';
 
 export interface CreatePublicScanResponse {
   scanId: string;
@@ -116,6 +111,7 @@ export interface CustomDkimSelectorResult {
   keyType: string | null;
   keyBits: number | null;
   record: string | null;
+  cnameTarget: string | null;
   detail: string;
 }
 
@@ -130,6 +126,29 @@ export interface RecheckCheckResult {
   newGrade: string | null;
   summary: string;
   observedValue: string | null;
+  evidence: Record<string, unknown>;
+  dnsRecords: unknown[];
+  checkedAt: string;
+}
+
+export interface ScanRecheckHistoryItem {
+  id: string;
+  scanId: string;
+  fixPlanStepId: string | null;
+  checkType: string;
+  resultKind: 'SINGLE_CHECK' | 'CUSTOM_DKIM_SELECTOR';
+  selector: string | null;
+  previousStatus: string | null;
+  currentStatus: string;
+  outcome: string;
+  previousScore: number | null;
+  newScore: number | null;
+  scoreDelta: number | null;
+  newGrade: string | null;
+  summary: string | null;
+  observedValue: string | null;
+  evidence: Record<string, unknown>;
+  dnsRecords: unknown[];
   checkedAt: string;
 }
 

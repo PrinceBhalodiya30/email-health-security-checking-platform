@@ -1,0 +1,771 @@
+{
+  "ws-owner-get-A": {
+    "status": 200,
+    "body": {
+      "id": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+      "name": "QA Client A",
+      "workspaceType": "CLIENT",
+      "role": "OWNER",
+      "createdAt": "2026-12-10T11:45:50.217Z",
+      "memberCount": 4,
+      "invitationCount": 3,
+      "domainCount": 0
+    }
+  },
+  "ws-owner-members-A": {
+    "status": 200,
+    "body": [
+      {
+        "id": "ff667d06-bedd-428f-864b-625bb892745c",
+        "email": "qa-p1-owner@example.com",
+        "name": null,
+        "role": "OWNER",
+        "joinedAt": "2026-12-10T11:45:50.217Z"
+      },
+      {
+        "id": "23ed1d54-54fd-4903-b0f9-2cafc7688f71",
+        "email": "qa-p1-admin@example.com",
+        "name": null,
+        "role": "ADMIN",
+        "joinedAt": "2026-12-10T11:46:17.043Z"
+      },
+      {
+        "id": "8dcf6956-a0a4-4320-b321-c9eb64f79715",
+        "email": "qa-p1-member@example.com",
+        "name": null,
+        "role": "MEMBER",
+        "joinedAt": "2026-12-10T11:46:17.070Z"
+      },
+      {
+        "id": "f1b69119-ca27-499c-a7e4-0993f6561a40",
+        "email": "qa-p1-viewer@example.com",
+        "name": null,
+        "role": "VIEWER",
+        "joinedAt": "2026-12-10T11:46:17.080Z"
+      }
+    ]
+  },
+  "ws-owner-invitations-A": {
+    "status": 200,
+    "body": [
+      {
+        "id": "11dc472b-7f01-4054-9d8d-d564c280bdab",
+        "email": "qa-p1-viewer@example.com",
+        "role": "VIEWER",
+        "status": "ACCEPTED",
+        "expiresAt": "2026-12-17T11:45:50.349Z",
+        "acceptedAt": "2026-12-10T11:46:17.076Z",
+        "revokedAt": null,
+        "createdAt": "2026-12-10T11:45:50.351Z"
+      },
+      {
+        "id": "867b25a7-681c-45b9-b8ab-28c6057f156f",
+        "email": "qa-p1-member@example.com",
+        "role": "MEMBER",
+        "status": "ACCEPTED",
+        "expiresAt": "2026-12-17T11:45:50.331Z",
+        "acceptedAt": "2026-12-10T11:46:17.065Z",
+        "revokedAt": null,
+        "createdAt": "2026-12-10T11:45:50.333Z"
+      },
+      {
+        "id": "7b4ebab8-5667-4d1d-9483-b30abef5dbb4",
+        "email": "qa-p1-admin@example.com",
+        "role": "ADMIN",
+        "status": "ACCEPTED",
+        "expiresAt": "2026-12-17T11:45:50.301Z",
+        "acceptedAt": "2026-12-10T11:46:17.037Z",
+        "revokedAt": null,
+        "createdAt": "2026-12-10T11:45:50.303Z"
+      }
+    ]
+  },
+  "ws-owner-overview-A": {
+    "status": 200,
+    "body": {
+      "domainCount": 0,
+      "averageHealthScore": null,
+      "urgentFixes": 0,
+      "unreadAlerts": 0,
+      "domains": []
+    }
+  },
+  "ws-admin-get-A": {
+    "status": 200,
+    "body": {
+      "id": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+      "name": "QA Client A",
+      "workspaceType": "CLIENT",
+      "role": "ADMIN",
+      "createdAt": "2026-12-10T11:45:50.217Z",
+      "memberCount": 4,
+      "invitationCount": 3,
+      "domainCount": 0
+    }
+  },
+  "ws-admin-members-A": {
+    "status": 200,
+    "body": [
+      {
+        "id": "ff667d06-bedd-428f-864b-625bb892745c",
+        "email": "qa-p1-owner@example.com",
+        "name": null,
+        "role": "OWNER",
+        "joinedAt": "2026-12-10T11:45:50.217Z"
+      },
+      {
+        "id": "23ed1d54-54fd-4903-b0f9-2cafc7688f71",
+        "email": "qa-p1-admin@example.com",
+        "name": null,
+        "role": "ADMIN",
+        "joinedAt": "2026-12-10T11:46:17.043Z"
+      },
+      {
+        "id": "8dcf6956-a0a4-4320-b321-c9eb64f79715",
+        "email": "qa-p1-member@example.com",
+        "name": null,
+        "role": "MEMBER",
+        "joinedAt": "2026-12-10T11:46:17.070Z"
+      },
+      {
+        "id": "f1b69119-ca27-499c-a7e4-0993f6561a40",
+        "email": "qa-p1-viewer@example.com",
+        "name": null,
+        "role": "VIEWER",
+        "joinedAt": "2026-12-10T11:46:17.080Z"
+      }
+    ]
+  },
+  "ws-admin-invitations-A": {
+    "status": 200,
+    "body": [
+      {
+        "id": "11dc472b-7f01-4054-9d8d-d564c280bdab",
+        "email": "qa-p1-viewer@example.com",
+        "role": "VIEWER",
+        "status": "ACCEPTED",
+        "expiresAt": "2026-12-17T11:45:50.349Z",
+        "acceptedAt": "2026-12-10T11:46:17.076Z",
+        "revokedAt": null,
+        "createdAt": "2026-12-10T11:45:50.351Z"
+      },
+      {
+        "id": "867b25a7-681c-45b9-b8ab-28c6057f156f",
+        "email": "qa-p1-member@example.com",
+        "role": "MEMBER",
+        "status": "ACCEPTED",
+        "expiresAt": "2026-12-17T11:45:50.331Z",
+        "acceptedAt": "2026-12-10T11:46:17.065Z",
+        "revokedAt": null,
+        "createdAt": "2026-12-10T11:45:50.333Z"
+      },
+      {
+        "id": "7b4ebab8-5667-4d1d-9483-b30abef5dbb4",
+        "email": "qa-p1-admin@example.com",
+        "role": "ADMIN",
+        "status": "ACCEPTED",
+        "expiresAt": "2026-12-17T11:45:50.301Z",
+        "acceptedAt": "2026-12-10T11:46:17.037Z",
+        "revokedAt": null,
+        "createdAt": "2026-12-10T11:45:50.303Z"
+      }
+    ]
+  },
+  "ws-admin-overview-A": {
+    "status": 200,
+    "body": {
+      "domainCount": 0,
+      "averageHealthScore": null,
+      "urgentFixes": 0,
+      "unreadAlerts": 0,
+      "domains": []
+    }
+  },
+  "ws-member-get-A": {
+    "status": 200,
+    "body": {
+      "id": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+      "name": "QA Client A",
+      "workspaceType": "CLIENT",
+      "role": "MEMBER",
+      "createdAt": "2026-12-10T11:45:50.217Z",
+      "memberCount": 4,
+      "invitationCount": 3,
+      "domainCount": 0
+    }
+  },
+  "ws-member-members-A": {
+    "status": 403,
+    "body": {
+      "statusCode": 403,
+      "error": "Forbidden",
+      "message": "Your workspace role cannot perform this operation.",
+      "timestamp": "2026-12-10T11:53:48.198Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members"
+    }
+  },
+  "ws-member-invitations-A": {
+    "status": 403,
+    "body": {
+      "statusCode": 403,
+      "error": "Forbidden",
+      "message": "Your workspace role cannot perform this operation.",
+      "timestamp": "2026-12-10T11:53:48.208Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "ws-member-overview-A": {
+    "status": 200,
+    "body": {
+      "domainCount": 0,
+      "averageHealthScore": null,
+      "urgentFixes": 0,
+      "unreadAlerts": 0,
+      "domains": []
+    }
+  },
+  "ws-viewer-get-A": {
+    "status": 200,
+    "body": {
+      "id": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+      "name": "QA Client A",
+      "workspaceType": "CLIENT",
+      "role": "VIEWER",
+      "createdAt": "2026-12-10T11:45:50.217Z",
+      "memberCount": 4,
+      "invitationCount": 3,
+      "domainCount": 0
+    }
+  },
+  "ws-viewer-members-A": {
+    "status": 403,
+    "body": {
+      "statusCode": 403,
+      "error": "Forbidden",
+      "message": "Your workspace role cannot perform this operation.",
+      "timestamp": "2026-12-10T11:53:48.247Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members"
+    }
+  },
+  "ws-viewer-invitations-A": {
+    "status": 403,
+    "body": {
+      "statusCode": 403,
+      "error": "Forbidden",
+      "message": "Your workspace role cannot perform this operation.",
+      "timestamp": "2026-12-10T11:53:48.255Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "ws-viewer-overview-A": {
+    "status": 200,
+    "body": {
+      "domainCount": 0,
+      "averageHealthScore": null,
+      "urgentFixes": 0,
+      "unreadAlerts": 0,
+      "domains": []
+    }
+  },
+  "ws-outsider-get-A": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.279Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "ws-outsider-members-A": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.288Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members"
+    }
+  },
+  "ws-outsider-invitations-A": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.296Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "ws-outsider-overview-A": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.304Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/overview"
+    }
+  },
+  "rename-A-owner": {
+    "status": 200,
+    "body": {
+      "id": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+      "name": "QA Client A"
+    }
+  },
+  "invite-A-owner": {
+    "status": 201,
+    "body": {
+      "id": "87b05594-d6ba-44e3-9a05-6f7958ea8d70",
+      "email": "qa-invite-owner@example.com",
+      "role": "VIEWER",
+      "status": "PENDING",
+      "expiresAt": "2026-12-17T11:53:48.331Z",
+      "createdAt": "2026-12-10T11:53:48.332Z"
+    }
+  },
+  "delete-A-owner": {
+    "status": 200,
+    "body": {
+      "deleted": true,
+      "workspaceId": "5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "rename-A-admin": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.366Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "invite-A-admin": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.375Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "delete-A-admin": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.382Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "rename-A-member": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.390Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "invite-A-member": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.399Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "delete-A-member": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.407Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "rename-A-viewer": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.415Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "invite-A-viewer": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.424Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "delete-A-viewer": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.433Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9"
+    }
+  },
+  "temp-create": {
+    "status": 201,
+    "body": {
+      "id": "75ab88bc-7cc2-4226-b8f9-0b29b29cfb51",
+      "name": "QA Temp Delete",
+      "workspaceType": "CLIENT",
+      "role": "OWNER",
+      "createdAt": "2026-12-10T11:53:48.443Z",
+      "memberCount": 1,
+      "invitationCount": 0,
+      "domainCount": 0
+    }
+  },
+  "temp-delete-admin": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.461Z",
+      "path": "/api/workspaces/75ab88bc-7cc2-4226-b8f9-0b29b29cfb51"
+    }
+  },
+  "temp-delete-owner": {
+    "status": 200,
+    "body": {
+      "deleted": true,
+      "workspaceId": "75ab88bc-7cc2-4226-b8f9-0b29b29cfb51"
+    }
+  },
+  "temp-get-after-delete": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.482Z",
+      "path": "/api/workspaces/75ab88bc-7cc2-4226-b8f9-0b29b29cfb51"
+    }
+  },
+  "temp-activate-after-delete": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.491Z",
+      "path": "/api/workspaces/75ab88bc-7cc2-4226-b8f9-0b29b29cfb51/activate"
+    }
+  },
+  "admin-demote-owner": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.500Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/ff667d06-bedd-428f-864b-625bb892745c"
+    }
+  },
+  "admin-promote-self": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.510Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/23ed1d54-54fd-4903-b0f9-2cafc7688f71"
+    }
+  },
+  "admin-promote-member-admin": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.521Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/8dcf6956-a0a4-4320-b321-c9eb64f79715"
+    }
+  },
+  "admin-demote-member": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.533Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/8dcf6956-a0a4-4320-b321-c9eb64f79715"
+    }
+  },
+  "owner-promote-member-admin": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.570Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/8dcf6956-a0a4-4320-b321-c9eb64f79715"
+    }
+  },
+  "owner-demote-member-back": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.591Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/8dcf6956-a0a4-4320-b321-c9eb64f79715"
+    }
+  },
+  "owner-demote-self": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.606Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/ff667d06-bedd-428f-864b-625bb892745c"
+    }
+  },
+  "member-change-own-role": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.620Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/8dcf6956-a0a4-4320-b321-c9eb64f79715"
+    }
+  },
+  "viewer-change-own-role": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.634Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/f1b69119-ca27-499c-a7e4-0993f6561a40"
+    }
+  },
+  "domain-create-owner": {
+    "status": 400,
+    "body": {
+      "statusCode": 400,
+      "error": "Bad Request",
+      "message": [
+        "property name should not exist",
+        "domain must be shorter than or equal to 253 characters",
+        "domain must be a string"
+      ],
+      "timestamp": "2026-12-10T11:53:48.642Z",
+      "path": "/api/domains"
+    }
+  },
+  "domain-create-admin": {
+    "status": 400,
+    "body": {
+      "statusCode": 400,
+      "error": "Bad Request",
+      "message": [
+        "property name should not exist",
+        "domain must be shorter than or equal to 253 characters",
+        "domain must be a string"
+      ],
+      "timestamp": "2026-12-10T11:53:48.650Z",
+      "path": "/api/domains"
+    }
+  },
+  "domain-create-member": {
+    "status": 400,
+    "body": {
+      "statusCode": 400,
+      "error": "Bad Request",
+      "message": [
+        "property name should not exist",
+        "domain must be shorter than or equal to 253 characters",
+        "domain must be a string"
+      ],
+      "timestamp": "2026-12-10T11:53:48.658Z",
+      "path": "/api/domains"
+    }
+  },
+  "domain-create-viewer": {
+    "status": 400,
+    "body": {
+      "statusCode": 400,
+      "error": "Bad Request",
+      "message": [
+        "property name should not exist",
+        "domain must be shorter than or equal to 253 characters",
+        "domain must be a string"
+      ],
+      "timestamp": "2026-12-10T11:53:48.663Z",
+      "path": "/api/domains"
+    }
+  },
+  "outsider-get-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.672Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18"
+    }
+  },
+  "outsider-members-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.680Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18/members"
+    }
+  },
+  "outsider-overview-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.687Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18/overview"
+    }
+  },
+  "outsider-invite-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.698Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18/invitations"
+    }
+  },
+  "outsider-activate-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.705Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18/activate"
+    }
+  },
+  "outsider-rename-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.712Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18"
+    }
+  },
+  "outsider-delete-B": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.720Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18"
+    }
+  },
+  "viewer-members-B": {
+    "status": 403,
+    "body": {
+      "statusCode": 403,
+      "error": "Forbidden",
+      "message": "Your workspace role cannot perform this operation.",
+      "timestamp": "2026-12-10T11:53:48.730Z",
+      "path": "/api/workspaces/10b77408-7bae-4805-9f98-398cff0cbb18/members"
+    }
+  },
+  "replay-accepted-invite": {
+    "status": 201,
+    "body": {
+      "workspaceId": "5b34de52-6181-44d5-ab1d-403ce66fcaf9",
+      "workspaceName": "QA Client A",
+      "role": "ADMIN",
+      "alreadyMember": true
+    }
+  },
+  "preview-accepted-invite": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Invitation not found.",
+      "timestamp": "2026-12-10T11:53:48.767Z",
+      "path": "/api/workspaces/invitations/preview?token=0XcmcIm8o2Fori4lYuYDHmJn4agcERQi_7BE2WyX-xw"
+    }
+  },
+  "preview-invalid-token": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Invitation not found.",
+      "timestamp": "2026-12-10T11:53:48.771Z",
+      "path": "/api/workspaces/invitations/preview?token=deadbeef"
+    }
+  },
+  "expire-invite-create": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.780Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/invitations"
+    }
+  },
+  "expiredInvite": {},
+  "admin-remove-member": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.799Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/8dcf6956-a0a4-4320-b321-c9eb64f79715"
+    }
+  },
+  "admin-self-remove": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.808Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/23ed1d54-54fd-4903-b0f9-2cafc7688f71"
+    }
+  },
+  "admin-remove-owner": {
+    "status": 404,
+    "body": {
+      "statusCode": 404,
+      "error": "Not Found",
+      "message": "Workspace not found.",
+      "timestamp": "2026-12-10T11:53:48.817Z",
+      "path": "/api/workspaces/5b34de52-6181-44d5-ab1d-403ce66fcaf9/members/ff667d06-bedd-428f-864b-625bb892745c"
+    }
+  }
+}

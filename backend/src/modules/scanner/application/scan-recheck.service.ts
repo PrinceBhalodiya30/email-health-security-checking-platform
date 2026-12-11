@@ -1,4 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainChecker, SCANNER_CHECKERS } from '../domain/checker.interface';
 import {
   CheckerResult,
@@ -14,6 +16,8 @@ export interface RecheckCheckInput {
   checkType: ScannerCheckType;
   rulesVersion: string;
   previousScoreTotal: number | null;
+  actorUserId?: string | null;
+  fixPlanStepId?: string | null;
   previousChecks: Array<{
     checkType: string;
     category: string;
@@ -27,7 +31,7 @@ export interface RecheckCheckInput {
 }
 
 export interface RecheckCheckResult {
-  checkType: ScannerCheckType;
+  checkType: string;
   previousStatus: string | null;
   currentStatus: string;
   outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN';
@@ -37,7 +41,34 @@ export interface RecheckCheckResult {
   newGrade: string | null;
   summary: string;
   observedValue: string | null;
+  evidence: Record<string, unknown>;
+  dnsRecords: CheckerResult['dnsRecords'];
   checkedAt: string;
+}
+
+export interface ScanRecheckHistoryItem {
+  id: string;
+  scanId: string;
+  fixPlanStepId: string | null;
+  checkType: string;
+  resultKind: 'SINGLE_CHECK' | 'CUSTOM_DKIM_SELECTOR';
+  selector: string | null;
+  previousStatus: string | null;
+  currentStatus: string;
+  outcome: string;
+  previousScore: number | null;
+  newScore: number | null;
+  scoreDelta: number | null;
+  newGrade: string | null;
+  summary: string | null;
+  observedValue: string | null;
+  evidence: Prisma.JsonValue;
+  dnsRecords: Prisma.JsonValue;
+  checkedAt: string;
+}
+
+function toInputJson(value: unknown): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
 
 function mapDbStatusToLogical(status: string): LogicalCheckStatus {
@@ -68,10 +99,66 @@ export class ScanRecheckService {
     private readonly checkers: DomainChecker[],
     private readonly dkimChecker: DkimChecker,
     private readonly scoringService: ScoringService,
+    private readonly prisma: PrismaService,
   ) {}
 
-  async checkCustomDkimSelector(domain: string, selector: string) {
-    return this.dkimChecker.checkCustomSelector(domain, selector);
+  async checkCustomDkimSelector(
+    scanId: string,
+    domain: string,
+    selector: string,
+    actorUserId?: string | null,
+  ) {
+    const result = await this.dkimChecker.checkCustomSelector(domain, selector);
+    const checkedAt = new Date();
+    await this.prisma.scan_recheck_results.create({
+      data: {
+        scan_id: scanId,
+        user_id: actorUserId ?? null,
+        check_type: 'DKIM',
+        result_kind: 'CUSTOM_DKIM_SELECTOR',
+        selector: result.selector,
+        current_status: result.status,
+        outcome: result.status,
+        summary: result.detail,
+        observed_value: result.record,
+        evidence: toInputJson(result),
+        dns_records: toInputJson([]),
+        checked_at: checkedAt,
+      },
+    });
+    return { ...result, checkedAt: checkedAt.toISOString() };
+  }
+
+  async getResults(scanId: string): Promise<ScanRecheckHistoryItem[]> {
+    const rows = await this.prisma.scan_recheck_results.findMany({
+      where: { scan_id: scanId },
+      orderBy: { checked_at: 'desc' },
+      take: 100,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      scanId: row.scan_id,
+      fixPlanStepId: row.fix_plan_step_id,
+      checkType: row.check_type,
+      resultKind: row.result_kind as ScanRecheckHistoryItem['resultKind'],
+      selector: row.selector,
+      previousStatus: row.previous_status,
+      currentStatus: row.current_status,
+      outcome: row.outcome,
+      previousScore: row.previous_score,
+      newScore: row.new_score,
+      scoreDelta: row.score_delta,
+      newGrade: row.new_grade,
+      summary: row.summary,
+      observedValue: row.observed_value,
+      evidence: row.evidence,
+      dnsRecords: row.dns_records,
+      checkedAt: row.checked_at.toISOString(),
+    }));
+  }
+
+  isSupportedCheckType(checkType: string): checkType is ScannerCheckType {
+    return this.checkers.some((checker) => checker.checkType === checkType);
   }
 
   async recheckSingleCheck(
@@ -87,6 +174,11 @@ export class ScanRecheckService {
     const previousCheck = input.previousChecks.find(
       (c) => c.checkType === input.checkType,
     );
+    if (!previousCheck) {
+      throw new BadRequestException(
+        'This check was not included in the original scan and cannot be rechecked.',
+      );
+    }
 
     const freshResult = await checker.execute({
       scanId: input.scanId,
@@ -100,9 +192,7 @@ export class ScanRecheckService {
       }
       return {
         checkType: c.checkType as ScannerCheckType,
-        category: (c.category === 'DELIVERY' ? 'DELIVERY' : 'SECURITY') as
-          | 'DELIVERY'
-          | 'SECURITY',
+        category: c.category === 'DELIVERY' ? 'DELIVERY' : 'SECURITY',
         logicalStatus: mapDbStatusToLogical(c.status),
         severity: 'LOW',
         observedValue: c.observedValue,
@@ -118,9 +208,7 @@ export class ScanRecheckService {
       };
     });
 
-    if (
-      !combinedResults.some((r) => r.checkType === input.checkType)
-    ) {
+    if (!combinedResults.some((r) => r.checkType === input.checkType)) {
       combinedResults.push(freshResult);
     }
 
@@ -129,6 +217,10 @@ export class ScanRecheckService {
       input.rulesVersion,
     );
 
+    const hasEvidence =
+      Boolean(freshResult.observedValue?.trim()) ||
+      Object.keys(freshResult.evidence).length > 0 ||
+      freshResult.dnsRecords.length > 0;
     let outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN' = 'NOT_YET';
     if (
       freshResult.logicalStatus === 'ERROR' ||
@@ -136,26 +228,53 @@ export class ScanRecheckService {
     ) {
       outcome = 'UNKNOWN';
     } else if (freshResult.logicalStatus === 'PASS') {
-      outcome = 'FIXED';
+      outcome = hasEvidence ? 'FIXED' : 'UNKNOWN';
     }
 
     const scoreDelta =
-      input.previousScoreTotal !== null && updatedScores.scoreTotal !== null
+      outcome !== 'UNKNOWN' &&
+      input.previousScoreTotal !== null &&
+      updatedScores.scoreTotal !== null
         ? updatedScores.scoreTotal - input.previousScoreTotal
         : null;
 
-    return {
+    const checkedAt = new Date();
+    const result: RecheckCheckResult = {
       checkType: input.checkType,
-      previousStatus: previousCheck?.status ?? null,
+      previousStatus: previousCheck.status,
       currentStatus: mapLogicalToUiStatus(freshResult.logicalStatus),
       outcome,
       previousScore: input.previousScoreTotal,
-      newScore: updatedScores.scoreTotal,
+      newScore: outcome === 'UNKNOWN' ? null : updatedScores.scoreTotal,
       scoreDelta,
-      newGrade: updatedScores.grade,
+      newGrade: outcome === 'UNKNOWN' ? null : updatedScores.grade,
       summary: freshResult.explanation,
       observedValue: freshResult.observedValue,
-      checkedAt: new Date().toISOString(),
+      evidence: freshResult.evidence,
+      dnsRecords: freshResult.dnsRecords,
+      checkedAt: checkedAt.toISOString(),
     };
+    await this.prisma.scan_recheck_results.create({
+      data: {
+        scan_id: input.scanId,
+        user_id: input.actorUserId ?? null,
+        fix_plan_step_id: input.fixPlanStepId ?? null,
+        check_type: input.checkType,
+        result_kind: 'SINGLE_CHECK',
+        previous_status: result.previousStatus,
+        current_status: result.currentStatus,
+        outcome: result.outcome,
+        previous_score: result.previousScore,
+        new_score: result.newScore,
+        score_delta: result.scoreDelta,
+        new_grade: result.newGrade,
+        summary: result.summary,
+        observed_value: result.observedValue,
+        evidence: toInputJson(result.evidence),
+        dns_records: toInputJson(result.dnsRecords),
+        checked_at: checkedAt,
+      },
+    });
+    return result;
   }
 }

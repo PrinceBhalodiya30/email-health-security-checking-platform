@@ -28,7 +28,6 @@ import {
   RecheckCheckDto,
 } from '../../public-scans/presentation/dto/recheck-scan.dto';
 import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
-import { ScannerCheckType } from '../../scanner/domain/scanner.types';
 import {
   ClaimScanResult,
   ScanClaimService,
@@ -106,6 +105,21 @@ export class ScansController {
     return this.scanClaimService.getAuthenticatedScanReport(scanId, ctx.userId);
   }
 
+  @Get(':scanId/recheck-results')
+  @ApiOperation({
+    summary: 'List persisted check recheck results for a claimed scan',
+  })
+  async getRecheckResults(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    if (!this.scanRecheckService) {
+      throw new ServiceUnavailableException('Recheck service unavailable.');
+    }
+    await this.scanClaimService.getAuthenticatedScanReport(scanId, ctx.userId);
+    return this.scanRecheckService.getResults(scanId);
+  }
+
   @Post(':scanId/dkim-selector')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Check a custom DKIM selector for a claimed scan' })
@@ -122,15 +136,18 @@ export class ScansController {
       ctx.userId,
     );
     return this.scanRecheckService.checkCustomDkimSelector(
+      scanId,
       report.domain,
       dto.selector,
+      ctx.userId,
     );
   }
 
   @Post(':scanId/recheck-check')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Re-run a single DNS check for a claimed scan and compare with previous result',
+    summary:
+      'Re-run a single DNS check for a claimed scan and compare with previous result',
   })
   async recheckCheck(
     @Param('scanId', new ParseUUIDPipe()) scanId: string,
@@ -147,9 +164,10 @@ export class ScansController {
     return this.scanRecheckService.recheckSingleCheck({
       scanId: report.scanId,
       domain: report.domain,
-      checkType: dto.checkType as ScannerCheckType,
+      checkType: dto.checkType,
       rulesVersion: report.rulesVersion ?? 'v1.1.1',
       previousScoreTotal: report.scores.total,
+      actorUserId: ctx.userId,
       previousChecks: report.checks.map((c) => ({
         checkType: c.checkType,
         category: c.category,

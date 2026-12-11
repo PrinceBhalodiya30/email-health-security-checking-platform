@@ -1,0 +1,551 @@
+{
+  "claim": {
+    "neverssl.com": {
+      "status": 200,
+      "body": {
+        "scanId": "3337d141-cb3a-4c28-aeb4-0c6cfc161b0b",
+        "userId": "ff667d06-bedd-428f-864b-625bb892745c",
+        "claimed": true,
+        "alreadyClaimed": false
+      }
+    },
+    "iana.org": {
+      "status": 200,
+      "body": {
+        "scanId": "84291231-86d8-46e9-bd16-e25e7821ceca",
+        "userId": "ff667d06-bedd-428f-864b-625bb892745c",
+        "claimed": true,
+        "alreadyClaimed": false
+      }
+    },
+    "github.com": {
+      "status": 200,
+      "body": {
+        "scanId": "79f9199c-5bc0-4075-94df-2ee5ebfae75c",
+        "userId": "ff667d06-bedd-428f-864b-625bb892745c",
+        "claimed": true,
+        "alreadyClaimed": false
+      }
+    }
+  },
+  "rechecks": [
+    {
+      "domain": "neverssl.com",
+      "checkType": "DMARC",
+      "status": 200,
+      "body": {
+        "checkType": "DMARC",
+        "previousStatus": "FAIL",
+        "currentStatus": "FAIL",
+        "outcome": "NOT_YET",
+        "previousScore": 15,
+        "newScore": 15,
+        "scoreDelta": 0,
+        "newGrade": "F",
+        "summary": "No DMARC record exists at _dmarc.",
+        "observedValue": null,
+        "checkedAt": "2026-12-10T11:49:37.631Z"
+      }
+    },
+    {
+      "domain": "neverssl.com",
+      "checkType": "SPF",
+      "status": 200,
+      "body": {
+        "checkType": "SPF",
+        "previousStatus": "FAIL",
+        "currentStatus": "FAIL",
+        "outcome": "NOT_YET",
+        "previousScore": 15,
+        "newScore": 15,
+        "scoreDelta": 0,
+        "newGrade": "F",
+        "summary": "No TXT/SPF record found for this domain.",
+        "observedValue": null,
+        "checkedAt": "2026-12-10T11:49:37.895Z"
+      }
+    },
+    {
+      "domain": "github.com",
+      "checkType": "DMARC",
+      "status": 200,
+      "body": {
+        "checkType": "DMARC",
+        "previousStatus": "PASS",
+        "currentStatus": "PASS",
+        "outcome": "FIXED",
+        "previousScore": 94,
+        "newScore": 94,
+        "scoreDelta": 0,
+        "newGrade": "A",
+        "summary": "DMARC enforcement is active with policy p=quarantine.",
+        "observedValue": "v=DMARC1; p=quarantine; sp=reject; pct=100; rua=mailto:dmarc@github.com; ruf=mailto:dmarc@github.com; fo=1",
+        "checkedAt": "2026-12-10T11:49:37.970Z"
+      }
+    }
+  ],
+  "dkim": [
+    {
+      "label": "valid-selector",
+      "selector": "s1",
+      "status": 200,
+      "body": {
+        "selector": "s1",
+        "fqdn": "s1._domainkey.github.com",
+        "status": "VALID",
+        "validKey": true,
+        "keyType": "rsa",
+        "keyBits": 2048,
+        "record": "k=rsa; t=s; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyn3fMCVpb7ryIRKOGXhXVGYmsWUitNlSckqGHOwNFZgFadplOrD+Qzf1XQkP7MH/VB/97DsAAJGtEXW1Uq71Hjnfr/DuBN/YfjF/gU70qEFb7q1sdIiNtjFL2TkOpoW+X/bhhPNheW/fYwyFb6ZHFM6LTgXyuimWRHTOUP3VjZzhNVda79nt+2WZYbS4l8HdMgWpTNHjpVw5PtXESA9KBg/evSRk5fIaXIX5eRXW3baoV9yVzD8O29/IL/DiSk+yNvaO0EHL5c4yGuZJhGzvpiznb2IDVdemJK4Dqzdy5FTN/SGYZhAEr7MguG3Z314hMS2scgMsOMgB64uj/6+6UwIDAQAB",
+        "detail": "Valid RSA (2048-bit) public key found at s1._domainkey.github.com."
+      },
+      "text": "{\"selector\":\"s1\",\"fqdn\":\"s1._domainkey.github.com\",\"status\":\"VALID\",\"validKey\":true,\"keyType\":\"rsa\",\"keyBits\":2048,\"record\":\"k=rsa; t=s; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyn3fMCVpb7ryIRKOGXhXVGYmsWUitNlSckqGHOwNFZgFadplOrD+Qzf1XQkP7MH/VB/97DsAAJGtEXW1Uq71Hjnfr/DuBN/YfjF/gU70qEFb7q1sdIiNtjFL2TkOpoW+X/bhhPNheW/fYwyFb6ZHFM6LTgXyuimWRHTOUP3VjZzhNVda79nt+2WZYbS4l8HdMgWpTNHjpVw5PtXESA9KBg/evSRk5fIaXIX5eRXW3baoV9yVzD8O29/IL/DiSk+yNvaO0EHL5c4yGuZJhGzvpiznb2IDVdemJK4Dqzdy5FTN/SGYZhAEr7MguG3Z3"
+    },
+    {
+      "label": "not-found-selector",
+      "selector": "google",
+      "status": 200,
+      "body": {
+        "selector": "google",
+        "fqdn": "google._domainkey.github.com",
+        "status": "VALID",
+        "validKey": true,
+        "keyType": "rsa",
+        "keyBits": 2048,
+        "record": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAj6T5sl/RwdSqGoYWaWaFbS2UAeyPrEmd0gogocmRfS441qwR8/0KB81Hw89P0l4YiFRrXYk7NVIGfyCRHAYYZUzCkGeOysI2EjgzLFhd/NEsbRzOEc/kWkK/RO6JFq/5lOn6M9AZw/ap9tds4JG9ApgNNdSpPxp9DmvpsOSgNMVflRxQFrk3kdS4RNAPKu/OPoA7dlR/A/pECryjRoYgENtDXzdnK70HgCekems6UDzxDj61cjyoKoXtEMF/QsaHEQ1Gjfv014rDJBsubk/kT5VqHkWHa/ia68Z5r228Ety/wFfQNjXTx/J7KGZ9GkZlKED659eiJcLnWcKDSiQlhwIDAQAB",
+        "detail": "Valid RSA (2048-bit) public key found at google._domainkey.github.com."
+      },
+      "text": "{\"selector\":\"google\",\"fqdn\":\"google._domainkey.github.com\",\"status\":\"VALID\",\"validKey\":true,\"keyType\":\"rsa\",\"keyBits\":2048,\"record\":\"v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAj6T5sl/RwdSqGoYWaWaFbS2UAeyPrEmd0gogocmRfS441qwR8/0KB81Hw89P0l4YiFRrXYk7NVIGfyCRHAYYZUzCkGeOysI2EjgzLFhd/NEsbRzOEc/kWkK/RO6JFq/5lOn6M9AZw/ap9tds4JG9ApgNNdSpPxp9DmvpsOSgNMVflRxQFrk3kdS4RNAPKu/OPoA7dlR/A/pECryjRoYgENtDXzdnK70HgCekems6UDzxDj61cjyoKoXtEMF/QsaHEQ1Gjfv014rDJBsubk/kT5VqHkWHa/ia68Z5r228Ety/wFfQN"
+    },
+    {
+      "label": "invalid-input",
+      "selector": "INVALID SELECTOR!",
+      "status": 400,
+      "body": {
+        "statusCode": 400,
+        "error": "Bad Request",
+        "message": [
+          "DKIM selector may only contain letters, digits, dots, underscores, and hyphens."
+        ],
+        "timestamp": "2026-12-10T11:49:38.762Z",
+        "path": "/api/scans/79f9199c-5bc0-4075-94df-2ee5ebfae75c/dkim-selector"
+      },
+      "text": "{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":[\"DKIM selector may only contain letters, digits, dots, underscores, and hyphens.\"],\"timestamp\":\"2026-12-10T11:49:38.762Z\",\"path\":\"/api/scans/79f9199c-5bc0-4075-94df-2ee5ebfae75c/dkim-selector\"}"
+    },
+    {
+      "label": "empty",
+      "selector": "",
+      "status": 400,
+      "body": {
+        "statusCode": 400,
+        "error": "Bad Request",
+        "message": [
+          "DKIM selector may only contain letters, digits, dots, underscores, and hyphens."
+        ],
+        "timestamp": "2026-12-10T11:49:38.772Z",
+        "path": "/api/scans/79f9199c-5bc0-4075-94df-2ee5ebfae75c/dkim-selector"
+      },
+      "text": "{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":[\"DKIM selector may only contain letters, digits, dots, underscores, and hyphens.\"],\"timestamp\":\"2026-12-10T11:49:38.772Z\",\"path\":\"/api/scans/79f9199c-5bc0-4075-94df-2ee5ebfae75c/dkim-selector\"}"
+    }
+  ],
+  "fix": {
+    "neverssl.com": {
+      "create": {
+        "status": 201,
+        "body": {
+          "id": "5d434467-c60a-45a2-9d00-a7a6c6499591",
+          "scanId": "3337d141-cb3a-4c28-aeb4-0c6cfc161b0b",
+          "domain": "neverssl.com",
+          "dnsHost": null,
+          "platforms": [],
+          "headline": "5 guided remediation step(s) for neverssl.com",
+          "createdAt": "2026-12-10T11:49:38.805Z",
+          "steps": [
+            {
+              "id": "f398b77d-5480-4797-9e27-cfe53eab91fa",
+              "stepOrder": 1,
+              "title": "Audit and update SPF TXT record safely",
+              "location": "TXT @ (neverssl.com)",
+              "timing": "NOW",
+              "recordText": null,
+              "recordType": "TXT",
+              "host": "neverssl.com",
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "1449e0c2-cfce-40b3-883a-5cdbc9d7a97b",
+              "stepOrder": 2,
+              "title": "Publish a monitoring DMARC record (p=none)",
+              "location": "TXT _dmarc.neverssl.com",
+              "timing": "NOW",
+              "recordText": "v=DMARC1; p=none",
+              "recordType": "TXT",
+              "host": "_dmarc.neverssl.com",
+              "currentValue": null,
+              "recommendedValue": "v=DMARC1; p=none",
+              "ttl": null,
+              "copyValue": "v=DMARC1; p=none",
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "fa2da4a4-4d52-4440-9e9d-cc20fffbfda1",
+              "stepOrder": 3,
+              "title": "Remediate MX configuration",
+              "location": "DNS (neverssl.com)",
+              "timing": "NOW",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "5d278cae-b324-4e6c-96b8-b600999c7a38",
+              "stepOrder": 4,
+              "title": "Remediate DNSSEC configuration",
+              "location": "DNS (neverssl.com)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "c64e9397-63bd-48f4-bb73-4ec8808bf007",
+              "stepOrder": 5,
+              "title": "Remediate CAA configuration",
+              "location": "DNS (neverssl.com)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            }
+          ]
+        }
+      },
+      "get": {
+        "status": 200,
+        "body": {
+          "id": "5d434467-c60a-45a2-9d00-a7a6c6499591",
+          "scanId": "3337d141-cb3a-4c28-aeb4-0c6cfc161b0b",
+          "domain": "neverssl.com",
+          "dnsHost": null,
+          "platforms": [],
+          "headline": "5 guided remediation step(s) for neverssl.com",
+          "createdAt": "2026-12-10T11:49:38.805Z",
+          "steps": [
+            {
+              "id": "f398b77d-5480-4797-9e27-cfe53eab91fa",
+              "stepOrder": 1,
+              "title": "Audit and update SPF TXT record safely",
+              "location": "TXT @ (neverssl.com)",
+              "timing": "NOW",
+              "recordText": null,
+              "recordType": "TXT",
+              "host": "neverssl.com",
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "1449e0c2-cfce-40b3-883a-5cdbc9d7a97b",
+              "stepOrder": 2,
+              "title": "Publish a monitoring DMARC record (p=none)",
+              "location": "TXT _dmarc.neverssl.com",
+              "timing": "NOW",
+              "recordText": "v=DMARC1; p=none",
+              "recordType": "TXT",
+              "host": "_dmarc.neverssl.com",
+              "currentValue": null,
+              "recommendedValue": "v=DMARC1; p=none",
+              "ttl": null,
+              "copyValue": "v=DMARC1; p=none",
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "fa2da4a4-4d52-4440-9e9d-cc20fffbfda1",
+              "stepOrder": 3,
+              "title": "Remediate MX configuration",
+              "location": "DNS (neverssl.com)",
+              "timing": "NOW",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "5d278cae-b324-4e6c-96b8-b600999c7a38",
+              "stepOrder": 4,
+              "title": "Remediate DNSSEC configuration",
+              "location": "DNS (neverssl.com)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "c64e9397-63bd-48f4-bb73-4ec8808bf007",
+              "stepOrder": 5,
+              "title": "Remediate CAA configuration",
+              "location": "DNS (neverssl.com)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            }
+          ]
+        }
+      }
+    },
+    "iana.org": {
+      "create": {
+        "status": 201,
+        "body": {
+          "id": "c1f6e463-767c-4da9-b122-a429924cfa55",
+          "scanId": "84291231-86d8-46e9-bd16-e25e7821ceca",
+          "domain": "iana.org",
+          "dnsHost": null,
+          "platforms": [],
+          "headline": "4 guided remediation step(s) for iana.org",
+          "createdAt": "2026-12-10T11:49:38.867Z",
+          "steps": [
+            {
+              "id": "7b8810b0-6077-4906-8b29-6e22e7d6a98e",
+              "stepOrder": 1,
+              "title": "Review aggregate reports before enforcing DMARC",
+              "location": "TXT _dmarc.iana.org",
+              "timing": "THIS_WEEK",
+              "recordText": "v=DMARC1;p=quarantine;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "recordType": "TXT",
+              "host": "_dmarc.iana.org",
+              "currentValue": "v=DMARC1; p=none;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "recommendedValue": "v=DMARC1;p=quarantine;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "ttl": null,
+              "copyValue": "v=DMARC1;p=quarantine;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "ab0dd91c-88cf-41f0-aaae-2b7fe42cbe6d",
+              "stepOrder": 2,
+              "title": "Remediate MTA_STS configuration",
+              "location": "DNS (iana.org)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "c7ce1b82-feed-4926-bc77-dcb69cf6f717",
+              "stepOrder": 3,
+              "title": "Remediate TLS_RPT configuration",
+              "location": "DNS (iana.org)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "39cdf424-247d-418f-b517-ea7e8eb6a2fb",
+              "stepOrder": 4,
+              "title": "Remediate TLS_CERTIFICATE configuration",
+              "location": "DNS (iana.org)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            }
+          ]
+        }
+      },
+      "get": {
+        "status": 200,
+        "body": {
+          "id": "c1f6e463-767c-4da9-b122-a429924cfa55",
+          "scanId": "84291231-86d8-46e9-bd16-e25e7821ceca",
+          "domain": "iana.org",
+          "dnsHost": null,
+          "platforms": [],
+          "headline": "4 guided remediation step(s) for iana.org",
+          "createdAt": "2026-12-10T11:49:38.867Z",
+          "steps": [
+            {
+              "id": "7b8810b0-6077-4906-8b29-6e22e7d6a98e",
+              "stepOrder": 1,
+              "title": "Review aggregate reports before enforcing DMARC",
+              "location": "TXT _dmarc.iana.org",
+              "timing": "THIS_WEEK",
+              "recordText": "v=DMARC1;p=quarantine;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "recordType": "TXT",
+              "host": "_dmarc.iana.org",
+              "currentValue": "v=DMARC1; p=none;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "recommendedValue": "v=DMARC1;p=quarantine;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "ttl": null,
+              "copyValue": "v=DMARC1;p=quarantine;fo=1; rua=mailto:tutnr7vw@ag.us.dmarcian.com; ruf=mailto:dmarc-ruf@iana.org;",
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "ab0dd91c-88cf-41f0-aaae-2b7fe42cbe6d",
+              "stepOrder": 2,
+              "title": "Remediate MTA_STS configuration",
+              "location": "DNS (iana.org)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "c7ce1b82-feed-4926-bc77-dcb69cf6f717",
+              "stepOrder": 3,
+              "title": "Remediate TLS_RPT configuration",
+              "location": "DNS (iana.org)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            },
+            {
+              "id": "39cdf424-247d-418f-b517-ea7e8eb6a2fb",
+              "stepOrder": 4,
+              "title": "Remediate TLS_CERTIFICATE configuration",
+              "location": "DNS (iana.org)",
+              "timing": "LATER",
+              "recordText": null,
+              "recordType": null,
+              "host": null,
+              "currentValue": null,
+              "recommendedValue": null,
+              "ttl": null,
+              "copyValue": null,
+              "userConfirmed": false,
+              "technicallyVerified": false,
+              "requiresRescan": true
+            }
+          ]
+        }
+      }
+    }
+  },
+  "isolation": {
+    "report": {
+      "status": 403,
+      "body": {
+        "statusCode": 403,
+        "error": "Forbidden",
+        "message": "You do not have access to this scan.",
+        "timestamp": "2026-12-10T11:49:38.934Z",
+        "path": "/api/scans/3337d141-cb3a-4c28-aeb4-0c6cfc161b0b/report"
+      }
+    },
+    "fixPlan": {
+      "status": 403,
+      "body": {
+        "statusCode": 403,
+        "error": "Forbidden",
+        "message": "You do not have access to this scan.",
+        "timestamp": "2026-12-10T11:49:38.948Z",
+        "path": "/api/fix-plans/by-scan/3337d141-cb3a-4c28-aeb4-0c6cfc161b0b"
+      }
+    },
+    "recheck": {
+      "status": 403,
+      "body": {
+        "statusCode": 403,
+        "error": "Forbidden",
+        "message": "You do not have access to this scan.",
+        "timestamp": "2026-12-10T11:49:38.970Z",
+        "path": "/api/scans/3337d141-cb3a-4c28-aeb4-0c6cfc161b0b/recheck-check"
+      }
+    }
+  }
+}

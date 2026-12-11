@@ -18,8 +18,9 @@ import {
   Server,
   ShieldCheck,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';
@@ -42,15 +43,11 @@ import {
   PublicScanCheck,
   PublicScanReportResponse,
   RecheckCheckResult,
+  ScanRecheckHistoryItem,
   SenderRuleChecklistItem,
 } from '@/types/public-scan';
 
-const EXTRA_PROTECTION_CHECK_TYPES = new Set([
-  'CAA',
-  'DNSSEC',
-  'MTA_STS',
-  'TLS_RPT',
-]);
+const EXTRA_PROTECTION_CHECK_TYPES = new Set(['CAA', 'DNSSEC', 'MTA_STS', 'TLS_RPT']);
 
 const MAIN_FIX_CHECK_TYPES = new Set([
   'SPF',
@@ -68,6 +65,17 @@ const DKIM_UNASSESSED_DETAIL =
   'Your email system or host can tell you the name. A test email will be able to check it for you.';
 const LOOKALIKE_NEXT_STEP =
   "We can't tell who owns these domains. If you don't own them, ask your registrar or a professional what to do. Similar domains are common and not always a threat.";
+const CUSTOM_DKIM_STATUSES = new Set<string>([
+  'VALID',
+  'INVALID_KEY',
+  'REVOKED',
+  'NOT_FOUND',
+  'DNS_ERROR',
+]);
+
+function isCustomDkimStatus(status: string): status is CustomDkimSelectorResult['status'] {
+  return CUSTOM_DKIM_STATUSES.has(status);
+}
 
 type CheckFilterTab = 'attention' | 'passed' | 'all';
 
@@ -242,9 +250,7 @@ function severityLabel(severity: string): string {
   }
 }
 
-function RecommendationSeverityBadge({
-  severity,
-}: Readonly<{ severity: string }>) {
+function RecommendationSeverityBadge({ severity }: Readonly<{ severity: string }>) {
   const normalized = severity.toUpperCase();
   const label = severityLabel(normalized);
 
@@ -288,9 +294,7 @@ function CheckEvidenceList({
               key={`${row.label}-${idx}`}
               className="flex flex-col gap-1 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
             >
-              <dt className="shrink-0 text-[13px] text-on-surface-muted sm:w-48">
-                {row.label}
-              </dt>
+              <dt className="shrink-0 text-[13px] text-on-surface-muted sm:w-48">{row.label}</dt>
               <dd className="flex min-w-0 flex-1 items-center justify-end gap-2">
                 <span
                   className={`min-w-0 flex-1 break-words text-[13px] sm:text-right ${getEvidenceHighlightClass(
@@ -300,11 +304,7 @@ function CheckEvidenceList({
                   {row.value}
                 </span>
                 {row.copyValue && (
-                  <CopyTextButton
-                    text={row.copyValue}
-                    label={`Copy ${row.label}`}
-                    compact
-                  />
+                  <CopyTextButton text={row.copyValue} label={`Copy ${row.label}`} compact />
                 )}
               </dd>
             </div>
@@ -333,10 +333,8 @@ function CheckRow({
   );
   const meta = CHECK_METADATA_BY_TYPE[check.checkType];
   const isDkimUnassessed =
-    check.checkType === 'DKIM' &&
-    (check.status === 'SKIPPED' || check.status === 'NOT_ASSESSED');
-  const isLookalikeInfo =
-    check.checkType === 'LOOKALIKE_DOMAINS' && check.status === 'INFO';
+    check.checkType === 'DKIM' && (check.status === 'SKIPPED' || check.status === 'NOT_ASSESSED');
+  const isLookalikeInfo = check.checkType === 'LOOKALIKE_DOMAINS' && check.status === 'INFO';
 
   const summaryText = isDkimUnassessed
     ? DKIM_UNASSESSED_MESSAGE
@@ -401,9 +399,7 @@ function CheckRow({
         {hasRawEvidence && (
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center print:hidden">
             {meta?.description ? (
-              <p className="text-[13px] text-on-surface-subtle">
-                {meta.description}
-              </p>
+              <p className="text-[13px] text-on-surface-subtle">{meta.description}</p>
             ) : (
               <span />
             )}
@@ -443,9 +439,7 @@ function CheckRow({
         )}
 
         {!hasRawEvidence && meta?.description && (
-          <p className="text-[13px] text-on-surface-subtle">
-            {meta.description}
-          </p>
+          <p className="text-[13px] text-on-surface-subtle">{meta.description}</p>
         )}
 
         {activeTab === 'raw' && hasRawEvidence ? (
@@ -460,16 +454,11 @@ function CheckRow({
               </p>
             )}
 
-            <CheckEvidenceList
-              evidenceRows={evidenceRows}
-              observedValue={check.observedValue}
-            />
+            <CheckEvidenceList evidenceRows={evidenceRows} observedValue={check.observedValue} />
 
             {check.scoreReason && (
               <p className="text-[12px] text-on-surface-muted">
-                <span className="font-semibold text-on-surface-subtle">
-                  Scoring:
-                </span>{' '}
+                <span className="font-semibold text-on-surface-subtle">Scoring:</span>{' '}
                 {check.scoreReason}
               </p>
             )}
@@ -515,6 +504,36 @@ function CheckRow({
   );
 }
 
+function getRecheckDisplayMeta(outcome: RecheckCheckResult['outcome']) {
+  if (outcome === 'FIXED') {
+    return {
+      badgeClass: 'bg-pass-container text-on-pass-container',
+      badgeLabel: 'Fixed',
+      bannerClass: 'border-pass/30 bg-pass-container text-on-pass-container',
+      bannerTitle: 'Fixed!',
+    };
+  }
+  if (outcome === 'NOT_YET') {
+    return {
+      badgeClass: 'bg-warn-container text-on-warn-container',
+      badgeLabel: 'Not yet',
+      bannerClass: 'border-warn/30 bg-warn-container text-on-warn-container',
+      bannerTitle: 'Not yet fixed.',
+    };
+  }
+  return {
+    badgeClass: 'bg-surface-muted text-on-surface-muted',
+    badgeLabel: 'Unknown',
+    bannerClass: 'border-outline bg-surface-subtle text-on-surface-subtle',
+    bannerTitle: 'Unable to verify right now.',
+  };
+}
+
+function formatScoreDeltaLabel(scoreDelta: number | null): string {
+  if (scoreDelta === null || scoreDelta === 0) return '';
+  return scoreDelta > 0 ? `, +${scoreDelta}` : `, ${scoreDelta}`;
+}
+
 function RecommendedFixesSection({
   recommendations,
   domain,
@@ -552,10 +571,7 @@ function RecommendedFixesSection({
     expandedFixes.has(`${r.affectedCheck}-${r.title}`),
   );
   const providerOptions = Array.from(
-    new Set([
-      ...(detectedProvider ? [detectedProvider] : []),
-      ...SELECTABLE_DNS_PROVIDERS,
-    ]),
+    new Set([...(detectedProvider ? [detectedProvider] : []), ...SELECTABLE_DNS_PROVIDERS]),
   );
 
   return (
@@ -599,15 +615,10 @@ function RecommendedFixesSection({
         {recommendations.map((rec, index) => {
           const fixKey = `${rec.affectedCheck}-${rec.title}`;
           const isOpen = expandedFixes.has(fixKey);
-          const dnsRecord = getSuggestedDnsRecord(
-            rec.affectedCheck,
-            domain,
-            checks,
-          );
-          const providerTitle = dnsHostGuide.provider
-            ? ` in ${dnsHostGuide.provider}`
-            : '';
+          const dnsRecord = getSuggestedDnsRecord(rec.affectedCheck, domain, checks);
+          const providerTitle = dnsHostGuide.provider ? ` in ${dnsHostGuide.provider}` : '';
           const recheck = recheckResults[rec.affectedCheck];
+          const recheckMeta = recheck ? getRecheckDisplayMeta(recheck.outcome) : null;
           const recheckErr = recheckErrors[rec.affectedCheck];
           const isRechecking = recheckingCheck === rec.affectedCheck;
 
@@ -630,21 +641,11 @@ function RecommendedFixesSection({
                   <span className="shrink-0 rounded bg-surface-muted px-2 py-0.5 font-mono text-[12px] text-on-surface-subtle">
                     {rec.affectedCheck}
                   </span>
-                  {recheck && (
+                  {recheckMeta && (
                     <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        recheck.outcome === 'FIXED'
-                          ? 'bg-pass-container text-on-pass-container'
-                          : recheck.outcome === 'NOT_YET'
-                            ? 'bg-warn-container text-on-warn-container'
-                            : 'bg-surface-muted text-on-surface-muted'
-                      }`}
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${recheckMeta.badgeClass}`}
                     >
-                      {recheck.outcome === 'FIXED'
-                        ? 'Fixed'
-                        : recheck.outcome === 'NOT_YET'
-                          ? 'Not yet'
-                          : 'Unknown'}
+                      {recheckMeta.badgeLabel}
                     </span>
                   )}
                   <span className="truncate text-[15px] font-semibold text-on-surface">
@@ -689,35 +690,18 @@ function RecommendedFixesSection({
                   </div>
                 )}
 
-                {recheck && (
+                {recheck && recheckMeta && (
                   <div
                     role="status"
                     aria-live="polite"
-                    className={`rounded-lg border px-3.5 py-2.5 text-[12px] ${
-                      recheck.outcome === 'FIXED'
-                        ? 'border-pass/30 bg-pass-container text-on-pass-container'
-                        : recheck.outcome === 'NOT_YET'
-                          ? 'border-warn/30 bg-warn-container text-on-warn-container'
-                          : 'border-outline bg-surface-subtle text-on-surface-subtle'
-                    }`}
+                    className={`rounded-lg border px-3.5 py-2.5 text-[12px] ${recheckMeta.bannerClass}`}
                   >
-                    <span className="font-semibold">
-                      {recheck.outcome === 'FIXED'
-                        ? 'Fixed!'
-                        : recheck.outcome === 'NOT_YET'
-                          ? 'Not yet fixed.'
-                          : 'Unable to verify right now.'}
-                    </span>{' '}
+                    <span className="font-semibold">{recheckMeta.bannerTitle}</span>{' '}
                     {recheck.summary}
                     {recheck.newScore !== null && (
                       <span className="ml-2 font-mono font-semibold">
-                        (Score: {recheck.previousScore ?? '—'} →{' '}
-                        {recheck.newScore}/100
-                        {recheck.scoreDelta !== null &&
-                        recheck.scoreDelta !== 0
-                          ? `, ${recheck.scoreDelta > 0 ? `+${recheck.scoreDelta}` : recheck.scoreDelta}`
-                          : ''}
-                        )
+                        (Score: {recheck.previousScore ?? '—'} → {recheck.newScore}/100
+                        {formatScoreDeltaLabel(recheck.scoreDelta)})
                       </span>
                     )}
                   </div>
@@ -731,9 +715,7 @@ function RecommendedFixesSection({
                           Add or update {dnsRecord.recordType} record
                           {providerTitle}
                         </span>
-                        <p className="text-[12px] text-on-surface-muted">
-                          {dnsHostGuide.steps}
-                        </p>
+                        <p className="text-[12px] text-on-surface-muted">{dnsHostGuide.steps}</p>
                       </div>
                       <CopyTextButton
                         text={dnsRecord.value}
@@ -789,10 +771,7 @@ function RecommendedFixesSection({
                 )}
 
                 <div className="flex items-start gap-2.5 rounded-lg bg-primary-container px-4 py-3 text-on-primary-container">
-                  <ShieldCheck
-                    className="mt-0.5 h-4 w-4 shrink-0"
-                    aria-hidden="true"
-                  />
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <p className="text-[13px] leading-[18px]">
                     <strong>Safety note:</strong> {rec.limitationsOrPrerequisites}
                   </p>
@@ -844,9 +823,7 @@ function DiagnosticChecksSection({
     );
   } else if (visibleChecks.length === 0) {
     checksContent = (
-      <div className="p-6 text-[14px] text-on-surface-muted">
-        No checks in this category.
-      </div>
+      <div className="p-6 text-[14px] text-on-surface-muted">No checks in this category.</div>
     );
   } else {
     checksContent = visibleChecks.map((check) => (
@@ -928,9 +905,7 @@ function formatNameserverBadge(nameservers: string[]): string {
   return `${nsCount} (${provider})`;
 }
 
-function DomainBasicsPanel({
-  basics,
-}: Readonly<{ basics: DomainBasicsSummary }>) {
+function DomainBasicsPanel({ basics }: Readonly<{ basics: DomainBasicsSummary }>) {
   const [showDetails, setShowDetails] = useState(false);
 
   return (
@@ -944,9 +919,7 @@ function DomainBasicsPanel({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Globe className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <span className="text-[13px] font-semibold text-on-surface">
-              Web address
-            </span>
+            <span className="text-[13px] font-semibold text-on-surface">Web address</span>
           </div>
           <span className="whitespace-nowrap rounded-full bg-surface-muted px-2.5 py-0.5 font-mono text-[12px] text-on-surface-subtle">
             {formatIpSummary(basics)}
@@ -956,9 +929,7 @@ function DomainBasicsPanel({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Server className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <span className="text-[13px] font-semibold text-on-surface">
-              Nameservers
-            </span>
+            <span className="text-[13px] font-semibold text-on-surface">Nameservers</span>
           </div>
           <span className="truncate whitespace-nowrap rounded-full bg-surface-muted px-2.5 py-0.5 font-mono text-[12px] text-on-surface-subtle">
             {formatNameserverBadge(basics.nameservers)}
@@ -977,18 +948,14 @@ function DomainBasicsPanel({
           <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
             A / AAAA Records
           </span>
-          <code className="font-mono text-[12px] text-on-surface">
-            {formatIpDetails(basics)}
-          </code>
+          <code className="font-mono text-[12px] text-on-surface">{formatIpDetails(basics)}</code>
         </div>
         <div className="flex flex-col gap-1 rounded-lg border border-outline-subtle bg-surface p-3.5">
           <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
             Authoritative Nameservers
           </span>
           <code className="break-all font-mono text-[12px] text-on-surface">
-            {basics.nameservers.length > 0
-              ? basics.nameservers.join(', ')
-              : 'No nameservers'}
+            {basics.nameservers.length > 0 ? basics.nameservers.join(', ') : 'No nameservers'}
           </code>
         </div>
       </div>
@@ -1045,9 +1012,7 @@ function OptionalContextPanel({
         onClick={() => setOpen((prev) => !prev)}
         className="flex w-full cursor-pointer items-center justify-between gap-4 px-6 py-3.5 text-left transition-colors hover:bg-surface-subtle"
       >
-        <span className="text-[13px] font-semibold text-on-surface">
-          {label}
-        </span>
+        <span className="text-[13px] font-semibold text-on-surface">{label}</span>
         <AccordionChevron open={open} />
       </button>
 
@@ -1073,14 +1038,9 @@ function OptionalContextPanel({
                     <strong className="font-mono text-[12px] text-primary">
                       {rec.affectedCheck}
                     </strong>{' '}
-                    <strong className="text-on-surface">{rec.title}:</strong>{' '}
-                    {rec.suggestedAction}
+                    <strong className="text-on-surface">{rec.title}:</strong> {rec.suggestedAction}
                   </span>
-                  <CopyTextButton
-                    text={rec.suggestedAction}
-                    label={`Copy ${rec.title}`}
-                    compact
-                  />
+                  <CopyTextButton text={rec.suggestedAction} label={`Copy ${rec.title}`} compact />
                 </li>
               ))}
             </ul>
@@ -1095,9 +1055,7 @@ function OptionalContextPanel({
                 What a scammer could send right now
               </span>
             </div>
-            <p className="text-[13px] text-on-warn-container/90">
-              {spoofExample.reason}
-            </p>
+            <p className="text-[13px] text-on-warn-container/90">{spoofExample.reason}</p>
             <p className="rounded bg-surface p-3 font-mono text-[12px] text-on-surface">
               From: {spoofExample.fromAddress} — Subject: {spoofExample.subject}
             </p>
@@ -1141,8 +1099,7 @@ function DomainBasicsAndContextStrip({
   dkimUnassessed: boolean;
   showContextSection: boolean;
 }>) {
-  const scanNotesCount =
-    limitations.length + (dkimUnassessed && limitations.length === 0 ? 1 : 0);
+  const scanNotesCount = limitations.length + (dkimUnassessed && limitations.length === 0 ? 1 : 0);
   const hasContext =
     optionalExtraRecommendations.length > 0 ||
     (showContextSection && (Boolean(spoofExample) || scanNotesCount > 0));
@@ -1178,41 +1135,29 @@ function DomainBasicsAndContextStrip({
 }
 
 function isDmarcRuaTip(rec: { affectedCheck: string; title: string }): boolean {
-  return (
-    rec.affectedCheck === 'DMARC' &&
-    rec.title === 'Add a DMARC reporting address (optional)'
-  );
+  return rec.affectedCheck === 'DMARC' && rec.title === 'Add a DMARC reporting address (optional)';
 }
 
 function deriveReportState(report: PublicScanReportResponse) {
   const mainRecommendations = sortRecommendationsBySeverity(
     report.recommendations.filter(
-      (rec) =>
-        MAIN_FIX_CHECK_TYPES.has(rec.affectedCheck) && !isDmarcRuaTip(rec),
+      (rec) => MAIN_FIX_CHECK_TYPES.has(rec.affectedCheck) && !isDmarcRuaTip(rec),
     ),
   );
   const optionalExtraRecommendations = sortRecommendationsBySeverity(
     report.recommendations.filter(
-      (rec) =>
-        EXTRA_PROTECTION_CHECK_TYPES.has(rec.affectedCheck) ||
-        isDmarcRuaTip(rec),
+      (rec) => EXTRA_PROTECTION_CHECK_TYPES.has(rec.affectedCheck) || isDmarcRuaTip(rec),
     ),
   );
   const limitations = (report.summary?.limitations ?? []).map((item) =>
-    item.toLowerCase().includes("don't know your selector")
-      ? DKIM_UNASSESSED_MESSAGE
-      : item,
+    item.toLowerCase().includes("don't know your selector") ? DKIM_UNASSESSED_MESSAGE : item,
   );
   const mxCheck = report.checks.find((check) => check.checkType === 'MX');
-  const isIntentionalNoEmailDomain =
-    mxCheck?.evidenceSummary?.intentionalNoEmailDomain === true;
-  const isNxdomain = report.checks.some(
-    (check) => check.evidenceSummary?.nxdomain === true,
-  );
+  const isIntentionalNoEmailDomain = mxCheck?.evidenceSummary?.intentionalNoEmailDomain === true;
+  const isNxdomain = report.checks.some((check) => check.evidenceSummary?.nxdomain === true);
   const dkimUnassessed = report.checks.some(
     (check) =>
-      check.checkType === 'DKIM' &&
-      (check.status === 'SKIPPED' || check.status === 'NOT_ASSESSED'),
+      check.checkType === 'DKIM' && (check.status === 'SKIPPED' || check.status === 'NOT_ASSESSED'),
   );
   const attentionChecks = report.checks.filter((c) => c.status !== 'PASS');
   const passedChecks = report.checks.filter((c) => c.status === 'PASS');
@@ -1226,9 +1171,7 @@ function deriveReportState(report: PublicScanReportResponse) {
     passedChecks,
     isIntentionalNoEmailDomain,
     isNxdomain,
-    deliveryFallback: isIntentionalNoEmailDomain
-      ? 'Not applicable'
-      : 'Unavailable',
+    deliveryFallback: isIntentionalNoEmailDomain ? 'Not applicable' : 'Unavailable',
     failedMessage: isNxdomain
       ? "This domain doesn't exist"
       : "We couldn't reach DNS, please try again",
@@ -1274,9 +1217,7 @@ function DetectedPlatformsSection({
               className="flex flex-col gap-2.5 rounded-xl border border-outline-subtle bg-surface p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[15px] font-semibold text-on-surface">
-                  {item.platform}
-                </span>
+                <span className="text-[15px] font-semibold text-on-surface">{item.platform}</span>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}
                 >
@@ -1294,13 +1235,9 @@ function DetectedPlatformsSection({
                 ))}
               </div>
               {item.missingAuth && (
-                <p className="text-[12px] font-medium text-on-warn-container">
-                  {item.missingAuth}
-                </p>
+                <p className="text-[12px] font-medium text-on-warn-container">{item.missingAuth}</p>
               )}
-              <p className="text-[12px] leading-[18px] text-on-surface-subtle">
-                {item.setupSteps}
-              </p>
+              <p className="text-[12px] leading-[18px] text-on-surface-subtle">{item.setupSteps}</p>
             </div>
           );
         })}
@@ -1326,8 +1263,8 @@ function SenderRulesSection({
           Gmail, Yahoo &amp; Outlook sender rules
         </h2>
         <p className="text-[13px] text-on-surface-muted">
-          Bulk-sender requirements checked against your DNS records vs. metrics
-          that require checking in your email platform.
+          Bulk-sender requirements checked against your DNS records vs. metrics that require
+          checking in your email platform.
         </p>
       </div>
       <div className="divide-y divide-outline-subtle overflow-hidden rounded-xl border border-outline-subtle bg-surface">
@@ -1347,12 +1284,8 @@ function SenderRulesSection({
               className="flex flex-col justify-between gap-2 px-5 py-3.5 sm:flex-row sm:items-center"
             >
               <div className="min-w-0">
-                <p className="text-[14px] font-semibold text-on-surface">
-                  {rule.rule}
-                </p>
-                <p className="text-[12px] text-on-surface-muted">
-                  {rule.detail}
-                </p>
+                <p className="text-[14px] font-semibold text-on-surface">{rule.rule}</p>
+                <p className="text-[12px] text-on-surface-muted">{rule.detail}</p>
               </div>
               <span
                 className={`shrink-0 self-start rounded-full px-2.5 py-1 text-[11px] font-semibold sm:self-center ${pillClass}`}
@@ -1414,13 +1347,7 @@ function CustomDkimSelectorBox({
         <div
           role="status"
           aria-live="polite"
-          className={`mt-3 rounded-lg border px-3 py-2 text-[12px] ${
-            result.validKey
-              ? 'border-pass/30 bg-pass-container text-on-pass-container'
-              : result.status === 'DNS_ERROR'
-                ? 'border-warn/30 bg-warn-container text-on-warn-container'
-                : 'border-outline bg-surface-subtle text-on-surface-subtle'
-          }`}
+          className={`mt-3 rounded-lg border px-3 py-2 text-[12px] ${getCustomSelectorToneClass(result)}`}
         >
           <p className="font-semibold">
             {result.fqdn} — {result.detail}
@@ -1430,10 +1357,84 @@ function CustomDkimSelectorBox({
               {result.record}
             </code>
           )}
+          {result.cnameTarget && (
+            <p className="mt-1">
+              CNAME target: <code className="font-mono">{result.cnameTarget}</code>
+            </p>
+          )}
         </div>
       )}
     </div>
   );
+}
+
+function getCustomSelectorToneClass(result: CustomDkimSelectorResult): string {
+  if (result.validKey) {
+    return 'border-pass/30 bg-pass-container text-on-pass-container';
+  }
+  if (result.status === 'DNS_ERROR') {
+    return 'border-warn/30 bg-warn-container text-on-warn-container';
+  }
+  return 'border-outline bg-surface-subtle text-on-surface-subtle';
+}
+
+function scoreBarColor(value: number | null): string {
+  if (value === null) return 'bg-surface-muted';
+  if (value >= 85) return 'bg-pass';
+  if (value >= 60) return 'bg-warn';
+  return 'bg-error';
+}
+
+function extractSavedRecheckState(
+  history: ScanRecheckHistoryItem[],
+  domain: string,
+): {
+  latestChecks: Record<string, RecheckCheckResult>;
+  latestSelectorResult: CustomDkimSelectorResult | null;
+} {
+  const latestChecks: Record<string, RecheckCheckResult> = {};
+  for (const item of history) {
+    if (item.resultKind === 'SINGLE_CHECK' && !latestChecks[item.checkType]) {
+      latestChecks[item.checkType] = {
+        checkType: item.checkType,
+        previousStatus: item.previousStatus,
+        currentStatus: item.currentStatus,
+        outcome:
+          item.outcome === 'FIXED' || item.outcome === 'NOT_YET' ? item.outcome : 'UNKNOWN',
+        previousScore: item.previousScore,
+        newScore: item.newScore,
+        scoreDelta: item.scoreDelta,
+        newGrade: item.newGrade,
+        summary: item.summary ?? '',
+        observedValue: item.observedValue,
+        evidence: item.evidence,
+        dnsRecords: item.dnsRecords,
+        checkedAt: item.checkedAt,
+      };
+    }
+  }
+
+  let latestSelectorResult: CustomDkimSelectorResult | null = null;
+  const latestSelector = history.find((item) => item.resultKind === 'CUSTOM_DKIM_SELECTOR');
+  if (latestSelector?.selector && isCustomDkimStatus(latestSelector.outcome)) {
+    const selector = latestSelector.selector;
+    latestSelectorResult = {
+      selector,
+      fqdn: `${selector}._domainkey.${domain}`,
+      status: latestSelector.outcome,
+      validKey: latestSelector.outcome === 'VALID',
+      keyType: null,
+      keyBits: null,
+      record: latestSelector.observedValue,
+      cnameTarget:
+        typeof latestSelector.evidence.cnameTarget === 'string'
+          ? latestSelector.evidence.cnameTarget
+          : null,
+      detail: latestSelector.summary ?? 'Saved DKIM selector result.',
+    };
+  }
+
+  return { latestChecks, latestSelectorResult };
 }
 
 export function ScanReportBody({
@@ -1486,15 +1487,9 @@ export function ScanReportBody({
       : null;
   const spoofExample =
     report.status !== 'FAILED'
-      ? getSpoofRiskExample(
-          report.domain,
-          report.checks,
-          isIntentionalNoEmailDomain,
-        )
+      ? getSpoofRiskExample(report.domain, report.checks, isIntentionalNoEmailDomain)
       : null;
-  const detectedGuide = getDnsHostInstructions(
-    report.summary?.domainBasics?.nameservers ?? [],
-  );
+  const detectedGuide = getDnsHostInstructions(report.summary?.domainBasics?.nameservers ?? []);
   const [selectedDnsProvider, setSelectedDnsProvider] = useState<string>(
     () => detectedGuide.provider ?? SELECTABLE_DNS_PROVIDERS[0],
   );
@@ -1502,19 +1497,40 @@ export function ScanReportBody({
 
   const [customSelector, setCustomSelector] = useState('');
   const [customSelectorLoading, setCustomSelectorLoading] = useState(false);
-  const [customSelectorError, setCustomSelectorError] = useState<string | null>(
+  const [customSelectorError, setCustomSelectorError] = useState<string | null>(null);
+  const [customSelectorResult, setCustomSelectorResult] = useState<CustomDkimSelectorResult | null>(
     null,
   );
-  const [customSelectorResult, setCustomSelectorResult] =
-    useState<CustomDkimSelectorResult | null>(null);
 
-  const [recheckResults, setRecheckResults] = useState<
-    Record<string, RecheckCheckResult>
-  >({});
+  const [recheckResults, setRecheckResults] = useState<Record<string, RecheckCheckResult>>({});
   const [recheckingCheck, setRecheckingCheck] = useState<string | null>(null);
-  const [recheckErrors, setRecheckErrors] = useState<Record<string, string>>(
-    {},
-  );
+  const [recheckErrors, setRecheckErrors] = useState<Record<string, string>>({});
+  const historyQuery = useQuery({
+    queryKey: ['scan-recheck-results', report.scanId, Boolean(scanToken)],
+    queryFn: () => {
+      const endpoint = scanToken
+        ? `/public/scans/${encodeURIComponent(report.scanId)}/recheck-results`
+        : `/scans/${encodeURIComponent(report.scanId)}/recheck-results`;
+      return apiRequest<ScanRecheckHistoryItem[]>(endpoint, {
+        scanToken: scanToken ?? undefined,
+      });
+    },
+  });
+
+  useEffect(() => {
+    const history = historyQuery.data;
+    if (!history) return;
+
+    const { latestChecks, latestSelectorResult } = extractSavedRecheckState(
+      history,
+      report.domain,
+    );
+    setRecheckResults((current) => ({ ...latestChecks, ...current }));
+    if (latestSelectorResult) {
+      setCustomSelectorResult((current) => current ?? latestSelectorResult);
+      setCustomSelector((current) => current || latestSelectorResult.selector);
+    }
+  }, [historyQuery.data, report.domain]);
 
   const handleCheckCustomSelector = async () => {
     const trimmed = customSelector.trim();
@@ -1532,9 +1548,7 @@ export function ScanReportBody({
       });
       setCustomSelectorResult(res);
     } catch (err: unknown) {
-      setCustomSelectorError(
-        err instanceof Error ? err.message : 'Unable to check DKIM selector.',
-      );
+      setCustomSelectorError(err instanceof Error ? err.message : 'Unable to check DKIM selector.');
     } finally {
       setCustomSelectorLoading(false);
     }
@@ -1560,8 +1574,7 @@ export function ScanReportBody({
     } catch (err: unknown) {
       setRecheckErrors((prev) => ({
         ...prev,
-        [checkType]:
-          err instanceof Error ? err.message : 'Unable to recheck DNS right now.',
+        [checkType]: err instanceof Error ? err.message : 'Unable to recheck DNS right now.',
       }));
     } finally {
       setRecheckingCheck(null);
@@ -1587,29 +1600,17 @@ export function ScanReportBody({
   };
 
   const toggleAllFixes = () => {
-    const allKeys = mainRecommendations.map(
-      (r) => `${r.affectedCheck}-${r.title}`,
-    );
+    const allKeys = mainRecommendations.map((r) => `${r.affectedCheck}-${r.title}`);
     const allOpen = allKeys.every((k) => expandedFixes.has(k));
     setExpandedFixes(allOpen ? new Set() : new Set(allKeys));
   };
 
   const unassessedCount = report.checks.filter(
-    (c) =>
-      c.status === 'SKIPPED' ||
-      c.status === 'NOT_ASSESSED' ||
-      c.status === 'INFO',
+    (c) => c.status === 'SKIPPED' || c.status === 'NOT_ASSESSED' || c.status === 'INFO',
   ).length;
   const actionRequiredCount = report.checks.filter(
     (c) => c.status === 'FAIL' || c.status === 'WARNING' || c.status === 'ERROR',
   ).length;
-
-  function scoreBarColor(value: number | null): string {
-    if (value === null) return 'bg-surface-muted';
-    if (value >= 85) return 'bg-pass';
-    if (value >= 60) return 'bg-warn';
-    return 'bg-error';
-  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -1636,20 +1637,15 @@ export function ScanReportBody({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] tabular-nums text-on-surface-muted">
             <span>Scanned {new Date(scannedAt).toLocaleString('en-GB')}</span>
             {report.expiresAt && (
-              <span>
-                Report expires{' '}
-                {new Date(report.expiresAt).toLocaleDateString('en-GB')}
-              </span>
+              <span>Report expires {new Date(report.expiresAt).toLocaleDateString('en-GB')}</span>
             )}
           </div>
 
           {enteredDomain && enteredDomain !== report.domain && (
             <p className="self-start rounded-md border border-outline-subtle bg-surface px-3 py-2 text-[13px] text-on-surface-subtle">
-              You entered{' '}
-              <span className="font-mono text-on-surface">{enteredDomain}</span>{' '}
-              — we checked{' '}
-              <span className="font-mono text-on-surface">{report.domain}</span>{' '}
-              because email security is set for the main domain.
+              You entered <span className="font-mono text-on-surface">{enteredDomain}</span> — we
+              checked <span className="font-mono text-on-surface">{report.domain}</span> because
+              email security is set for the main domain.
             </p>
           )}
         </div>
@@ -1675,9 +1671,7 @@ export function ScanReportBody({
                     setCopiedFixes(true);
                     setTimeout(() => setCopiedFixes(false), 2000);
                   } else {
-                    setCopyFixesError(
-                      'Copy failed. Please use Print / PDF or copy individually.',
-                    );
+                    setCopyFixesError('Copy failed. Please use Print / PDF or copy individually.');
                   }
                 }}
               >
@@ -1689,11 +1683,7 @@ export function ScanReportBody({
                 <span>{copiedFixes ? 'Copied' : 'Copy Fixes'}</span>
               </Button>
             )}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => window.print()}
-            >
+            <Button variant="secondary" size="sm" onClick={() => window.print()}>
               <Printer className="h-4 w-4" aria-hidden="true" />
               <span>Print / PDF</span>
             </Button>
@@ -1731,9 +1721,7 @@ export function ScanReportBody({
                 </span>
                 <div className="flex items-baseline gap-1.5 tabular-nums">
                   <span className="font-mono text-[32px] font-bold leading-none text-on-surface">
-                    {report.scores.total !== null
-                      ? `${report.scores.total}/100`
-                      : '—/100'}
+                    {report.scores.total !== null ? `${report.scores.total}/100` : '—/100'}
                   </span>
                 </div>
               </div>
@@ -1750,9 +1738,7 @@ export function ScanReportBody({
             <div className="flex flex-col gap-2.5 pt-1">
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between text-[13px]">
-                  <span className="font-semibold text-on-surface-subtle">
-                    Email Delivery
-                  </span>
+                  <span className="font-semibold text-on-surface-subtle">Email Delivery</span>
                   <span className="font-mono text-[12px] font-medium tabular-nums text-on-surface">
                     {report.scores.delivery !== null
                       ? `${report.scores.delivery}/100`
@@ -1773,9 +1759,7 @@ export function ScanReportBody({
 
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between text-[13px]">
-                  <span className="font-semibold text-on-surface-subtle">
-                    Domain Security
-                  </span>
+                  <span className="font-semibold text-on-surface-subtle">Domain Security</span>
                   <span className="font-mono text-[12px] font-medium tabular-nums text-on-surface">
                     {report.scores.security !== null
                       ? `${report.scores.security}/100`
@@ -1801,8 +1785,8 @@ export function ScanReportBody({
               typeof report.summary?.totalChecksCount === 'number' &&
               report.summary.totalChecksCount > 0 ? (
                 <p className="text-[12px] tabular-nums text-on-surface-muted">
-                  {report.summary.assessedCount} of{' '}
-                  {report.summary.totalChecksCount} checks assessed
+                  {report.summary.assessedCount} of {report.summary.totalChecksCount} checks
+                  assessed
                   {report.status === 'PARTIAL'
                     ? ' · Incomplete assessment (unassessed checks excluded from score)'
                     : ''}
@@ -1854,13 +1838,10 @@ export function ScanReportBody({
 
             {/* Subtle DNS Propagation Notice */}
             <div className="flex items-center gap-2 rounded-lg border border-outline-subtle bg-surface-subtle px-3.5 py-2.5">
-              <Clock
-                className="h-4 w-4 shrink-0 text-on-surface-muted"
-                aria-hidden="true"
-              />
+              <Clock className="h-4 w-4 shrink-0 text-on-surface-muted" aria-hidden="true" />
               <p className="text-[13px] text-on-surface-muted">
-                DNS changes can take a while to appear. If you just fixed
-                something, wait a little and scan again.
+                DNS changes can take a while to appear. If you just fixed something, wait a little
+                and scan again.
               </p>
             </div>
           </div>
@@ -1933,6 +1914,11 @@ export function ScanReportBody({
           error={customSelectorError}
           result={customSelectorResult}
         />
+      )}
+      {historyQuery.isError && (
+        <p role="alert" className="text-[12px] text-error">
+          Could not load earlier verification results. New checks can still be run.
+        </p>
       )}
 
       {/* 5. Domain Basics & Additional Context Strip */}

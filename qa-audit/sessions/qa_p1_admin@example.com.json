@@ -1,0 +1,12 @@
+{
+  "email": "qa-p1-admin@example.com",
+  "userId": "23ed1d54-54fd-4903-b0f9-2cafc7688f71",
+  "platformRole": "USER",
+  "csrfToken": "eHHDwwMNenXFPWwryTUCbXqRAN4qdI7R",
+  "cookies": {
+    "ehp_access": "7bqZgOQB09OhEfgPLbFHOmilK7XI5zf_WB6qW_NwdtQ",
+    "ehp_refresh": "AXHkxDfJn9CUnZv1VPU8flSM5Fo9e-SQKRMEgCHF_58",
+    "ehp_csrf": "eHHDwwMNenXFPWwryTUCbXqRAN4qdI7R"
+  },
+  "base": "http://127.0.0.1:3000"
+}

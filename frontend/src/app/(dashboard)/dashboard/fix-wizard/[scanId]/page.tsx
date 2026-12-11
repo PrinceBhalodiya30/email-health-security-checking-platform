@@ -28,6 +28,14 @@ interface FixPlanStep {
   userConfirmed: boolean;
   technicallyVerified: boolean;
   requiresRescan: boolean;
+  recheckHistory: Array<{
+    id: string;
+    currentStatus: string;
+    outcome: string;
+    summary: string | null;
+    observedValue: string | null;
+    checkedAt: string;
+  }>;
 }
 
 interface FixPlanView {
@@ -38,10 +46,7 @@ interface FixPlanView {
   steps: FixPlanStep[];
 }
 
-function FixWizardContent({
-  scanId,
-  userId,
-}: Readonly<{ scanId: string; userId: string }>) {
+function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -68,39 +73,63 @@ function FixWizardContent({
   });
 
   const toggleStep = useMutation({
-    mutationFn: ({
-      stepId,
-      userConfirmed,
-    }: {
-      stepId: string;
-      userConfirmed: boolean;
-    }) =>
+    mutationFn: ({ stepId, userConfirmed }: { stepId: string; userConfirmed: boolean }) =>
       apiRequest(`/fix-plans/by-scan/${scanId}/steps/${stepId}`, {
         method: 'PATCH',
         body: { userConfirmed },
       }),
+    onMutate: () => {
+      setStepErr(null);
+      setStepStatusMsg(null);
+    },
     onSuccess: (_data, variables) => {
       setStepErr(null);
       setStepStatusMsg(
-        variables.userConfirmed
-          ? 'Step marked as applied.'
-          : 'Step confirmation undone.',
+        variables.userConfirmed ? 'Step marked as applied.' : 'Step confirmation undone.',
       );
       void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
     },
     onError: (err: unknown) => {
       setStepErr(
-        err instanceof Error
-          ? err.message
-          : 'Unable to save step progress. Please try again.',
+        err instanceof Error ? err.message : 'Unable to save step progress. Please try again.',
+      );
+    },
+  });
+
+  const verifyStep = useMutation({
+    mutationFn: (stepId: string) =>
+      apiRequest<{
+        outcome: 'FIXED' | 'NOT_YET' | 'UNKNOWN';
+        currentStatus: string;
+        summary: string;
+      }>(`/fix-plans/by-scan/${scanId}/steps/${stepId}/verify`, {
+        method: 'POST',
+      }),
+    onMutate: () => {
+      setStepErr(null);
+      setStepStatusMsg(null);
+    },
+    onSuccess: (result) => {
+      setStepErr(null);
+      setStepStatusMsg(
+        result.outcome === 'FIXED'
+          ? 'The DNS check passed with fresh evidence.'
+          : result.outcome === 'NOT_YET'
+            ? 'The DNS change is not visible yet.'
+            : 'We could not confirm the change. See the verification details.',
+      );
+      void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
+    },
+    onError: (err: unknown) => {
+      setStepErr(
+        err instanceof Error ? err.message : 'Unable to verify this step. Please try again.',
       );
     },
   });
 
   const plan = planQuery.data;
   const steps = plan?.steps ?? [];
-  const confirmedCount =
-    steps.filter((s) => s.userConfirmed).length;
+  const confirmedCount = steps.filter((s) => s.userConfirmed).length;
 
   let planContent: ReactNode;
   if (planQuery.isLoading) {
@@ -123,8 +152,7 @@ function FixWizardContent({
     planContent = (
       <Card>
         <p className="text-[14px] text-on-surface-subtle">
-          No remediation steps needed — no FAIL or WARN checks were found in
-          this scan.
+          No remediation steps needed — no FAIL or WARN checks were found in this scan.
         </p>
       </Card>
     );
@@ -145,12 +173,12 @@ function FixWizardContent({
                     </span>
                   )}
                   <StatusBadge
-                    status={step.userConfirmed ? 'INFO' : 'WARN'}
+                    status={
+                      step.technicallyVerified ? 'PASS' : step.userConfirmed ? 'INFO' : 'WARN'
+                    }
                   />
                 </div>
-                <h3 className="mt-1.5 text-[16px] font-semibold text-on-surface">
-                  {step.title}
-                </h3>
+                <h3 className="mt-1.5 text-[16px] font-semibold text-on-surface">{step.title}</h3>
                 {step.location && (
                   <p className="mt-0.5 font-mono text-[12px] text-on-surface-muted">
                     Target: {step.location}
@@ -173,22 +201,89 @@ function FixWizardContent({
               </Button>
             </div>
 
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={verifyStep.isPending}
+                onClick={() => verifyStep.mutate(step.id)}
+              >
+                {verifyStep.isPending ? 'Checking DNS...' : 'Verify with DNS'}
+              </Button>
+              <p className="text-[12px] text-on-surface-muted">
+                {step.technicallyVerified
+                  ? 'Latest DNS check confirms this fix.'
+                  : 'DNS verification is separate from marking the step as applied.'}
+              </p>
+            </div>
+
+            {step.recheckHistory.length > 0 && (
+              <details className="mt-4 rounded-lg border border-outline-subtle p-3">
+                <summary className="cursor-pointer text-[12px] font-semibold text-on-surface">
+                  Verification history ({step.recheckHistory.length})
+                </summary>
+                <ul className="mt-3 space-y-3">
+                  {step.recheckHistory.map((result) => (
+                    <li key={result.id} className="border-t border-outline-subtle pt-3 text-[12px]">
+                      <p className="font-semibold text-on-surface">
+                        {result.outcome.replaceAll('_', ' ')} · {result.currentStatus}
+                        <time className="ml-2 font-normal text-on-surface-muted">
+                          {new Date(result.checkedAt).toLocaleString()}
+                        </time>
+                      </p>
+                      {result.summary && (
+                        <p className="mt-1 text-on-surface-subtle">{result.summary}</p>
+                      )}
+                      {result.observedValue && (
+                        <code className="mt-1 block break-all font-mono text-on-surface-muted">
+                          {result.observedValue}
+                        </code>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+
             {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
               <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[12px] sm:grid-cols-2">
                 {step.recordType && (
-                  <div><dt className="text-on-surface-muted">Record type</dt><dd className="mt-1 font-mono font-semibold text-on-surface">{step.recordType}</dd></div>
+                  <div>
+                    <dt className="text-on-surface-muted">Record type</dt>
+                    <dd className="mt-1 font-mono font-semibold text-on-surface">
+                      {step.recordType}
+                    </dd>
+                  </div>
                 )}
                 {step.host && (
-                  <div><dt className="text-on-surface-muted">Host/name</dt><dd className="mt-1 break-all font-mono font-semibold text-on-surface">{step.host}</dd></div>
+                  <div>
+                    <dt className="text-on-surface-muted">Host/name</dt>
+                    <dd className="mt-1 break-all font-mono font-semibold text-on-surface">
+                      {step.host}
+                    </dd>
+                  </div>
                 )}
                 {step.currentValue && (
-                  <div className="sm:col-span-2"><dt className="text-on-surface-muted">Current value</dt><dd className="mt-1 break-all font-mono text-on-surface">{step.currentValue}</dd></div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-on-surface-muted">Current value</dt>
+                    <dd className="mt-1 break-all font-mono text-on-surface">
+                      {step.currentValue}
+                    </dd>
+                  </div>
                 )}
                 {step.recommendedValue && (
-                  <div className="sm:col-span-2"><dt className="text-on-surface-muted">Recommended value</dt><dd className="mt-1 break-all font-mono font-semibold text-on-surface">{step.recommendedValue}</dd></div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-on-surface-muted">Recommended value</dt>
+                    <dd className="mt-1 break-all font-mono font-semibold text-on-surface">
+                      {step.recommendedValue}
+                    </dd>
+                  </div>
                 )}
                 {step.ttl && (
-                  <div><dt className="text-on-surface-muted">TTL</dt><dd className="mt-1 font-mono text-on-surface">{step.ttl}</dd></div>
+                  <div>
+                    <dt className="text-on-surface-muted">TTL</dt>
+                    <dd className="mt-1 font-mono text-on-surface">{step.ttl}</dd>
+                  </div>
                 )}
               </dl>
             )}
@@ -206,16 +301,12 @@ function FixWizardContent({
                       if (!navigator.clipboard?.writeText) {
                         throw new Error('Clipboard unavailable');
                       }
-                      await navigator.clipboard.writeText(
-                        step.copyValue ?? step.recordText ?? '',
-                      );
+                      await navigator.clipboard.writeText(step.copyValue ?? step.recordText ?? '');
                       setCopiedId(step.id);
                       setStepStatusMsg('DNS record copied to clipboard.');
                       setTimeout(() => setCopiedId(null), 1500);
                     } catch {
-                      setCopyErr(
-                        'Unable to copy to clipboard. Copy the DNS record manually.',
-                      );
+                      setCopyErr('Unable to copy to clipboard. Copy the DNS record manually.');
                     }
                   }}
                   className="shrink-0 rounded border border-outline bg-surface p-1.5 text-on-surface-muted hover:text-on-surface cursor-pointer"
@@ -246,16 +337,11 @@ function FixWizardContent({
             {plan ? plan.domain : `Scan ${scanId}`}
           </h1>
           {plan?.headline && (
-            <p className="mt-1 text-[14px] text-on-surface-subtle">
-              {plan.headline}
-            </p>
+            <p className="mt-1 text-[14px] text-on-surface-subtle">{plan.headline}</p>
           )}
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <Link
-            href="/dashboard"
-            className={getButtonClassName('secondary', 'sm')}
-          >
+          <Link href="/dashboard" className={getButtonClassName('secondary', 'sm')}>
             Back to Dashboard
           </Link>
           {plan?.domain ? (
@@ -269,19 +355,13 @@ function FixWizardContent({
                   router.push(`/scans/${res.scanId}`);
                 } catch (err: unknown) {
                   setRescanErr(
-                    err instanceof Error
-                      ? err.message
-                      : 'Unable to start verification rescan.',
+                    err instanceof Error ? err.message : 'Unable to start verification rescan.',
                   );
                 }
               }}
             >
               <Radar className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {rescanMutation.isPending
-                  ? 'Starting...'
-                  : 'Run Verification Rescan'}
-              </span>
+              <span>{rescanMutation.isPending ? 'Starting...' : 'Run Verification Rescan'}</span>
             </Button>
           ) : (
             <Link href="/" className={getButtonClassName('primary', 'sm')}>
@@ -318,10 +398,9 @@ function FixWizardContent({
       <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-container p-4 text-[13px] text-on-warn-container">
         <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         <span>
-          <strong>Manual DNS control:</strong> Marking a step applied saves your
-          progress ({confirmedCount}/{plan?.steps.length ?? 0} confirmed), but
-          never modifies DNS automatically. Run a new real scan to technically
-          verify fixes.
+          <strong>Manual DNS control:</strong> Marking a step applied saves your progress (
+          {confirmedCount}/{plan?.steps.length ?? 0} confirmed), but never modifies DNS
+          automatically. Run a new real scan to technically verify fixes.
         </span>
       </div>
 
@@ -336,9 +415,7 @@ export default function FixWizardPage() {
 
   return (
     <DashboardShell>
-      {({ user }) => (
-        <FixWizardContent scanId={scanId} userId={user.id} />
-      )}
+      {({ user }) => <FixWizardContent scanId={scanId} userId={user.id} />}
     </DashboardShell>
   );
 }

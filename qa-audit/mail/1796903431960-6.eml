@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "from": "<princebhalodiya1111@gmail.com>",
+    "to": [
+      "<23031701007@darshan.ac.in>"
+    ]
+  },
+  "receivedAt": "2026-12-10T11:50:31.960Z",
+  "raw": "From: Domain Pulse <princebhalodiya1111@gmail.com>\r\nTo: 23031701007@darshan.ac.in\r\nSubject: Your sign-in link and verification code\r\nMessage-ID: <01122b28-aa64-576c-4513-99e4e5bd7886@gmail.com>\r\nContent-Transfer-Encoding: quoted-printable\r\nDate: Thu, 10 Dec 2026 11:50:31 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSign in using your one-time code: 810953\r\n\r\nOr open this link (expires in 15 =\r\nminutes): http://localhost:3001/login?token=3DE_VFuLoWBaFQ-CmQMzIyukGUcJzO6=\r\nfcvZQJzMvin-6k\r\n\r\nIf you did not request this, you can safely ignore this =\r\nemail.\r\n"
+}

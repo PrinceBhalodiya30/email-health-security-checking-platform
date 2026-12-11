@@ -377,19 +377,20 @@ model fix_pack_artifacts {
 }
 
 model fix_plan_steps {
-  id                String           @id @default(dbgenerated("(gen_random_uuid())::text"))
-  fix_plan_id       String
-  recommendation_id String?
-  rule_id           String?
-  step_order        Int
-  title             String
-  location          String?
-  timing            fix_timing?
-  record_text       String?
-  unlocked          Boolean          @default(false)
-  fix_plans         fix_plans        @relation(fields: [fix_plan_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  recommendations   recommendations? @relation(fields: [recommendation_id], references: [id], onUpdate: NoAction)
-  security_rules    security_rules?  @relation(fields: [rule_id], references: [id], onUpdate: NoAction)
+  id                   String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  fix_plan_id          String
+  recommendation_id    String?
+  rule_id              String?
+  step_order           Int
+  title                String
+  location             String?
+  timing               fix_timing?
+  record_text          String?
+  unlocked             Boolean                @default(false)
+  scan_recheck_results scan_recheck_results[]
+  fix_plans            fix_plans              @relation(fields: [fix_plan_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  recommendations      recommendations?       @relation(fields: [recommendation_id], references: [id], onUpdate: NoAction)
+  security_rules       security_rules?        @relation(fields: [rule_id], references: [id], onUpdate: NoAction)
 
   @@unique([fix_plan_id, step_order])
   @@index([recommendation_id], map: "fix_plan_steps_recommendation_idx")
@@ -819,33 +820,62 @@ model scan_results {
   scans              scans    @relation(fields: [scan_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
 
+model scan_recheck_results {
+  id               String          @id @default(dbgenerated("(gen_random_uuid())::text"))
+  scan_id          String
+  user_id          String?
+  fix_plan_step_id String?
+  check_type       check_type
+  result_kind      String          @default("SINGLE_CHECK")
+  selector         String?
+  previous_status  String?
+  current_status   String
+  outcome          String
+  previous_score   Int?            @db.SmallInt
+  new_score        Int?            @db.SmallInt
+  score_delta      Int?            @db.SmallInt
+  new_grade        String?
+  summary          String?
+  observed_value   String?
+  evidence         Json            @default("{}")
+  dns_records      Json            @default("[]")
+  checked_at       DateTime        @default(now()) @db.Timestamptz(6)
+  fix_plan_steps   fix_plan_steps? @relation(fields: [fix_plan_step_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  scans            scans           @relation(fields: [scan_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users            users?          @relation(fields: [user_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([scan_id, checked_at(sort: Desc)], map: "scan_recheck_results_scan_checked_idx")
+  @@index([fix_plan_step_id, checked_at(sort: Desc)], map: "scan_recheck_results_step_checked_idx")
+  @@index([user_id, checked_at(sort: Desc)], map: "scan_recheck_results_user_checked_idx")
+}
+
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model scans {
-  id                                                 String                @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                                                 String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
   user_id                                            String?
   domain_id                                          String?
   parent_scan_id                                     String?
-  normalized_domain                                  String                @db.Citext
-  source                                             scan_source           @default(WEB)
-  status                                             scan_status           @default(QUEUED)
-  score_total                                        Int?                  @db.SmallInt
-  score_delivery                                     Int?                  @db.SmallInt
-  score_security                                     Int?                  @db.SmallInt
+  normalized_domain                                  String                 @db.Citext
+  source                                             scan_source            @default(WEB)
+  status                                             scan_status            @default(QUEUED)
+  score_total                                        Int?                   @db.SmallInt
+  score_delivery                                     Int?                   @db.SmallInt
+  score_security                                     Int?                   @db.SmallInt
   grade                                              grade?
   rules_version                                      String?
   failure_reason                                     String?
   requester_ip_hash                                  String?
-  started_at                                         DateTime?             @db.Timestamptz(6)
-  completed_at                                       DateTime?             @db.Timestamptz(6)
-  created_at                                         DateTime              @default(now()) @db.Timestamptz(6)
-  updated_at                                         DateTime              @default(now()) @db.Timestamptz(6)
-  expires_at                                         DateTime?             @db.Timestamptz(6)
+  started_at                                         DateTime?              @db.Timestamptz(6)
+  completed_at                                       DateTime?              @db.Timestamptz(6)
+  created_at                                         DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at                                         DateTime               @default(now()) @db.Timestamptz(6)
+  expires_at                                         DateTime?              @db.Timestamptz(6)
   access_token_hash                                  String?
-  access_revoked_at                                  DateTime?             @db.Timestamptz(6)
+  access_revoked_at                                  DateTime?              @db.Timestamptz(6)
   correlation_id                                     String?
-  dns_records_dns_records_scan_id_domain_idToscans   dns_records[]         @relation("dns_records_scan_id_domain_idToscans")
-  dns_records_dns_records_scan_idToscans             dns_records[]         @relation("dns_records_scan_idToscans")
-  domains_domains_last_scan_idToscans                domains[]             @relation("domains_last_scan_idToscans")
+  dns_records_dns_records_scan_id_domain_idToscans   dns_records[]          @relation("dns_records_scan_id_domain_idToscans")
+  dns_records_dns_records_scan_idToscans             dns_records[]          @relation("dns_records_scan_idToscans")
+  domains_domains_last_scan_idToscans                domains[]              @relation("domains_last_scan_idToscans")
   findings                                           findings[]
   fix_plans                                          fix_plans?
   monitoring_domains                                 monitoring_domains[]
@@ -854,15 +884,16 @@ model scans {
   recommendations                                    recommendations[]
   report_domains                                     report_domains[]
   scan_checks                                        scan_checks[]
+  scan_recheck_results                               scan_recheck_results[]
   scan_results                                       scan_results?
-  domains_scans_domain_idTodomains                   domains?              @relation("scans_domain_idTodomains", fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  domains_scans_domain_id_normalized_domainTodomains domains?              @relation("scans_domain_id_normalized_domainTodomains", fields: [domain_id, normalized_domain], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
-  scans                                              scans?                @relation("scansToscans", fields: [parent_scan_id, normalized_domain], references: [id, normalized_domain], onDelete: SetNull, onUpdate: NoAction, map: "scans_parent_same_domain_fkey")
-  other_scans                                        scans[]               @relation("scansToscans")
-  users                                              users?                @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  domains_scans_domain_idTodomains                   domains?               @relation("scans_domain_idTodomains", fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domains_scans_domain_id_normalized_domainTodomains domains?               @relation("scans_domain_id_normalized_domainTodomains", fields: [domain_id, normalized_domain], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
+  scans                                              scans?                 @relation("scansToscans", fields: [parent_scan_id, normalized_domain], references: [id, normalized_domain], onDelete: SetNull, onUpdate: NoAction, map: "scans_parent_same_domain_fkey")
+  other_scans                                        scans[]                @relation("scansToscans")
+  users                                              users?                 @relation(fields: [user_id], references: [id], onUpdate: NoAction)
   sending_sources                                    sending_sources[]
-  service_jobs_service_jobs_after_scan_idToscans     service_jobs[]        @relation("service_jobs_after_scan_idToscans")
-  service_jobs_service_jobs_before_scan_idToscans    service_jobs[]        @relation("service_jobs_before_scan_idToscans")
+  service_jobs_service_jobs_after_scan_idToscans     service_jobs[]         @relation("service_jobs_after_scan_idToscans")
+  service_jobs_service_jobs_before_scan_idToscans    service_jobs[]         @relation("service_jobs_before_scan_idToscans")
   spoof_examples                                     spoof_examples?
   test_emails                                        test_emails[]
 
@@ -1105,6 +1136,7 @@ model users {
   partners                                             partners[]
   reports                                              reports[]
   scans                                                scans[]
+  scan_recheck_results                                 scan_recheck_results[]
   service_jobs_service_jobs_assigned_to_user_idTousers service_jobs[]              @relation("service_jobs_assigned_to_user_idTousers")
   service_jobs_service_jobs_user_idTousers             service_jobs[]              @relation("service_jobs_user_idTousers")
   sessions                                             sessions[]

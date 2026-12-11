@@ -42,7 +42,7 @@ import {
   ScanAccessDeniedError,
   ScanReportNotReadyError,
 } from '../domain/public-scan.errors';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
 import { assertValidPublicScanAccess } from '../../public-scans/domain/public-scan.entity';
 import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
 import {
@@ -50,10 +50,7 @@ import {
   PublicScanRepositoryPort,
 } from '../../public-scans/domain/public-scan.repository.port';
 import { CreatePublicScanDto } from './dto/create-public-scan.dto';
-import {
-  CheckDkimSelectorDto,
-  RecheckCheckDto,
-} from './dto/recheck-scan.dto';
+import { CheckDkimSelectorDto, RecheckCheckDto } from './dto/recheck-scan.dto';
 
 @ApiTags('public-scans')
 @Controller('public/scans')
@@ -161,6 +158,34 @@ export class PublicScansController {
     }
   }
 
+  @Get(':scanId/recheck-results')
+  @ApiOperation({
+    summary: 'List persisted check recheck results for a public scan',
+  })
+  @ApiHeader({
+    name: 'x-scan-token',
+    required: true,
+    description: 'Capability token returned when creating the public scan',
+  })
+  async getRecheckResults(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @Headers('x-scan-token') scanToken: string | undefined,
+  ) {
+    if (!this.publicScanRepository || !this.scanRecheckService) {
+      throw new ServiceUnavailableException('Recheck service unavailable.');
+    }
+    try {
+      const record = await this.publicScanRepository.findWithReportById(scanId);
+      assertValidPublicScanAccess(record ? record.scan : null, scanToken);
+      return this.scanRecheckService.getResults(scanId);
+    } catch (error) {
+      if (error instanceof ScanAccessDeniedError) {
+        throw new ForbiddenException(error.message);
+      }
+      throw error;
+    }
+  }
+
   @Post(':scanId/dkim-selector')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Check a custom DKIM selector for a public scan' })
@@ -184,8 +209,10 @@ export class PublicScansController {
         scanToken,
       );
       return await this.scanRecheckService.checkCustomDkimSelector(
+        scanId,
         verified.normalizedDomain,
         dto.selector,
+        null,
       );
     } catch (error) {
       if (error instanceof ScanAccessDeniedError) {
@@ -198,7 +225,8 @@ export class PublicScansController {
   @Post(':scanId/recheck-check')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Re-run a single DNS check for a public scan and compare with previous result',
+    summary:
+      'Re-run a single DNS check for a public scan and compare with previous result',
   })
   @ApiHeader({
     name: 'x-scan-token',
@@ -230,6 +258,7 @@ export class PublicScansController {
         checkType: dto.checkType,
         rulesVersion: verified.rulesVersion ?? 'v1.1.1',
         previousScoreTotal: verified.scoreTotal,
+        actorUserId: null,
         previousChecks: (record?.checks ?? []).map((c) => ({
           checkType: c.checkType,
           category: c.category,

@@ -65,6 +65,7 @@ interface EvaluatedSpfInclude {
 interface FoundDkimSelector {
   selector: string;
   record: string;
+  cnameTarget?: string | null;
   validKey: boolean;
   keyType: string | null;
   keyBits: number | null;
@@ -76,14 +77,18 @@ interface FoundDkimSelector {
 }
 
 interface SelectorOutcome {
-  dnsRecord: ObservedDnsRecord | null;
+  selector: string;
+  dnsRecords: ObservedDnsRecord[];
   found: FoundDkimSelector | null;
   transientError: string | null;
+  cnameTarget: string | null;
+  cnameIssue: string | null;
 }
 
 interface SelectorOutcomeSummary {
   foundSelectors: FoundDkimSelector[];
   dnsRecords: ObservedDnsRecord[];
+  cnameIssues: Array<{ selector: string; target: string; issue: string }>;
   transientErrorCount: number;
   lastError: string | null;
 }
@@ -150,6 +155,7 @@ export class DkimChecker implements DomainChecker {
     keyType: string | null;
     keyBits: number | null;
     record: string | null;
+    cnameTarget: string | null;
     detail: string;
   }> {
     const selector = rawSelector.trim().toLowerCase();
@@ -169,6 +175,7 @@ export class DkimChecker implements DomainChecker {
         keyType: null,
         keyBits: null,
         record: null,
+        cnameTarget: outcome.cnameTarget,
         detail: `DNS lookup failed (${outcome.transientError}). Could not verify selector.`,
       };
     }
@@ -181,7 +188,10 @@ export class DkimChecker implements DomainChecker {
         keyType: null,
         keyBits: null,
         record: null,
-        detail: `No DKIM public key TXT record found at ${fqdn}.`,
+        cnameTarget: outcome.cnameTarget,
+        detail: outcome.cnameIssue
+          ? `CNAME at ${fqdn} points to ${outcome.cnameTarget}, but ${outcome.cnameIssue}.`
+          : `No DKIM public key TXT record found at ${fqdn}.`,
       };
     }
     const found = outcome.found;
@@ -194,6 +204,7 @@ export class DkimChecker implements DomainChecker {
         keyType: found.keyType,
         keyBits: found.keyBits,
         record: found.record,
+        cnameTarget: found.cnameTarget ?? null,
         detail: `DKIM selector ${selector} has an empty public key (p=), which revokes it.`,
       };
     }
@@ -206,6 +217,7 @@ export class DkimChecker implements DomainChecker {
         keyType: found.keyType,
         keyBits: found.keyBits,
         record: found.record,
+        cnameTarget: found.cnameTarget ?? null,
         detail:
           found.keyNote ??
           `DKIM record found at ${fqdn}, but the public key is invalid.`,
@@ -219,7 +231,8 @@ export class DkimChecker implements DomainChecker {
       keyType: found.keyType,
       keyBits: found.keyBits,
       record: found.record,
-      detail: `Valid ${found.keyType?.toUpperCase() ?? 'DKIM'}${found.keyBits ? ` (${found.keyBits}-bit)` : ''} public key found at ${fqdn}.`,
+      cnameTarget: found.cnameTarget ?? null,
+      detail: `Valid ${found.keyType?.toUpperCase() ?? 'DKIM'}${found.keyBits ? ` (${found.keyBits}-bit)` : ''} public key found at ${fqdn}.${found.cnameTarget ? ` CNAME delegates to ${found.cnameTarget}.` : ''}`,
     };
   }
 
@@ -248,6 +261,7 @@ export class DkimChecker implements DomainChecker {
         evidence: {
           checkedSelectors: context.selectors,
           error: summary.lastError,
+          cnameIssues: summary.cnameIssues,
         },
         source: 'dns-txt-dkim',
         observedAt: context.observedAt,
@@ -339,11 +353,13 @@ export class DkimChecker implements DomainChecker {
         evaluatedIncludes: context.evaluatedIncludes,
         selectorsTruncated: context.selectorsTruncated,
         totalCandidateSelectors: context.allCandidateSelectors.length,
+        cnameIssues: summary.cnameIssues,
         foundSelectors: foundSelectors.map((item) => ({
           selector: item.selector,
           validKey: item.validKey,
           keyType: item.keyType,
           keyBits: item.keyBits,
+          cnameTarget: item.cnameTarget ?? null,
           flags: item.flags,
           revoked: item.revoked,
           hadVersionTag: item.hadVersionTag,
@@ -419,28 +435,23 @@ export class DkimChecker implements DomainChecker {
   private summarizeSelectorOutcomes(
     selectorOutcomes: SelectorOutcome[],
   ): SelectorOutcomeSummary {
-    const foundSelectors: Array<{
-      selector: string;
-      record: string;
-      validKey: boolean;
-      keyType: string | null;
-      keyBits: number | null;
-      flags: string | null;
-      revoked: boolean;
-      hadVersionTag: boolean;
-      testing: boolean;
-      keyNote: string | null;
-    }> = [];
+    const foundSelectors: FoundDkimSelector[] = [];
     const dnsRecords: ObservedDnsRecord[] = [];
+    const cnameIssues: SelectorOutcomeSummary['cnameIssues'] = [];
     let transientErrorCount = 0;
     let lastError: string | null = null;
 
     for (const outcome of selectorOutcomes) {
-      if (outcome.dnsRecord) {
-        dnsRecords.push(outcome.dnsRecord);
-      }
+      dnsRecords.push(...outcome.dnsRecords);
       if (outcome.found) {
         foundSelectors.push(outcome.found);
+      }
+      if (outcome.cnameTarget && outcome.cnameIssue) {
+        cnameIssues.push({
+          selector: outcome.selector,
+          target: outcome.cnameTarget,
+          issue: outcome.cnameIssue,
+        });
       }
       if (outcome.transientError) {
         transientErrorCount += 1;
@@ -448,7 +459,13 @@ export class DkimChecker implements DomainChecker {
       }
     }
 
-    return { foundSelectors, dnsRecords, transientErrorCount, lastError };
+    return {
+      foundSelectors,
+      dnsRecords,
+      cnameIssues,
+      transientErrorCount,
+      lastError,
+    };
   }
 
   private async lookupSelector(
@@ -456,50 +473,99 @@ export class DkimChecker implements DomainChecker {
     domain: string,
   ): Promise<SelectorOutcome> {
     const fqdn = `${selector}._domainkey.${domain}`;
+    let txtRows: string[][] = [];
+    let transientError: string | null = null;
     try {
-      const txtRows = await this.dnsResolver.resolveTxt(fqdn);
-      const txtRecords = txtRows.map((chunks) => chunks.join('').trim());
-      const dnsRecord: ObservedDnsRecord = {
-        queryName: fqdn,
+      txtRows = await this.dnsResolver.resolveTxt(fqdn);
+    } catch (error) {
+      if (!isDnsNotFoundError(error)) {
+        transientError = getDnsErrorMessage(error);
+      }
+    }
+
+    const dnsRecords: ObservedDnsRecord[] = [];
+    let cnameTarget: string | null = null;
+    let cnameIssue: string | null = null;
+    if (!transientError) {
+      try {
+        const targets = await this.dnsResolver.resolveCname(fqdn);
+        cnameTarget = targets[0]?.replace(/\.$/, '').toLowerCase() ?? null;
+        if (targets.length > 0) {
+          dnsRecords.push({
+            queryName: fqdn,
+            recordType: 'CNAME',
+            rcode: 'NOERROR',
+            answers: targets,
+            queriedAt: new Date(),
+          });
+        }
+      } catch (error) {
+        if (!isDnsNotFoundError(error)) {
+          if (txtRows.length === 0) {
+            transientError = getDnsErrorMessage(error);
+          } else {
+            cnameIssue = `the CNAME target could not be checked (${getDnsErrorMessage(error)})`;
+          }
+        }
+      }
+    }
+
+    let txtRecords = txtRows.map((chunks) => chunks.join('').trim());
+    let resolvedFromTarget = false;
+    if (txtRecords.length === 0 && cnameTarget && !transientError) {
+      try {
+        txtRows = await this.dnsResolver.resolveTxt(cnameTarget);
+        resolvedFromTarget = true;
+        txtRecords = txtRows.map((chunks) => chunks.join('').trim());
+        if (txtRecords.length === 0) {
+          cnameIssue = 'its target has no TXT records';
+        }
+      } catch (error) {
+        if (isDnsNotFoundError(error)) {
+          cnameIssue = 'its target does not resolve to TXT records';
+        } else {
+          transientError = getDnsErrorMessage(error);
+        }
+      }
+    }
+
+    if (txtRecords.length > 0) {
+      dnsRecords.push({
+        queryName: resolvedFromTarget && cnameTarget ? cnameTarget : fqdn,
         recordType: 'TXT',
         rcode: 'NOERROR',
         answers: txtRecords,
         queriedAt: new Date(),
-      };
+      });
+    }
 
-      if (txtRecords.length === 0) {
-        return { dnsRecord, found: null, transientError: null };
-      }
-
-      const keyRecord = txtRecords
-        .map((record) => ({ record, parsed: this.parseDkimTags(record) }))
-        .find(({ parsed }) => Object.hasOwn(parsed.tags, 'p'));
-
-      if (!keyRecord) {
-        return { dnsRecord, found: null, transientError: null };
-      }
-
-      const { record, parsed } = keyRecord;
-      const assessment = this.assessDkimKey(parsed);
-
+    const keyRecord = txtRecords
+      .map((record) => ({ record, parsed: this.parseDkimTags(record) }))
+      .find(({ parsed }) => Object.hasOwn(parsed.tags, 'p'));
+    if (!keyRecord) {
       return {
-        dnsRecord,
-        found: {
-          selector,
-          record,
-          ...assessment,
-        },
-        transientError: null,
-      };
-    } catch (error) {
-      return {
-        dnsRecord: null,
+        selector,
+        dnsRecords,
         found: null,
-        transientError: isDnsNotFoundError(error)
-          ? null
-          : getDnsErrorMessage(error),
+        transientError,
+        cnameTarget,
+        cnameIssue,
       };
     }
+
+    return {
+      selector,
+      dnsRecords,
+      found: {
+        selector,
+        record: keyRecord.record,
+        cnameTarget,
+        ...this.assessDkimKey(keyRecord.parsed),
+      },
+      transientError,
+      cnameTarget,
+      cnameIssue,
+    };
   }
 
   private assessDkimKey(parsed: {
