@@ -10,6 +10,7 @@ import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { AuthUser } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
+import { TypedConfirmDialog } from './typed-confirm-dialog';
 
 export interface AdminUserItem {
   id: string;
@@ -17,6 +18,7 @@ export interface AdminUserItem {
   name: string | null;
   companyName: string | null;
   role: 'USER' | 'ADMIN';
+  status?: 'ACTIVE' | 'SUSPENDED';
   emailVerifiedAt: string | null;
   lastLoginAt: string | null;
   createdAt: string;
@@ -29,6 +31,8 @@ interface AdminUserDetail {
   name: string | null;
   companyName: string | null;
   role: 'USER' | 'ADMIN';
+  status?: 'ACTIVE' | 'SUSPENDED';
+  suspendedReason?: string | null;
   emailVerifiedAt: string | null;
   lastLoginAt: string | null;
   createdAt: string;
@@ -95,6 +99,59 @@ export function AdminUsersManagement({
     enabled: Boolean(selectedUserId),
     queryFn: () =>
       apiRequest<AdminUserDetail>(`/admin/users/${selectedUserId}`),
+  });
+
+  const [suspendOpen, setSuspendOpen] = useState(false);
+  const [suspendError, setSuspendError] = useState<string | null>(null);
+  const suspendMutation = useMutation({
+    mutationFn: ({ userId, reason }: { userId: string; reason: string }) =>
+      apiRequest(`/admin/users/${userId}/suspend`, { method: 'POST', body: { reason } }),
+    onSuccess: () => {
+      setSuspendOpen(false);
+      setSuspendError(null);
+      setStatusMsg('Account suspended: sessions revoked and monitors paused.');
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
+    },
+    onError: (err: unknown) =>
+      setSuspendError(err instanceof Error ? err.message : 'Unable to suspend account.'),
+  });
+  const reactivateMutation = useMutation({
+    mutationFn: (userId: string) =>
+      apiRequest(`/admin/users/${userId}/reactivate`, { method: 'POST', body: {} }),
+    onSuccess: () => {
+      setStatusMsg('Account reactivated. Monitors stay paused until the owner re-enables them.');
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
+    },
+    onError: (err: unknown) =>
+      setStatusMsg(err instanceof Error ? err.message : 'Unable to reactivate account.'),
+  });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteUserMutation = useMutation({
+    mutationFn: ({
+      userId,
+      reason,
+      confirmEmail,
+    }: {
+      userId: string;
+      reason: string;
+      confirmEmail: string;
+    }) =>
+      apiRequest(`/admin/users/${userId}`, {
+        method: 'DELETE',
+        body: { reason, confirmEmail },
+      }),
+    onSuccess: () => {
+      setDeleteOpen(false);
+      setDeleteError(null);
+      setStatusMsg('Account erased and sessions revoked.');
+      setSelectedUserId(null);
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+    onError: (err: unknown) =>
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete account.'),
   });
 
   const revokeSessionsMutation = useMutation({
@@ -173,7 +230,7 @@ export function AdminUsersManagement({
   } else {
     usersTableBody = users.map((u) => (
       <tr key={u.id} className="hover:bg-surface-subtle">
-        <td className="whitespace-nowrap px-6 py-4 font-mono text-[12px] text-on-surface">
+        <td className="px-6 py-4 font-mono text-[12px] text-on-surface">
           <div>{u.email}</div>
           <span
             className={`mt-1 inline-flex rounded-full px-2 py-0.5 font-sans text-[10px] font-semibold uppercase ${
@@ -185,10 +242,10 @@ export function AdminUsersManagement({
             {u.emailVerifiedAt ? 'Verified' : 'Unverified'}
           </span>
         </td>
-        <td className="whitespace-nowrap px-4 py-4 text-on-surface">
+        <td className="px-4 py-4 text-on-surface">
           {u.name || '—'}
         </td>
-        <td className="whitespace-nowrap px-4 py-4">
+        <td className="px-4 py-4">
           <span
             className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${
               u.role === 'ADMIN'
@@ -198,16 +255,21 @@ export function AdminUsersManagement({
           >
             {u.role}
           </span>
+          {u.status === 'SUSPENDED' && (
+            <span className="ml-2 inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-on-error-container">
+              Suspended
+            </span>
+          )}
         </td>
-        <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
+        <td className="px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
           {u.domainCount}
         </td>
-        <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
+        <td className="px-4 py-4 text-right tabular-nums text-on-surface-muted">
           {u.lastLoginAt
             ? new Date(u.lastLoginAt).toLocaleString()
             : 'Never'}
         </td>
-        <td className="whitespace-nowrap px-6 py-4 text-right">
+        <td className="px-6 py-4 text-right">
           <Button
             size="sm"
             variant="secondary"
@@ -253,6 +315,40 @@ export function AdminUsersManagement({
         </div>
       )}
 
+      <TypedConfirmDialog
+        open={suspendOpen && Boolean(userDetailQuery.data)}
+        title={`Suspend account: ${userDetailQuery.data?.email ?? ''}`}
+        description="Blocks every sign-in method, signs the user out everywhere and pauses their monitors. Their data is kept. You can reactivate later; monitors stay paused until the owner re-enables them."
+        confirmLabel="Suspend account"
+        pending={suspendMutation.isPending}
+        error={suspendError}
+        onCancel={() => setSuspendOpen(false)}
+        onConfirm={({ reason }) =>
+          userDetailQuery.data &&
+          suspendMutation.mutate({ userId: userDetailQuery.data.id, reason })
+        }
+      />
+
+      <TypedConfirmDialog
+        open={deleteOpen && Boolean(userDetailQuery.data)}
+        title={`Delete account: ${userDetailQuery.data?.email ?? ''}`}
+        description="Anonymises the user's personal data, revokes all sessions and removes data only they can access. This cannot be undone. The last platform admin cannot be deleted."
+        confirmLabel="Delete account"
+        expectedText={userDetailQuery.data?.email}
+        expectedLabel="Type the user's email to confirm"
+        pending={deleteUserMutation.isPending}
+        error={deleteError}
+        onCancel={() => setDeleteOpen(false)}
+        onConfirm={({ reason, typed }) =>
+          userDetailQuery.data &&
+          deleteUserMutation.mutate({
+            userId: userDetailQuery.data.id,
+            reason,
+            confirmEmail: typed,
+          })
+        }
+      />
+
       {selectedUserId && (
         <Card className="space-y-4 border-primary/30 p-5">
           <div className="flex items-start justify-between gap-4">
@@ -263,6 +359,9 @@ export function AdminUsersManagement({
               {userDetailQuery.data && (
                 <p className="mt-0.5 text-[12px] text-on-surface-muted">
                   Role: {userDetailQuery.data.role} ·{' '}
+                  {userDetailQuery.data.status === 'SUSPENDED'
+                    ? `SUSPENDED${userDetailQuery.data.suspendedReason ? ` (${userDetailQuery.data.suspendedReason})` : ''} · `
+                    : ''}
                   {userDetailQuery.data.emailVerifiedAt
                     ? 'Email verified'
                     : 'Email unverified'}{' '}
@@ -300,6 +399,42 @@ export function AdminUsersManagement({
                     {revokeSessionsMutation.isPending
                       ? 'Revoking...'
                       : 'Force Sign-Out Sessions'}
+                  </Button>
+                )}
+              {userDetailQuery.data &&
+                userDetailQuery.data.id !== currentUser.id &&
+                (userDetailQuery.data.status === 'SUSPENDED' ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={reactivateMutation.isPending}
+                    onClick={() => reactivateMutation.mutate(userDetailQuery.data.id)}
+                  >
+                    {reactivateMutation.isPending ? 'Reactivating...' : 'Reactivate'}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setSuspendError(null);
+                      setSuspendOpen(true);
+                    }}
+                  >
+                    Suspend
+                  </Button>
+                ))}
+              {userDetailQuery.data &&
+                userDetailQuery.data.id !== currentUser.id && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      setDeleteError(null);
+                      setDeleteOpen(true);
+                    }}
+                  >
+                    Delete account
                   </Button>
                 )}
               <button
@@ -545,8 +680,63 @@ export function AdminUsersManagement({
 
       {/* Users Table */}
       <Card id="users-table" className="overflow-hidden p-0">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
+        <div className="min-[1100px]:hidden">
+          {usersQuery.isLoading && (
+            <p className="px-4 py-10 text-center text-on-surface-muted">Loading users...</p>
+          )}
+          {!usersQuery.isLoading && users.length === 0 && (
+            <p className="px-4 py-10 text-center text-on-surface-muted">
+              No users matched your search.
+            </p>
+          )}
+          <ul className="divide-y divide-outline-subtle">
+            {!usersQuery.isLoading &&
+              users.map((u) => (
+                <li key={u.id} className="space-y-2.5 p-4 text-[13px]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-all font-mono text-[12px] text-on-surface">{u.email}</p>
+                      {u.name && <p className="text-on-surface-muted">{u.name}</p>}
+                    </div>
+                    <Button size="sm" variant="secondary" onClick={() => setSelectedUserId(u.id)}>
+                      Inspect
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${
+                        u.role === 'ADMIN'
+                          ? 'bg-primary-container text-on-primary-container'
+                          : 'bg-surface-muted text-on-surface-subtle'
+                      }`}
+                    >
+                      {u.role}
+                    </span>
+                    {u.status === 'SUSPENDED' && (
+                      <span className="inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-on-error-container">
+                        Suspended
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                        u.emailVerifiedAt
+                          ? 'bg-pass-container text-on-pass-container'
+                          : 'bg-warn-container text-on-warn-container'
+                      }`}
+                    >
+                      {u.emailVerifiedAt ? 'Verified' : 'Unverified'}
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-on-surface-muted">
+                    {u.domainCount} domain{u.domainCount === 1 ? '' : 's'} · Last login{' '}
+                    {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'never'}
+                  </p>
+                </li>
+              ))}
+          </ul>
+        </div>
+        <div className="hidden overflow-x-auto min-[1100px]:block">
+          <table className="fit-table w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
                 <th scope="col" className="px-6 py-3">

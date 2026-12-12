@@ -120,3 +120,114 @@
     animation: none !important;
   }
 }
+
+/*
+ * Stacked tables on phones and small laptops. Add class "responsive-table" to a <table>: below 1200px each row
+ * becomes a small card and every cell shows its column header (copied into data-label by
+ * <TableLabeler />). From 1200px up it is a normal table.
+ */
+@media (max-width: 1199px) {
+  table.responsive-table,
+  table.responsive-table tbody,
+  table.responsive-table tr,
+  table.responsive-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  table.responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  table.responsive-table tbody tr {
+    padding: 0.75rem 1rem;
+  }
+
+  table.responsive-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.3rem 0;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: none;
+  }
+
+  table.responsive-table td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-on-surface-muted);
+  }
+
+  /* Cells that hold several items (e.g. domain + tag, or action buttons) wrap and right-align. */
+  table.responsive-table td > div {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  /* Loading / empty / error rows (a single cell spanning every column). */
+  table.responsive-table td:not([data-label]) {
+    display: block;
+    text-align: center;
+  }
+}
+
+/*
+ * (fit-table = same rules, but card lists take over below 1024px instead of stacking.)
+ * Keep wide tables inside the page without a sideways scroll: long unbroken values (domains,
+ * emails) may break, short numeric/date cells only wrap at spaces, status badges may wrap, and
+ * the action column never splits a word.
+ */
+table.responsive-table td,
+table.responsive-table th,
+table.fit-table td,
+table.fit-table th {
+  overflow-wrap: anywhere;
+}
+
+table.responsive-table td.tabular-nums,
+table.fit-table td.tabular-nums,
+table.responsive-table td[data-short],
+table.fit-table td[data-short],
+table.responsive-table th,
+table.fit-table th {
+  overflow-wrap: normal;
+}
+
+@media (min-width: 1100px) {
+  table.fit-table td:first-child {
+    min-width: 10rem;
+  }
+}
+
+table.responsive-table output,
+table.fit-table output {
+  white-space: normal;
+}
+
+@media (min-width: 1100px) {
+  table.fit-table td:last-child,
+  table.fit-table th:last-child {
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1200px) {
+  table.responsive-table td:last-child,
+  table.responsive-table th:last-child {
+    white-space: nowrap;
+  }
+}

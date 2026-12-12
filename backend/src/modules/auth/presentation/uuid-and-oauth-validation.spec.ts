@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AllExceptionsFilter } from '../../../common/filters/all-exceptions.filter';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { QueueHealthService } from '../../../infrastructure/queue/queue-health.service';
 import { AdminService } from '../../admin/application/admin.service';
 import { AdminController } from '../../admin/presentation/admin.controller';
@@ -94,6 +95,14 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
         { provide: GetPublicScanReportUseCase, useValue: {} },
         { provide: RevokePublicScanAccessUseCase, useValue: {} },
         { provide: AuthService, useValue: {} },
+        {
+          provide: RateLimitService,
+          useValue: {
+            consume: jest
+              .fn()
+              .mockResolvedValue({ allowed: true, retryAfterSeconds: 0 }),
+          },
+        },
         {
           provide: ConfigService,
           useValue: { get: jest.fn((_k: string, d?: unknown) => d) },

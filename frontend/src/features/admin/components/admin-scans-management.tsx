@@ -1,7 +1,7 @@
 'use client';
 
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   ChevronDown,
@@ -103,10 +103,19 @@ function ScanDetailDrawer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [scanId, onClose]);
 
+  const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: ['admin-scan-detail', scanId],
     enabled: Boolean(scanId),
     queryFn: () => apiRequest<AdminScanDetail>(`/admin/scans/${scanId}`),
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: () => apiRequest(`/admin/scans/${scanId}/retry`, { method: 'POST', body: {} }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-scan-detail', scanId] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-scans'] });
+    },
   });
 
   if (!scanId) return null;
@@ -170,7 +179,7 @@ function ScanDetailDrawer({
             <>
               <section
                 aria-label="Score summary"
-                className="grid grid-cols-3 gap-3"
+                className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3"
               >
                 <div className="flex flex-col gap-1 rounded border border-outline-subtle bg-surface-subtle p-3">
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
@@ -265,6 +274,29 @@ function ScanDetailDrawer({
                     <p className="font-mono text-[12px] text-on-error-container">
                       {summariseFailureReason(detail.failureReason)}
                     </p>
+                    {detail.status === 'FAILED' && (
+                      <div className="mt-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={retryMutation.isPending || retryMutation.isSuccess}
+                          onClick={() => retryMutation.mutate()}
+                        >
+                          {retryMutation.isSuccess
+                            ? 'Re-queued'
+                            : retryMutation.isPending
+                              ? 'Queuing...'
+                              : 'Retry scan'}
+                        </Button>
+                        {retryMutation.isError && (
+                          <p role="alert" className="mt-1 text-[12px] text-error">
+                            {retryMutation.error instanceof Error
+                              ? retryMutation.error.message
+                              : 'Retry failed.'}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </section>
               )}
@@ -403,10 +435,10 @@ export function AdminScansManagement() {
             isSelected ? 'bg-primary-container/60' : 'hover:bg-surface-subtle'
           }
         >
-          <td className="whitespace-nowrap px-5 py-3.5 font-mono text-[13px] font-semibold text-on-surface">
+          <td className="px-5 py-3.5 font-mono text-[13px] font-semibold text-on-surface">
             {scan.domain}
           </td>
-          <td className="whitespace-nowrap px-4 py-3.5">
+          <td className="px-4 py-3.5">
             {scan.isAnonymous ? (
               <span className="inline-flex items-center rounded-full bg-unassessed-container px-2.5 py-0.5 text-[11px] font-semibold text-on-unassessed-container">
                 Anonymous
@@ -417,23 +449,23 @@ export function AdminScansManagement() {
               </span>
             )}
           </td>
-          <td className="whitespace-nowrap px-4 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
+          <td className="px-4 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
             {scan.scoreTotal !== null
               ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
               : '—'}
           </td>
-          <td className="whitespace-nowrap px-4 py-3.5">
+          <td className="px-4 py-3.5">
             <StatusBadge status={scan.status} />
           </td>
-          <td className="whitespace-nowrap px-4 py-3.5">
+          <td className="px-4 py-3.5">
             <span className="inline-flex items-center rounded bg-surface-muted px-2 py-0.5 font-mono text-[12px] text-on-surface-subtle">
               {scan.rulesVersion}
             </span>
           </td>
-          <td className="whitespace-nowrap px-4 py-3.5 font-mono text-[12px] tabular-nums text-on-surface-muted">
+          <td className="px-4 py-3.5 font-mono text-[12px] tabular-nums text-on-surface-muted">
             {formatDateTime(scan.createdAt)}
           </td>
-          <td className="whitespace-nowrap px-5 py-3.5 text-right">
+          <td className="px-5 py-3.5 text-right">
             <button
               type="button"
               onClick={() => setSelectedScanId(scan.scanId)}
@@ -569,7 +601,7 @@ export function AdminScansManagement() {
 
       <Card className="overflow-hidden p-0">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
+          <table className="responsive-table w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-outline-subtle bg-surface-subtle">
                 <th

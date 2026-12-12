@@ -9,6 +9,7 @@ import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DownloadButton } from '@/features/reports/components/download-button';
 import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -26,6 +27,7 @@ interface FixPlanStep {
   recommendedValue: string | null;
   ttl: string | null;
   copyValue: string | null;
+  providerInstructions?: string[];
   userConfirmed: boolean;
   technicallyVerified: boolean;
   requiresRescan: boolean;
@@ -39,7 +41,18 @@ interface FixPlanStep {
   }>;
 }
 
+interface DnsProviderInfo {
+  selected: string;
+  selectedLabel: string;
+  detected: string;
+  detectedLabel: string;
+  detectionReason: string;
+  overridden: boolean;
+  options: Array<{ id: string; label: string }>;
+}
+
 interface FixPlanView {
+  dnsProvider?: DnsProviderInfo | null;
   id: string;
   scanId: string;
   domain: string;
@@ -55,16 +68,20 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   const [rescanErr, setRescanErr] = useState<string | null>(null);
   const [stepStatusMsg, setStepStatusMsg] = useState<string | null>(null);
   const [stepErr, setStepErr] = useState<string | null>(null);
+  // null = use the provider detected from the domain's nameservers.
+  const [providerOverride, setProviderOverride] = useState<string | null>(null);
   const rescanMutation = useCreateUserScanMutation(userId);
+  const providerQuery = providerOverride ? `?provider=${encodeURIComponent(providerOverride)}` : '';
 
   const planQuery = useQuery({
-    queryKey: ['fix-plan', scanId],
+    queryKey: ['fix-plan', scanId, providerOverride],
+    placeholderData: (previous) => previous,
     queryFn: async () => {
       try {
-        return await apiRequest<FixPlanView>(`/fix-plans/by-scan/${scanId}`);
+        return await apiRequest<FixPlanView>(`/fix-plans/by-scan/${scanId}${providerQuery}`);
       } catch (err: unknown) {
         if (err instanceof ApiError && err.statusCode === 404) {
-          return apiRequest<FixPlanView>(`/fix-plans/from-scan/${scanId}`, {
+          return apiRequest<FixPlanView>(`/fix-plans/from-scan/${scanId}${providerQuery}`, {
             method: 'POST',
           });
         }
@@ -253,6 +270,19 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
               </details>
             )}
 
+            {step.providerInstructions && step.providerInstructions.length > 0 && (
+              <details className="mt-4 rounded-lg border border-outline-subtle p-3" open>
+                <summary className="cursor-pointer text-[12px] font-semibold text-on-surface">
+                  How to do this in {plan?.dnsProvider?.selectedLabel ?? 'your DNS provider'}
+                </summary>
+                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[13px] text-on-surface-subtle">
+                  {step.providerInstructions.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ol>
+              </details>
+            )}
+
             {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
               <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[12px] sm:grid-cols-2">
                 {step.recordType && (
@@ -412,6 +442,55 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
           automatically. Run a new real scan to technically verify fixes.
         </span>
       </div>
+
+      {plan?.dnsProvider && plan.steps.length > 0 && (
+        <Card>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="max-w-xl">
+              <label
+                htmlFor="dns-provider"
+                className="text-[13px] font-semibold text-on-surface"
+              >
+                Where is your DNS managed?
+              </label>
+              <select
+                id="dns-provider"
+                value={providerOverride ?? plan.dnsProvider.selected}
+                onChange={(e) =>
+                  setProviderOverride(
+                    e.target.value === plan.dnsProvider?.detected ? null : e.target.value,
+                  )
+                }
+                className="mt-1.5 block w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[14px] text-on-surface"
+              >
+                {plan.dnsProvider.options.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                    {o.id === plan.dnsProvider?.detected && o.id !== 'generic' ? ' (detected)' : ''}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[12px] text-on-surface-muted">
+                {plan.dnsProvider.overridden
+                  ? `You chose ${plan.dnsProvider.selectedLabel}. We detected ${plan.dnsProvider.detectedLabel}.`
+                  : plan.dnsProvider.detectionReason}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              {(['TXT', 'CSV', 'JSON'] as const).map((format) => (
+                <DownloadButton
+                  key={format}
+                  path={`/fix-plans/by-scan/${encodeURIComponent(scanId)}/fix-pack?format=${format}${
+                    providerOverride ? `&provider=${encodeURIComponent(providerOverride)}` : ''
+                  }`}
+                  fallbackFileName={`fix-pack-${plan.domain}.${format.toLowerCase()}`}
+                  label={`Fix pack (${format})`}
+                />
+              ))}
+            </div>
+          </div>
+        </Card>
+      )}
 
       {plan && plan.steps.length > 0 && <EmailFixesCard scanId={scanId} />}
 

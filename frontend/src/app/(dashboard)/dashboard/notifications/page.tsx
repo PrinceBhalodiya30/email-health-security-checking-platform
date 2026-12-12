@@ -305,7 +305,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[28px] font-bold text-on-surface">Alerts</h1>
+          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">Alerts</h1>
           <p className="mt-1 text-[14px] text-on-surface-subtle">
             Security change alerts and email delivery history for your workspace.
           </p>
@@ -614,7 +614,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
         >
           <Card className="p-0 overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-[13px]">
+              <table className="responsive-table w-full text-left text-[13px]">
                 <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
                   <tr>
                     <th className="px-5 py-3">Subject</th>

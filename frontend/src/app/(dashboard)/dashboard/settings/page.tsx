@@ -192,7 +192,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-[28px] font-bold text-on-surface">
+        <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
           Account Settings
         </h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">

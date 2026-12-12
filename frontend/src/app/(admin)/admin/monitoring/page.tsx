@@ -190,7 +190,7 @@ function AdminMonitoringContent() {
       {/* Monitored Domains Table */}
       <Card className="overflow-hidden p-0">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
+          <table className="responsive-table w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
                 <th scope="col" className="px-6 py-3">
@@ -246,17 +246,17 @@ function AdminMonitoringContent() {
                         {m.currentScore ?? '—'} ({m.currentGrade ?? '—'})
                       </p>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-4 text-on-surface-subtle">
+                    <td className="px-4 py-4 text-on-surface-subtle">
                       {m.ownerEmail}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-4">
+                    <td className="px-4 py-4">
                       <StatusBadge status={m.active ? 'PASS' : 'SKIPPED'} />
                       <span className="ml-2 font-mono text-[11px] text-on-surface-muted">
                         {m.lastState}
                       </span>
                     </td>
                     <td
-                      className={`whitespace-nowrap px-4 py-4 text-right font-mono tabular-nums ${
+                      className={`px-4 py-4 text-right font-mono tabular-nums ${
                         m.consecutiveFailures > 0
                           ? 'font-bold text-error'
                           : 'text-on-surface-muted'
@@ -264,12 +264,12 @@ function AdminMonitoringContent() {
                     >
                       {m.consecutiveFailures}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-4 text-right text-[12px] tabular-nums text-on-surface-muted">
+                    <td className="px-4 py-4 text-right text-[12px] tabular-nums text-on-surface-muted">
                       {m.lastScannedAt
                         ? new Date(m.lastScannedAt).toLocaleString()
                         : 'Never'}
                     </td>
-                    <td className="whitespace-nowrap px-6 py-4 text-right text-[12px] tabular-nums text-on-surface-muted">
+                    <td className="px-6 py-4 text-right text-[12px] tabular-nums text-on-surface-muted">
                       {m.nextScanAt
                         ? new Date(m.nextScanAt).toLocaleString()
                         : '—'}

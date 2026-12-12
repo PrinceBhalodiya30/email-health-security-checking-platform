@@ -9,7 +9,8 @@ export const REDACTED = '[REDACTED]';
 
 const SENSITIVE_KEY =
   /(token|secret|password|passwd|authorization|cookie|webhook|api[_-]?key|credential|signature|encrypted|otp|private[_-]?key)/i;
-const EMAIL = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+const EMAIL =
+  /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 const URL_WITH_PATH = /(https?:\/\/[^\s/?#"']+)[^\s"']*/gi;
 const LONG_TOKEN = /\b[A-Za-z0-9_-]{32,}\b/g;
 const MAX_DEPTH = 8;

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -48,6 +48,24 @@ function WorkspaceTeamContent() {
   const [error, setError] = useState<string | null>(null);
   const [memberNotice, setMemberNotice] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  useEffect(() => {
+    if (!memberNotice) return;
+    const timer = setTimeout(() => setMemberNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [memberNotice]);
+
+  useEffect(() => {
+    if (!memberError) return;
+    const timer = setTimeout(() => setMemberError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [memberError]);
   const [pendingRoleChange, setPendingRoleChange] = useState<{
     userId: string;
     email: string;
@@ -209,7 +227,7 @@ function WorkspaceTeamContent() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-[28px] font-bold text-on-surface">
+        <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
           {workspaceQuery.data?.name ?? 'Workspace'} team
         </h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">Manage members and pending invitations.</p>

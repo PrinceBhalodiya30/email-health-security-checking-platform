@@ -675,7 +675,7 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
     );
 
     const dmarcRows = mapCheckEvidence('DMARC', {
-      pctTagIgnored: true,
+      pct: 10,
       reportingAuthorisation: [
         {
           externalDomain: 'ondmarc.com',
@@ -687,7 +687,10 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
     });
     expect(dmarcRows).toEqual(
       expect.arrayContaining([
-        { label: 'Percentage tag', value: 'ignored under RFC 9989' },
+        expect.objectContaining({
+          label: 'Percentage of mail (pct)',
+          value: expect.stringContaining('10%'),
+        }),
         expect.objectContaining({
           label: 'Report authorisation: ondmarc.com',
         }),

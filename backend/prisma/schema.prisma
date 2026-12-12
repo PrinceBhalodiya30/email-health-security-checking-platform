@@ -1124,6 +1124,9 @@ model users {
   updated_at                                           DateTime                    @default(now()) @db.Timestamptz(6)
   deleted_at                                           DateTime?                   @db.Timestamptz(6)
   google_sub                                           String?                     @unique
+  status                                               user_status                 @default(ACTIVE)
+  suspended_at                                         DateTime?                   @db.Timestamptz(6)
+  suspended_reason                                     String?
   active_workspace_id                                  String?
   alerts_alerts_acknowledged_by_user_idTousers         alerts[]                    @relation("alerts_acknowledged_by_user_idTousers")
   alerts_alerts_resolved_by_user_idTousers             alerts[]                    @relation("alerts_resolved_by_user_idTousers")
@@ -1525,6 +1528,11 @@ enum test_email_status {
 enum user_role {
   USER
   ADMIN
+}
+
+enum user_status {
+  ACTIVE
+  SUSPENDED
 }
 
 enum verify_method {

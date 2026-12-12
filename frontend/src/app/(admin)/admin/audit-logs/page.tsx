@@ -156,7 +156,7 @@ function AuditLogsContent() {
       {/* Security Audit Table */}
       <Card className="overflow-hidden p-0">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
+          <table className="responsive-table w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
                 <th scope="col" className="px-6 py-3">
@@ -204,7 +204,7 @@ function AuditLogsContent() {
                   return (
                     <Fragment key={a.id}>
                       <tr className="hover:bg-surface-subtle">
-                        <td className="whitespace-nowrap px-6 py-4">
+                        <td className="px-6 py-4">
                           <span
                             title={a.action}
                             className="inline-flex rounded bg-surface-muted px-2.5 py-1 text-[12px] font-semibold text-on-surface"
@@ -212,7 +212,7 @@ function AuditLogsContent() {
                             {formatAuditAction(a.action)}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-4 font-mono text-[12px] text-on-surface-subtle">
+                        <td className="px-4 py-4 font-mono text-[12px] text-on-surface-subtle">
                           <span>{a.entityType}</span>
                           {a.entityId && (
                             <span className="ml-1.5 text-on-surface-muted">
@@ -220,13 +220,13 @@ function AuditLogsContent() {
                             </span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-4 font-mono text-[12px] text-on-surface">
+                        <td className="px-4 py-4 font-mono text-[12px] text-on-surface">
                           {a.actorEmail ?? 'System'}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums text-on-surface-muted">
+                        <td className="px-4 py-4 text-right tabular-nums text-on-surface-muted">
                           {new Date(a.createdAt).toLocaleString()}
                         </td>
-                        <td className="whitespace-nowrap px-6 py-4 text-right">
+                        <td className="px-6 py-4 text-right">
                           {hasDiff ? (
                             <button
                               type="button"

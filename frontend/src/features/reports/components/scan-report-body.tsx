@@ -24,6 +24,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';
+import { DownloadButton } from '@/features/reports/components/download-button';
 import { CHECK_METADATA_BY_TYPE } from '@/lib/constants/checks';
 import {
   buildPlainEnglishSummary,
@@ -1479,8 +1480,11 @@ export function ScanReportBody({
   scanToken,
   actions,
   readOnly = false,
+  pdfPath,
 }: Readonly<{
   report: PublicScanReportResponse;
+  /** API path of the server-generated PDF for this report (omitted when unavailable). */
+  pdfPath?: string;
   enteredDomain?: string | null;
   scanToken?: string | null;
   actions?: ReactNode;
@@ -1723,9 +1727,17 @@ export function ScanReportBody({
                 <span>{copiedFixes ? 'Copied' : 'Copy Fixes'}</span>
               </Button>
             )}
+            {pdfPath && report.status !== 'FAILED' && (
+              <DownloadButton
+                path={pdfPath}
+                fallbackFileName={`email-health-${report.domain}.pdf`}
+                label="Download PDF"
+                scanToken={scanToken}
+              />
+            )}
             <Button variant="secondary" size="sm" onClick={() => window.print()}>
               <Printer className="h-4 w-4" aria-hidden="true" />
-              <span>Print / PDF</span>
+              <span>Print</span>
             </Button>
             {actions}
           </div>

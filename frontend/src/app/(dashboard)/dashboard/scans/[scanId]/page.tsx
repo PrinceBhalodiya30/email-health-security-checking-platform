@@ -59,6 +59,7 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
   return (
     <ScanReportBody
       report={reportQuery.data}
+      pdfPath={`/scans/${encodeURIComponent(scanId)}/report.pdf`}
       actions={
         <>
           <Link

@@ -117,7 +117,7 @@ function DashboardKpiCards({
   alertsHaveError: boolean;
 }>) {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       <Card>
         <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
           Managed Domains
@@ -237,7 +237,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-[28px] font-bold text-on-surface">
+          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
             Workspace Overview
           </h1>
           <p className="mt-1 text-[14px] text-on-surface-subtle">
@@ -424,27 +424,27 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           />
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+          <table className="responsive-table w-full text-left text-[13px]">
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
               <tr>
-                <th className="px-5 py-3">Domain</th>
-                <th className="px-5 py-3">Verification</th>
-                <th className="px-5 py-3">Score / Grade</th>
-                <th className="px-5 py-3">Trend</th>
-                <th className="px-5 py-3 text-right">Details</th>
+                <th className="px-3 py-3 sm:px-5">Domain</th>
+                <th className="px-3 py-3 sm:px-5">Verification</th>
+                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
+                <th className="px-3 py-3 sm:px-5">Trend</th>
+                <th className="px-3 py-3 sm:px-5 text-right">Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">
               {domainsQuery.isLoading && (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+                  <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-on-surface-muted">
                     Loading domains...
                   </td>
                 </tr>
               )}
               {domainsQuery.error && (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-error">
+                  <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-error">
                     {domainsQuery.error instanceof Error
                       ? domainsQuery.error.message
                       : 'Unable to load domains.'}
@@ -455,7 +455,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 !domainsQuery.error &&
                 domains.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+                    <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-on-surface-muted">
                       No managed domains yet. Add one from Manage Domains.
                     </td>
                   </tr>
@@ -465,7 +465,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 domains.length > 0 &&
                 visibleDomains.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+                    <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-on-surface-muted">
                       <p className="font-medium text-on-surface">
                         No domains match your filters.
                       </p>
@@ -481,26 +481,26 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 )}
               {visibleDomains.map((dom) => (
                 <tr key={dom.id} className="hover:bg-surface-subtle/60">
-                  <td className="px-5 py-3 font-mono font-semibold text-on-surface">
+                  <td className="px-3 py-3 sm:px-5 font-mono font-semibold text-on-surface">
                     {dom.name}
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-3 py-3 sm:px-5">
                     <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />
                     <span className="ml-2 text-[12px] text-on-surface-subtle">
                       {dom.isVerified ? 'Verified' : 'Not verified'}
                     </span>
                   </td>
-                  <td className="px-5 py-3 font-mono text-[12px] tabular-nums">
+                  <td className="px-3 py-3 sm:px-5 font-mono text-[12px] tabular-nums">
                     {dom.currentScore !== null
                       ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
                       : '—'}
                   </td>
-                  <td className="px-5 py-3 text-primary">
+                  <td className="px-3 py-3 sm:px-5 text-primary">
                     <ScoreSparkline
                       scores={(dom.scoreTrend ?? []).map((p) => p.score)}
                     />
                   </td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="px-3 py-3 sm:px-5 text-right">
                     <Link
                       href={`/dashboard/domains/${dom.id}`}
                       className={getButtonClassName('secondary', 'sm')}
@@ -535,15 +535,77 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           </Link>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+        <div className="min-[1100px]:hidden">
+          {recentScansQuery.isLoading && (
+            <p className="px-4 py-8 text-center text-on-surface-muted">
+              Loading recent scans...
+            </p>
+          )}
+          {recentScansQuery.error && (
+            <p className="px-4 py-8 text-center text-error">
+              {recentScansQuery.error instanceof Error
+                ? recentScansQuery.error.message
+                : 'Unable to load recent scans.'}
+            </p>
+          )}
+          {!recentScansQuery.isLoading &&
+            !recentScansQuery.error &&
+            recentScans.length === 0 && (
+              <p className="px-4 py-8 text-center text-on-surface-muted">
+                No claimed scans yet. Run a scan above to get started.
+              </p>
+            )}
+          {!recentScansQuery.isLoading && !recentScansQuery.error && (
+            <ul className="divide-y divide-outline-subtle">
+              {recentScans.map((scan) => (
+                <li key={scan.scanId} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="min-w-0 break-all font-mono text-[13px] font-semibold text-on-surface">
+                      {scan.domain}
+                    </span>
+                    <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-on-surface">
+                      {scan.scoreTotal !== null
+                        ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <StatusBadge status={getScanStatusBadge(scan.status)} />
+                    <span className="text-[12px] text-on-surface-muted">
+                      {new Date(scan.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Link
+                      href={`/dashboard/scans/${scan.scanId}`}
+                      className={getButtonClassName('secondary', 'sm')}
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>View Report</span>
+                    </Link>
+                    <Link
+                      href={`/dashboard/fix-wizard/${scan.scanId}`}
+                      className={getButtonClassName('secondary', 'sm')}
+                    >
+                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Fix Wizard</span>
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="hidden overflow-x-auto min-[1100px]:block">
+          <table className="fit-table w-full text-left text-[13px]">
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
               <tr>
-                <th className="px-5 py-3">Domain</th>
-                <th className="px-5 py-3">Score / Grade</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Date</th>
-                <th className="px-5 py-3 text-right">Actions</th>
+                <th className="px-3 py-3 sm:px-5">Domain</th>
+                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
+                <th className="px-3 py-3 sm:px-5">Status</th>
+                <th className="px-3 py-3 sm:px-5">Date</th>
+                <th className="px-3 py-3 sm:px-5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">
@@ -551,7 +613,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 <tr>
                   <td
                     colSpan={5}
-                    className="px-5 py-8 text-center text-on-surface-muted"
+                    className="px-3 py-8 sm:px-5 text-center text-on-surface-muted"
                   >
                     Loading recent scans...
                   </td>
@@ -559,7 +621,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
               )}
               {recentScansQuery.error && (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-error">
+                  <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-error">
                     {recentScansQuery.error instanceof Error
                       ? recentScansQuery.error.message
                       : 'Unable to load recent scans.'}
@@ -572,7 +634,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                   <tr>
                     <td
                       colSpan={5}
-                      className="px-5 py-8 text-center text-on-surface-muted"
+                      className="px-3 py-8 sm:px-5 text-center text-on-surface-muted"
                     >
                       No claimed scans yet. Run a scan above to get started.
                     </td>
@@ -582,10 +644,10 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 !recentScansQuery.error &&
                 recentScans.map((scan) => (
                   <tr key={scan.scanId} className="hover:bg-surface-subtle/60">
-                    <td className="px-5 py-3.5 font-mono font-semibold text-on-surface">
+                    <td className="px-3 py-3.5 sm:px-5 font-mono font-semibold text-on-surface">
                       {scan.domain}
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-3 py-3.5 sm:px-5">
                       {scan.scoreTotal !== null ? (
                         <span className="font-mono font-semibold">
                           {scan.scoreTotal}/100 ({scan.grade ?? '—'})
@@ -594,14 +656,14 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                         <span className="text-on-surface-muted">—</span>
                       )}
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-3 py-3.5 sm:px-5">
                       <StatusBadge status={getScanStatusBadge(scan.status)} />
                     </td>
-                    <td className="px-5 py-3.5 text-on-surface-muted">
+                    <td className="px-3 py-3.5 sm:px-5 text-on-surface-muted">
                       {new Date(scan.createdAt).toLocaleString()}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-2">
+                    <td className="px-3 py-3.5 sm:px-5 text-right">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-2">
                         <Link
                           href={`/dashboard/scans/${scan.scanId}`}
                           className={getButtonClassName('secondary', 'sm')}

@@ -4,8 +4,13 @@ import {
   Activity,
   BellRing,
   Cpu,
+  Globe,
+  Mail,
+  ShieldQuestion,
   Loader2,
   LogOut,
+  Menu,
+  X,
   Radar,
   ShieldAlert,
   ShieldCheck,
@@ -14,7 +19,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ReactNode, Suspense, useEffect } from 'react';
+import { ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ThemeSelector } from '@/components/theme/theme-provider';
 import { CurrentUserContext } from '@/features/auth/current-user';
@@ -47,6 +52,24 @@ function AdminSidebarNav() {
       active: pathname === '/admin/users',
     },
     {
+      href: '/admin/domains',
+      label: 'Domains',
+      icon: Globe,
+      active: pathname === '/admin/domains',
+    },
+    {
+      href: '/admin/notifications',
+      label: 'Notification Delivery',
+      icon: Mail,
+      active: pathname === '/admin/notifications',
+    },
+    {
+      href: '/admin/dmarc',
+      label: 'DMARC Reports',
+      icon: ShieldQuestion,
+      active: pathname === '/admin/dmarc',
+    },
+    {
       href: '/admin/monitoring',
       label: 'Monitoring',
       icon: BellRing,
@@ -66,7 +89,7 @@ function AdminSidebarNav() {
     },
     {
       href: '/admin/system',
-      label: 'Queue Health',
+      label: 'System & Queues',
       icon: Cpu,
       active: pathname === '/admin/system',
     },
@@ -105,6 +128,9 @@ const ADMIN_TITLES: Record<string, string> = {
   '/admin/scans': 'Domain Scans',
   '/admin/system': 'System & Queue Health',
   '/admin/users': 'Users & Platform Roles',
+  '/admin/domains': 'Domains',
+  '/admin/notifications': 'Notification Delivery',
+  '/admin/dmarc': 'DMARC Reports',
 };
 
 export function AdminShell({
@@ -117,6 +143,25 @@ export function AdminShell({
   const title = ADMIN_TITLES[pathname.replace(/\/$/, '')] ?? 'Admin';
   const { data: user, isLoading, isError } = useAuthSession();
   const logout = useLogoutMutation();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+
+  // Close the mobile menu after navigating.
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        mobileToggleRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -142,8 +187,8 @@ export function AdminShell({
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
       {/* Left Sidebar (256px) */}
-      <aside className="flex w-full shrink-0 flex-col justify-between border-b border-outline-subtle bg-surface p-5 lg:h-full lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-r">
-        <div className="flex flex-col gap-6">
+      <aside className="flex w-full shrink-0 flex-col justify-between border-b border-outline-subtle bg-surface p-4 lg:h-full lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-5">
+        <div className="flex flex-col gap-4 lg:gap-6">
           <div className="flex flex-col gap-2 px-1">
             <div className="flex items-center justify-between gap-2">
               <Link
@@ -157,37 +202,57 @@ export function AdminShell({
                   DomainPulse
                 </span>
               </Link>
-              <ThemeSelector />
+              <div className="flex items-center gap-2">
+                <ThemeSelector />
+                <button
+                  ref={mobileToggleRef}
+                  type="button"
+                  aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                  aria-expanded={mobileOpen}
+                  aria-controls="admin-sidebar-nav"
+                  onClick={() => setMobileOpen((prev) => !prev)}
+                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-outline-subtle text-on-surface hover:bg-surface-muted lg:hidden"
+                >
+                  {mobileOpen ? (
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <Menu className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
             <span className="inline-flex self-start rounded bg-on-surface px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-surface">
               PLATFORM ADMIN
             </span>
           </div>
 
-          <Suspense fallback={<div className="h-40" />}>
-            <AdminSidebarNav />
-          </Suspense>
+          <div id="admin-sidebar-nav" className={cn('lg:block', mobileOpen ? 'block' : 'hidden')}>
+            <Suspense fallback={<div className="h-40" />}>
+              <AdminSidebarNav />
+            </Suspense>
+          </div>
         </div>
       </aside>
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
         <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-outline-subtle bg-surface/95 px-4 backdrop-blur sm:px-8">
-          <h1 className="font-display text-[18px] font-semibold text-on-surface">
+          <h1 className="min-w-0 truncate font-display text-[16px] font-semibold text-on-surface sm:text-[18px]">
             {title}
           </h1>
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
             <span className="hidden font-mono text-[12px] text-on-surface-subtle sm:inline">
               {user.email}
             </span>
             <Button
               variant="secondary"
               size="sm"
+              aria-label="Sign out"
               onClick={() => logout.mutate()}
               disabled={logout.isPending}
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Sign Out</span>
+              <span className="hidden sm:inline">Sign Out</span>
             </Button>
           </div>
         </header>

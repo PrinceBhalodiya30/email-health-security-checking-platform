@@ -177,6 +177,7 @@ export function PublicScanReportView({
         report={report}
         enteredDomain={enteredDomain}
         scanToken={token ?? null}
+        pdfPath={`/public/scans/${encodeURIComponent(report.scanId)}/report.pdf`}
         actions={
           <>
             <Button

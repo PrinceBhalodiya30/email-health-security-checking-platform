@@ -11,6 +11,8 @@ import {
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { PlatformRoleGuard } from '../../auth/presentation/guards/platform-role.guard';
 import { AdminService } from '../application/admin.service';
+import { AdminOperationsService } from '../application/admin-operations.service';
+import { AdminOperationsController } from './admin-operations.controller';
 import { AdminController } from './admin.controller';
 
 describe('AdminController authorization boundary (401 / 403)', () => {
@@ -33,9 +35,10 @@ describe('AdminController authorization boundary (401 / 403)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [AdminController],
+      controllers: [AdminController, AdminOperationsController],
       providers: [
         { provide: AdminService, useValue: adminServiceMock },
+        { provide: AdminOperationsService, useValue: {} },
         { provide: AuthService, useValue: authServiceMock },
         AuthGuard,
         CsrfGuard,
@@ -58,7 +61,7 @@ describe('AdminController authorization boundary (401 / 403)', () => {
 
   const sampleUuid = '11111111-1111-4111-8111-111111111111';
   const routes: Array<{
-    method: 'get' | 'post' | 'patch';
+    method: 'get' | 'post' | 'patch' | 'delete';
     path: string;
     body?: Record<string, unknown>;
   }> = [
@@ -81,6 +84,44 @@ describe('AdminController authorization boundary (401 / 403)', () => {
     { method: 'get', path: '/admin/system/queues' },
     { method: 'get', path: '/admin/monitoring' },
     { method: 'get', path: '/admin/abuse' },
+    { method: 'get', path: `/admin/users/${sampleUuid}/activity` },
+    {
+      method: 'delete',
+      path: `/admin/users/${sampleUuid}`,
+      body: { reason: 'abuse report', confirmEmail: 'a@example.com' },
+    },
+    {
+      method: 'post',
+      path: `/admin/users/${sampleUuid}/suspend`,
+      body: { reason: 'abuse report' },
+    },
+    { method: 'post', path: `/admin/users/${sampleUuid}/reactivate`, body: {} },
+    { method: 'get', path: '/admin/domains' },
+    { method: 'get', path: `/admin/domains/${sampleUuid}` },
+    {
+      method: 'delete',
+      path: `/admin/domains/${sampleUuid}`,
+      body: { reason: 'abuse report', confirmDomain: 'example.com' },
+    },
+    {
+      method: 'post',
+      path: `/admin/domains/${sampleUuid}/suspend-monitoring`,
+      body: { reason: 'abuse report' },
+    },
+    {
+      method: 'post',
+      path: `/admin/domains/${sampleUuid}/revoke-verification`,
+      body: { reason: 'abuse report' },
+    },
+    { method: 'post', path: `/admin/scans/${sampleUuid}/retry`, body: {} },
+    { method: 'get', path: '/admin/system/queue-performance' },
+    { method: 'post', path: '/admin/system/queues/monitoring/jobs/1/retry' },
+    { method: 'get', path: '/admin/system/health' },
+    { method: 'get', path: '/admin/notifications/logs' },
+    { method: 'post', path: `/admin/notifications/logs/${sampleUuid}/retry` },
+    { method: 'get', path: '/admin/dmarc/stats' },
+    { method: 'get', path: '/admin/dmarc/imports' },
+    { method: 'post', path: `/admin/dmarc/imports/${sampleUuid}/retry` },
   ];
 
   it.each(routes)(

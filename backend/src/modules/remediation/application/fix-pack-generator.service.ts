@@ -123,7 +123,14 @@ export class FixPackGeneratorService {
       if (step.recordText) {
         lines.push(`Suggested Record: ${step.recordText}`);
       }
-      lines.push(`Instructions: ${step.instructions.join(' ')}`, '');
+      lines.push(`Instructions: ${step.instructions.join(' ')}`);
+      if (step.providerInstructions && step.providerInstructions.length > 0) {
+        lines.push('DNS provider steps:');
+        step.providerInstructions.forEach((line, i) =>
+          lines.push(`  ${i + 1}. ${line}`),
+        );
+      }
+      lines.push('');
     }
 
     return Buffer.from(lines.join('\n'), 'utf8');

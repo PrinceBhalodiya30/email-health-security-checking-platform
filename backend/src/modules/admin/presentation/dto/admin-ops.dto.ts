@@ -199,6 +199,26 @@ export class AdminDeleteDomainDto {
   confirmDomain!: string;
 }
 
+/** Optional note when lifting a suspension. */
+export class AdminReactivateDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(240)
+  reason?: string;
+}
+
+/** Mandatory written reason for abuse actions (audited). */
+export class AdminReasonDto {
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(5)
+  @MaxLength(240)
+  reason!: string;
+}
+
 export class AdminRetryDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -290,19 +310,30 @@ export class AdminDmarcWindowQueryDto {
 
 export class AdminDmarcImportsQueryDto extends AdminDateRangeDto {
   @ApiPropertyOptional({
-    enum: ['RECEIVED', 'QUEUED', 'PROCESSING', 'PROCESSED', 'DUPLICATE', 'FAILED'],
+    enum: [
+      'RECEIVED',
+      'QUEUED',
+      'PROCESSING',
+      'PROCESSED',
+      'DUPLICATE',
+      'FAILED',
+    ],
   })
   @IsOptional()
-  @IsIn(['RECEIVED', 'QUEUED', 'PROCESSING', 'PROCESSED', 'DUPLICATE', 'FAILED'])
+  @IsIn([
+    'RECEIVED',
+    'QUEUED',
+    'PROCESSING',
+    'PROCESSED',
+    'DUPLICATE',
+    'FAILED',
+  ])
   status?:
-    | 'RECEIVED'
-    | 'QUEUED'
-    | 'PROCESSING'
-    | 'PROCESSED'
-    | 'DUPLICATE'
-    | 'FAILED';
+    'RECEIVED' | 'QUEUED' | 'PROCESSING' | 'PROCESSED' | 'DUPLICATE' | 'FAILED';
 
-  @ApiPropertyOptional({ description: 'Failure reason code, e.g. INVALID_REPORT' })
+  @ApiPropertyOptional({
+    description: 'Failure reason code, e.g. INVALID_REPORT',
+  })
   @IsOptional()
   @Matches(/^[A-Z_]{3,60}$/)
   errorCode?: string;

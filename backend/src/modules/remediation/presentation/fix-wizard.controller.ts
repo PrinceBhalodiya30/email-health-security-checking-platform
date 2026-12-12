@@ -8,11 +8,16 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Response } from 'express';
 import {
   IsBoolean,
+  IsIn,
   IsEmail,
   IsOptional,
   IsString,
@@ -25,11 +30,28 @@ import {
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { FixEmailService } from '../application/fix-email.service';
+import { FixPackGeneratorService } from '../application/fix-pack-generator.service';
 import { FixPlanService } from '../application/fix-plan.service';
+import { DNS_PROVIDER_IDS } from '../application/dns-provider-guides';
 
 export class UpdateFixStepProgressDto {
   @IsBoolean()
   userConfirmed!: boolean;
+}
+
+/** Optional DNS provider override (defaults to the detected provider). */
+export class FixPlanProviderQueryDto {
+  @IsOptional()
+  @IsString()
+  @IsIn(DNS_PROVIDER_IDS as string[])
+  provider?: string;
+}
+
+export class FixPackQueryDto extends FixPlanProviderQueryDto {
+  @IsOptional()
+  @IsString()
+  @IsIn(['TXT', 'CSV', 'JSON', 'txt', 'csv', 'json'])
+  format?: string;
 }
 
 export class EmailFixesDto {
@@ -50,6 +72,7 @@ export class FixWizardController {
   constructor(
     private readonly fixPlanService: FixPlanService,
     private readonly fixEmailService: FixEmailService,
+    private readonly fixPackGenerator: FixPackGeneratorService,
   ) {}
 
   @Post('from-scan/:scanId')
@@ -60,8 +83,13 @@ export class FixWizardController {
   async createFromScan(
     @Param('scanId', new ParseUUIDPipe()) scanId: string,
     @CurrentUser() ctx: AuthenticatedContext,
+    @Query() query: FixPlanProviderQueryDto,
   ) {
-    return this.fixPlanService.createOrGetFixPlan(scanId, ctx.userId);
+    return this.fixPlanService.createOrGetFixPlan(
+      scanId,
+      ctx.userId,
+      query.provider,
+    );
   }
 
   @Get('by-scan/:scanId')
@@ -69,8 +97,39 @@ export class FixWizardController {
   async getByScan(
     @Param('scanId', new ParseUUIDPipe()) scanId: string,
     @CurrentUser() ctx: AuthenticatedContext,
+    @Query() query: FixPlanProviderQueryDto,
   ) {
-    return this.fixPlanService.getFixPlan(scanId, ctx.userId);
+    return this.fixPlanService.getFixPlan(scanId, ctx.userId, query.provider);
+  }
+
+  @Get('by-scan/:scanId/fix-pack')
+  @ApiOperation({
+    summary:
+      'Download the fix pack (TXT, CSV or JSON) for a scan. Read-only; DNS is never modified.',
+  })
+  async downloadFixPack(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Query() query: FixPackQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const plan = await this.fixPlanService.getFixPackPlan(
+      scanId,
+      ctx.userId,
+      query.provider,
+    );
+    const { buffer, fileName, mimeType } = this.fixPackGenerator.render(
+      plan,
+      query.format ?? 'TXT',
+    );
+    res.set({
+      'Content-Type': mimeType,
+      'Content-Disposition': `attachment; filename="${fileName}"`,
+      'Content-Length': String(buffer.length),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return new StreamableFile(buffer);
   }
 
   @Patch('by-scan/:scanId/steps/:stepId')

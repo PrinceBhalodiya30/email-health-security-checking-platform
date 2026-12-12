@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { AdminService } from './admin.service';
 
@@ -16,13 +16,27 @@ describe('AdminService', () => {
     scans: {
       count: jest.fn().mockResolvedValue(12),
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
+      groupBy: jest.fn().mockResolvedValue([
+        { status: 'COMPLETE', _count: { _all: 8 } },
+        { status: 'FAILED', _count: { _all: 2 } },
+      ]),
     },
     monitoring_domains: {
       count: jest.fn().mockResolvedValue(2),
+      groupBy: jest.fn().mockResolvedValue([]),
     },
     alerts: {
       count: jest.fn().mockResolvedValue(1),
+      groupBy: jest.fn().mockResolvedValue([]),
     },
+    notification_logs: { groupBy: jest.fn().mockResolvedValue([]) },
+    dmarc_report_imports: { groupBy: jest.fn().mockResolvedValue([]) },
+    dmarc_reports: { count: jest.fn().mockResolvedValue(0) },
+    // countOrEstimate -> below the threshold, so the exact count is used.
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([{ estimate: 0, avg_seconds: null }]),
     audit_logs: {
       count: jest.fn().mockResolvedValue(0),
       findMany: jest.fn().mockResolvedValue([]),
@@ -37,14 +51,17 @@ describe('AdminService', () => {
 
     const overview = await service.getOverview();
 
-    expect(overview).toEqual({
+    expect(overview).toMatchObject({
       totalUsers: 5,
       totalDomains: 4,
       verifiedDomains: 4,
       totalScans: 12,
       activeMonitors: 2,
       pendingAlerts: 1,
+      windowScans: 10,
+      windowFailedScans: 2,
     });
+    expect(overview.scans.successRate).toBeCloseTo(0.8);
     expect(prisma.domains.count).toHaveBeenCalledWith({
       where: { deleted_at: null, verified_at: { not: null } },
     });

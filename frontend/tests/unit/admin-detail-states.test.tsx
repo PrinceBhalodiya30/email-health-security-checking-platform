@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AdminUsersManagement } from '@/features/admin/components/admin-users-management';
 import { AuthUser } from '@/features/auth/use-auth';
 
@@ -99,10 +99,11 @@ describe('AdminUsersManagement detail states & verification badge', () => {
 
     renderWithQuery(<AdminUsersManagement currentUser={CURRENT_ADMIN} />);
 
-    expect(await screen.findByText('seller@example.com')).toBeInTheDocument();
-    expect(screen.getByText('Unverified')).toBeInTheDocument();
+    const table = within(await screen.findByRole('table'));
+    expect(await table.findByText('seller@example.com')).toBeInTheDocument();
+    expect(table.getByText('Unverified')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Inspect' }));
+    fireEvent.click(table.getByRole('button', { name: 'Inspect' }));
 
     expect(
       await screen.findByText('Unable to load user details'),

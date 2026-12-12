@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -930,64 +931,10 @@ export class NotificationsService {
           }
           continue;
         }
-        const alert = await this.prisma.alerts.findUnique({
-          where: { id: log.alert_id },
-        });
-        if (!alert || alert.status === 'SUPPRESSED') {
-          await this.prisma.notification_logs.update({
-            where: { id: log.id },
-            data: { status: 'FAILED', error: 'Alert no longer deliverable' },
-          });
+        const outcome = await this.enqueueLogDelivery(log, jobId, isWebhook);
+        if (outcome === 'UNDELIVERABLE') {
           result.expired++;
           continue;
-        }
-        if (isWebhook) {
-          const pref = await this.prisma.notification_preferences.findUnique({
-            where: { user_id: log.user_id },
-          });
-          const encrypted =
-            log.channel === 'SLACK'
-              ? pref?.slack_webhook_url_encrypted
-              : pref?.teams_webhook_url_encrypted;
-          const enabled =
-            log.channel === 'SLACK' ? pref?.slack_enabled : pref?.teams_enabled;
-          if (!encrypted || !enabled) {
-            await this.prisma.notification_logs.update({
-              where: { id: log.id },
-              data: { status: 'FAILED', error: 'Channel no longer configured' },
-            });
-            result.expired++;
-            continue;
-          }
-          await this.enqueueBounded(
-            NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
-            {
-              notificationLogId: log.id,
-              channel: log.channel as 'SLACK' | 'TEAMS',
-              encryptedUrl: encrypted,
-              text: `${alert.title}\n\n${alert.body}`,
-              correlationId: randomUUID(),
-              idempotencyKey: jobId,
-              requestedAt: new Date().toISOString(),
-            },
-            { jobId },
-          );
-        } else {
-          await this.enqueueBounded(
-            NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
-            {
-              notificationLogId: log.id,
-              alertId: alert.id,
-              userId: log.user_id,
-              email: log.email,
-              subject: log.subject,
-              textBody: this.buildPlainEnglishAlertEmail(alert),
-              correlationId: randomUUID(),
-              idempotencyKey: jobId,
-              requestedAt: new Date().toISOString(),
-            },
-            { jobId },
-          );
         }
         result.requeued++;
       } catch (error) {
@@ -1004,6 +951,149 @@ export class NotificationsService {
       );
     }
     return result;
+  }
+
+  /**
+   * Enqueues the delivery job for one persisted notification log. Returns
+   * UNDELIVERABLE (after marking the log FAILED) when the alert or channel is
+   * gone; throws when the queue is unavailable. Shared by the recovery sweep
+   * and the admin retry so both use the same deterministic jobId.
+   */
+  private async enqueueLogDelivery(
+    log: {
+      id: string;
+      alert_id: string | null;
+      user_id: string | null;
+      channel: string;
+      email: string;
+      subject: string;
+    },
+    jobId: string,
+    isWebhook: boolean,
+  ): Promise<'ENQUEUED' | 'UNDELIVERABLE'> {
+    if (!log.alert_id || !log.user_id) {
+      return 'UNDELIVERABLE';
+    }
+    const alert = await this.prisma.alerts.findUnique({
+      where: { id: log.alert_id },
+    });
+    if (!alert || alert.status === 'SUPPRESSED') {
+      await this.prisma.notification_logs.update({
+        where: { id: log.id },
+        data: { status: 'FAILED', error: 'Alert no longer deliverable' },
+      });
+      return 'UNDELIVERABLE';
+    }
+    if (isWebhook) {
+      const pref = await this.prisma.notification_preferences.findUnique({
+        where: { user_id: log.user_id },
+      });
+      const encrypted =
+        log.channel === 'SLACK'
+          ? pref?.slack_webhook_url_encrypted
+          : pref?.teams_webhook_url_encrypted;
+      const enabled =
+        log.channel === 'SLACK' ? pref?.slack_enabled : pref?.teams_enabled;
+      if (!encrypted || !enabled) {
+        await this.prisma.notification_logs.update({
+          where: { id: log.id },
+          data: { status: 'FAILED', error: 'Channel no longer configured' },
+        });
+        return 'UNDELIVERABLE';
+      }
+      await this.enqueueBounded(
+        NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
+        {
+          notificationLogId: log.id,
+          channel: log.channel as 'SLACK' | 'TEAMS',
+          encryptedUrl: encrypted,
+          text: `${alert.title}\n\n${alert.body}`,
+          correlationId: randomUUID(),
+          idempotencyKey: jobId,
+          requestedAt: new Date().toISOString(),
+        },
+        { jobId },
+      );
+    } else {
+      await this.enqueueBounded(
+        NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
+        {
+          notificationLogId: log.id,
+          alertId: alert.id,
+          userId: log.user_id,
+          email: log.email,
+          subject: log.subject,
+          textBody: this.buildPlainEnglishAlertEmail(alert),
+          correlationId: randomUUID(),
+          idempotencyKey: jobId,
+          requestedAt: new Date().toISOString(),
+        },
+        { jobId },
+      );
+    }
+    return 'ENQUEUED';
+  }
+
+  /**
+   * Admin retry of a FAILED delivery. Only FAILED logs are accepted. The old
+   * (failed) BullMQ job is removed first because the deterministic jobId would
+   * otherwise make `queue.add` a silent no-op. The log goes back to QUEUED and
+   * the normal worker path updates it to SENT/FAILED.
+   */
+  async retryNotificationLog(
+    logId: string,
+  ): Promise<{ id: string; channel: string; status: 'QUEUED' }> {
+    const log = await this.prisma.notification_logs.findUnique({
+      where: { id: logId },
+    });
+    if (!log) {
+      throw new NotFoundException('Notification log not found.');
+    }
+    if (log.status !== 'FAILED') {
+      throw new ConflictException(
+        `Only FAILED notifications can be retried; this one is ${log.status}.`,
+      );
+    }
+    const isWebhook = log.channel === 'SLACK' || log.channel === 'TEAMS';
+    const jobId = isWebhook ? `notify-webhook-${log.id}` : `notify-${log.id}`;
+
+    // Atomic FAILED -> QUEUED so a double click cannot enqueue twice.
+    const claimed = await this.prisma.notification_logs.updateMany({
+      where: { id: log.id, status: 'FAILED' },
+      data: { status: 'QUEUED', error: null, updated_at: new Date() },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException('Notification is already being retried.');
+    }
+    try {
+      const existing = await this.notificationsQueue.getJob(jobId);
+      if (existing) {
+        await existing.remove();
+      }
+      const outcome = await this.enqueueLogDelivery(log, jobId, isWebhook);
+      if (outcome === 'UNDELIVERABLE') {
+        throw new ConflictException(
+          'This notification can no longer be delivered (alert or channel removed).',
+        );
+      }
+    } catch (error) {
+      await this.prisma.notification_logs.updateMany({
+        where: { id: log.id, status: 'QUEUED' },
+        data: {
+          status: 'FAILED',
+          error:
+            error instanceof ConflictException
+              ? 'Alert no longer deliverable'
+              : 'Retry could not be enqueued',
+        },
+      });
+      throw error instanceof ConflictException
+        ? error
+        : new ServiceUnavailableException(
+            'The notification queue is unavailable. Try again shortly.',
+          );
+    }
+    return { id: log.id, channel: log.channel, status: 'QUEUED' };
   }
 
   /**

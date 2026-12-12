@@ -57,6 +57,8 @@ function buildTx(opts: {
     workspace_invitations: { updateMany: jest.fn().mockResolvedValue({}) },
     notification_preferences: { deleteMany: jest.fn().mockResolvedValue({}) },
     magic_link_tokens: { deleteMany: jest.fn().mockResolvedValue({}) },
+    notification_logs: { updateMany: jest.fn().mockResolvedValue({}) },
+    test_emails: { updateMany: jest.fn().mockResolvedValue({}) },
     sessions: { updateMany: jest.fn().mockResolvedValue({}) },
     audit_logs: { create: jest.fn().mockResolvedValue({}) },
   };
@@ -101,6 +103,14 @@ describe('eraseUserAccount', () => {
       where: { email: 'owner@example.com' },
     });
     expect(tx.sessions.updateMany).toHaveBeenCalled();
+    expect(tx.notification_logs.updateMany).toHaveBeenCalledWith({
+      where: { user_id: 'u1' },
+      data: expect.objectContaining({ email: 'deleted+u1@deleted.invalid' }),
+    });
+    expect(tx.test_emails.updateMany).toHaveBeenCalledWith({
+      where: { user_id: 'u1' },
+      data: { from_address: null, subject: null },
+    });
     expect(tx.domains.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: { in: ['dom-1'] } } }),
     );

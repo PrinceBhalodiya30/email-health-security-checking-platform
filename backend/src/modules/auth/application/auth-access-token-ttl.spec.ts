@@ -240,6 +240,8 @@ describe('Auth session lifetime and access token TTL', () => {
       workspace_invitations: { updateMany: jest.fn().mockResolvedValue({}) },
       notification_preferences: { deleteMany: jest.fn().mockResolvedValue({}) },
       magic_link_tokens: { deleteMany: jest.fn().mockResolvedValue({}) },
+      notification_logs: { updateMany: jest.fn().mockResolvedValue({}) },
+      test_emails: { updateMany: jest.fn().mockResolvedValue({}) },
     } as unknown as PrismaService;
 
     const repo = new PrismaAuthRepository(prismaMock, config);

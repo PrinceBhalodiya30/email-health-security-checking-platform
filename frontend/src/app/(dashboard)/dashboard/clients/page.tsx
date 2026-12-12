@@ -2,7 +2,7 @@
 
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -34,6 +34,12 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [error]);
   const workspacesQuery = useQuery({
     queryKey: ['workspaces', userId],
     queryFn: () =>
@@ -70,7 +76,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold text-on-surface">Clients</h1>
+          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">Clients</h1>
           <p className="mt-1 text-[14px] text-on-surface-subtle">
             Manage separate workspaces and teams.
           </p>

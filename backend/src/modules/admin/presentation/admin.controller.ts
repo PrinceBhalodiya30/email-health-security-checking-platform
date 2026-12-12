@@ -142,7 +142,9 @@ export class AdminController {
   }
 
   @Get('scans/:scanId')
-  @ApiOperation({ summary: 'Get scan detail with per-check evidence (ADMIN only)' })
+  @ApiOperation({
+    summary: 'Get scan detail with per-check evidence (ADMIN only)',
+  })
   getScanDetail(
     @Param('scanId', new ParseUUIDPipe()) scanId: string,
     @CurrentUser() ctx: AuthenticatedContext,

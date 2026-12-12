@@ -178,7 +178,7 @@ function ScanHistoryRow({
           className="h-4 w-4 rounded border-outline accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
         />
       </td>
-      <td className="px-5 py-3.5 font-mono font-semibold text-on-surface">
+      <td className="px-3 py-3.5 sm:px-5 font-mono font-semibold text-on-surface">
         <div className="flex items-center gap-2">
           <span>{scan.domain}</span>
           {scan.source === 'MONITOR' && (
@@ -188,7 +188,7 @@ function ScanHistoryRow({
           )}
         </div>
       </td>
-      <td className="px-5 py-3.5">
+      <td className="px-3 py-3.5 sm:px-5">
         {scan.scoreTotal !== null ? (
           <span className="font-mono font-semibold">
             {scan.scoreTotal}/100 ({scan.grade ?? '—'})
@@ -197,14 +197,14 @@ function ScanHistoryRow({
           <span className="text-on-surface-muted">—</span>
         )}
       </td>
-      <td className="px-5 py-3.5">
+      <td className="px-3 py-3.5 sm:px-5">
         <StatusBadge status={getScanStatusBadge(scan.status)} />
       </td>
-      <td className="px-5 py-3.5 text-on-surface-muted">
+      <td className="px-3 py-3.5 sm:px-5 text-on-surface-muted">
         {new Date(scan.createdAt).toLocaleString()}
       </td>
-      <td className="px-5 py-3.5 text-right">
-        <div className="inline-flex items-center gap-2">
+      <td className="px-3 py-3.5 sm:px-5 text-right">
+        <div className="inline-flex flex-wrap items-center justify-end gap-2">
           {matchedDomain && (
             <Button
               size="sm"
@@ -277,7 +277,7 @@ function ScanHistoryRows({
   if (isLoading) {
     return (
       <tr>
-        <td colSpan={6} className="px-5 py-10 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-3 py-10 sm:px-5 text-center text-on-surface-muted">
           Loading scan history...
         </td>
       </tr>
@@ -286,7 +286,7 @@ function ScanHistoryRows({
   if (error) {
     return (
       <tr>
-        <td colSpan={6} className="px-5 py-8 text-center">
+        <td colSpan={6} className="px-3 py-8 sm:px-5 text-center">
           <div className="flex flex-col items-center gap-3 text-[13px] text-error">
             <span>
               {error instanceof Error
@@ -304,7 +304,7 @@ function ScanHistoryRows({
   if (scans.length === 0) {
     return (
       <tr>
-        <td colSpan={6} className="px-5 py-10 text-center text-on-surface-muted">
+        <td colSpan={6} className="px-3 py-10 sm:px-5 text-center text-on-surface-muted">
           No scans match your current filters.
         </td>
       </tr>
@@ -481,7 +481,7 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold text-on-surface">
+          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
             Scan History &amp; Comparison
           </h1>
           <p className="mt-1 text-[14px] text-on-surface-subtle">
@@ -575,17 +575,17 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+          <table className="responsive-table w-full text-left text-[13px]">
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
               <tr>
                 <th className="w-10 px-4 py-3">
                   <span className="sr-only">Select</span>
                 </th>
-                <th className="px-5 py-3">Domain</th>
-                <th className="px-5 py-3">Score / Grade</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Date</th>
-                <th className="px-5 py-3 text-right">Actions</th>
+                <th className="px-3 py-3 sm:px-5">Domain</th>
+                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
+                <th className="px-3 py-3 sm:px-5">Status</th>
+                <th className="px-3 py-3 sm:px-5">Date</th>
+                <th className="px-3 py-3 sm:px-5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">

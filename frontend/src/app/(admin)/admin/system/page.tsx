@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
+import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
 
 interface AllQueuesHealthSnapshot {
   redisConnected: boolean;
@@ -37,6 +38,21 @@ function AdminSystemContent() {
   const [pingErr, setPingErr] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
+  const [retryMsg, setRetryMsg] = useState<string | null>(null);
+
+  const retryJobMutation = useMutation({
+    mutationFn: ({ queueName, jobId }: { queueName: string; jobId: string }) =>
+      apiRequest(
+        `/admin/system/queues/${encodeURIComponent(queueName)}/jobs/${encodeURIComponent(jobId)}/retry`,
+        { method: 'POST' },
+      ),
+    onSuccess: () => {
+      setRetryMsg('Job re-queued.');
+      void queryClient.invalidateQueries({ queryKey: ['admin-queue-health'] });
+    },
+    onError: (err: unknown) =>
+      setRetryMsg(err instanceof Error ? err.message : 'Unable to retry job.'),
+  });
 
   useEffect(() => {
     if (!pingMsg) return;
@@ -123,7 +139,7 @@ function AdminSystemContent() {
                   {q.counts.failed ?? '—'} failed
                 </span>
               </div>
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                 {Object.entries(q.counts).map(([key, value]) => (
                   <div
                     key={key}
@@ -152,7 +168,7 @@ function AdminSystemContent() {
             </p>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-outline-subtle">
-              <table className="w-full border-collapse text-left text-[12px]">
+              <table className="responsive-table w-full border-collapse text-left text-[12px]">
                 <thead>
                   <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
                     <th scope="col" className="px-4 py-2.5">
@@ -170,25 +186,45 @@ function AdminSystemContent() {
                     <th scope="col" className="px-4 py-2.5 text-right">
                       Time
                     </th>
+                    <th scope="col" className="px-4 py-2.5 text-right">
+                      Action
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-subtle">
                   {allFailedJobs.map((job, idx) => (
                     <tr key={job.id ?? `${job.name}-${idx}`}>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-on-surface-muted">
+                      <td className="px-4 py-2.5 font-mono text-on-surface-muted">
                         {job.queueName ?? '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-on-surface">
+                      <td className="px-4 py-2.5 font-mono text-on-surface">
                         {job.name}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-mono tabular-nums text-on-surface">
+                      <td className="px-4 py-2.5 font-mono tabular-nums text-on-surface">
                         {job.attemptsMade}
                       </td>
                       <td className="px-4 py-2.5 text-error">
                         {job.failedReason}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-on-surface-muted">
+                      <td className="px-4 py-2.5 text-right tabular-nums text-on-surface-muted">
                         {new Date(job.timestamp).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {job.id && job.queueName && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={retryJobMutation.isPending}
+                            onClick={() =>
+                              retryJobMutation.mutate({
+                                queueName: job.queueName as string,
+                                jobId: job.id as string,
+                              })
+                            }
+                          >
+                            Retry
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -237,7 +273,7 @@ function AdminSystemContent() {
             )}
           </span>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {healthQuery.data && (
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
@@ -344,6 +380,14 @@ function AdminSystemContent() {
             </p>
           </div>
         </Card>
+      )}
+
+      <SystemHealthPanel autoRefresh={autoRefresh} />
+
+      {retryMsg && (
+        <p role="status" className="text-[13px] text-on-surface">
+          {retryMsg}
+        </p>
       )}
 
       {healthSection}

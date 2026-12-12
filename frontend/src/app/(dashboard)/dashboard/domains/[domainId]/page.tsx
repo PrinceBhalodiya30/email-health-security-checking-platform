@@ -1303,7 +1303,7 @@ function MonitoringHistoryCard({
             key={item.id}
             className="rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[13px]"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono font-semibold text-on-surface">
                 {item.state} · {item.score ?? "—"}/100 ({item.grade})
               </span>

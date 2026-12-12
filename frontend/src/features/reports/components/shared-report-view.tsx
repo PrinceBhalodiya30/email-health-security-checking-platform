@@ -80,7 +80,11 @@ export function SharedReportView({ token }: Readonly<{ token: string }>) {
         Shared read-only report
         {expiry ? ` · link expires ${expiry.toLocaleDateString('en-GB')}` : ''}
       </div>
-      <ScanReportBody report={query.data} readOnly />
+      <ScanReportBody
+        report={query.data}
+        readOnly
+        pdfPath={`/public/shared-reports/${encodeURIComponent(token)}/pdf`}
+      />
     </>
   );
 }

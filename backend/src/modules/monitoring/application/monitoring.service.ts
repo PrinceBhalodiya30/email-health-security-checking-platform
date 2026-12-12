@@ -54,7 +54,7 @@ export function extractNameservers(summary: unknown): string[] {
     .map((answer) => answer.toLowerCase().replace(/\.$/, '').trim())
     .filter((answer) => answer.length > 0)
     .filter((answer, index, all) => all.indexOf(answer) === index)
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 }
 
 @Injectable()
@@ -644,29 +644,8 @@ export class MonitoringService {
         where: { scan_id: scan.id },
       });
 
-      const checkerResults = persistedChecks.map((c) => {
-        const details = (c.details ?? {}) as Record<string, unknown>;
-        return {
-          checkType: c.check_type,
-          category: c.category,
-          logicalStatus: (details.logicalStatus ?? c.status) as
-            'PASS' | 'WARNING' | 'FAIL' | 'NOT_ASSESSED' | 'ERROR' | 'INFO',
-          observedValue:
-            typeof details.observedValue === 'string'
-              ? details.observedValue
-              : null,
-          errorReason:
-            typeof details.errorReason === 'string'
-              ? details.errorReason
-              : null,
-          // Expiry alerts read expiresAt/daysRemaining from the evidence the
-          // scanner persisted; dropping it silently disabled those alerts.
-          evidence:
-            details.evidence && typeof details.evidence === 'object'
-              ? (details.evidence as Record<string, unknown>)
-              : {},
-        };
-      }) as unknown as CheckerResult[];
+      const checkerResults =
+        this.mapPersistedChecksToCheckerResults(persistedChecks);
 
       const now = new Date();
       const intervalHours = monitor.interval_hours || 24;
@@ -722,57 +701,18 @@ export class MonitoringService {
       // them: a retry compares against the already-updated baseline and sees
       // no change. Delivery runs after the commit and is also covered by the
       // notification recovery sweep.
-      const detectionAlertIds: string[] = [];
-      if (!isScanFailed) {
-        if (changes.length > 0) {
-          detectionAlertIds.push(
-            ...(await this.createDeduplicatedAlerts(
-              monitor.id,
-              monitor.domain_id,
-              monitor.user_id,
-              monitor.name,
-              scan.id,
-              changes,
-            )),
-          );
-        }
-        if (typeof score === 'number' && monitor.current_score !== null) {
-          detectionAlertIds.push(
-            ...(await this.createScoreChangeAlerts(
-              monitor.id,
-              monitor.domain_id,
-              monitor.user_id,
-              monitor.name,
-              scan.id,
-              monitor.current_score,
-              score,
-            )),
-          );
-        }
-        if (nameservers.length > 0) {
-          detectionAlertIds.push(
-            ...(await this.createNameserverChangeAlert(
-              monitor.id,
-              monitor.domain_id,
-              monitor.user_id,
-              monitor.name,
-              scan.id,
+      const detectionAlertIds = isScanFailed
+        ? []
+        : await this.collectPreCommitMonitoringAlerts({
+            monitor,
+            scanId: scan.id,
+            changes,
+            score,
+            nameservers,
+            previousNameservers:
               previousSnapshot?.NAMESERVERS?.normalizedValue ?? null,
-              nameservers.join(', '),
-            )),
-          );
-        }
-        detectionAlertIds.push(
-          ...(await this.createExpiryThresholdAlerts(
-            monitor.id,
-            monitor.domain_id,
-            monitor.user_id,
-            monitor.name,
-            scan.id,
             checkerResults,
-          )),
-        );
-      }
+          });
 
       await this.prisma.$transaction(async (tx) => {
         const nextStatus = this.getNextMonitoringLifecycleStatus(
@@ -1041,16 +981,15 @@ export class MonitoringService {
 
     const isRecovered = change.kind === 'RECOVERED';
     const isRecordChange = change.kind === 'MODIFIED';
-    const title = isRecovered
-      ? `${input.domainName}: ${change.checkType} recovered`
-      : isRecordChange
-        ? `${input.domainName}: ${change.checkType} record changed`
-        : `${input.domainName}: ${change.checkType} changed to ${change.newStatus}`;
-    const body = isRecovered
-      ? `${change.checkType} for ${input.domainName} improved from ${change.previousStatus} to ${change.newStatus}.`
-      : isRecordChange
-        ? `${change.checkType} for ${input.domainName} changed from "${change.previousValue ?? 'not set'}" to "${change.newValue ?? 'not set'}". The check status is still ${change.newStatus}.`
-        : `${change.checkType} for ${input.domainName} changed from ${change.previousStatus} to ${change.newStatus}.`;
+    let title = `${input.domainName}: ${change.checkType} changed to ${change.newStatus}`;
+    let body = `${change.checkType} for ${input.domainName} changed from ${change.previousStatus} to ${change.newStatus}.`;
+    if (isRecovered) {
+      title = `${input.domainName}: ${change.checkType} recovered`;
+      body = `${change.checkType} for ${input.domainName} improved from ${change.previousStatus} to ${change.newStatus}.`;
+    } else if (isRecordChange) {
+      title = `${input.domainName}: ${change.checkType} record changed`;
+      body = `${change.checkType} for ${input.domainName} changed from "${change.previousValue ?? 'not set'}" to "${change.newValue ?? 'not set'}". The check status is still ${change.newStatus}.`;
+    }
     const recommendedAction = isRecovered
       ? 'No action required. Continue monitoring.'
       : `Review the ${change.checkType} DNS record for ${input.domainName} and verify whether this change was authorized.`;
@@ -1185,6 +1124,7 @@ export class MonitoringService {
       return [];
     }
     const improved = delta >= 5;
+    const dropSeverity = newScore < 70 ? 'HIGH' : 'MEDIUM';
     const alertId = await this.createCustomMonitoringAlert({
       monitoringDomainId,
       domainId,
@@ -1193,7 +1133,7 @@ export class MonitoringService {
       scanId,
       dedupeKey: `score:${improved ? 'improved' : 'dropped'}:${previousScore}:${newScore}`,
       type: improved ? 'RECOVERED' : 'SCORE_DROPPED',
-      severity: improved ? 'LOW' : newScore < 70 ? 'HIGH' : 'MEDIUM',
+      severity: improved ? 'LOW' : dropSeverity,
       title: improved
         ? `${domainName}: overall score improved`
         : `${domainName}: overall score dropped`,
@@ -1245,6 +1185,181 @@ export class MonitoringService {
     return alertId ? [alertId] : [];
   }
 
+  private mapPersistedChecksToCheckerResults(
+    persistedChecks: Array<{
+      check_type: string;
+      category: string;
+      status: string;
+      details: unknown;
+    }>,
+  ): CheckerResult[] {
+    return persistedChecks.map((c) => {
+      const details = (c.details ?? {}) as Record<string, unknown>;
+      return {
+        checkType: c.check_type,
+        category: c.category,
+        logicalStatus: (details.logicalStatus ?? c.status) as
+          'PASS' | 'WARNING' | 'FAIL' | 'NOT_ASSESSED' | 'ERROR' | 'INFO',
+        observedValue:
+          typeof details.observedValue === 'string'
+            ? details.observedValue
+            : null,
+        errorReason:
+          typeof details.errorReason === 'string' ? details.errorReason : null,
+        // Expiry alerts read expiresAt/daysRemaining from the evidence the
+        // scanner persisted; dropping it silently disabled those alerts.
+        evidence:
+          details.evidence && typeof details.evidence === 'object'
+            ? (details.evidence as Record<string, unknown>)
+            : {},
+      };
+    }) as unknown as CheckerResult[];
+  }
+
+  private async collectPreCommitMonitoringAlerts(input: {
+    monitor: {
+      id: string;
+      domain_id: string;
+      user_id: string;
+      name: string;
+      current_score: number | null;
+    };
+    scanId: string;
+    changes: DetectedMonitoringChange[];
+    score: number | null;
+    nameservers: string[];
+    previousNameservers: string | null;
+    checkerResults: CheckerResult[];
+  }): Promise<string[]> {
+    const {
+      monitor,
+      scanId,
+      changes,
+      score,
+      nameservers,
+      previousNameservers,
+      checkerResults,
+    } = input;
+    const alertIds: string[] = [];
+    if (changes.length > 0) {
+      alertIds.push(
+        ...(await this.createDeduplicatedAlerts(
+          monitor.id,
+          monitor.domain_id,
+          monitor.user_id,
+          monitor.name,
+          scanId,
+          changes,
+        )),
+      );
+    }
+    if (typeof score === 'number' && monitor.current_score !== null) {
+      alertIds.push(
+        ...(await this.createScoreChangeAlerts(
+          monitor.id,
+          monitor.domain_id,
+          monitor.user_id,
+          monitor.name,
+          scanId,
+          monitor.current_score,
+          score,
+        )),
+      );
+    }
+    if (nameservers.length > 0) {
+      alertIds.push(
+        ...(await this.createNameserverChangeAlert(
+          monitor.id,
+          monitor.domain_id,
+          monitor.user_id,
+          monitor.name,
+          scanId,
+          previousNameservers,
+          nameservers.join(', '),
+        )),
+      );
+    }
+    alertIds.push(
+      ...(await this.createExpiryThresholdAlerts(
+        monitor.id,
+        monitor.domain_id,
+        monitor.user_id,
+        monitor.name,
+        scanId,
+        checkerResults,
+      )),
+    );
+    return alertIds;
+  }
+
+  private buildExpiryThresholdAlertInput(
+    monitoringDomainId: string,
+    domainId: string,
+    userId: string,
+    domainName: string,
+    scanId: string,
+    checkerResults: CheckerResult[],
+    checkType: 'DOMAIN_EXPIRY' | 'TLS_CERTIFICATE',
+  ) {
+    const expiryResult = checkerResults.find(
+      (result) => result.checkType === checkType,
+    );
+    if (
+      !expiryResult ||
+      expiryResult.logicalStatus === 'NOT_ASSESSED' ||
+      expiryResult.logicalStatus === 'ERROR'
+    ) {
+      return null;
+    }
+    const evidence =
+      expiryResult.evidence && typeof expiryResult.evidence === 'object'
+        ? expiryResult.evidence
+        : null;
+    const expiresAt =
+      typeof evidence?.expiresAt === 'string' ? evidence.expiresAt : null;
+    const daysRemaining =
+      typeof evidence?.daysRemaining === 'number'
+        ? evidence.daysRemaining
+        : null;
+    if (!expiresAt || daysRemaining === null) {
+      return null;
+    }
+
+    // Alert only for the tightest threshold already crossed (e.g. 5 days
+    // remaining -> the 7-day alert), so crossing one boundary raises one alert.
+    const threshold = [1, 7, 14, 30].find((t) => daysRemaining <= t);
+    if (threshold === undefined) {
+      return null;
+    }
+
+    const isTls = checkType === 'TLS_CERTIFICATE';
+    const subjectFull = isTls ? 'TLS certificate' : 'domain registration';
+    const subjectShort = isTls ? 'TLS certificate' : 'domain';
+    const dayUnit = threshold === 1 ? 'day' : 'days';
+    const title =
+      daysRemaining <= 0
+        ? `${domainName}: ${subjectFull} has expired`
+        : `${domainName}: ${subjectShort} expires in ${threshold} ${dayUnit} or less`;
+
+    return {
+      monitoringDomainId,
+      domainId,
+      userId,
+      domainName,
+      scanId,
+      dedupeKey: `${checkType.toLowerCase()}:${expiresAt}:${threshold}`,
+      type: 'DOMAIN_EXPIRING' as const,
+      severity: threshold <= 7 ? ('HIGH' as const) : ('MEDIUM' as const),
+      title,
+      body: `${domainName} ${subjectFull} expires ${expiresAt}; ${daysRemaining} day(s) remain.`,
+      recommendedAction: isTls
+        ? 'Renew or replace the HTTPS certificate and deploy it to the serving host.'
+        : 'Enable or verify domain auto-renewal with the registrar.',
+      payload: { checkType, expiresAt, daysRemaining, threshold },
+      oneShot: true,
+    };
+  }
+
   private async createExpiryThresholdAlerts(
     monitoringDomainId: string,
     domainId: string,
@@ -1253,65 +1368,24 @@ export class MonitoringService {
     scanId: string,
     checkerResults: CheckerResult[],
   ): Promise<string[]> {
-    const alertIds: string[] = [];
-    for (const checkType of ['DOMAIN_EXPIRY', 'TLS_CERTIFICATE'] as const) {
-      const expiryResult = checkerResults.find(
-        (result) => result.checkType === checkType,
-      );
-      if (!expiryResult) {
-        continue;
-      }
-      const evidence =
-        expiryResult.evidence && typeof expiryResult.evidence === 'object'
-          ? expiryResult.evidence
-          : null;
-      const expiresAt =
-        typeof evidence?.expiresAt === 'string' ? evidence.expiresAt : null;
-      const daysRemaining =
-        typeof evidence?.daysRemaining === 'number'
-          ? evidence.daysRemaining
-          : null;
-      if (
-        !expiresAt ||
-        daysRemaining === null ||
-        expiryResult.logicalStatus === 'NOT_ASSESSED' ||
-        expiryResult.logicalStatus === 'ERROR'
-      ) {
-        continue;
-      }
+    const inputs = (['DOMAIN_EXPIRY', 'TLS_CERTIFICATE'] as const)
+      .map((checkType) =>
+        this.buildExpiryThresholdAlertInput(
+          monitoringDomainId,
+          domainId,
+          userId,
+          domainName,
+          scanId,
+          checkerResults,
+          checkType,
+        ),
+      )
+      .filter((item): item is NonNullable<typeof item> => item !== null);
 
-      // Alert only for the tightest threshold already crossed (e.g. 5 days
-      // remaining -> the 7-day alert), so crossing one boundary raises one alert.
-      const threshold = [1, 7, 14, 30].find((t) => daysRemaining <= t);
-      if (threshold === undefined) {
-        continue;
-      }
-      const isTls = checkType === 'TLS_CERTIFICATE';
-      const alertId = await this.createCustomMonitoringAlert({
-        monitoringDomainId,
-        domainId,
-        userId,
-        domainName,
-        scanId,
-        dedupeKey: `${checkType.toLowerCase()}:${expiresAt}:${threshold}`,
-        type: 'DOMAIN_EXPIRING',
-        severity: threshold <= 7 ? 'HIGH' : 'MEDIUM',
-        title:
-          daysRemaining <= 0
-            ? `${domainName}: ${isTls ? 'TLS certificate' : 'domain registration'} has expired`
-            : `${domainName}: ${isTls ? 'TLS certificate' : 'domain'} expires in ${threshold} day${threshold === 1 ? '' : 's'} or less`,
-        body: `${domainName} ${isTls ? 'TLS certificate' : 'domain registration'} expires ${expiresAt}; ${daysRemaining} day(s) remain.`,
-        recommendedAction: isTls
-          ? 'Renew or replace the HTTPS certificate and deploy it to the serving host.'
-          : 'Enable or verify domain auto-renewal with the registrar.',
-        payload: { checkType, expiresAt, daysRemaining, threshold },
-        oneShot: true,
-      });
-      if (alertId) {
-        alertIds.push(alertId);
-      }
-    }
-    return alertIds;
+    const created = await Promise.all(
+      inputs.map((item) => this.createCustomMonitoringAlert(item)),
+    );
+    return created.filter((id): id is string => Boolean(id));
   }
 
   private getMonitoringAlertType(change: DetectedMonitoringChange) {

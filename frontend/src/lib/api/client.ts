@@ -95,6 +95,54 @@ export async function apiRequest<T>(
   return (await response.json()) as T;
 }
 
+/** Pulls a safe filename out of a Content-Disposition header, if present. */
+export function parseDownloadFileName(
+  header: string | null,
+  fallback: string,
+): string {
+  const match = header?.match(/filename="?([^";]+)"?/i);
+  const name = match?.[1]?.trim();
+  if (!name || /[\\/]/.test(name)) {
+    return fallback;
+  }
+  return name;
+}
+
+/**
+ * Downloads a binary response (PDF, CSV...) through the same credentialed,
+ * auto-refreshing request path as apiRequest, then hands it to the browser.
+ */
+export async function apiDownload(
+  path: string,
+  fallbackFileName: string,
+  options: Pick<RequestOptions, 'scanToken' | 'signal'> = {},
+): Promise<void> {
+  let response = await sendApiRequest(path, options);
+  const refreshed = await retryAfterAuthRefresh(response, path, options);
+  if (refreshed) {
+    response = refreshed;
+  }
+  if (!response.ok) {
+    throw await createApiError(response);
+  }
+
+  const fileName = parseDownloadFileName(
+    response.headers.get('Content-Disposition'),
+    fallbackFileName,
+  );
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+}
+
 function buildRequestHeaders(
   options: RequestOptions,
   method: NonNullable<RequestOptions['method']>,

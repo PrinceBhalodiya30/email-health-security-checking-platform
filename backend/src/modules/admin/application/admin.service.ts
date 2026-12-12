@@ -1,20 +1,15 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { eraseUserAccount } from '../../users/application/account-erasure';
-import {
-  adminAuditData,
-  AdminAuditContext,
-} from './admin-audit';
+import { adminAuditData, AdminAuditContext } from './admin-audit';
 import { redactAuditPayload } from './redact-audit-payload';
-import {
-  AdminWindow,
-  BoolString,
-} from '../presentation/dto/admin-ops.dto';
+import { AdminWindow, BoolString } from '../presentation/dto/admin-ops.dto';
 
 const WINDOW_MS: Record<Exclude<AdminWindow, 'all'>, number> = {
   '24h': 24 * 3600 * 1000,
@@ -32,12 +27,17 @@ const DISTINCT_LOOKBACK_DAYS = 90;
 const KNOWN_ADMIN_ACTIONS = [
   'admin.user_viewed',
   'admin.user_role_updated',
+  'admin.user_suspended',
+  'admin.user_reactivated',
   'admin.user_sessions_revoked',
   'admin.user_deleted',
   'admin.scan_viewed',
   'admin.scan_retried',
   'admin.domain_viewed',
   'admin.domain_removed',
+  'admin.domain_monitoring_suspended',
+  'admin.domain_verification_revoked',
+  'admin.dmarc_import_retried',
   'admin.queue_job_retried',
   'admin.notification_retried',
 ];
@@ -49,10 +49,13 @@ const KNOWN_ENTITY_TYPES = [
   'alert',
   'notification_log',
   'queue_job',
+  'dmarc_import',
 ];
 
 export function windowSince(window: AdminWindow): Date | undefined {
-  return window === 'all' ? undefined : new Date(Date.now() - WINDOW_MS[window]);
+  return window === 'all'
+    ? undefined
+    : new Date(Date.now() - WINDOW_MS[window]);
 }
 
 @Injectable()
@@ -74,7 +77,9 @@ export class AdminService {
     table: 'scans',
   ): Promise<{ value: number; estimated: boolean }> {
     try {
-      const rows = await this.prisma.$queryRaw<Array<{ estimate: bigint | number }>>`
+      const rows = await this.prisma.$queryRaw<
+        Array<{ estimate: bigint | number }>
+      >`
         SELECT reltuples::bigint AS estimate FROM pg_class
         WHERE oid = to_regclass(${`public.${table}`})`;
       const estimate = Number(rows?.[0]?.estimate ?? -1);
@@ -98,12 +103,17 @@ export class AdminService {
    * - totalScans: exact below 50k rows, planner estimate above
    *   (`totalScansEstimated`) so this endpoint never scans the whole table.
    */
-  async getOverview(window: AdminWindow = '7d', activeDays = DEFAULT_ACTIVE_DAYS) {
+  async getOverview(
+    window: AdminWindow = '7d',
+    activeDays = DEFAULT_ACTIVE_DAYS,
+  ) {
     const since = windowSince(window);
     const createdAtFilter = since ? { created_at: { gte: since } } : {};
     const receivedAtFilter = since ? { received_at: { gte: since } } : {};
     const activeSince = new Date(Date.now() - activeDays * 24 * 3600 * 1000);
-    const durationSince = since ? Prisma.sql`AND created_at >= ${since}` : Prisma.empty;
+    const durationSince = since
+      ? Prisma.sql`AND created_at >= ${since}`
+      : Prisma.empty;
 
     const [
       totalUsers,
@@ -189,9 +199,7 @@ export class AdminService {
       rows: Array<{ _count: { _all: number } } & Record<string, unknown>>,
       key: K,
     ): Record<string, number> =>
-      Object.fromEntries(
-        rows.map((r) => [String(r[key]), r._count._all]),
-      );
+      Object.fromEntries(rows.map((r) => [String(r[key]), r._count._all]));
     const scanStatus = toMap(scansByStatus, 'status');
     const complete = scanStatus.COMPLETE ?? 0;
     const partial = scanStatus.PARTIAL ?? 0;
@@ -213,7 +221,8 @@ export class AdminService {
       windowScans,
       windowFailedScans: failed,
       windowNewUsers: newUsers,
-      lastMonitoringRunAt: lastScheduledScan?.completed_at?.toISOString() ?? null,
+      lastMonitoringRunAt:
+        lastScheduledScan?.completed_at?.toISOString() ?? null,
       // KPI groups
       totalScansEstimated: totalScansInfo.estimated,
       users: {
@@ -228,7 +237,8 @@ export class AdminService {
         byStatus: scanStatus,
         failed,
         successRate: finished > 0 ? (complete + partial) / finished : null,
-        avgDurationSeconds: avgSeconds === null ? null : Math.round(avgSeconds * 10) / 10,
+        avgDurationSeconds:
+          avgSeconds === null ? null : Math.round(avgSeconds * 10) / 10,
       },
       alerts: {
         bySeverity: toMap(alertsBySeverity, 'severity'),
@@ -307,6 +317,8 @@ export class AdminService {
           name: true,
           company_name: true,
           role: true,
+          status: true,
+          suspended_reason: true,
           email_verified_at: true,
           last_login_at: true,
           created_at: true,
@@ -325,6 +337,8 @@ export class AdminService {
         name: u.name,
         companyName: u.company_name,
         role: u.role,
+        status: u.status,
+        suspendedReason: u.suspended_reason,
         emailVerifiedAt: u.email_verified_at?.toISOString() ?? null,
         lastLoginAt: u.last_login_at?.toISOString() ?? null,
         createdAt: u.created_at.toISOString(),
@@ -386,7 +400,7 @@ export class AdminService {
 
       if (current.role === 'ADMIN' && role !== 'ADMIN') {
         const adminCount = await tx.users.count({
-          where: { deleted_at: null, role: 'ADMIN' },
+          where: { deleted_at: null, role: 'ADMIN', status: 'ACTIVE' },
         });
         if (adminCount <= 1) {
           throw new BadRequestException(
@@ -435,6 +449,9 @@ export class AdminService {
         name: true,
         company_name: true,
         role: true,
+        status: true,
+        suspended_at: true,
+        suspended_reason: true,
         email_verified_at: true,
         last_login_at: true,
         created_at: true,
@@ -490,6 +507,9 @@ export class AdminService {
       name: user.name,
       companyName: user.company_name,
       role: user.role,
+      status: user.status,
+      suspendedAt: user.suspended_at?.toISOString() ?? null,
+      suspendedReason: user.suspended_reason,
       emailVerifiedAt: user.email_verified_at?.toISOString() ?? null,
       lastLoginAt: user.last_login_at?.toISOString() ?? null,
       createdAt: user.created_at.toISOString(),
@@ -588,7 +608,7 @@ export class AdminService {
           status: sc.status,
           grade: sc.grade,
           source: sc.source,
-        } as unknown,
+        },
         createdAt: sc.created_at,
       })),
     ]
@@ -596,7 +616,10 @@ export class AdminService {
       .slice(skip, skip + limit);
 
     return {
-      items: merged.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
+      items: merged.map((m) => ({
+        ...m,
+        createdAt: m.createdAt.toISOString(),
+      })),
       total: auditTotal + scanTotal,
       page,
       limit,
@@ -656,6 +679,143 @@ export class AdminService {
   }
 
   /**
+   * Suspends an account: blocks every sign-in path, revokes all sessions and
+   * pauses the user's monitors, atomically. Runs under the same advisory lock
+   * as role changes so two admins cannot suspend/demote each other into a
+   * platform with no active admin. Self-suspension is refused.
+   */
+  async suspendUser(
+    targetUserId: string,
+    actorUserId: string,
+    reason: string,
+    ctx?: AdminAuditContext,
+  ) {
+    if (targetUserId === actorUserId) {
+      throw new BadRequestException('You cannot suspend your own account.');
+    }
+    const now = new Date();
+    const trimmed = reason.trim();
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admin-role-change'))`;
+      const target = await tx.users.findFirst({
+        where: { id: targetUserId, deleted_at: null },
+        select: { id: true, role: true, status: true },
+      });
+      if (!target) {
+        throw new NotFoundException('User not found.');
+      }
+      if (target.status === 'SUSPENDED') {
+        throw new ConflictException('User is already suspended.');
+      }
+      if (target.role === 'ADMIN') {
+        const activeAdmins = await tx.users.count({
+          where: { deleted_at: null, role: 'ADMIN', status: 'ACTIVE' },
+        });
+        if (activeAdmins <= 1) {
+          throw new BadRequestException(
+            'Cannot suspend the last active platform admin.',
+          );
+        }
+      }
+      await tx.users.update({
+        where: { id: targetUserId },
+        data: {
+          status: 'SUSPENDED',
+          suspended_at: now,
+          suspended_reason: trimmed,
+          updated_at: now,
+        },
+      });
+      const sessions = await tx.sessions.updateMany({
+        where: { user_id: targetUserId, revoked_at: null },
+        data: { revoked_at: now },
+      });
+      const monitors = await tx.monitoring_domains.updateMany({
+        where: { user_id: targetUserId, active: true },
+        data: {
+          active: false,
+          status: 'PAUSED',
+          suspended_at: now,
+          suspended_reason: 'USER_SUSPENDED',
+        },
+      });
+      await tx.audit_logs.create({
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.user_suspended',
+            entityType: 'user',
+            entityId: targetUserId,
+            before: { status: 'ACTIVE', role: target.role },
+            after: {
+              status: 'SUSPENDED',
+              reason: trimmed,
+              sessionsRevoked: sessions.count,
+              monitorsPaused: monitors.count,
+            },
+          },
+          ctx,
+        ),
+      });
+      return {
+        userId: targetUserId,
+        status: 'SUSPENDED' as const,
+        sessionsRevoked: sessions.count,
+        monitorsPaused: monitors.count,
+      };
+    });
+  }
+
+  /**
+   * Lifts a suspension. Monitors are deliberately NOT auto-resumed: the owner
+   * re-enables them, so a reactivated account cannot start scanning or
+   * alerting unexpectedly.
+   */
+  async reactivateUser(
+    targetUserId: string,
+    actorUserId: string,
+    reason?: string,
+    ctx?: AdminAuditContext,
+  ) {
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.users.updateMany({
+        where: { id: targetUserId, deleted_at: null, status: 'SUSPENDED' },
+        data: {
+          status: 'ACTIVE',
+          suspended_at: null,
+          suspended_reason: null,
+          updated_at: now,
+        },
+      });
+      if (res.count === 0) {
+        const exists = await tx.users.findFirst({
+          where: { id: targetUserId, deleted_at: null },
+          select: { id: true },
+        });
+        if (!exists) throw new NotFoundException('User not found.');
+        throw new ConflictException('User is not suspended.');
+      }
+      await tx.audit_logs.create({
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.user_reactivated',
+            entityType: 'user',
+            entityId: targetUserId,
+            before: { status: 'SUSPENDED' },
+            after: reason?.trim()
+              ? { status: 'ACTIVE', reason: reason.trim() }
+              : { status: 'ACTIVE' },
+          },
+          ctx,
+        ),
+      });
+      return { userId: targetUserId, status: 'ACTIVE' as const };
+    });
+  }
+
+  /**
    * Admin-initiated account deletion. Reuses the single erasure routine (so
    * the last-admin and sole-owner protections apply) and requires a written
    * reason plus the target email typed back as confirmation. Deleting yourself
@@ -680,7 +840,9 @@ export class AdminService {
     if (!target) {
       throw new NotFoundException('User not found.');
     }
-    if (target.email.toLowerCase() !== input.confirmEmail.trim().toLowerCase()) {
+    if (
+      target.email.toLowerCase() !== input.confirmEmail.trim().toLowerCase()
+    ) {
       throw new BadRequestException(
         'Confirmation email does not match the user being deleted.',
       );
@@ -700,7 +862,10 @@ export class AdminService {
             entityType: 'user',
             entityId: targetUserId,
             before: { role: target.role },
-            after: { reason: input.reason.trim(), deletedAt: now.toISOString() },
+            after: {
+              reason: input.reason.trim(),
+              deletedAt: now.toISOString(),
+            },
           },
           ctx,
         ),
@@ -708,7 +873,11 @@ export class AdminService {
       return erased;
     });
 
-    return { userId: targetUserId, deleted: true as const, deletedAt: result.deletedAt.toISOString() };
+    return {
+      userId: targetUserId,
+      deleted: true as const,
+      deletedAt: result.deletedAt.toISOString(),
+    };
   }
 
   async listScans(
@@ -859,6 +1028,53 @@ export class AdminService {
     };
   }
 
+  /**
+   * Filter dropdown values. A whole-table DISTINCT on a large, append-only
+   * table is expensive, so this reads only the recent window (indexed on
+   * created_at), merges the actions the admin module itself writes, and
+   * caches the result for a few minutes.
+   */
+  private async getAuditFilterOptions(): Promise<{
+    actions: string[];
+    entityTypes: string[];
+  }> {
+    const now = Date.now();
+    if (this.distinctCache && this.distinctCache.expiresAt > now) {
+      return this.distinctCache;
+    }
+    const lookback = {
+      created_at: {
+        gte: new Date(now - DISTINCT_LOOKBACK_DAYS * 24 * 3600 * 1000),
+      },
+    };
+    const [actions, entityTypes] = await Promise.all([
+      this.prisma.audit_logs.findMany({
+        where: lookback,
+        distinct: ['action'],
+        select: { action: true },
+      }),
+      this.prisma.audit_logs.findMany({
+        where: lookback,
+        distinct: ['entity_type'],
+        select: { entity_type: true },
+      }),
+    ]);
+    const value = {
+      expiresAt: now + DISTINCT_CACHE_TTL_MS,
+      actions: [
+        ...new Set([...KNOWN_ADMIN_ACTIONS, ...actions.map((a) => a.action)]),
+      ].sort(),
+      entityTypes: [
+        ...new Set([
+          ...KNOWN_ENTITY_TYPES,
+          ...entityTypes.map((e) => e.entity_type),
+        ]),
+      ].sort(),
+    };
+    this.distinctCache = value;
+    return value;
+  }
+
   async listAuditLogs(
     page = 1,
     limit = 25,
@@ -883,7 +1099,7 @@ export class AdminService {
         : {}),
     };
 
-    const [rows, total, distinctActions, distinctEntities] = await Promise.all([
+    const [rows, total, filterOptions] = await Promise.all([
       this.prisma.audit_logs.findMany({
         where,
         orderBy: { created_at: 'desc' },
@@ -903,16 +1119,7 @@ export class AdminService {
         },
       }),
       this.prisma.audit_logs.count({ where }),
-      this.prisma.audit_logs.findMany({
-        distinct: ['action'],
-        select: { action: true },
-        orderBy: { action: 'asc' },
-      }),
-      this.prisma.audit_logs.findMany({
-        distinct: ['entity_type'],
-        select: { entity_type: true },
-        orderBy: { entity_type: 'asc' },
-      }),
+      this.getAuditFilterOptions(),
     ]);
 
     return {
@@ -921,13 +1128,15 @@ export class AdminService {
         action: a.action,
         entityType: a.entity_type,
         entityId: a.entity_id,
-        before: a.before,
-        after: a.after,
+        // Secrets and personal emails that slipped into a payload are never
+        // echoed to the admin UI; the stored row is untouched.
+        before: redactAuditPayload(a.before),
+        after: redactAuditPayload(a.after),
         actorEmail: a.users?.email ?? null,
         createdAt: a.created_at.toISOString(),
       })),
-      availableActions: distinctActions.map((d) => d.action),
-      availableEntityTypes: distinctEntities.map((d) => d.entity_type),
+      availableActions: filterOptions.actions,
+      availableEntityTypes: filterOptions.entityTypes,
       total,
       page,
       limit,

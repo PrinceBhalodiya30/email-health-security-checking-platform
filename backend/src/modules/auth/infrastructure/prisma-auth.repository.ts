@@ -3,7 +3,10 @@ import { eraseUserAccount } from '../../users/application/account-erasure';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import { InvalidMagicLinkError } from '../domain/auth.errors';
+import {
+  GoogleOAuthFailedError,
+  InvalidMagicLinkError,
+} from '../domain/auth.errors';
 import {
   ActiveSessionRecord,
   AuthAuditInput,
@@ -206,6 +209,12 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         where: { email: tokenRow.email, deleted_at: null },
       });
 
+      // Suspended accounts cannot sign in. The same generic error as an
+      // invalid/expired link is used so the state is never revealed.
+      if (user?.status === 'SUSPENDED') {
+        throw new InvalidMagicLinkError();
+      }
+
       const shouldBeAdmin = this.isAllowlistedAdminEmail(tokenRow.email);
 
       if (!user) {
@@ -275,6 +284,10 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           OR: [{ google_sub: input.googleSub }, { email: input.email }],
         },
       });
+
+      if (user?.status === 'SUSPENDED') {
+        throw new GoogleOAuthFailedError();
+      }
 
       const shouldBeAdmin = this.isAllowlistedAdminEmail(input.email);
 
@@ -351,6 +364,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
           refresh_token_hash: input.currentRefreshHash,
           revoked_at: null,
           expires_at: { gt: now },
+          users: { deleted_at: null, status: 'ACTIVE' },
         },
         include: { users: true },
       });
@@ -478,7 +492,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         token_hash: accessTokenHash,
         revoked_at: null,
         expires_at: { gt: now },
-        users: { deleted_at: null },
+        users: { deleted_at: null, status: 'ACTIVE' },
       },
       include: { users: true },
     });

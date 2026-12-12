@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -529,6 +530,52 @@ export class DmarcService {
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Admin retry of a FAILED import (e.g. a transient parse/storage error).
+   * Atomically moves FAILED -> QUEUED (so a double click cannot enqueue
+   * twice), then replaces any retained failed BullMQ job with the same id.
+   * If the queue is down the row stays QUEUED and the recovery sweep picks it
+   * up, so nothing is lost.
+   */
+  async retryFailedImport(
+    importId: string,
+  ): Promise<{ importId: string; status: 'QUEUED'; enqueued: boolean }> {
+    const row = await this.prisma.dmarc_report_imports.findUnique({
+      where: { id: importId },
+      select: { id: true, status: true, domain_id: true, user_id: true },
+    });
+    if (!row) {
+      throw new NotFoundException('DMARC import not found.');
+    }
+    if (row.status !== 'FAILED') {
+      throw new ConflictException(
+        `Only FAILED imports can be retried; this one is ${row.status}.`,
+      );
+    }
+    const claimed = await this.prisma.dmarc_report_imports.updateMany({
+      where: { id: row.id, status: 'FAILED' },
+      data: {
+        status: 'QUEUED',
+        error_code: null,
+        error_detail: null,
+        processed_at: null,
+        processing_started_at: null,
+      },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException('Import is already being retried.');
+    }
+    try {
+      await this.enqueueImport(
+        { importId: row.id, domainId: row.domain_id, userId: row.user_id },
+        { replaceFinished: true },
+      );
+      return { importId: row.id, status: 'QUEUED', enqueued: true };
+    } catch {
+      return { importId: row.id, status: 'QUEUED', enqueued: false };
     }
   }
 

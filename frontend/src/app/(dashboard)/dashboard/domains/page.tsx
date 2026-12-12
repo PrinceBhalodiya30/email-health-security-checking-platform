@@ -232,55 +232,103 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     0,
   );
 
-  let tableBody: React.ReactNode;
+  const startScan = async (name: string) => {
+    setErrorMsg(null);
+    try {
+      const res = await orgScanMutation.mutateAsync(name);
+      router.push(`/scans/${res.scanId}`);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Unable to start scan.",
+      );
+    }
+  };
+
+  const renderActions = (dom: (typeof domains)[number], className: string) => (
+    <div className={className}>
+      {canEdit && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={orgScanMutation.isPending}
+          onClick={() => void startScan(dom.name)}
+        >
+          <Radar className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Scan</span>
+        </Button>
+      )}
+      <Link
+        href={`/dashboard/domains/${dom.id}`}
+        className={getButtonClassName("secondary", "sm")}
+      >
+        <span>
+          {dom.isVerified ? "Monitoring & Details" : "Verify Ownership"}
+        </span>
+        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+      </Link>
+      {canManageWorkspace && (
+        <button
+          type="button"
+          disabled={removeMutation.isPending}
+          onClick={() =>
+            setPendingRemoveDomain({ id: dom.id, name: dom.name })
+          }
+          aria-label={`Remove ${dom.name}`}
+          className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
+  // Empty / loading / no-match states are shared by the table and the mobile card list.
+  let stateContent: React.ReactNode = null;
   if (domainsQuery.isLoading) {
-    tableBody = (
-      <tr>
-        <td
-          colSpan={9}
-          className="px-5 py-10 text-center text-on-surface-muted"
-        >
-          Loading managed domains...
-        </td>
-      </tr>
-    );
+    stateContent = "Loading managed domains...";
   } else if (domains.length === 0) {
+    stateContent = "No managed domains yet. Add your storefront domain above.";
+  } else if (visibleDomains.length === 0) {
+    stateContent = (
+      <>
+        <p className="font-medium text-on-surface">
+          No domains match your filters.
+        </p>
+        <button
+          type="button"
+          onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
+          className="mt-2 text-[13px] font-medium text-primary hover:underline"
+        >
+          Clear search and filters
+        </button>
+      </>
+    );
+  }
+
+  let tableBody: React.ReactNode;
+  let mobileList: React.ReactNode;
+  if (stateContent) {
     tableBody = (
       <tr>
         <td
           colSpan={9}
-          className="px-5 py-10 text-center text-on-surface-muted"
+          className="px-3 py-10 sm:px-5 text-center text-on-surface-muted"
         >
-          No managed domains yet. Add your storefront domain above.
+          {stateContent}
         </td>
       </tr>
     );
-  } else if (visibleDomains.length === 0) {
-    tableBody = (
-      <tr>
-        <td
-          colSpan={9}
-          className="px-5 py-10 text-center text-on-surface-muted"
-        >
-          <p className="font-medium text-on-surface">
-            No domains match your filters.
-          </p>
-          <button
-            type="button"
-            onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
-            className="mt-2 text-[13px] font-medium text-primary hover:underline"
-          >
-            Clear search and filters
-          </button>
-        </td>
-      </tr>
+    mobileList = (
+      <div className="px-4 py-10 text-center text-on-surface-muted">
+        {stateContent}
+      </div>
     );
   } else {
     tableBody = visibleDomains.map((dom) => {
       const verification = formatVerificationLabel(dom);
       return (
         <tr key={dom.id} className="hover:bg-surface-subtle/60">
-          <td className="px-5 py-3.5">
+          <td className="px-3 py-3.5 sm:px-5">
             <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
               <Globe
                 className="h-4 w-4 text-on-surface-muted"
@@ -289,91 +337,110 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               <span>{dom.name}</span>
             </div>
           </td>
-          <td className="px-5 py-3.5">
+          <td className="px-3 py-3.5 sm:px-5">
             <StatusBadge status={verification.badge} />
             <span className="ml-2 text-[12px] text-on-surface-subtle">
               {verification.text}
             </span>
           </td>
-          <td className="px-5 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
+          <td className="px-3 py-3.5 sm:px-5 font-mono text-[12px] tabular-nums text-on-surface">
             {dom.currentScore !== null
               ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
               : "—"}
           </td>
-          <td className="px-5 py-3.5">
+          <td className="hidden px-3 py-3.5 sm:px-5 2xl:table-cell">
             <TrendSparkline values={dom.scoreTrend ?? []} />
           </td>
-          <td className="px-5 py-3.5 font-mono text-[12px] capitalize text-on-surface">
+          <td className="hidden px-3 py-3.5 sm:px-5 xl:table-cell font-mono text-[12px] capitalize text-on-surface">
             {dom.dmarcPolicy ?? "—"}
           </td>
-          <td className="px-5 py-3.5 tabular-nums text-on-surface">
+          <td className="hidden px-3 py-3.5 sm:px-5 xl:table-cell tabular-nums text-on-surface">
             {dom.urgentFixes ?? 0}
           </td>
-          <td className="px-5 py-3.5 tabular-nums text-on-surface">
+          <td className="hidden px-3 py-3.5 sm:px-5 tabular-nums text-on-surface 2xl:table-cell">
             {dom.unreadAlerts ?? 0}
           </td>
-          <td className="px-5 py-3.5 text-on-surface-subtle">
+          <td className="hidden px-3 py-3.5 sm:px-5 text-on-surface-subtle 2xl:table-cell">
             {[dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") ||
               "—"}
           </td>
-          <td className="px-5 py-3.5">
-            <div className="flex items-center justify-end gap-2">
-              {canEdit && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={orgScanMutation.isPending}
-                  onClick={async () => {
-                    setErrorMsg(null);
-                    try {
-                      const res = await orgScanMutation.mutateAsync(dom.name);
-                      router.push(`/scans/${res.scanId}`);
-                    } catch (err: unknown) {
-                      setErrorMsg(
-                        err instanceof Error
-                          ? err.message
-                          : "Unable to start scan.",
-                      );
-                    }
-                  }}
-                >
-                  <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Scan</span>
-                </Button>
-              )}
-              <Link
-                href={`/dashboard/domains/${dom.id}`}
-                className={getButtonClassName("secondary", "sm")}
-              >
-                <span>
-                  {dom.isVerified ? "Monitoring & Details" : "Verify Ownership"}
-                </span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-              {canManageWorkspace && (
-                <button
-                  type="button"
-                  disabled={removeMutation.isPending}
-                  onClick={() =>
-                    setPendingRemoveDomain({ id: dom.id, name: dom.name })
-                  }
-                  aria-label={`Remove ${dom.name}`}
-                  className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+          <td className="px-3 py-3.5 sm:px-5">
+            {renderActions(dom, "flex flex-wrap items-center justify-end gap-2")}
           </td>
         </tr>
       );
     });
+    mobileList = (
+      <ul className="divide-y divide-outline-subtle">
+        {visibleDomains.map((dom) => {
+          const verification = formatVerificationLabel(dom);
+          const providers =
+            [dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") ||
+            "—";
+          return (
+            <li key={dom.id} className="space-y-3 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2 font-mono font-semibold text-on-surface">
+                  <Globe
+                    className="h-4 w-4 shrink-0 text-on-surface-muted"
+                    aria-hidden="true"
+                  />
+                  <span className="break-all">{dom.name}</span>
+                </div>
+                <div className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-on-surface">
+                  {dom.currentScore !== null
+                    ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
+                    : "—"}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-on-surface-subtle">
+                <StatusBadge status={verification.badge} />
+                <span>{verification.text}</span>
+              </div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
+                <div>
+                  <dt className="text-on-surface-muted">DMARC</dt>
+                  <dd className="font-mono capitalize text-on-surface">
+                    {dom.dmarcPolicy ?? "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-on-surface-muted">Trend</dt>
+                  <dd>
+                    <TrendSparkline values={dom.scoreTrend ?? []} />
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-on-surface-muted">Urgent fixes</dt>
+                  <dd className="tabular-nums text-on-surface">
+                    {dom.urgentFixes ?? 0}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-on-surface-muted">Unread alerts</dt>
+                  <dd className="tabular-nums text-on-surface">
+                    {dom.unreadAlerts ?? 0}
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-on-surface-muted">Providers</dt>
+                  <dd className="break-words text-on-surface-subtle">
+                    {providers}
+                  </dd>
+                </div>
+              </dl>
+              {renderActions(dom, "flex flex-wrap items-center gap-2")}
+            </li>
+          );
+        })}
+      </ul>
+    );
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-[28px] font-bold text-on-surface">
+        <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
           Managed Domains
         </h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">
@@ -382,7 +449,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Card>
           <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
             Managed Domains
@@ -532,19 +599,20 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             totalCount={domains.length}
           />
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+        <div className="min-[1100px]:hidden">{mobileList}</div>
+        <div className="hidden overflow-x-auto min-[1100px]:block">
+          <table className="fit-table w-full text-left text-[13px]">
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
               <tr>
-                <th className="px-5 py-3">Domain</th>
-                <th className="px-5 py-3">DNS Ownership</th>
-                <th className="px-5 py-3">Score / Grade</th>
-                <th className="px-5 py-3">Trend</th>
-                <th className="px-5 py-3">DMARC</th>
-                <th className="px-5 py-3">Urgent Fixes</th>
-                <th className="px-5 py-3">Unread Alerts</th>
-                <th className="px-5 py-3">Providers</th>
-                <th className="px-5 py-3 text-right">Actions</th>
+                <th className="px-3 py-3 sm:px-5">Domain</th>
+                <th className="px-3 py-3 sm:px-5">DNS Ownership</th>
+                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
+                <th className="hidden px-3 py-3 sm:px-5 2xl:table-cell">Trend</th>
+                <th className="hidden px-3 py-3 sm:px-5 xl:table-cell">DMARC</th>
+                <th className="hidden px-3 py-3 sm:px-5 xl:table-cell">Urgent Fixes</th>
+                <th className="hidden px-3 py-3 sm:px-5 2xl:table-cell">Unread Alerts</th>
+                <th className="hidden px-3 py-3 sm:px-5 2xl:table-cell">Providers</th>
+                <th className="px-3 py-3 sm:px-5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">

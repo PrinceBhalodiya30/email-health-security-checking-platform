@@ -13,7 +13,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'rounded-xl border border-outline-subtle bg-surface p-6 transition-colors duration-150',
+        'rounded-xl border border-outline-subtle bg-surface p-4 transition-colors sm:p-6 duration-150',
         variant === 'elevated' ? 'shadow-sm' : 'hover:border-outline',
         className,
       )}

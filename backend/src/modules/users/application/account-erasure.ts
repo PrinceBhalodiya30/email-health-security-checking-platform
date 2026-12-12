@@ -29,6 +29,8 @@ export async function eraseUserAccount(
   tx: Tx,
   userId: string,
   now: Date = new Date(),
+  /** Set when an admin performs the erasure; defaults to the user themself. */
+  actorUserId: string = userId,
 ): Promise<AccountErasureResult> {
   const user = await tx.users.findFirst({
     where: { id: userId, deleted_at: null },
@@ -43,7 +45,12 @@ export async function eraseUserAccount(
   if (user.role === 'ADMIN') {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admin-role-change'))`;
     const otherAdmins = await tx.users.count({
-      where: { role: 'ADMIN', deleted_at: null, id: { not: userId } },
+      where: {
+        role: 'ADMIN',
+        deleted_at: null,
+        status: 'ACTIVE',
+        id: { not: userId },
+      },
     });
     if (otherAdmins === 0) {
       throw new ConflictException(
@@ -145,6 +152,21 @@ export async function eraseUserAccount(
   // Secrets and credentials: outbound webhook URLs and sign-in tokens.
   await tx.notification_preferences.deleteMany({ where: { user_id: userId } });
   await tx.magic_link_tokens.deleteMany({ where: { email: user.email } });
+  // Delivery logs and test mail keep the recipient/sender address; scrub it
+  // (the rows stay for delivery statistics and audit references).
+  await tx.notification_logs.updateMany({
+    where: { user_id: userId },
+    data: {
+      email: `deleted+${userId}@deleted.invalid`,
+      destination_hash: null,
+      provider_message_id: null,
+      error: null,
+    },
+  });
+  await tx.test_emails.updateMany({
+    where: { user_id: userId },
+    data: { from_address: null, subject: null },
+  });
   await tx.sessions.updateMany({
     where: { user_id: userId, revoked_at: null },
     data: { revoked_at: now },
@@ -166,13 +188,14 @@ export async function eraseUserAccount(
 
   await tx.audit_logs.create({
     data: {
-      actor_user_id: userId,
+      actor_user_id: actorUserId,
       action: 'user.account_deleted',
       entity_type: 'user',
       entity_id: userId,
       after: {
         deletionType: 'SOFT_DELETE_ANONYMISED',
         deletedAt: now.toISOString(),
+        deletedByAdmin: actorUserId !== userId,
         domainsRemoved: doomedDomainIds.length,
         workspacesRemoved: workspacesToDelete.length,
       },

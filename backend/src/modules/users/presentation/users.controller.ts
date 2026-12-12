@@ -150,7 +150,9 @@ export class UsersController {
 
   @Delete('me')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Soft-delete the authenticated account and revoke access' })
+  @ApiOperation({
+    summary: 'Soft-delete the authenticated account and revoke access',
+  })
   async deleteAccount(
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: DeleteAccountDto,
