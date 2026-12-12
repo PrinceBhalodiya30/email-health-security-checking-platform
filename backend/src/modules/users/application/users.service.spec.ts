@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import * as accountErasure from './account-erasure';
 import { UsersService } from './users.service';
 
 interface FindManySessionsArgs {
@@ -116,31 +117,25 @@ describe('UsersService', () => {
     );
   });
 
-  it('requires explicit confirmation and soft-deletes account-owned access', async () => {
-    const tx = {
-      users: { update: jest.fn().mockResolvedValue({ id: 'user-1' }) },
-      sessions: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
-      domains: { updateMany: jest.fn().mockResolvedValue({ count: 3 }) },
-      monitoring_domains: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      workspace_memberships: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      workspaces: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      audit_logs: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
-    };
+  it('requires explicit confirmation and delegates deletion to the shared erasure routine', async () => {
+    const tx = {} as never;
     const prisma = {
-      $transaction: jest.fn((callback: (client: typeof tx) => Promise<unknown>) =>
-        callback(tx),
+      $transaction: jest.fn(
+        (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
       ),
     } as unknown as PrismaService;
+    const erase = jest
+      .spyOn(accountErasure, 'eraseUserAccount')
+      .mockResolvedValue({ erased: true, deletedAt: new Date() });
     const service = new UsersService(prisma);
 
     await expect(service.deleteAccount('user-1', false)).rejects.toThrow(
       'Account deletion requires explicit confirmation.',
     );
+    expect(erase).not.toHaveBeenCalled();
     await expect(service.deleteAccount('user-1', true)).resolves.toEqual(
       expect.objectContaining({ deleted: true, deletedAt: expect.any(String) }),
     );
-    expect(tx.sessions.updateMany).toHaveBeenCalled();
-    expect(tx.domains.updateMany).toHaveBeenCalled();
-    expect(tx.workspace_memberships.deleteMany).toHaveBeenCalled();
+    expect(erase).toHaveBeenCalledWith(tx, 'user-1');
   });
 });

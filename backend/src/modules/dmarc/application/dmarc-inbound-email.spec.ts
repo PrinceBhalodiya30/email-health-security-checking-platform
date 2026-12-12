@@ -182,3 +182,63 @@ describe('generated DMARC MIME → existing parser', () => {
     },
   );
 });
+
+describe('DmarcService.uploadPostmarkInbound', () => {
+  const xml = Buffer.from('<feedback><report_metadata/></feedback>');
+  const payload = (over: Record<string, unknown> = {}) => ({
+    OriginalRecipient: RCPT,
+    Attachments: [
+      {
+        Name: 'google.com!shop.example!1!2.xml',
+        Content: xml.toString('base64'),
+        ContentType: 'text/xml',
+      },
+    ],
+    ...over,
+  });
+
+  it('stores the XML attachment and queues one job', async () => {
+    const { service, queue, storage } = setup();
+    const res = await service.uploadPostmarkInbound(SECRET, payload());
+    expect(res).toMatchObject({ importId: 'imp-1', duplicate: false });
+    expect(storage.putObject).toHaveBeenCalledTimes(1);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns DUPLICATE when the same attachment is redelivered', async () => {
+    const { service, queue } = setup({ existing: true });
+    const res = await service.uploadPostmarkInbound(SECRET, payload());
+    expect(res).toMatchObject({ status: 'DUPLICATE', duplicate: true });
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('rejects a wrong secret', async () => {
+    const { service } = setup();
+    await expect(
+      service.uploadPostmarkInbound('x'.repeat(40), payload()),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('rejects an unknown recipient', async () => {
+    const { service } = setup({ address: false });
+    await expect(
+      service.uploadPostmarkInbound(SECRET, payload()),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('rejects a message with no report attachment', async () => {
+    const { service } = setup();
+    await expect(
+      service.uploadPostmarkInbound(SECRET, payload({ Attachments: [] })),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('accepts a "+token" sub-address', async () => {
+    const { service } = setup();
+    const res = await service.uploadPostmarkInbound(
+      SECRET,
+      payload({ OriginalRecipient: 'abc123+dmarc-xyz@dmarc-in.example' }),
+    );
+    expect(res).toMatchObject({ duplicate: false });
+  });
+});

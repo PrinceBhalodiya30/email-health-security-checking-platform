@@ -59,6 +59,15 @@ export function AdminUsersManagement({
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [roleChangeOpen, setRoleChangeOpen] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [roleReason, setRoleReason] = useState('');
+
+  useEffect(() => {
+    setRoleChangeOpen(false);
+    setConfirmEmail('');
+    setRoleReason('');
+  }, [selectedUserId]);
 
   useEffect(() => {
     if (!statusMsg) return;
@@ -106,16 +115,23 @@ export function AdminUsersManagement({
   });
 
   const changeRoleMutation = useMutation({
-    mutationFn: (input: { userId: string; role: 'USER' | 'ADMIN' }) =>
+    mutationFn: (input: {
+      userId: string;
+      role: 'USER' | 'ADMIN';
+      reason: string;
+    }) =>
       apiRequest<{ id: string; role: 'USER' | 'ADMIN' }>(
         `/admin/users/${input.userId}/role`,
         {
           method: 'PATCH',
-          body: { role: input.role, reason: 'Changed from admin console' },
+          body: { role: input.role, reason: input.reason },
         },
       ),
     onSuccess: (res) => {
       setErrMsg(null);
+      setRoleChangeOpen(false);
+      setConfirmEmail('');
+      setRoleReason('');
       setStatusMsg(`Platform role updated to ${res.role}.`);
       void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
@@ -270,32 +286,6 @@ export function AdminUsersManagement({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={changeRoleMutation.isPending}
-                    onClick={() => {
-                      const target = userDetailQuery.data;
-                      const nextRole = target.role === 'ADMIN' ? 'USER' : 'ADMIN';
-                      const verb =
-                        nextRole === 'ADMIN'
-                          ? 'Grant platform ADMIN access to'
-                          : 'Remove platform ADMIN access from';
-                      if (window.confirm(`${verb} ${target.email}?`)) {
-                        changeRoleMutation.mutate({
-                          userId: target.id,
-                          role: nextRole,
-                        });
-                      }
-                    }}
-                  >
-                    {userDetailQuery.data.role === 'ADMIN'
-                      ? 'Remove Admin Role'
-                      : 'Make Platform Admin'}
-                  </Button>
-                )}
-              {userDetailQuery.data &&
-                userDetailQuery.data.id !== currentUser.id && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
                     disabled={revokeSessionsMutation.isPending}
                     onClick={() => {
                       if (
@@ -394,6 +384,117 @@ export function AdminUsersManagement({
               </div>
             </div>
           )}
+
+          {userDetailQuery.data &&
+            userDetailQuery.data.id !== currentUser.id &&
+            (() => {
+              const target = userDetailQuery.data;
+              const promoting = target.role !== 'ADMIN';
+              const nextRole = promoting ? 'ADMIN' : 'USER';
+              const unverified = promoting && !target.emailVerifiedAt;
+              const reasonOk = roleReason.trim().length >= 5;
+              const emailOk =
+                confirmEmail.trim().toLowerCase() === target.email.toLowerCase();
+              return (
+                <section
+                  aria-label="Danger zone"
+                  className="rounded-lg border border-error/40 bg-error-container/20 p-4"
+                >
+                  <h3 className="text-[12px] font-semibold uppercase tracking-wide text-error">
+                    Danger zone
+                  </h3>
+                  <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+                    <div className="max-w-xl">
+                      <p className="text-[13px] font-medium text-on-surface">
+                        {promoting
+                          ? 'Grant platform admin access'
+                          : 'Remove platform admin access'}
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-on-surface-muted">
+                        {promoting
+                          ? 'Platform admins can view all customer data, change roles and force sign-outs. This action is recorded in the audit log.'
+                          : 'This user will lose all admin console access. This action is recorded in the audit log.'}
+                      </p>
+                      {unverified && (
+                        <p className="mt-1 text-[12px] text-error">
+                          This user has not verified their email, so they cannot
+                          be made an admin.
+                        </p>
+                      )}
+                    </div>
+                    {!roleChangeOpen && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={unverified}
+                        onClick={() => setRoleChangeOpen(true)}
+                      >
+                        {promoting ? 'Make platform admin…' : 'Remove admin role…'}
+                      </Button>
+                    )}
+                  </div>
+
+                  {roleChangeOpen && !unverified && (
+                    <div className="mt-3 space-y-3 border-t border-error/30 pt-3">
+                      <label className="block text-[12px] text-on-surface">
+                        Reason (required, recorded in audit log)
+                        <input
+                          type="text"
+                          value={roleReason}
+                          onChange={(e) => setRoleReason(e.target.value)}
+                          maxLength={200}
+                          className="mt-1 w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                        />
+                      </label>
+                      <label className="block text-[12px] text-on-surface">
+                        Type <strong>{target.email}</strong> to confirm
+                        <input
+                          type="text"
+                          value={confirmEmail}
+                          onChange={(e) => setConfirmEmail(e.target.value)}
+                          autoComplete="off"
+                          className="mt-1 w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                        />
+                      </label>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          disabled={
+                            !emailOk ||
+                            !reasonOk ||
+                            changeRoleMutation.isPending
+                          }
+                          onClick={() =>
+                            changeRoleMutation.mutate({
+                              userId: target.id,
+                              role: nextRole,
+                              reason: roleReason.trim(),
+                            })
+                          }
+                        >
+                          {changeRoleMutation.isPending
+                            ? 'Saving...'
+                            : promoting
+                              ? 'Confirm: grant admin'
+                              : 'Confirm: remove admin'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setRoleChangeOpen(false);
+                            setConfirmEmail('');
+                            setRoleReason('');
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              );
+            })()}
         </Card>
       )}
 

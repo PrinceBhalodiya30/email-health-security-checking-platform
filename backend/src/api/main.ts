@@ -80,6 +80,8 @@ async function bootstrap(): Promise<void> {
   app.disable('x-powered-by');
   app.use(buildApiHelmetMiddleware(nodeEnv));
   app.use(cookieParser());
+  // Postmark inbound JSON carries base64 attachments (<=10 MB report => ~14 MB).
+  app.use('/api/dmarc-inbound/postmark', express.json({ limit: '15mb' }));
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 

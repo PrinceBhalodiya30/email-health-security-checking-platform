@@ -21,6 +21,16 @@ import { MxChecker } from '../infrastructure/checkers/mx.checker';
 import { SpfChecker } from '../infrastructure/checkers/spf.checker';
 import { ScanRecheckService } from './scan-recheck.service';
 import { ScoringService } from './scoring.service';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
+
+const allowAllRateLimit = {
+  consume: jest.fn().mockResolvedValue({
+    allowed: true,
+    current: 1,
+    limit: 100,
+    retryAfterSeconds: 0,
+  }),
+} as unknown as RateLimitService;
 
 class MutableDns implements DnsResolver {
   txt = new Map<string, string[][]>();
@@ -127,6 +137,7 @@ dbDescribe('per-fix recheck with controlled DNS (real PostgreSQL)', () => {
       {} as never,
       scoring,
       prisma,
+      allowAllRateLimit,
     );
     const base = {
       scanId,

@@ -1,5 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { eraseUserAccount } from './account-erasure';
 
 export interface UpdateUserProfileInput {
   name?: string;
@@ -21,7 +26,9 @@ export class UsersService {
     return this.prisma.users.update({
       where: { id: userId },
       data: {
-        ...(input.name !== undefined ? { name: input.name.trim() || null } : {}),
+        ...(input.name !== undefined
+          ? { name: input.name.trim() || null }
+          : {}),
         ...(input.companyName !== undefined
           ? { company_name: input.companyName.trim() || null }
           : {}),
@@ -80,45 +87,9 @@ export class UsersService {
         'Account deletion requires explicit confirmation.',
       );
     }
-    const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
-      await tx.users.update({
-        where: { id: userId },
-        data: {
-          deleted_at: now,
-          active_workspace_id: null,
-          updated_at: now,
-        },
-      });
-      await tx.sessions.updateMany({
-        where: { user_id: userId, revoked_at: null },
-        data: { revoked_at: now },
-      });
-      await tx.domains.updateMany({
-        where: { user_id: userId, deleted_at: null },
-        data: { deleted_at: now, updated_at: now },
-      });
-      await tx.monitoring_domains.updateMany({
-        where: { user_id: userId },
-        data: { active: false, status: 'PAUSED', suspended_at: now, suspended_reason: 'ACCOUNT_DELETED' },
-      });
-      await tx.workspace_memberships.deleteMany({
-        where: { user_id: userId },
-      });
-      await tx.workspaces.updateMany({
-        where: { created_by_user_id: userId, workspace_type: 'PERSONAL', deleted_at: null },
-        data: { deleted_at: now, updated_at: now },
-      });
-      await tx.audit_logs.create({
-        data: {
-          actor_user_id: userId,
-          action: 'user.account_deleted',
-          entity_type: 'user',
-          entity_id: userId,
-          after: { deletionType: 'SOFT_DELETE', deletedAt: now.toISOString() },
-        },
-      });
-    });
-    return { deleted: true, deletedAt: now.toISOString() };
+    const result = await this.prisma.$transaction((tx) =>
+      eraseUserAccount(tx, userId),
+    );
+    return { deleted: true, deletedAt: result.deletedAt.toISOString() };
   }
 }

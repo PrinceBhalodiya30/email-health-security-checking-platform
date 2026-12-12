@@ -1,4 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
+import { eraseUserAccount } from '../../users/application/account-erasure';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -577,32 +578,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
   }
 
   async softDeleteUserAccount(userId: string): Promise<void> {
-    const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
-      await tx.users.updateMany({
-        where: { id: userId, deleted_at: null },
-        data: {
-          deleted_at: now,
-          email: `deleted+${userId}@deleted.invalid`,
-          name: null,
-          company_name: null,
-          google_sub: null,
-          updated_at: now,
-        },
-      });
-      await tx.sessions.updateMany({
-        where: { user_id: userId, revoked_at: null },
-        data: { revoked_at: now },
-      });
-      await tx.audit_logs.create({
-        data: {
-          actor_user_id: userId,
-          action: 'auth.account_deleted',
-          entity_type: 'user',
-          entity_id: userId,
-        },
-      });
-    });
+    await this.prisma.$transaction((tx) => eraseUserAccount(tx, userId));
   }
 
   async recordAuditEvent(input: AuthAuditInput): Promise<void> {

@@ -29,6 +29,39 @@ describe('SsrfGuardService & SafeHttpClientService', () => {
     expect(guard.isBlockedIp('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
   });
 
+  it('blocks every textual form of mapped, compatible, translated and reserved IPv6', () => {
+    const guard = new SsrfGuardService({} as DnsResolver);
+
+    for (const ip of [
+      '0:0:0:0:0:ffff:7f00:1', // non-compressed IPv4-mapped loopback
+      '::ffff:127.0.0.1',
+      '::ffff:a00:1', // 10.0.0.1 mapped
+      '0000:0000:0000:0000:0000:ffff:c0a8:0101', // 192.168.1.1 mapped
+      '::7f00:1', // IPv4-compatible
+      '::127.0.0.1',
+      '64:ff9b::7f00:1', // NAT64
+      '64:ff9b::808:808',
+      '2002:7f00:1::1', // 6to4
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2', // Teredo
+      '2001:db8::1', // documentation
+      'fec0::1', // site-local
+      '100::1', // discard
+      'fe80::1%eth0',
+      '192.88.99.1',
+    ]) {
+      expect(guard.isBlockedIp(ip)).toBe(true);
+    }
+
+    for (const ip of [
+      '2606:4700:4700::1111',
+      '2001:4860:4860::8888',
+      '::ffff:8.8.8.8',
+      '8.8.8.8',
+    ]) {
+      expect(guard.isBlockedIp(ip)).toBe(false);
+    }
+  });
+
   it('blocks DNS responses that include any private IP (mixed record protection)', async () => {
     const mockDns = {
       resolveTxt: jest.fn(),

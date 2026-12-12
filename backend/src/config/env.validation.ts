@@ -330,6 +330,11 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   DMARC_INBOUND_WEBHOOK_SECRET: string = '';
+
+  /** Shared-mailbox hash (e.g. Postmark inbound hash); addresses become prefix+token@domain. */
+  @IsString()
+  @IsOptional()
+  DMARC_INBOUND_ADDRESS_PREFIX: string = '';
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -430,6 +435,15 @@ export function validateEnv(
     );
   }
 
+  if (validatedConfig.NODE_ENV === NodeEnvironment.Production) {
+    const problems = collectProductionConfigErrors(config, validatedConfig);
+    if (problems.length > 0) {
+      throw new Error(
+        `Environment configuration validation failed for production: ${problems.join(' | ')}`,
+      );
+    }
+  }
+
   if (
     validatedConfig.NODE_ENV === NodeEnvironment.Production &&
     !validatedConfig.CAPTCHA_ENABLED
@@ -440,6 +454,95 @@ export function validateEnv(
   }
 
   return validatedConfig;
+}
+
+function isLocalUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      ['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'].includes(
+        url.hostname,
+      ) || url.hostname.endsWith('.local')
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Settings that silently degrade into an outage or an insecure default if left
+ * unset. Development stays permissive; production refuses to boot.
+ * Returns human-readable problems (never secret values).
+ */
+export function collectProductionConfigErrors(
+  raw: Record<string, unknown>,
+  env: EnvironmentVariables,
+): string[] {
+  const problems: string[] = [];
+
+  // Behind a reverse proxy/CDN every client shares the proxy IP unless
+  // trust proxy is on, which collapses all per-IP rate limits (login lockout
+  // for everyone). The opposite mistake lets clients spoof X-Forwarded-For.
+  // There is no safe default, so the operator must choose explicitly.
+  const trustProxyRaw = raw.TRUST_PROXY;
+  if (
+    trustProxyRaw === undefined ||
+    trustProxyRaw === null ||
+    (typeof trustProxyRaw === 'string' && trustProxyRaw.trim() === '')
+  ) {
+    problems.push(
+      'TRUST_PROXY must be set explicitly (true behind exactly one reverse proxy/load balancer, false when the API is directly exposed)',
+    );
+  }
+
+  const provider = env.EMAIL_PROVIDER.trim().toLowerCase();
+  const smtpConfigured = (env.SMTP_HOST ?? '').trim().length > 0;
+  if (provider === 'postmark') {
+    if (!(env.POSTMARK_SERVER_TOKEN ?? '').trim()) {
+      problems.push(
+        'POSTMARK_SERVER_TOKEN is required when EMAIL_PROVIDER=postmark',
+      );
+    }
+  } else if (!smtpConfigured) {
+    problems.push(
+      'An email provider must be configured (EMAIL_PROVIDER=postmark with POSTMARK_SERVER_TOKEN, or SMTP_HOST): magic-link login cannot work without it',
+    );
+  }
+
+  const webhookKey = (env.NOTIFICATION_WEBHOOK_ENCRYPTION_KEY ?? '').trim();
+  if (!webhookKey) {
+    problems.push(
+      'NOTIFICATION_WEBHOOK_ENCRYPTION_KEY is required (32 random bytes, base64)',
+    );
+  } else if (Buffer.from(webhookKey, 'base64').length !== 32) {
+    problems.push(
+      'NOTIFICATION_WEBHOOK_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
+    );
+  }
+
+  if (
+    env.DMARC_INBOUND_DOMAIN.trim() &&
+    env.DMARC_INBOUND_WEBHOOK_SECRET.trim().length < 16
+  ) {
+    problems.push(
+      'DMARC_INBOUND_WEBHOOK_SECRET (at least 16 characters) is required when DMARC_INBOUND_DOMAIN is set',
+    );
+  }
+
+  for (const name of ['APP_PUBLIC_URL', 'API_PUBLIC_URL'] as const) {
+    const value = env[name];
+    if (isLocalUrl(value) || !value.startsWith('https://')) {
+      problems.push(
+        `${name} must be a public https URL in production (links in emails are built from it)`,
+      );
+    }
+  }
+
+  if (!(env.CORS_ORIGINS ?? '').trim()) {
+    problems.push('CORS_ORIGINS must list the web app origin(s) in production');
+  }
+
+  return problems;
 }
 
 export function resolveIpHashSecret(configService: ConfigService): string {

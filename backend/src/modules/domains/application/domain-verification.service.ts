@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -370,6 +371,26 @@ export class DomainVerificationService {
     const ipHash = hashIp(clientIp, ipSecret);
 
     const verifiedAt = await this.prisma.$transaction(async (tx) => {
+      // Serialise verification per domain name and re-check ownership inside
+      // the transaction. The pre-check in addDomain() is not enough: two
+      // accounts can hold unverified rows for the same name and verify them
+      // concurrently, and both would otherwise end up VERIFIED.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`domain-verify:${domain.name}`}))`;
+      const verifiedElsewhere = await tx.domains.findFirst({
+        where: {
+          name: domain.name,
+          id: { not: domain.id },
+          deleted_at: null,
+          verified_at: { not: null },
+        },
+        select: { id: true },
+      });
+      if (verifiedElsewhere) {
+        throw new ConflictException(
+          `Domain ${domain.name} is already verified by another account.`,
+        );
+      }
+
       const updatedChallenge = await tx.domain_verifications.updateMany({
         where: {
           id: matched.id,
@@ -426,10 +447,7 @@ export class DomainVerificationService {
     };
   }
 
-  async assertDomainVerified(
-    domainId: string,
-    userId: string,
-  ): Promise<void> {
+  async assertDomainVerified(domainId: string, userId: string): Promise<void> {
     const domain = await this.assertDomain(domainId, userId, true);
 
     if (!domain.verified_at) {

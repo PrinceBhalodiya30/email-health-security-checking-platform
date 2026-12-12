@@ -34,6 +34,7 @@ const BLOCKED_IPV4_CIDRS: ReadonlyArray<readonly [string, number]> = [
   ['172.16.0.0', 12], // Private RFC1918
   ['192.0.0.0', 24], // IETF protocol assignments
   ['192.0.2.0', 24], // TEST-NET-1
+  ['192.88.99.0', 24], // Deprecated 6to4 relay anycast
   ['192.168.0.0', 16], // Private RFC1918
   ['198.18.0.0', 15], // Benchmarking
   ['198.51.100.0', 24], // TEST-NET-2
@@ -41,6 +42,51 @@ const BLOCKED_IPV4_CIDRS: ReadonlyArray<readonly [string, number]> = [
   ['224.0.0.0', 4], // Multicast
   ['240.0.0.0', 4], // Reserved / Broadcast
 ];
+
+/**
+ * Parses a valid IPv6 literal into eight 16-bit groups. Handles "::"
+ * compression and an embedded dotted-quad tail. Returns null if malformed.
+ */
+export function parseIpv6(ip: string): number[] | null {
+  let text = ip.split('%')[0];
+  const lastColon = text.lastIndexOf(':');
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    if (isIP(tail) !== 4) {
+      return null;
+    }
+    const [a, b, c, d] = tail.split('.').map(Number);
+    text =
+      text.slice(0, lastColon + 1) +
+      (((a << 8) | b) >>> 0).toString(16) +
+      ':' +
+      (((c << 8) | d) >>> 0).toString(16);
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) {
+    return null;
+  }
+  const toGroups = (part: string): string[] =>
+    part === '' ? [] : part.split(':');
+  const head = toGroups(halves[0]);
+  const rest = halves.length === 2 ? toGroups(halves[1]) : [];
+  const missing = 8 - head.length - rest.length;
+  if ((halves.length === 1 && missing !== 0) || missing < 0) {
+    return null;
+  }
+  const groups = [
+    ...head,
+    ...Array<string>(halves.length === 2 ? missing : 0).fill('0'),
+    ...rest,
+  ];
+  if (groups.length !== 8) {
+    return null;
+  }
+  const parsed = groups.map((g) =>
+    /^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN,
+  );
+  return parsed.some(Number.isNaN) ? null : parsed;
+}
 
 @Injectable()
 export class SsrfGuardService {
@@ -63,41 +109,48 @@ export class SsrfGuardService {
       );
     }
 
-    // IPv6 checks
-    if (ip === '::' || ip === '::1') {
+    // IPv6: parse into 8 hextets so every textual form of the same address
+    // (compressed, expanded, dotted-quad tail) is evaluated identically.
+    const hextets = parseIpv6(ip);
+    if (!hextets) {
+      return true;
+    }
+    return this.isBlockedIpv6(hextets);
+  }
+
+  private isBlockedIpv6(h: readonly number[]): boolean {
+    const embeddedV4 = (hi: number, lo: number): string =>
+      `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    const first5Zero = h.slice(0, 5).every((x) => x === 0);
+
+    // ::/96 covers unspecified (::), loopback (::1) and deprecated
+    // IPv4-compatible addresses (::a.b.c.d) - none are valid public targets.
+    if (first5Zero && h[5] === 0) {
       return true;
     }
 
-    // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
-    if (ip.startsWith('::ffff:')) {
-      const mapped = ip.slice('::ffff:'.length);
-      if (isIP(mapped) === 4) {
-        return this.isBlockedIp(mapped);
-      }
-      const hexParts = mapped.split(':');
-      if (hexParts.length === 2) {
-        const hi = parseInt(hexParts[0], 16);
-        const lo = parseInt(hexParts[1], 16);
-        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
-          const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-          return this.isBlockedIp(v4);
-        }
-      }
+    // IPv4-mapped ::ffff:0:0/96 - judge by the embedded IPv4 address.
+    if (first5Zero && h[5] === 0xffff) {
+      return this.isBlockedIp(embeddedV4(h[6], h[7]));
+    }
+
+    // 64:ff9b::/96 (NAT64) and 64:ff9b:1::/48 (local-use NAT64) can reach
+    // IPv4 hosts through a translator, so they are not accepted as public.
+    if (h[0] === 0x64 && h[1] === 0xff9b && (h[2] === 0 || h[2] === 1)) {
       return true;
     }
 
-    // Unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8), discard (100::/64)
-    const firstHextet = parseInt(ip.split(':')[0] || '0', 16);
-    if (
-      (firstHextet & 0xfe00) === 0xfc00 || // fc00::/7
-      (firstHextet & 0xffc0) === 0xfe80 || // fe80::/10
-      (firstHextet & 0xff00) === 0xff00 || // ff00::/8
-      ip.startsWith('100::')
-    ) {
-      return true;
-    }
-
-    return false;
+    const first = h[0];
+    return (
+      (first === 0x100 && h[1] === 0 && h[2] === 0 && h[3] === 0) || // 100::/64 discard
+      first === 0x2002 || // 6to4 2002::/16
+      (first === 0x2001 && h[1] === 0) || // Teredo 2001::/32
+      (first === 0x2001 && h[1] === 0x0db8) || // documentation 2001:db8::/32
+      (first & 0xfe00) === 0xfc00 || // unique local fc00::/7
+      (first & 0xffc0) === 0xfe80 || // link-local fe80::/10
+      (first & 0xffc0) === 0xfec0 || // deprecated site-local fec0::/10
+      (first & 0xff00) === 0xff00 // multicast ff00::/8
+    );
   }
 
   /**

@@ -78,7 +78,8 @@ export class AdminService {
       windowScans,
       windowFailedScans,
       windowNewUsers,
-      lastMonitoringRunAt: lastScheduledScan?.completed_at?.toISOString() ?? null,
+      lastMonitoringRunAt:
+        lastScheduledScan?.completed_at?.toISOString() ?? null,
     };
   }
 
@@ -164,23 +165,50 @@ export class AdminService {
 
     const existing = await this.prisma.users.findFirst({
       where: { id: targetUserId, deleted_at: null },
-      select: { id: true, role: true },
+      select: { id: true, role: true, email_verified_at: true },
     });
     if (!existing) {
       throw new NotFoundException('User not found.');
     }
 
-    if (existing.role === 'ADMIN' && role !== 'ADMIN') {
-      const adminCount = await this.prisma.users.count({
-        where: { deleted_at: null, role: 'ADMIN' },
-      });
-      if (adminCount <= 1) {
-        throw new BadRequestException('Cannot remove the last platform admin.');
-      }
+    // Business rule: platform ADMIN grants full control, so only accounts
+    // that have proven ownership of their email may be promoted.
+    if (
+      role === 'ADMIN' &&
+      existing.role !== 'ADMIN' &&
+      !existing.email_verified_at
+    ) {
+      throw new BadRequestException(
+        'Only users with a verified email can be made platform admin.',
+      );
     }
 
     const trimmedReason = reason?.trim();
     const updated = await this.prisma.$transaction(async (tx) => {
+      // Serialise every admin-role change. Without the lock, two admins
+      // demoting each other concurrently both read "2 admins" and both
+      // commit, leaving the platform with none.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admin-role-change'))`;
+
+      const current = await tx.users.findFirst({
+        where: { id: targetUserId, deleted_at: null },
+        select: { role: true },
+      });
+      if (!current) {
+        throw new NotFoundException('User not found.');
+      }
+
+      if (current.role === 'ADMIN' && role !== 'ADMIN') {
+        const adminCount = await tx.users.count({
+          where: { deleted_at: null, role: 'ADMIN' },
+        });
+        if (adminCount <= 1) {
+          throw new BadRequestException(
+            'Cannot remove the last platform admin.',
+          );
+        }
+      }
+
       const row = await tx.users.update({
         where: { id: targetUserId },
         data: { role },
@@ -193,7 +221,7 @@ export class AdminService {
           action: 'admin.user_role_updated',
           entity_type: 'user',
           entity_id: targetUserId,
-          before: { role: existing.role },
+          before: { role: current.role },
           after: trimmedReason ? { role, reason: trimmedReason } : { role },
         },
       });

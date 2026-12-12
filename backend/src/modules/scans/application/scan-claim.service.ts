@@ -223,11 +223,7 @@ export class ScanClaimService {
         );
       }
 
-      await this.linkClaimedScanToWorkspaceDomain(
-        tx,
-        scan,
-        activeWorkspaceId,
-      );
+      await this.linkClaimedScanToWorkspaceDomain(tx, scan, activeWorkspaceId);
 
       await tx.audit_logs.create({
         data: {
@@ -397,6 +393,7 @@ export class ScanClaimService {
   async getAuthenticatedScanReport(
     scanId: string,
     userId: string,
+    level: 'view' | 'operate' = 'view',
   ): Promise<PublicScanReportView> {
     const row = await this.prisma.scans.findUnique({
       where: { id: scanId },
@@ -421,7 +418,7 @@ export class ScanClaimService {
       await this.workspaceAccess.assertMembership(userId, workspaceId);
       // Access follows membership of the domain's own workspace, so deep links
       // work even when another workspace is currently active.
-      await this.workspaceAccess.assertScanAccess(row, userId, 'view');
+      await this.workspaceAccess.assertScanAccess(row, userId, level);
     } else if (row.user_id !== userId) {
       throw new ForbiddenException('You do not have access to this scan.');
     }

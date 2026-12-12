@@ -13,6 +13,7 @@ import {
   SendAlertWebhookPayload,
   SendWeeklySummaryPayload,
 } from '../../../infrastructure/queue/queue.types';
+import { WeeklySummaryService } from './weekly-summary.service';
 import { NotificationsProcessor } from '../../../worker/processors/notifications.processor';
 import { NotificationsService } from './notifications.service';
 import { WebhookChannelService } from './webhook-channel.service';
@@ -106,100 +107,99 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     expect(createLogMock).not.toHaveBeenCalled();
   });
 
-  it('does not re-send a weekly summary inside the window (scheduler fires on Redis re-registration)', async () => {
-    const create = jest.fn();
+  function summaryProcessor(options: {
+    recent: string[];
+    domains?: unknown[];
+    sendEmail: jest.Mock;
+  }) {
+    const prefsPage = [
+      {
+        user_id: 'user-1',
+        users: { id: 'user-1', email: 'owner@example.com' },
+      },
+    ];
     const prisma = {
       notification_preferences: {
-        findMany: jest.fn().mockResolvedValue([
-          {
-            user_id: 'user-1',
-            users: {
-              id: 'user-1',
-              email: 'owner@example.com',
-              deleted_at: null,
-              domains: [],
-            },
-          },
-        ]),
+        findMany: jest.fn().mockResolvedValue(prefsPage),
       },
       notification_logs: {
-        findMany: jest.fn().mockResolvedValue([{ user_id: 'user-1' }]),
-        create,
-        update: jest.fn(),
+        findMany: jest
+          .fn()
+          .mockResolvedValue(options.recent.map((user_id) => ({ user_id }))),
+        create: jest.fn().mockResolvedValue({ id: 'summary-log-1' }),
+        update: jest.fn().mockResolvedValue({}),
       },
+      domains: { findMany: jest.fn().mockResolvedValue(options.domains ?? []) },
+      dmarc_report_records: { groupBy: jest.fn().mockResolvedValue([]) },
+      scans: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
+    const emailProvider: EmailProvider = { sendEmail: options.sendEmail };
+    const processor = new NotificationsProcessor(
+      prisma,
+      emailProvider,
+      undefined,
+      undefined,
+      new WeeklySummaryService(prisma, emailProvider),
+    );
+    return { processor, prisma };
+  }
+  const summaryJob = {
+    name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY,
+    data: {
+      batchSize: 100,
+      correlationId: 'summary-1',
+      idempotencyKey: 'weekly-summary',
+      requestedAt: new Date().toISOString(),
+    },
+  } as unknown as Job<SendWeeklySummaryPayload>;
+
+  it('does not re-send a weekly summary inside the window (scheduler fires on Redis re-registration)', async () => {
     const sendEmail = jest.fn();
-    const emailProvider: EmailProvider = { sendEmail };
-    const processor = new NotificationsProcessor(prisma, emailProvider);
-    const result = await processor.process({
-      name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY,
-      data: {
-        batchSize: 100,
-        correlationId: 'c',
-        idempotencyKey: 'weekly-summary',
-        requestedAt: new Date().toISOString(),
-      },
-    } as unknown as Job<SendWeeklySummaryPayload>);
+    const { processor, prisma } = summaryProcessor({
+      recent: ['user-1'],
+      sendEmail,
+    });
+    const result = await processor.process(summaryJob);
     expect(result).toEqual({ outcome: 'weekly_summary_complete', sent: 0 });
-    expect(create).not.toHaveBeenCalled();
+    expect(prisma.notification_logs.create).not.toHaveBeenCalled();
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it('sends weekly summaries only for opted-in users and marks unavailable DMARC metrics honestly', async () => {
-    const prisma = {
-      notification_preferences: {
-        findMany: jest.fn().mockResolvedValue([
-          {
-            user_id: 'user-1',
-            users: {
-              id: 'user-1',
-              email: 'owner@example.com',
-              deleted_at: null,
-              domains: [
-                {
-                  id: 'dom-1',
-                  name: 'mystore.com',
-                  current_score: 82,
-                  current_grade: 'B',
-                  alerts: [{ id: 'alert-1' }],
-                },
-              ],
-            },
-          },
-        ]),
-      },
-      notification_logs: {
-        findMany: jest.fn().mockResolvedValue([]),
-        create: jest.fn().mockResolvedValue({ id: 'summary-log-1' }),
-        update: jest.fn().mockResolvedValue({}),
-      },
-    } as unknown as PrismaService;
     const sendEmail = jest.fn().mockResolvedValue({
       accepted: true,
       status: 'SENT',
       providerMessageId: 'summary-message-1',
     });
-    const emailProvider: EmailProvider = { sendEmail };
-    const processor = new NotificationsProcessor(prisma, emailProvider);
+    const { processor } = summaryProcessor({
+      recent: [],
+      sendEmail,
+      domains: [
+        {
+          id: 'dom-1',
+          name: 'mystore.com',
+          current_score: 82,
+          current_grade: 'B',
+          alerts: [{ id: 'alert-1' }],
+        },
+      ],
+    });
 
-    const result = await processor.process({
-      name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY,
-      data: {
-        batchSize: 100,
-        correlationId: 'summary-1',
-        idempotencyKey: 'weekly-summary',
-        requestedAt: new Date().toISOString(),
-      },
-    } as unknown as Job<SendWeeklySummaryPayload>);
+    const result = await processor.process(summaryJob);
 
     expect(result).toEqual({ outcome: 'weekly_summary_complete', sent: 1 });
     expect(sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'owner@example.com',
         textBody: asMatcher(
-          expect.stringContaining(
-            'DMARC aggregate volume and pass rate are unavailable',
-          ),
+          expect.stringContaining('mystore.com: score 82/100 (grade B)'),
+        ),
+      }),
+    );
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        textBody: asMatcher(
+          expect.stringContaining('no aggregate report data'),
         ),
       }),
     );

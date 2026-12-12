@@ -1,3 +1,4 @@
+import { RateLimitModule } from '../../infrastructure/rate-limit/rate-limit.module';
 import { Module } from '@nestjs/common';
 import { FindingGeneratorService } from './application/finding-generator.service';
 import { ScanOrchestratorService } from './application/scan-orchestrator.service';
@@ -44,6 +45,7 @@ const CHECKER_CLASSES = [
 ];
 
 @Module({
+  imports: [RateLimitModule],
   providers: [
     ...CHECKER_CLASSES,
     {

@@ -769,46 +769,6 @@ function MonitoringControlCard({
         />
       </div>
 
-
-      {statusMessage}
-
-      {checkInProgress && (
-        <p
-          role="status"
-          aria-live="polite"
-          className="mt-4 text-[13px] text-on-surface-muted"
-        >
-          Check in progress… results will appear here automatically.
-        </p>
-      )}
-
-      {notice && (
-        <div
-          role={notice.kind === "error" ? "alert" : "status"}
-          aria-live="polite"
-          className={
-            notice.kind === "error"
-              ? "mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-              : "mt-4 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
-          }
-        >
-          {notice.text}
-        </div>
-      )}
-
-      {preflightResult && (
-        <pre className="mt-4 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-3 font-mono text-[12px] text-on-surface">
-          {JSON.stringify(preflightResult, null, 2)}
-        </pre>
-      )}
-
-      {mon?.status === "INACTIVE" && mon.monitoringDomainId && (
-        <p className="mt-4 text-[12px] text-on-surface-muted">
-          Monitoring is disabled. Saved results and schedule are kept and
-          resume when you enable it again.
-        </p>
-      )}
-
       {(mon?.enabled || mon?.monitoringDomainId) && (
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div className="rounded-lg bg-surface-subtle p-3">
@@ -855,6 +815,46 @@ function MonitoringControlCard({
           </div>
         </div>
       )}
+
+      {statusMessage}
+
+      {checkInProgress && (
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-4 text-[13px] text-on-surface-muted"
+        >
+          Check in progress… results will appear here automatically.
+        </p>
+      )}
+
+      {notice && (
+        <div
+          role={notice.kind === "error" ? "alert" : "status"}
+          aria-live="polite"
+          className={
+            notice.kind === "error"
+              ? "mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+              : "mt-4 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+          }
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {preflightResult && (
+        <pre className="mt-4 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-3 font-mono text-[12px] text-on-surface">
+          {JSON.stringify(preflightResult, null, 2)}
+        </pre>
+      )}
+
+      {mon?.status === "INACTIVE" && mon.monitoringDomainId && (
+        <p className="mt-4 text-[12px] text-on-surface-muted">
+          Monitoring is disabled. Saved results and schedule are kept and
+          resume when you enable it again.
+        </p>
+      )}
+
     </Card>
   );
 }

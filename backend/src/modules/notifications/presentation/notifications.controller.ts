@@ -22,6 +22,7 @@ import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { NotificationsService } from '../application/notifications.service';
 import {
   ListAlertsQueryDto,
+  MarkAllAlertsReadDto,
   SendTestAlertDto,
   UpdateNotificationPreferencesDto,
 } from './dto/notifications.dto';
@@ -41,6 +42,16 @@ export class NotificationsController {
     @Query() query: ListAlertsQueryDto,
   ) {
     return this.notificationsService.listAlerts(ctx.userId, query);
+  }
+
+  @Post('alerts/mark-all-read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark all unread alerts as read' })
+  async markAllRead(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: MarkAllAlertsReadDto,
+  ) {
+    return this.notificationsService.markAllRead(ctx.userId, dto.domainId);
   }
 
   @Get('alerts/:alertId')

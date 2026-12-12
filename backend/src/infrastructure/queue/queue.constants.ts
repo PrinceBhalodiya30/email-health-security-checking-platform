@@ -40,6 +40,19 @@ export const DMARC_REPORT_JOBS = {
 export const DEFAULT_WORKER_CONCURRENCY = 5;
 export const DEFAULT_JOB_TIMEOUT_MS = 30_000;
 export const PUBLIC_SCAN_JOB_TIMEOUT_MS = 120_000;
+/**
+ * A monitoring run performs a full scan (measured: median ~7s, up to ~20s, more
+ * when DNS/TLS probes are slow). It must not be shorter than a scan, and must
+ * not exceed the per-domain Redis lock (120s) or a second run could start
+ * while the first is still going.
+ */
+export const MONITORING_RUN_JOB_TIMEOUT_MS = 120_000;
+/**
+ * Per-domain run lock TTL. Must outlast the job timeout: the timeout does not
+ * cancel the underlying scan, so a retry must still see the lock held rather
+ * than running a second scan in parallel.
+ */
+export const MONITORING_DOMAIN_LOCK_TTL_MS = MONITORING_RUN_JOB_TIMEOUT_MS * 2;
 
 /**
  * Conservative defaults suitable for DNS and external provider limits.

@@ -132,7 +132,11 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   const alertsQuery = useQuery({
     queryKey: ["alerts", userId, alertStatus, alertSeverity, alertPage],
     queryFn: () =>
-      apiRequest<{ items: AlertItem[]; total?: number }>(
+      apiRequest<{
+        items: AlertItem[];
+        total?: number;
+        unreadCount?: number;
+      }>(
         `/notifications/alerts?${alertParams.toString()}`,
       ),
   });
@@ -179,7 +183,25 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     },
   });
 
+  const markAllReadMutation = useMutation({
+    mutationFn: () =>
+      apiRequest("/notifications/alerts/mark-all-read", {
+        method: "POST",
+        body: {},
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
+    },
+    onError: (err: unknown) => {
+      setActionError(
+        err instanceof Error ? err.message : "Unable to mark alerts as read.",
+      );
+    },
+  });
+
   const alerts = alertsQuery.data?.items ?? [];
+  const unreadCount = alertsQuery.data?.unreadCount ?? 0;
   const logs = logsQuery.data?.items ?? [];
 
   let activeQueryErr: Error | null = null;
@@ -344,8 +366,8 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                 className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
               >
                 <option value="">All Alert Statuses</option>
-                <option value="OPEN">OPEN</option>
-                <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+                <option value="OPEN">UNREAD (open)</option>
+                <option value="ACKNOWLEDGED">READ (acknowledged)</option>
                 <option value="RESOLVED">RESOLVED</option>
                 <option value="DISMISSED">DISMISSED</option>
               </select>
@@ -377,12 +399,30 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
               )}
             </div>
 
-            <Pagination
-              page={alertPage}
-              limit={20}
-              total={alertsQuery.data?.total ?? 0}
-              onPageChange={setAlertPage}
-            />
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className="text-[13px] font-semibold text-on-surface"
+                data-testid="unread-alert-count"
+              >
+                {unreadCount} unread
+              </span>
+              {!isViewer && unreadCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={markAllReadMutation.isPending}
+                  onClick={() => markAllReadMutation.mutate()}
+                >
+                  Mark all as read
+                </Button>
+              )}
+              <Pagination
+                page={alertPage}
+                limit={20}
+                total={alertsQuery.data?.total ?? 0}
+                onPageChange={setAlertPage}
+              />
+            </div>
           </div>
 
           {alerts.length === 0 ? (
@@ -409,7 +449,12 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                         />
                         <span className="font-mono text-[11px] font-semibold text-on-surface-muted">
                           {a.category ? `${a.category} · ` : ""}
-                          {a.type} · {lifecycle}
+                          {a.type} ·{" "}
+                          {lifecycle === "OPEN"
+                            ? "UNREAD"
+                            : lifecycle === "ACKNOWLEDGED"
+                              ? "READ"
+                              : lifecycle}
                         </span>
                       </div>
                       <h3 className="mt-1.5 text-[15px] font-semibold text-on-surface">
@@ -482,7 +527,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                             })
                           }
                         >
-                          Acknowledge
+                          Mark as read
                         </Button>
                       )}
                       {!isViewer &&

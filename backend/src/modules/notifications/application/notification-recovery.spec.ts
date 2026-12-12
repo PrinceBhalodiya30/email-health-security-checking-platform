@@ -28,6 +28,7 @@ function build(
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     alerts: {
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue({
         id: 'alert-1',
         type: 'SPF_CHANGED',

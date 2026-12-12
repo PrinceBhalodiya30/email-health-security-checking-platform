@@ -292,20 +292,22 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 
       <NotificationPreferencesCard userId={user.id} />
 
-      {/* Danger Zone — Deactivate Account */}
+      {/* Danger Zone — Delete Account */}
       <Card className="border-error/30 bg-error-container/20">
         <h2 className="text-[16px] font-semibold text-on-error-container">
-          Danger Zone — Deactivate Account
+          Danger Zone — Delete Account
         </h2>
         <p className="mt-1 text-[13px] text-on-surface-subtle">
-          This permanently disables your sign-in and clears your personal
-          profile details. Your saved domains, scans, and alerts will remain in
-          the system.
+          This signs you out everywhere and permanently deletes your account:
+          your name, company and linked Google identity are removed, your email
+          is anonymised, and the domains and monitoring only you had access to
+          are removed. Workspaces other people still use are kept; if you are
+          their only owner, transfer ownership first. This cannot be undone.
         </p>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (deactivateConfirm === 'DEACTIVATE') {
+            if (deactivateConfirm === 'DELETE') {
               setErrMsg(null);
               deactivateAccount.mutate();
             }
@@ -314,23 +316,23 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
         >
           <input
             type="text"
-            aria-label="Type DEACTIVATE to confirm account deactivation"
+            aria-label="Type DELETE to confirm account deletion"
             value={deactivateConfirm}
             onChange={(e) => setDeactivateConfirm(e.target.value)}
-            placeholder="Type DEACTIVATE to confirm"
+            placeholder="Type DELETE to confirm"
             className="flex-1 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] text-on-surface"
           />
           <Button
             type="submit"
             variant="secondary"
             disabled={
-              deactivateConfirm !== 'DEACTIVATE' || deactivateAccount.isPending
+              deactivateConfirm !== 'DELETE' || deactivateAccount.isPending
             }
             className="border-error bg-error text-on-error hover:bg-error/90"
           >
             {deactivateAccount.isPending
-              ? 'Deactivating...'
-              : 'Deactivate Account'}
+              ? 'Deleting...'
+              : 'Delete Account'}
           </Button>
         </form>
       </Card>

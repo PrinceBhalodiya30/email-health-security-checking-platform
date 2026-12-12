@@ -61,6 +61,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     rateAllowed?: boolean;
     verifiedAt?: Date | null;
     updateChallengeCount?: number;
+    verifiedElsewhere?: boolean;
   }) {
     const configuredDomain = {
       ...domainRow,
@@ -82,7 +83,15 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
           .fn()
           .mockResolvedValue({ count: overrides?.updateChallengeCount ?? 1 }),
       },
+      $executeRaw: jest.fn().mockResolvedValue(1),
       domains: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue(
+            overrides?.verifiedElsewhere ? { id: 'other-dom' } : null,
+          ),
+        count: jest.fn().mockResolvedValue(0),
+        create: createDomain,
         update: jest
           .fn()
           .mockResolvedValue({ ...domainRow, verified_at: new Date() }),
@@ -140,6 +149,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     return {
       verification,
       domains,
+      tx,
       prisma,
       findDomain,
       createDomain,
@@ -253,6 +263,55 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
           expect.objectContaining({ score: 82 }),
         ],
       }),
+    );
+  });
+
+  it('derives dashboard score and grade from the latest scored scan when domains.current_score was never written', async () => {
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    const scan = (id: string, score: number | null, grade: string | null) => ({
+      id,
+      score_total: score,
+      grade,
+      created_at: now,
+      findings: [],
+      scan_checks: [],
+    });
+    const prisma = {
+      domains: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'dom-1',
+            user_id: 'user-1',
+            name: 'monitored.com',
+            verified_at: now,
+            verification_status: 'VERIFIED',
+            dns_provider: null,
+            mail_provider: null,
+            // What the real pipeline leaves behind: nothing writes these.
+            current_score: null,
+            current_grade: null,
+            created_at: now,
+            alerts: [],
+            // Newest first; the newest scan failed (no score) so the latest
+            // *scored* scan must be used.
+            scans_scans_domain_idTodomains: [
+              scan('scan-3', null, null),
+              scan('scan-2', 95, 'A'),
+              scan('scan-1', 80, 'B'),
+            ],
+          },
+        ]),
+        count: jest.fn().mockResolvedValue(1),
+      },
+    } as unknown as PrismaService;
+    const domains = new DomainsService(
+      prisma,
+      new DomainValidatorService(),
+      {} as DomainVerificationService,
+    );
+    const result = await domains.listDomains('user-1', { page: 1, limit: 25 });
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({ currentScore: 95, currentGrade: 'A' }),
     );
   });
 
@@ -383,6 +442,51 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     const result = await verifier.verifyOwnership('dom-1', 'user-1', '1.2.3.4');
     expect(result.verified).toBe(true);
     expect(result.status).toBe('VERIFIED');
+  });
+
+  it('refuses to verify a domain another account verified first (ownership race) and consumes nothing', async () => {
+    const challenge = 'emailhealth-verify=raceToken';
+    const { verification, tx } = makeVerificationService({
+      verifiedElsewhere: true,
+      challenges: [
+        {
+          id: 'ver-1',
+          token_hash: sha256Hex(challenge),
+          verified_at: null,
+          expires_at: new Date(Date.now() + 60_000),
+        },
+      ],
+      txtImpl: jest.fn().mockResolvedValue([[challenge]]),
+    });
+
+    await expect(
+      verification.verifyOwnership('dom-1', 'user-1', '1.2.3.4'),
+    ).rejects.toThrow(ConflictException);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.domain_verifications.updateMany).not.toHaveBeenCalled();
+    expect(tx.domains.update).not.toHaveBeenCalled();
+  });
+
+  it('prevents a second workspace member from adding a domain the workspace already has', async () => {
+    const { domains, findDomain } = makeVerificationService();
+    const workspaceAccess = {
+      getActiveWorkspaceId: jest.fn().mockResolvedValue('ws-1'),
+      ensurePersonalWorkspace: jest.fn(),
+      assertMembership: jest.fn().mockResolvedValue({ role: 'MEMBER' }),
+      assertCanOperate: jest.fn(),
+    };
+    (domains as unknown as { workspaceAccess: unknown }).workspaceAccess =
+      workspaceAccess;
+
+    await expect(
+      domains.addDomain({ userId: 'member-b', rawDomain: 'mystore.com' }),
+    ).rejects.toThrow(ConflictException);
+
+    const where = (
+      findDomain.mock.calls as Array<[{ where: Record<string, unknown> }]>
+    )[0][0].where;
+    expect(where.workspace_id).toBe('ws-1');
+    expect(where).not.toHaveProperty('user_id');
   });
 
   it('handles split TXT chunks, quoted values, and rejects bare tokens without emailhealth-verify= prefix', async () => {

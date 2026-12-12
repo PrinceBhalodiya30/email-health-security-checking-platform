@@ -204,7 +204,42 @@ describe('Auth session lifetime and access token TTL', () => {
           Object.assign(sessionRow.users, args.data);
           return Promise.resolve({ count: 1 });
         }),
+        findFirst: jest.fn(() =>
+          Promise.resolve(
+            sessionRow.users.deleted_at === null
+              ? {
+                  id: sessionRow.users.id,
+                  email: sessionRow.users.email,
+                  role: sessionRow.users.role,
+                }
+              : null,
+          ),
+        ),
+        count: jest.fn().mockResolvedValue(1),
+        update: jest.fn((args: { data: Record<string, unknown> }) => {
+          Object.assign(sessionRow.users, args.data);
+          return Promise.resolve(sessionRow.users);
+        }),
       },
+      // Collaborators used by the shared account-erasure routine; the account
+      // owns nothing else, so these are empty.
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      workspace_memberships: {
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      workspaces: {
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      domains: {
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      monitoring_domains: { updateMany: jest.fn().mockResolvedValue({}) },
+      workspace_invitations: { updateMany: jest.fn().mockResolvedValue({}) },
+      notification_preferences: { deleteMany: jest.fn().mockResolvedValue({}) },
+      magic_link_tokens: { deleteMany: jest.fn().mockResolvedValue({}) },
     } as unknown as PrismaService;
 
     const repo = new PrismaAuthRepository(prismaMock, config);

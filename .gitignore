@@ -65,3 +65,6 @@ graphify-out/
 
 # Local live QA audit harness, sessions, mail captures, and logs
 qa-audit/
+
+# Runtime artifact storage (customer DMARC reports, uploads) - never commit
+backend/storage/

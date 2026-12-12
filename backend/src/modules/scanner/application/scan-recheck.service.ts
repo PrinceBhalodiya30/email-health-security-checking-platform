@@ -1,6 +1,13 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { DomainChecker, SCANNER_CHECKERS } from '../domain/checker.interface';
 import {
   CheckerResult,
@@ -72,6 +79,17 @@ export interface ScanRecheckHistoryItem {
   checkedAt: string;
 }
 
+/**
+ * Every recheck re-runs live DNS/HTTP/TLS probes (crt.sh, RDAP, MX STARTTLS on
+ * port 25), so one scan token or session must not be able to drive unlimited
+ * probe traffic. The per-scan bucket bounds token-only (public) abuse; the
+ * per-user bucket bounds a signed-in user spread across many scans.
+ */
+export const RECHECK_SCAN_LIMIT = 20;
+export const RECHECK_SCAN_WINDOW_SECONDS = 600;
+export const RECHECK_USER_LIMIT = 60;
+export const RECHECK_USER_WINDOW_SECONDS = 3600;
+
 function toInputJson(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
@@ -105,7 +123,42 @@ export class ScanRecheckService {
     private readonly dkimChecker: DkimChecker,
     private readonly scoringService: ScoringService,
     private readonly prisma: PrismaService,
+    private readonly rateLimit: RateLimitService,
   ) {}
+
+  private async enforceRecheckLimits(
+    scanId: string,
+    actorUserId?: string | null,
+  ): Promise<void> {
+    const buckets: Array<[string, number, number]> = [
+      [
+        `recheck:scan:${scanId}`,
+        RECHECK_SCAN_LIMIT,
+        RECHECK_SCAN_WINDOW_SECONDS,
+      ],
+    ];
+    if (actorUserId) {
+      buckets.push([
+        `recheck:user:${actorUserId}`,
+        RECHECK_USER_LIMIT,
+        RECHECK_USER_WINDOW_SECONDS,
+      ]);
+    }
+    for (const [key, limit, windowSeconds] of buckets) {
+      const result = await this.rateLimit.consume(key, limit, windowSeconds);
+      if (!result.allowed) {
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            error: 'Too Many Requests',
+            message: `Too many rechecks. Please wait ${result.retryAfterSeconds} seconds before trying again.`,
+            retryAfterSeconds: result.retryAfterSeconds,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+  }
 
   async checkCustomDkimSelector(
     scanId: string,
@@ -113,6 +166,7 @@ export class ScanRecheckService {
     selector: string,
     actorUserId?: string | null,
   ) {
+    await this.enforceRecheckLimits(scanId, actorUserId);
     const result = await this.dkimChecker.checkCustomSelector(domain, selector);
     const checkedAt = new Date();
     await this.prisma.scan_recheck_results.create({
@@ -169,6 +223,7 @@ export class ScanRecheckService {
   async recheckSingleCheck(
     input: RecheckCheckInput,
   ): Promise<RecheckCheckResult> {
+    await this.enforceRecheckLimits(input.scanId, input.actorUserId);
     const checker = this.checkers.find((c) => c.checkType === input.checkType);
     if (!checker) {
       throw new BadRequestException(

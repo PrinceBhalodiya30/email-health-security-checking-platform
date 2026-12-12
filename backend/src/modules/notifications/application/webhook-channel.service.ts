@@ -12,6 +12,87 @@ import { SsrfGuardService } from '../../../infrastructure/security/ssrf-guard.se
 
 export type WebhookChannel = 'SLACK' | 'TEAMS';
 
+/**
+ * Delivery failure with a retry hint. Permanent failures (revoked/mistyped
+ * webhook, 4xx, unconfirmed delivery) are not retried; transient ones
+ * (timeouts, network errors, 408/429/5xx) are.
+ */
+export class WebhookDeliveryError extends Error {
+  constructor(
+    message: string,
+    readonly permanent: boolean,
+  ) {
+    super(message);
+    this.name = 'WebhookDeliveryError';
+  }
+}
+
+export function isPermanentHttpFailure(status: number): boolean {
+  return status >= 300 && status < 500 && status !== 408 && status !== 429;
+}
+
+/**
+ * Only genuine incoming-webhook hosts are accepted, so a customer-supplied URL
+ * can never be used to make the platform call an arbitrary server (SSRF).
+ * Exact hosts or a dot-prefixed suffix (".webhook.office.com") are allowed.
+ */
+const ALLOWED_WEBHOOK_HOSTS: Record<
+  WebhookChannel,
+  { exact: string[]; suffixes: string[] }
+> = {
+  SLACK: { exact: ['hooks.slack.com'], suffixes: [] },
+  TEAMS: {
+    exact: ['outlook.office.com', 'outlook.office365.com'],
+    // Office 365 connectors and Power Automate/Workflows webhooks.
+    suffixes: [
+      '.webhook.office.com',
+      '.logic.azure.com',
+      '.api.powerplatform.com',
+    ],
+  },
+};
+
+/**
+ * A 2xx status alone is NOT proof of delivery: Microsoft's legacy Teams
+ * endpoint answers HTTP 200 with an empty body (plus X-ProxyError* headers)
+ * for webhooks that do not exist. Delivery is confirmed only by the provider's
+ * documented success response: Slack replies "ok", legacy Teams connectors
+ * reply "1", and Power Automate workflow URLs acknowledge with a 2xx.
+ */
+export function isConfirmedWebhookDelivery(
+  channel: WebhookChannel,
+  hostname: string,
+  status: number,
+  body: string,
+): boolean {
+  if (status < 200 || status >= 300) {
+    return false;
+  }
+  const text = body.trim();
+  if (channel === 'SLACK') {
+    return status === 200 && text === 'ok';
+  }
+  const host = hostname.toLowerCase();
+  const isWorkflow =
+    host.endsWith('.logic.azure.com') ||
+    host.endsWith('.api.powerplatform.com');
+  return isWorkflow || (status === 200 && text === '1');
+}
+
+export function isAllowedWebhookHost(
+  channel: WebhookChannel,
+  hostname: string,
+): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const allowed = ALLOWED_WEBHOOK_HOSTS[channel];
+  return (
+    allowed.exact.includes(host) ||
+    allowed.suffixes.some(
+      (suffix) => host.endsWith(suffix) && host.length > suffix.length,
+    )
+  );
+}
+
 @Injectable()
 export class WebhookChannelService {
   constructor(
@@ -62,6 +143,8 @@ export class WebhookChannelService {
   async send(channel: WebhookChannel, encryptedUrl: string, text: string) {
     const url = this.decryptWebhookUrl(encryptedUrl);
     const parsed = new URL(url);
+    // Re-checked at send time: stored URLs predate the allow-list.
+    this.assertAllowedDestination(channel, parsed);
     const pinnedAddress = await this.resolveValidatedAddress(parsed);
     const body =
       channel === 'SLACK'
@@ -91,32 +174,49 @@ export class WebhookChannelService {
           timeout: 10_000,
         },
         (response) => {
-          response.resume();
-          if (
-            response.statusCode &&
-            response.statusCode >= 300 &&
-            response.statusCode < 400
-          ) {
+          const status = response.statusCode ?? 0;
+          if (status >= 300 && status < 400) {
+            response.resume();
             reject(
-              new Error(
-                `Webhook redirects are not permitted (HTTP ${response.statusCode})`,
+              new WebhookDeliveryError(
+                `Webhook redirects are not permitted (HTTP ${status})`,
+                true,
               ),
             );
             return;
           }
-          if (
-            response.statusCode &&
-            response.statusCode >= 200 &&
-            response.statusCode < 300
-          ) {
-            resolve();
-          } else {
-            reject(
-              new Error(
-                `Webhook returned HTTP ${response.statusCode ?? 'unknown'}`,
-              ),
-            );
-          }
+          const chunks: Buffer[] = [];
+          let size = 0;
+          response.on('data', (chunk: Buffer) => {
+            // Only the small confirmation body matters; never buffer more.
+            if (size < 2_048) {
+              chunks.push(chunk);
+              size += chunk.length;
+            }
+          });
+          response.on('error', reject);
+          response.on('end', () => {
+            const body = Buffer.concat(chunks).toString('utf8');
+            if (
+              isConfirmedWebhookDelivery(channel, parsed.hostname, status, body)
+            ) {
+              resolve();
+            } else if (status >= 200 && status < 300) {
+              reject(
+                new WebhookDeliveryError(
+                  `${channel === 'SLACK' ? 'Slack' : 'Microsoft Teams'} did not confirm delivery (HTTP ${status} without the expected confirmation response)`,
+                  true,
+                ),
+              );
+            } else {
+              reject(
+                new WebhookDeliveryError(
+                  `Webhook returned HTTP ${status || 'unknown'}`,
+                  isPermanentHttpFailure(status),
+                ),
+              );
+            }
+          });
         },
       );
       request.on('timeout', () =>
@@ -128,7 +228,10 @@ export class WebhookChannelService {
     });
   }
 
-  async validateWebhookUrl(rawUrl: string): Promise<void> {
+  async validateWebhookUrl(
+    rawUrl: string,
+    channel: WebhookChannel,
+  ): Promise<void> {
     let parsed: URL;
     try {
       parsed = new URL(rawUrl);
@@ -144,17 +247,24 @@ export class WebhookChannelService {
       );
     }
 
-    const hostname = parsed.hostname.toLowerCase();
-    if (
-      hostname === 'localhost' ||
-      hostname.endsWith('.localhost') ||
-      hostname.endsWith('.local') ||
-      hostname.endsWith('.internal')
-    ) {
+    this.assertAllowedDestination(channel, parsed);
+    await this.resolveValidatedAddress(parsed);
+  }
+
+  private assertAllowedDestination(channel: WebhookChannel, parsed: URL): void {
+    if (parsed.protocol !== 'https:') {
+      throw new BadRequestException('Webhook URL must use HTTPS.');
+    }
+    if (parsed.port && parsed.port !== '443') {
       throw new BadRequestException('Webhook destination is not permitted.');
     }
-
-    await this.resolveValidatedAddress(parsed);
+    if (!isAllowedWebhookHost(channel, parsed.hostname)) {
+      throw new BadRequestException(
+        channel === 'SLACK'
+          ? 'Webhook destination is not permitted. Use a Slack incoming webhook URL (hooks.slack.com).'
+          : 'Webhook destination is not permitted. Use a Microsoft Teams webhook URL (webhook.office.com or a Power Automate workflow URL).',
+      );
+    }
   }
 
   private async resolveValidatedAddress(parsed: URL): Promise<string> {

@@ -55,6 +55,14 @@ describe('Item 5: Production default secret validation', () => {
       ...baseEnv,
       NODE_ENV: NodeEnvironment.Production,
       IP_HASH_SECRET: 'a'.repeat(32),
+      TRUST_PROXY: 'true',
+      SMTP_HOST: 'smtp.example.com',
+      NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString(
+        'base64',
+      ),
+      APP_PUBLIC_URL: 'https://app.example.com',
+      API_PUBLIC_URL: 'https://api.example.com',
+      CORS_ORIGINS: 'https://app.example.com',
     });
 
     expect(result.NODE_ENV).toBe(NodeEnvironment.Production);
@@ -75,5 +83,90 @@ describe('Item 5: Production default secret validation', () => {
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining('IP_HASH_SECRET'),
     );
+  });
+});
+
+describe('Production deployment settings', () => {
+  const prodBase = {
+    API_PORT: '3000',
+    DATABASE_URL: 'postgresql://user:pass@localhost:5432/email_health_platform',
+    REDIS_HOST: 'localhost',
+    REDIS_PORT: '6379',
+    NODE_ENV: NodeEnvironment.Production,
+    IP_HASH_SECRET: 'x'.repeat(40),
+  };
+  const validProd = {
+    ...prodBase,
+    TRUST_PROXY: 'true',
+    SMTP_HOST: 'smtp.example.com',
+    NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+    APP_PUBLIC_URL: 'https://app.example.com',
+    API_PUBLIC_URL: 'https://api.example.com',
+    CORS_ORIGINS: 'https://app.example.com',
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('boots with a complete production configuration', () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    expect(() => validateEnv(validProd)).not.toThrow();
+  });
+
+  it('reports every missing production setting in one message without leaking values', () => {
+    let message = '';
+    try {
+      validateEnv(prodBase);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain('TRUST_PROXY');
+    expect(message).toContain('email provider');
+    expect(message).toContain('NOTIFICATION_WEBHOOK_ENCRYPTION_KEY');
+    expect(message).toContain('APP_PUBLIC_URL');
+    expect(message).toContain('CORS_ORIGINS');
+    expect(message).not.toContain('x'.repeat(40));
+  });
+
+  it('accepts an explicit TRUST_PROXY=false but rejects it being unset', () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    expect(() =>
+      validateEnv({ ...validProd, TRUST_PROXY: 'false' }),
+    ).not.toThrow();
+    const { TRUST_PROXY: _omit, ...withoutProxy } = validProd;
+    expect(() => validateEnv(withoutProxy)).toThrow(/TRUST_PROXY/);
+  });
+
+  it('requires a token for Postmark and a secret when DMARC inbound is enabled', () => {
+    expect(() =>
+      validateEnv({
+        ...validProd,
+        SMTP_HOST: undefined,
+        EMAIL_PROVIDER: 'postmark',
+      }),
+    ).toThrow(/POSTMARK_SERVER_TOKEN/);
+    expect(() =>
+      validateEnv({ ...validProd, DMARC_INBOUND_DOMAIN: 'dmarc.example.com' }),
+    ).toThrow(/DMARC_INBOUND_WEBHOOK_SECRET/);
+  });
+
+  it('rejects a webhook key that is not 32 bytes and localhost/http public URLs', () => {
+    expect(() =>
+      validateEnv({
+        ...validProd,
+        NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: 'short',
+      }),
+    ).toThrow(/32 bytes/);
+    expect(() =>
+      validateEnv({ ...validProd, APP_PUBLIC_URL: 'http://localhost:3001' }),
+    ).toThrow(/APP_PUBLIC_URL/);
+  });
+
+  it('keeps development permissive', () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    expect(() =>
+      validateEnv({ ...prodBase, NODE_ENV: NodeEnvironment.Development }),
+    ).not.toThrow();
   });
 });

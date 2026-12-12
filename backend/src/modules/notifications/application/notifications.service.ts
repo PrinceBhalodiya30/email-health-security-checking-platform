@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -26,6 +27,10 @@ import {
   SendTestAlertDto,
   UpdateNotificationPreferencesDto,
 } from '../presentation/dto/notifications.dto';
+import {
+  EMAIL_PROVIDER,
+  EmailProvider,
+} from '../../../infrastructure/email/email-provider.interface';
 import { WebhookChannelService } from './webhook-channel.service';
 
 @Injectable()
@@ -42,6 +47,9 @@ export class NotificationsService {
     private readonly webhookChannels?: WebhookChannelService,
     @Optional()
     private readonly workspaceAccess?: WorkspaceAccessService,
+    @Optional()
+    @Inject(EMAIL_PROVIDER)
+    private readonly emailProvider?: EmailProvider,
   ) {}
 
   private async resolveAlertWhereScope(
@@ -86,7 +94,7 @@ export class NotificationsService {
     };
 
     const skip = (query.page - 1) * query.limit;
-    const [items, total] = await Promise.all([
+    const [items, total, unreadCount] = await Promise.all([
       this.prisma.alerts.findMany({
         where,
         orderBy: { created_at: 'desc' },
@@ -94,6 +102,14 @@ export class NotificationsService {
         take: query.limit,
       }),
       this.prisma.alerts.count({ where }),
+      // "Unread" = still OPEN (not yet acknowledged/resolved/dismissed).
+      this.prisma.alerts.count({
+        where: {
+          ...scopeWhere,
+          ...(query.domainId ? { domain_id: query.domainId } : {}),
+          lifecycle_status: 'OPEN',
+        },
+      }),
     ]);
 
     return {
@@ -117,9 +133,29 @@ export class NotificationsService {
         createdAt: a.created_at.toISOString(),
       })),
       total,
+      unreadCount,
       page: query.page,
       limit: query.limit,
     };
+  }
+
+  /** Marks every unread (OPEN) alert in the caller's scope as read. */
+  async markAllRead(userId: string, domainId?: string) {
+    const scopeWhere = await this.resolveAlertWhereScope(userId, true);
+    const now = new Date();
+    const updated = await this.prisma.alerts.updateMany({
+      where: {
+        ...scopeWhere,
+        ...(domainId ? { domain_id: domainId } : {}),
+        lifecycle_status: 'OPEN',
+      },
+      data: {
+        lifecycle_status: 'ACKNOWLEDGED',
+        acknowledged_at: now,
+        acknowledged_by_user_id: userId,
+      },
+    });
+    return { updated: updated.count, acknowledgedAt: now.toISOString() };
   }
 
   async getAlert(userId: string, alertId: string) {
@@ -252,7 +288,7 @@ export class NotificationsService {
     const slackEncrypted =
       dto.slackWebhookUrl !== undefined
         ? await this.webhookChannels
-            ?.validateWebhookUrl(dto.slackWebhookUrl)
+            ?.validateWebhookUrl(dto.slackWebhookUrl, 'SLACK')
             .then(() =>
               this.webhookChannels!.encryptWebhookUrl(dto.slackWebhookUrl!),
             )
@@ -260,7 +296,7 @@ export class NotificationsService {
     const teamsEncrypted =
       dto.teamsWebhookUrl !== undefined
         ? await this.webhookChannels
-            ?.validateWebhookUrl(dto.teamsWebhookUrl)
+            ?.validateWebhookUrl(dto.teamsWebhookUrl, 'TEAMS')
             .then(() =>
               this.webhookChannels!.encryptWebhookUrl(dto.teamsWebhookUrl!),
             )
@@ -345,7 +381,10 @@ export class NotificationsService {
   async sendTestAlert(
     userId: string,
     dto: SendTestAlertDto,
-  ): Promise<{ sent: true; channel: 'SLACK' | 'TEAMS' }> {
+  ): Promise<{ sent: true; channel: 'EMAIL' | 'SLACK' | 'TEAMS' }> {
+    if (dto.channel === 'EMAIL') {
+      return this.sendTestEmail(userId);
+    }
     if (!this.webhookChannels) {
       throw new ServiceUnavailableException(
         'Webhook channel delivery is unavailable.',
@@ -420,6 +459,81 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * Sends a test email to the signed-in user's own address only. Success is
+   * reported only when the provider actually accepted the message; a
+   * NOT_CONFIGURED/DEV_NOOP provider is an error, never a fake "sent".
+   */
+  private async sendTestEmail(
+    userId: string,
+  ): Promise<{ sent: true; channel: 'EMAIL' }> {
+    if (!this.emailProvider) {
+      throw new ServiceUnavailableException('Email delivery is unavailable.');
+    }
+    const user = await this.prisma.users.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, deleted_at: true },
+    });
+    if (!user || user.deleted_at) {
+      throw new NotFoundException('Notification owner not found.');
+    }
+    const subject = 'DomainPulse test alert';
+    const log = await this.prisma.notification_logs.create({
+      data: {
+        user_id: userId,
+        alert_id: null,
+        channel: 'EMAIL',
+        email: user.email,
+        template: 'notification.test',
+        subject,
+        status: 'QUEUED',
+      },
+    });
+    try {
+      const delivery = await this.emailProvider.sendEmail({
+        to: user.email,
+        subject,
+        textBody:
+          'This is a test alert from DomainPulse. Email alerts are configured correctly for your account.',
+        correlationId: log.id,
+      });
+      if (!delivery.accepted || delivery.status !== 'SENT') {
+        const reason =
+          delivery.status === 'NOT_CONFIGURED'
+            ? 'Email provider is not configured.'
+            : delivery.status === 'DEV_NOOP'
+              ? 'Email provider is in development no-op mode; nothing was sent.'
+              : 'Email provider did not accept the message.';
+        await this.prisma.notification_logs.update({
+          where: { id: log.id },
+          data: { status: 'FAILED', error: reason },
+        });
+        throw new ServiceUnavailableException(`Test email failed: ${reason}`);
+      }
+      await this.prisma.notification_logs.update({
+        where: { id: log.id },
+        data: {
+          status: 'SENT',
+          sent_at: new Date(),
+          provider_message_id: delivery.providerMessageId,
+          error: null,
+        },
+      });
+      return { sent: true, channel: 'EMAIL' };
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        throw error;
+      }
+      const message =
+        error instanceof Error ? error.message : 'Email delivery failed';
+      await this.prisma.notification_logs.update({
+        where: { id: log.id },
+        data: { status: 'FAILED', error: message },
+      });
+      throw new ServiceUnavailableException('Test email failed to send.');
+    }
+  }
+
   async listDeliveryLogs(
     userId: string,
     pagination?: { page: number; limit: number },
@@ -485,6 +599,42 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * Recipients of an alert: its owner plus, for workspace domains, the
+   * workspace OWNER/ADMIN members. Each recipient is still filtered by their
+   * own notification preferences when delivery is attempted.
+   */
+  private async resolveAlertRecipientIds(alert: {
+    user_id: string | null;
+    domain_id: string | null;
+  }): Promise<string[]> {
+    const ids = new Set<string>();
+    let workspaceId: string | null = null;
+    if (alert.user_id) {
+      ids.add(alert.user_id);
+    }
+    if (alert.domain_id) {
+      const domain = await this.prisma.domains.findUnique({
+        where: { id: alert.domain_id },
+        select: { user_id: true, workspace_id: true },
+      });
+      if (!alert.user_id && domain?.user_id) {
+        ids.add(domain.user_id);
+      }
+      workspaceId = domain?.workspace_id ?? null;
+    }
+    if (workspaceId && this.prisma.workspace_memberships?.findMany) {
+      const admins = await this.prisma.workspace_memberships.findMany({
+        where: { workspace_id: workspaceId, role: { in: ['OWNER', 'ADMIN'] } },
+        select: { user_id: true },
+      });
+      for (const admin of admins) {
+        ids.add(admin.user_id);
+      }
+    }
+    return [...ids];
+  }
+
   async dispatchAlertNotifications(alertId: string): Promise<number> {
     const alert = await this.prisma.alerts.findUnique({
       where: { id: alertId },
@@ -492,19 +642,20 @@ export class NotificationsService {
     if (!alert || alert.status === 'SUPPRESSED') {
       return 0;
     }
-
-    let targetUserId = alert.user_id;
-    if (!targetUserId && alert.domain_id) {
-      const domain = await this.prisma.domains.findUnique({
-        where: { id: alert.domain_id },
-        select: { user_id: true },
-      });
-      targetUserId = domain?.user_id ?? null;
+    const recipients = await this.resolveAlertRecipientIds(alert);
+    let queued = 0;
+    for (const userId of recipients) {
+      queued += await this.dispatchAlertEmailToUser(alert, userId);
     }
-    if (!targetUserId) {
-      return 0;
-    }
+    return queued;
+  }
 
+  private async dispatchAlertEmailToUser(
+    alert: NonNullable<
+      Awaited<ReturnType<PrismaService['alerts']['findUnique']>>
+    >,
+    targetUserId: string,
+  ): Promise<number> {
     const user = await this.prisma.users.findUnique({
       where: { id: targetUserId },
       select: {
@@ -531,7 +682,7 @@ export class NotificationsService {
     }
 
     const existing = await this.prisma.notification_logs.findFirst({
-      where: { alert_id: alert.id, user_id: user.id },
+      where: { alert_id: alert.id, user_id: user.id, channel: 'EMAIL' },
     });
     if (existing) {
       return 0;
@@ -596,8 +747,21 @@ export class NotificationsService {
     if (!alert || alert.status === 'SUPPRESSED') {
       return 0;
     }
-    const targetUserId = alert.user_id;
-    if (!targetUserId) {
+    const recipients = await this.resolveAlertRecipientIds(alert);
+    let queued = 0;
+    for (const userId of recipients) {
+      queued += await this.dispatchWebhookToUser(alert, userId);
+    }
+    return queued;
+  }
+
+  private async dispatchWebhookToUser(
+    alert: NonNullable<
+      Awaited<ReturnType<PrismaService['alerts']['findUnique']>>
+    >,
+    targetUserId: string,
+  ): Promise<number> {
+    if (!this.webhookChannels) {
       return 0;
     }
     const [user, preference] = await Promise.all([
@@ -728,6 +892,7 @@ export class NotificationsService {
       take: options.batchSize ?? 100,
     });
     const result = { requeued: 0, expired: 0, skipped: 0 };
+    await this.dispatchUndeliveredAlerts(now, minAge);
     for (const log of logs) {
       const expired = now - log.created_at.getTime() > maxAgeHours * 3_600_000;
       const isWebhook = log.channel === 'SLACK' || log.channel === 'TEAMS';
@@ -826,6 +991,41 @@ export class NotificationsService {
       );
     }
     return result;
+  }
+
+  /**
+   * Alerts persisted before the worker crashed (or the queue failed) but never
+   * handed to dispatch have no notification_logs at all. Re-run the idempotent
+   * dispatch for recent PENDING monitoring alerts; per-user/channel unique logs
+   * make a repeat harmless.    */
+  private async dispatchUndeliveredAlerts(
+    now: number,
+    minAgeMinutes: number,
+  ): Promise<void> {
+    const orphans = await this.prisma.alerts.findMany({
+      where: {
+        status: 'PENDING',
+        category: 'MONITORING',
+        created_at: {
+          lt: new Date(now - minAgeMinutes * 60_000),
+          gt: new Date(now - 24 * 3_600_000),
+        },
+        notification_logs: { none: {} },
+      },
+      orderBy: { created_at: 'asc' },
+      take: 50,
+      select: { id: true },
+    });
+    for (const alert of orphans) {
+      try {
+        await this.dispatchAlertNotifications(alert.id);
+        await this.dispatchWebhookNotifications(alert.id);
+      } catch (error) {
+        this.logger.warn(
+          `Undelivered alert=${alert.id} dispatch failed: ${error instanceof Error ? error.message : 'unknown'}`,
+        );
+      }
+    }
   }
 
   private async markExpired(logId: string): Promise<void> {

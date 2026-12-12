@@ -63,10 +63,17 @@ export class UpdateNotificationPreferencesDto {
   teamsWebhookUrl?: string;
 }
 
+export class MarkAllAlertsReadDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  domainId?: string;
+}
+
 export class SendTestAlertDto {
-  @ApiPropertyOptional({ enum: ['SLACK', 'TEAMS'] })
-  @IsIn(['SLACK', 'TEAMS'])
-  channel!: 'SLACK' | 'TEAMS';
+  @ApiPropertyOptional({ enum: ['EMAIL', 'SLACK', 'TEAMS'] })
+  @IsIn(['EMAIL', 'SLACK', 'TEAMS'])
+  channel!: 'EMAIL' | 'SLACK' | 'TEAMS';
 }
 
 export class ListAlertsQueryDto {

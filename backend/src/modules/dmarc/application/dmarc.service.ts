@@ -70,6 +70,17 @@ function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
+export interface PostmarkInboundPayload {
+  OriginalRecipient?: string;
+  ToFull?: Array<{ Email?: string }>;
+  RawEmail?: string;
+  Attachments?: Array<{
+    Name?: string;
+    Content?: string;
+    ContentType?: string;
+  }>;
+}
+
 export interface UploadedReportFile {
   originalname: string;
   mimetype: string;
@@ -95,6 +106,13 @@ export class DmarcService {
     @Optional()
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
+
+  private getInboundAddressPrefix(): string | null {
+    const raw =
+      this.configService?.get<string>('DMARC_INBOUND_ADDRESS_PREFIX', '') ?? '';
+    const trimmed = raw.trim().toLowerCase();
+    return /^[a-z0-9._-]{1,64}$/.test(trimmed) ? trimmed : null;
+  }
 
   private getInboundDomain(): string | null {
     const raw =
@@ -134,11 +152,19 @@ export class DmarcService {
           'Automatic inbound receiving is configured, but no reporting address has been generated. A workspace operator must generate the reporting address.',
       };
     }
-    const expectedSuffix = `@${inboundDomain}`;
-    if (requireWrite && !address?.reporting_address.endsWith(expectedSuffix)) {
+    // Shared providers (e.g. Postmark) give one mailbox hash for the whole
+    // server; per-domain routing is then done with a "+token" sub-address.
+    const prefix = this.getInboundAddressPrefix();
+    const buildAddress = (token: string) =>
+      `${prefix ? `${prefix}+` : ''}${token}@${inboundDomain}`;
+    if (
+      requireWrite &&
+      (!address ||
+        address.reporting_address !== buildAddress(address.local_part))
+    ) {
       const localPart =
         address?.local_part ?? `dmarc-${randomBytes(9).toString('hex')}`;
-      const reportingAddress = `${localPart}@${inboundDomain}`;
+      const reportingAddress = buildAddress(localPart);
       address = address
         ? await this.prisma.dmarc_reporting_addresses.update({
             where: { id: address.id },
@@ -223,17 +249,15 @@ export class DmarcService {
    * and processed asynchronously by the existing import pipeline. The same
    * bytes delivered twice (sender retry, Worker retry) resolve to DUPLICATE.
    */
-  async uploadInboundEmail(
-    secret: string,
+  /** Resolves an inbound recipient to the owning domain, or throws 404. */
+  private async resolveInboundTarget(
     recipient: string,
-    file: UploadedReportFile,
-  ) {
-    this.assertInboundSecret(secret);
+  ): Promise<{ id: string; user_id: string }> {
     const inboundDomain = this.getInboundDomain();
     const rcpt = recipient.trim().toLowerCase();
     if (
       rcpt.length > 254 ||
-      !/^[a-z0-9._-]{1,64}@[a-z0-9.-]+$/.test(rcpt) ||
+      !/^[a-z0-9._+-]{1,128}@[a-z0-9.-]+$/.test(rcpt) ||
       !inboundDomain ||
       !rcpt.endsWith(`@${inboundDomain}`)
     ) {
@@ -252,6 +276,16 @@ export class DmarcService {
     if (!domain?.user_id) {
       throw new NotFoundException('Unknown reporting address.');
     }
+    return { id: domain.id, user_id: domain.user_id };
+  }
+
+  async uploadInboundEmail(
+    secret: string,
+    recipient: string,
+    file: UploadedReportFile,
+  ) {
+    this.assertInboundSecret(secret);
+    const domain = await this.resolveInboundTarget(recipient);
     // A raw RFC 5322 message must start with a header field, not binary/XML.
     const head = file.buffer.subarray(0, 4096).toString('latin1');
     if (!/^(From |[!-9;-~]+:[ \t])/.test(head)) {
@@ -266,6 +300,57 @@ export class DmarcService {
         mimetype: 'message/rfc822',
       },
       'INBOUND_EMAIL',
+    );
+  }
+
+  /**
+   * Postmark inbound webhook adapter. Postmark delivers parsed JSON: the report
+   * normally arrives as a base64 attachment (XML/GZIP/ZIP). If the server is
+   * configured to include the raw message, RawEmail is used as a fallback.
+   * Both paths reuse the same hash-based duplicate detection and queue.
+   */
+  async uploadPostmarkInbound(secret: string, payload: PostmarkInboundPayload) {
+    this.assertInboundSecret(secret);
+    const recipient =
+      payload.OriginalRecipient ?? payload.ToFull?.[0]?.Email ?? '';
+    const domain = await this.resolveInboundTarget(recipient);
+
+    const attachment = (payload.Attachments ?? []).find(
+      (a) =>
+        typeof a.Content === 'string' &&
+        typeof a.Name === 'string' &&
+        /\.(xml|gz|zip)$/i.test(a.Name),
+    );
+    if (attachment) {
+      const buffer = Buffer.from(attachment.Content as string, 'base64');
+      return this.uploadReportInternal(
+        domain.id,
+        domain.user_id,
+        {
+          originalname: (attachment.Name as string).slice(0, 255),
+          mimetype: attachment.ContentType ?? 'application/octet-stream',
+          size: buffer.byteLength,
+          buffer,
+        },
+        'INBOUND_EMAIL',
+      );
+    }
+    if (typeof payload.RawEmail === 'string' && payload.RawEmail.length > 0) {
+      const buffer = Buffer.from(payload.RawEmail, 'utf8');
+      return this.uploadReportInternal(
+        domain.id,
+        domain.user_id,
+        {
+          originalname: 'inbound.eml',
+          mimetype: 'message/rfc822',
+          size: buffer.byteLength,
+          buffer,
+        },
+        'INBOUND_EMAIL',
+      );
+    }
+    throw new BadRequestException(
+      'The inbound message has no DMARC report attachment.',
     );
   }
 

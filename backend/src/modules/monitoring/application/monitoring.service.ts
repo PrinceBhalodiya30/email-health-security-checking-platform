@@ -15,6 +15,7 @@ import { Queue } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
+  MONITORING_DOMAIN_LOCK_TTL_MS,
   MONITORING_JOBS,
   MONITORING_QUEUE,
 } from '../../../infrastructure/queue/queue.constants';
@@ -557,6 +558,11 @@ export class MonitoringService {
         const occurrence = item.next_scan_at?.getTime() ?? hourBucket;
         const idempotencyKey = `monitor-${item.id}-${occurrence}`;
         try {
+          // BullMQ silently ignores add() for a jobId that still exists, and
+          // finished jobs are retained (failed: 7 days). Without this, a run
+          // that exhausted its retries - or was skipped by the lock - would
+          // block every later tick for the same occurrence.
+          await this.clearFinishedJob(idempotencyKey);
           await this.monitoringQueue.add(
             MONITORING_JOBS.RUN_DOMAIN_CHECK,
             {
@@ -652,6 +658,12 @@ export class MonitoringService {
             typeof details.errorReason === 'string'
               ? details.errorReason
               : null,
+          // Expiry alerts read expiresAt/daysRemaining from the evidence the
+          // scanner persisted; dropping it silently disabled those alerts.
+          evidence:
+            details.evidence && typeof details.evidence === 'object'
+              ? (details.evidence as Record<string, unknown>)
+              : {},
         };
       }) as unknown as CheckerResult[];
 
@@ -702,6 +714,64 @@ export class MonitoringService {
         hasMx: boolean;
         hasA: boolean;
       }> = [];
+
+      // Alerts are persisted BEFORE the state commit. They are deduplicated by
+      // key, so a retry after a crash regenerates the same alerts without
+      // duplicating them, whereas creating them after the commit would lose
+      // them: a retry compares against the already-updated baseline and sees
+      // no change. Delivery runs after the commit and is also covered by the
+      // notification recovery sweep.
+      const detectionAlertIds: string[] = [];
+      if (!isScanFailed) {
+        if (changes.length > 0) {
+          detectionAlertIds.push(
+            ...(await this.createDeduplicatedAlerts(
+              monitor.id,
+              monitor.domain_id,
+              monitor.user_id,
+              monitor.name,
+              scan.id,
+              changes,
+            )),
+          );
+        }
+        if (typeof score === 'number' && monitor.current_score !== null) {
+          detectionAlertIds.push(
+            ...(await this.createScoreChangeAlerts(
+              monitor.id,
+              monitor.domain_id,
+              monitor.user_id,
+              monitor.name,
+              scan.id,
+              monitor.current_score,
+              score,
+            )),
+          );
+        }
+        if (nameservers.length > 0) {
+          detectionAlertIds.push(
+            ...(await this.createNameserverChangeAlert(
+              monitor.id,
+              monitor.domain_id,
+              monitor.user_id,
+              monitor.name,
+              scan.id,
+              previousSnapshot?.NAMESERVERS?.normalizedValue ?? null,
+              nameservers.join(', '),
+            )),
+          );
+        }
+        detectionAlertIds.push(
+          ...(await this.createExpiryThresholdAlerts(
+            monitor.id,
+            monitor.domain_id,
+            monitor.user_id,
+            monitor.name,
+            scan.id,
+            checkerResults,
+          )),
+        );
+      }
 
       await this.prisma.$transaction(async (tx) => {
         const nextStatus = this.getNextMonitoringLifecycleStatus(
@@ -761,26 +831,12 @@ export class MonitoringService {
         }
       });
 
-      if (
-        !isScanFailed &&
-        (changes.length > 0 ||
-          newlyObservedLookalikes.length > 0 ||
-          monitor.current_score !== null ||
-          nameservers.length > 0)
-      ) {
-        const changeAlertIds =
-          changes.length > 0
-            ? await this.createDeduplicatedAlerts(
-                monitor.id,
-                monitor.domain_id,
-                monitor.user_id,
-                monitor.name,
-                scan.id,
-                changes,
-              )
-            : [];
+      // The first successful scan is the baseline: every lookalike is "new" to
+      // us then, so record them silently and only alert on later arrivals.
+      const isBaselineRun = !monitor.baseline_scan_id;
+      if (!isScanFailed) {
         const lookalikeAlertIds =
-          newlyObservedLookalikes.length > 0
+          newlyObservedLookalikes.length > 0 && !isBaselineRun
             ? await this.createNewLookalikeAlerts(
                 monitor.id,
                 monitor.domain_id,
@@ -790,47 +846,8 @@ export class MonitoringService {
                 newlyObservedLookalikes,
               )
             : [];
-        const scoreAlertIds =
-          typeof score === 'number' && monitor.current_score !== null
-            ? await this.createScoreChangeAlerts(
-                monitor.id,
-                monitor.domain_id,
-                monitor.user_id,
-                monitor.name,
-                scan.id,
-                monitor.current_score,
-                score,
-              )
-            : [];
-        const nameserverAlertIds =
-          nameservers.length > 0
-            ? await this.createNameserverChangeAlert(
-                monitor.id,
-                monitor.domain_id,
-                monitor.user_id,
-                monitor.name,
-                scan.id,
-                previousSnapshot?.NAMESERVERS?.normalizedValue ?? null,
-                nameservers.join(', '),
-              )
-            : [];
-        const expiryAlertIds = await this.createExpiryThresholdAlerts(
-          monitor.id,
-          monitor.domain_id,
-          monitor.user_id,
-          monitor.name,
-          scan.id,
-          checkerResults,
-        );
-
         await Promise.all(
-          [
-            ...changeAlertIds,
-            ...lookalikeAlertIds,
-            ...scoreAlertIds,
-            ...nameserverAlertIds,
-            ...expiryAlertIds,
-          ].map((alertId) =>
+          [...detectionAlertIds, ...lookalikeAlertIds].map((alertId) =>
             Promise.all([
               this.notificationsService.dispatchAlertNotifications(alertId),
               this.notificationsService.dispatchWebhookNotifications(alertId),
@@ -971,7 +988,10 @@ export class MonitoringService {
         change.kind === 'DEGRADED' ||
         change.kind === 'RECOVERED' ||
         (change.kind === 'MODIFIED' &&
-          RECORD_CHANGE_ALERT_CHECKS.has(change.checkType)),
+          (RECORD_CHANGE_ALERT_CHECKS.has(change.checkType) ||
+            // A different set of blocklist hits while still listed = new listing.
+            (change.checkType === 'BLOCKLISTS' &&
+              change.newStatus !== 'PASS'))),
     );
     const alertIds = await Promise.all(
       alertableChanges.map((change) =>
@@ -1034,40 +1054,52 @@ export class MonitoringService {
       ? 'No action required. Continue monitoring.'
       : `Review the ${change.checkType} DNS record for ${input.domainName} and verify whether this change was authorized.`;
 
-    const alert = existing
-      ? await this.prisma.alerts.update({
-          where: { id: existing.id },
-          data: {
-            lifecycle_status: 'OPEN',
-            status: 'PENDING',
-            title,
-            body,
-            recommended_action: recommendedAction,
-            related_scan_id: input.scanId,
-            cooldown_until: cooldownUntil,
-            payload: change as unknown as Prisma.InputJsonValue,
-          },
-        })
-      : await this.prisma.alerts.create({
-          data: {
-            user_id: input.userId,
-            domain_id: input.domainId,
-            monitoring_domain_id: input.monitoringDomainId,
-            category: 'MONITORING',
-            type: alertType,
-            severity,
-            lifecycle_status: 'OPEN',
-            title,
-            body,
-            recommended_action: recommendedAction,
-            related_scan_id: input.scanId,
-            cooldown_until: cooldownUntil,
-            payload: change as unknown as Prisma.InputJsonValue,
-            dedupe_key: dedupeKey,
-          },
-        });
+    if (existing) {
+      await this.archiveAlertForReissue(existing.id, existing.dedupe_key);
+    }
+    let alert;
+    try {
+      alert = await this.prisma.alerts.create({
+        data: {
+          user_id: input.userId,
+          domain_id: input.domainId,
+          monitoring_domain_id: input.monitoringDomainId,
+          category: 'MONITORING',
+          type: alertType,
+          severity,
+          lifecycle_status: 'OPEN',
+          title,
+          body,
+          recommended_action: recommendedAction,
+          related_scan_id: input.scanId,
+          cooldown_until: cooldownUntil,
+          payload: change as unknown as Prisma.InputJsonValue,
+          dedupe_key: dedupeKey,
+        },
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return null;
+      }
+      throw error;
+    }
 
     return alert.id;
+  }
+
+  /**
+   * A repeated alert after its cooldown is issued as a NEW row so it is
+   * notified again (notification_logs is unique per alert/user/channel). The
+   * previous row keeps its history under a retired dedupe key.
+   */
+  private async archiveAlertForReissue(
+    alertId: string,
+    dedupeKey: string,
+  ): Promise<void> {
+    await this.prisma.alerts.update({
+      where: { id: alertId },
+      data: { dedupe_key: `${dedupeKey}#reissued-${Date.now()}` },
+    });
   }
 
   private async createCustomMonitoringAlert(input: {
@@ -1084,6 +1116,8 @@ export class MonitoringService {
     body: string;
     recommendedAction: string;
     payload: Record<string, unknown>;
+    /** One-shot alerts (e.g. expiry thresholds) are never re-issued once raised. */
+    oneShot?: boolean;
   }): Promise<string | null> {
     const cooldownMinutes =
       this.configService?.get<number>('ALERT_COOLDOWN_MINUTES', 1440) ?? 1440;
@@ -1097,43 +1131,42 @@ export class MonitoringService {
     });
     if (
       existing &&
-      (!existing.cooldown_until || existing.cooldown_until > now)
+      (input.oneShot ||
+        !existing.cooldown_until ||
+        existing.cooldown_until > now)
     ) {
       return null;
     }
 
-    const alert = existing
-      ? await this.prisma.alerts.update({
-          where: { id: existing.id },
-          data: {
-            lifecycle_status: 'OPEN',
-            status: 'PENDING',
-            title: input.title,
-            body: input.body,
-            recommended_action: input.recommendedAction,
-            related_scan_id: input.scanId,
-            cooldown_until: cooldownUntil,
-            payload: input.payload as Prisma.InputJsonValue,
-          },
-        })
-      : await this.prisma.alerts.create({
-          data: {
-            user_id: input.userId,
-            domain_id: input.domainId,
-            monitoring_domain_id: input.monitoringDomainId,
-            category: 'MONITORING',
-            type: input.type,
-            severity: input.severity,
-            lifecycle_status: 'OPEN',
-            title: input.title,
-            body: input.body,
-            recommended_action: input.recommendedAction,
-            related_scan_id: input.scanId,
-            cooldown_until: cooldownUntil,
-            payload: input.payload as Prisma.InputJsonValue,
-            dedupe_key: dedupeKey,
-          },
-        });
+    if (existing) {
+      await this.archiveAlertForReissue(existing.id, existing.dedupe_key);
+    }
+    let alert;
+    try {
+      alert = await this.prisma.alerts.create({
+        data: {
+          user_id: input.userId,
+          domain_id: input.domainId,
+          monitoring_domain_id: input.monitoringDomainId,
+          category: 'MONITORING',
+          type: input.type,
+          severity: input.severity,
+          lifecycle_status: 'OPEN',
+          title: input.title,
+          body: input.body,
+          recommended_action: input.recommendedAction,
+          related_scan_id: input.scanId,
+          cooldown_until: cooldownUntil,
+          payload: input.payload as Prisma.InputJsonValue,
+          dedupe_key: dedupeKey,
+        },
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return null;
+      }
+      throw error;
+    }
     return alert.id;
   }
 
@@ -1246,30 +1279,35 @@ export class MonitoringService {
         continue;
       }
 
-      for (const threshold of [30, 14, 7, 1]) {
-        if (daysRemaining > threshold) {
-          continue;
-        }
-        const isTls = checkType === 'TLS_CERTIFICATE';
-        const alertId = await this.createCustomMonitoringAlert({
-          monitoringDomainId,
-          domainId,
-          userId,
-          domainName,
-          scanId,
-          dedupeKey: `${checkType.toLowerCase()}:${expiresAt}:${threshold}`,
-          type: 'DOMAIN_EXPIRING',
-          severity: threshold <= 7 ? 'HIGH' : 'MEDIUM',
-          title: `${domainName}: ${isTls ? 'TLS certificate' : 'domain'} expires in ${threshold} days or less`,
-          body: `${domainName} ${isTls ? 'TLS certificate' : 'domain registration'} expires ${expiresAt}; ${daysRemaining} day(s) remain.`,
-          recommendedAction: isTls
-            ? 'Renew or replace the HTTPS certificate and deploy it to the serving host.'
-            : 'Enable or verify domain auto-renewal with the registrar.',
-          payload: { checkType, expiresAt, daysRemaining, threshold },
-        });
-        if (alertId) {
-          alertIds.push(alertId);
-        }
+      // Alert only for the tightest threshold already crossed (e.g. 5 days
+      // remaining -> the 7-day alert), so crossing one boundary raises one alert.
+      const threshold = [1, 7, 14, 30].find((t) => daysRemaining <= t);
+      if (threshold === undefined) {
+        continue;
+      }
+      const isTls = checkType === 'TLS_CERTIFICATE';
+      const alertId = await this.createCustomMonitoringAlert({
+        monitoringDomainId,
+        domainId,
+        userId,
+        domainName,
+        scanId,
+        dedupeKey: `${checkType.toLowerCase()}:${expiresAt}:${threshold}`,
+        type: 'DOMAIN_EXPIRING',
+        severity: threshold <= 7 ? 'HIGH' : 'MEDIUM',
+        title:
+          daysRemaining <= 0
+            ? `${domainName}: ${isTls ? 'TLS certificate' : 'domain registration'} has expired`
+            : `${domainName}: ${isTls ? 'TLS certificate' : 'domain'} expires in ${threshold} day${threshold === 1 ? '' : 's'} or less`,
+        body: `${domainName} ${isTls ? 'TLS certificate' : 'domain registration'} expires ${expiresAt}; ${daysRemaining} day(s) remain.`,
+        recommendedAction: isTls
+          ? 'Renew or replace the HTTPS certificate and deploy it to the serving host.'
+          : 'Enable or verify domain auto-renewal with the registrar.',
+        payload: { checkType, expiresAt, daysRemaining, threshold },
+        oneShot: true,
+      });
+      if (alertId) {
+        alertIds.push(alertId);
       }
     }
     return alertIds;
@@ -1545,71 +1583,66 @@ export class MonitoringService {
       hasA: boolean;
     }>,
   ): Promise<string[]> {
+    if (newlyObserved.length === 0) {
+      return [];
+    }
     const cooldownMinutes =
       this.configService?.get<number>('ALERT_COOLDOWN_MINUTES', 1440) ?? 1440;
-    const now = new Date();
-    const cooldownUntil = new Date(now.getTime() + cooldownMinutes * 60 * 1000);
+    const cooldownUntil = new Date(Date.now() + cooldownMinutes * 60 * 1000);
 
-    const createdIds = await Promise.all(
-      newlyObserved.map(async (sig) => {
-        const dedupeKey = sha256Hex(
-          `${monitoringDomainId}:LOOKALIKE_DOMAIN:${sig.candidate}`,
-        );
-        const existing = await this.prisma.alerts.findUnique({
-          where: { dedupe_key: dedupeKey },
-        });
-        if (
-          existing &&
-          (!existing.cooldown_until || existing.cooldown_until > now)
-        ) {
-          return null;
-        }
-
-        const regNote = sig.registeredAt
-          ? ` Registered on ${new Date(sig.registeredAt).toISOString().slice(0, 10)}.`
-          : '';
-        const mxNote = sig.hasMx
-          ? ' MX records are active (can receive email).'
-          : '';
-        const alert = existing
-          ? await this.prisma.alerts.update({
-              where: { id: existing.id },
-              data: {
-                lifecycle_status: 'OPEN',
-                status: 'PENDING',
-                title: `${domainName}: New lookalike domain detected (${sig.candidate})`,
-                body: `Newly observed active lookalike domain ${sig.candidate} (${sig.kind}).${mxNote}${regNote}`,
-                recommended_action:
-                  'Verify whether you own this domain. If unauthorized, monitor for impersonation or initiate registrar takedown.',
-                related_scan_id: scanId,
-                cooldown_until: cooldownUntil,
-                payload: sig,
-              },
-            })
-          : await this.prisma.alerts.create({
-              data: {
-                user_id: userId,
-                domain_id: domainId,
-                monitoring_domain_id: monitoringDomainId,
-                category: 'MONITORING',
-                type: 'LOOKALIKE_DOMAIN',
-                severity: sig.hasMx ? 'HIGH' : 'MEDIUM',
-                lifecycle_status: 'OPEN',
-                title: `${domainName}: New lookalike domain detected (${sig.candidate})`,
-                body: `Newly observed active lookalike domain ${sig.candidate} (${sig.kind}).${mxNote}${regNote}`,
-                recommended_action:
-                  'Verify whether you own this domain. If unauthorized, monitor for impersonation or initiate registrar takedown.',
-                related_scan_id: scanId,
-                cooldown_until: cooldownUntil,
-                payload: sig,
-                dedupe_key: dedupeKey,
-              },
-            });
-        return alert.id;
-      }),
+    // ONE digest alert per scan. A domain with dozens of lookalike candidates
+    // must not produce dozens of emails/Slack/Teams messages from a single run.
+    const sorted = [...newlyObserved].sort(
+      (a, b) => Number(b.hasMx) - Number(a.hasMx),
     );
-
-    return createdIds.filter((id): id is string => id !== null);
+    const anyMx = sorted.some((sig) => sig.hasMx);
+    const single = sorted.length === 1 ? sorted[0] : null;
+    const describe = (sig: (typeof sorted)[number]) =>
+      `${sig.candidate} (${sig.kind}${sig.hasMx ? ', MX active' : ''}${
+        sig.registeredAt
+          ? `, registered ${new Date(sig.registeredAt).toISOString().slice(0, 10)}`
+          : ''
+      })`;
+    const listed = sorted.slice(0, 10).map(describe);
+    const more =
+      sorted.length > listed.length
+        ? ` and ${sorted.length - listed.length} more`
+        : '';
+    const dedupeKey = sha256Hex(
+      `${monitoringDomainId}:LOOKALIKE_DOMAIN:${scanId}`,
+    );
+    try {
+      const alert = await this.prisma.alerts.create({
+        data: {
+          user_id: userId,
+          domain_id: domainId,
+          monitoring_domain_id: monitoringDomainId,
+          category: 'MONITORING',
+          type: 'LOOKALIKE_DOMAIN',
+          severity: anyMx ? 'HIGH' : 'MEDIUM',
+          lifecycle_status: 'OPEN',
+          title: single
+            ? `${domainName}: New lookalike domain detected (${single.candidate})`
+            : `${domainName}: ${sorted.length} new lookalike domains detected`,
+          body: `Newly observed active lookalike domain${sorted.length === 1 ? '' : 's'}: ${listed.join('; ')}${more}.`,
+          recommended_action:
+            'Verify whether you own these domains. If unauthorized, monitor for impersonation or initiate registrar takedown.',
+          related_scan_id: scanId,
+          cooldown_until: cooldownUntil,
+          payload: {
+            count: sorted.length,
+            candidates: sorted.slice(0, 50),
+          } as unknown as Prisma.InputJsonValue,
+          dedupe_key: dedupeKey,
+        },
+      });
+      return [alert.id];
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return [];
+      }
+      throw error;
+    }
   }
 
   private async acquireDomainLock(
@@ -1618,20 +1651,97 @@ export class MonitoringService {
     if (!this.redisService) {
       return null;
     }
+    const client = this.redisService.getClient();
+    const token = randomUUID();
+    let result: string | null;
     try {
-      const client = this.redisService.getClient();
-      const token = randomUUID();
-      const result = await client.set(
+      result = await client.set(
         `lock:monitoring:domain:${monitoringDomainId}`,
         token,
         'PX',
-        120_000,
+        MONITORING_DOMAIN_LOCK_TTL_MS,
         'NX',
       );
-      return result === 'OK' ? token : 'LOCKED';
-    } catch {
-      return null;
+    } catch (error) {
+      // Fail closed: running unlocked could execute the same domain twice in
+      // parallel. Throwing lets BullMQ retry with backoff once Redis is back.
+      throw new ServiceUnavailableException(
+        `Monitoring lock unavailable: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
     }
+    return result === 'OK' ? token : 'LOCKED';
+  }
+
+  private async clearFinishedJob(jobId: string): Promise<void> {
+    if (typeof this.monitoringQueue?.getJob !== 'function') {
+      return;
+    }
+    const existing = await this.monitoringQueue.getJob(jobId);
+    if (!existing) {
+      return;
+    }
+    const state = await existing.getState();
+    if (state === 'completed' || state === 'failed') {
+      await existing.remove();
+    }
+  }
+
+  /**
+   * Called by the worker when a monitoring run exhausted its retries (or hit
+   * a permanent error). Records the failure on the monitor and moves
+   * next_scan_at forward so the monitor is retried at its normal cadence
+   * instead of staying frozen on a stale occurrence.
+   */
+  async recordRunFailure(
+    monitoringDomainId: string,
+    reason: string,
+  ): Promise<void> {
+    const monitor = await this.prisma.monitoring_domains.findUnique({
+      where: { id: monitoringDomainId },
+      select: {
+        id: true,
+        domain_id: true,
+        active: true,
+        status: true,
+        interval_hours: true,
+        consecutive_failures: true,
+      },
+    });
+    if (
+      !monitor?.active ||
+      monitor.status === 'PAUSED' ||
+      monitor.status === 'SUSPENDED'
+    ) {
+      return;
+    }
+    const now = new Date();
+    const intervalHours = monitor.interval_hours || 24;
+    await this.prisma.$transaction([
+      this.prisma.monitoring_domains.update({
+        where: { id: monitor.id },
+        data: {
+          status: 'FAILED',
+          consecutive_failures: monitor.consecutive_failures + 1,
+          last_state: 'UNKNOWN',
+          next_scan_at: new Date(now.getTime() + intervalHours * 3600 * 1000),
+        },
+      }),
+      this.prisma.scans.updateMany({
+        where: {
+          domain_id: monitor.domain_id,
+          source: 'MONITOR',
+          status: 'RUNNING',
+        },
+        data: {
+          status: 'FAILED',
+          failure_reason: `Monitoring run failed: ${reason}`.slice(0, 500),
+          completed_at: now,
+        },
+      }),
+    ]);
+    this.logger.warn(
+      `Monitoring run failed permanently monitor=${monitor.id} consecutiveFailures=${monitor.consecutive_failures + 1}`,
+    );
   }
 
   private async assertManagedDomain(
@@ -1755,4 +1865,12 @@ export class MonitoringService {
       nextScanAt: row.next_scan_at?.toISOString() ?? null,
     };
   }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
 }

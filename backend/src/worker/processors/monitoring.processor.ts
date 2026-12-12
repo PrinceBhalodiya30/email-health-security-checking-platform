@@ -5,6 +5,7 @@ import {
   DEFAULT_JOB_TIMEOUT_MS,
   DEFAULT_WORKER_CONCURRENCY,
   MONITORING_JOBS,
+  MONITORING_RUN_JOB_TIMEOUT_MS,
   MONITORING_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
 import {
@@ -46,11 +47,50 @@ export class MonitoringProcessor extends WorkerHost {
       );
     }
 
-    return this.withTimeout(
-      this.handleJob(job),
-      DEFAULT_JOB_TIMEOUT_MS,
-      job.id ?? 'unknown',
-    );
+    try {
+      return await this.withTimeout(
+        this.handleJob(job),
+        job.name === MONITORING_JOBS.RUN_DOMAIN_CHECK
+          ? MONITORING_RUN_JOB_TIMEOUT_MS
+          : DEFAULT_JOB_TIMEOUT_MS,
+        job.id ?? 'unknown',
+      );
+    } catch (error) {
+      await this.recordFinalRunFailure(job, error);
+      throw error;
+    }
+  }
+
+  /**
+   * When a domain run fails for good (retries exhausted or permanent error)
+   * the monitor must be moved forward, otherwise its next_scan_at stays on
+   * the failed occurrence and the monitor is never scanned again.
+   */
+  private async recordFinalRunFailure(
+    job: Job<MonitoringQueueData>,
+    error: unknown,
+  ): Promise<void> {
+    if (job.name !== MONITORING_JOBS.RUN_DOMAIN_CHECK) {
+      return;
+    }
+    const maxAttempts = job.opts?.attempts ?? 1;
+    const isFinal =
+      error instanceof UnrecoverableError ||
+      job.attemptsMade + 1 >= maxAttempts;
+    if (!isFinal) {
+      return;
+    }
+    const payload = job.data as RunMonitoringDomainPayload;
+    try {
+      await this.monitoringService.recordRunFailure(
+        payload.monitoringDomainId,
+        error instanceof Error ? error.message : 'unknown error',
+      );
+    } catch (recordError) {
+      this.logger.error(
+        `Could not record monitoring failure monitor=${payload.monitoringDomainId}: ${recordError instanceof Error ? recordError.message : 'unknown'}`,
+      );
+    }
   }
 
   private async handleJob(

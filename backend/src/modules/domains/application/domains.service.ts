@@ -4,10 +4,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from './domain-verification.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+
+export const MAX_DOMAINS_PER_ACCOUNT = 25;
 
 @Injectable()
 export class DomainsService {
@@ -30,9 +33,13 @@ export class DomainsService {
     );
     let workspaceId: string | null = null;
     if (this.workspaceAccess) {
-      workspaceId = await this.workspaceAccess.getActiveWorkspaceId(input.userId);
+      workspaceId = await this.workspaceAccess.getActiveWorkspaceId(
+        input.userId,
+      );
       if (!workspaceId) {
-        workspaceId = await this.workspaceAccess.ensurePersonalWorkspace(input.userId);
+        workspaceId = await this.workspaceAccess.ensurePersonalWorkspace(
+          input.userId,
+        );
       }
       const membership = await this.workspaceAccess.assertMembership(
         input.userId,
@@ -41,28 +48,15 @@ export class DomainsService {
       this.workspaceAccess.assertCanOperate(membership);
     }
 
-    if (typeof this.prisma.domains.count === 'function') {
-      const activeDomainCount = await this.prisma.domains.count({
-        where: {
-          deleted_at: null,
-          ...(workspaceId
-            ? { workspace_id: workspaceId }
-            : { user_id: input.userId }),
-        },
-      });
-      if (activeDomainCount >= 25) {
-        throw new ConflictException(
-          'You can manage up to 25 domains per account.',
-        );
-      }
-    }
-
+    // Within a workspace a domain may exist once, whichever member added it;
+    // without a workspace the check falls back to the individual account.
     const existing = await this.prisma.domains.findFirst({
       where: {
-        user_id: input.userId,
         name: normalized,
         deleted_at: null,
-        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+        ...(workspaceId
+          ? { workspace_id: workspaceId }
+          : { user_id: input.userId }),
       },
     });
     if (existing) {
@@ -86,15 +80,18 @@ export class DomainsService {
       );
     }
 
-    const created = await this.prisma.domains.create({
-      data: {
-        user_id: input.userId,
-        ...(workspaceId ? { workspace_id: workspaceId } : {}),
-        name: normalized,
-        dns_provider: input.dnsProvider?.trim() || null,
-        mail_provider: input.mailProvider?.trim() || null,
-      },
-    });
+    const createData = {
+      user_id: input.userId,
+      ...(workspaceId ? { workspace_id: workspaceId } : {}),
+      name: normalized,
+      dns_provider: input.dnsProvider?.trim() || null,
+      mail_provider: input.mailProvider?.trim() || null,
+    };
+    const created = await this.createWithinLimit(
+      workspaceId,
+      input.userId,
+      createData,
+    );
 
     await this.prisma.audit_logs.create({
       data: {
@@ -112,6 +109,42 @@ export class DomainsService {
     };
   }
 
+  /**
+   * Enforces the per-account domain limit atomically: a transaction-scoped
+   * advisory lock serialises concurrent adds for the same workspace/user so
+   * two simultaneous requests cannot both pass the count check at 24 domains.
+   */
+  private async createWithinLimit(
+    workspaceId: string | null,
+    userId: string,
+    data: Prisma.domainsUncheckedCreateInput,
+  ) {
+    const limitError = () =>
+      new ConflictException('You can manage up to 25 domains per account.');
+    const countWhere = {
+      deleted_at: null,
+      ...(workspaceId ? { workspace_id: workspaceId } : { user_id: userId }),
+    };
+    if (typeof this.prisma.$transaction !== 'function') {
+      if (
+        typeof this.prisma.domains.count === 'function' &&
+        (await this.prisma.domains.count({ where: countWhere })) >=
+          MAX_DOMAINS_PER_ACCOUNT
+      ) {
+        throw limitError();
+      }
+      return this.prisma.domains.create({ data });
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`domain-limit:${workspaceId ?? userId}`}))`;
+      const count = await tx.domains.count({ where: countWhere });
+      if (count >= MAX_DOMAINS_PER_ACCOUNT) {
+        throw limitError();
+      }
+      return tx.domains.create({ data });
+    });
+  }
+
   async listDomains(
     userId: string,
     pagination?: { page: number; limit: number },
@@ -127,9 +160,7 @@ export class DomainsService {
     }
     const where = {
       deleted_at: null,
-      ...(workspaceId
-        ? { workspace_id: workspaceId }
-        : { user_id: userId }),
+      ...(workspaceId ? { workspace_id: workspaceId } : { user_id: userId }),
     };
     const [rows, total] = await Promise.all([
       this.prisma.domains.findMany({
@@ -215,8 +246,13 @@ export class DomainsService {
       throw new NotFoundException('Managed domain not found.');
     }
 
+    const latestScored = row.scans_scans_domain_idTodomains.find(
+      (s) => s.score_total !== null,
+    );
     return {
       ...this.mapDomain(row),
+      currentScore: latestScored?.score_total ?? row.current_score,
+      currentGrade: latestScored?.grade ?? row.current_grade,
       recentScans: row.scans_scans_domain_idTodomains.map((s) => ({
         scanId: s.id,
         status: s.status,
@@ -357,6 +393,11 @@ export class DomainsService {
     const isVerified = row.verified_at !== null;
     const orderedScans = [...(recentScans ?? [])].reverse();
     const latestScan = (recentScans ?? []).at(0);
+    // domains.current_* is never written by the scan/monitoring pipeline, so
+    // the latest scored scan is the source of truth for score and grade.
+    const latestScored = (recentScans ?? []).find(
+      (scan) => scan.score_total !== null,
+    );
     const dmarcCheck = latestScan?.scan_checks.at(0);
     const dmarcDetails =
       dmarcCheck?.details && typeof dmarcCheck.details === 'object'
@@ -390,8 +431,8 @@ export class DomainsService {
       verifiedAt: row.verified_at?.toISOString() ?? null,
       dnsProvider: row.dns_provider,
       mailProvider: row.mail_provider,
-      currentScore: row.current_score,
-      currentGrade: row.current_grade,
+      currentScore: latestScored?.score_total ?? row.current_score,
+      currentGrade: latestScored?.grade ?? row.current_grade,
       scoreTrend: orderedScans
         .filter((scan) => scan.score_total !== null)
         .map((scan) => ({

@@ -4,6 +4,6 @@
   "sourceRoot": "src",
   "entryFile": "api/main",
   "compilerOptions": {
-    "deleteOutDir": true
+    "deleteOutDir": false
   }
 }

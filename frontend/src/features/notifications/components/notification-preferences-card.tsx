@@ -60,8 +60,8 @@ export function NotificationPreferencesCard({
   });
 
   const sendTestMutation = useMutation({
-    mutationFn: (channel: 'SLACK' | 'TEAMS') =>
-      apiRequest<{ sent: true; channel: 'SLACK' | 'TEAMS' }>(
+    mutationFn: (channel: 'EMAIL' | 'SLACK' | 'TEAMS') =>
+      apiRequest<{ sent: true; channel: 'EMAIL' | 'SLACK' | 'TEAMS' }>(
         '/notifications/test-alert',
         {
           method: 'POST',
@@ -151,6 +151,21 @@ export function NotificationPreferencesCard({
               />
             </label>
           ))}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-3">
+            <p className="text-[13px] text-on-surface-muted">
+              Send a test email to your own account address to confirm email
+              alerts are delivered.
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sendTestMutation.isPending}
+              onClick={() => sendTestMutation.mutate('EMAIL')}
+            >
+              Send test email
+            </Button>
+          </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-2 rounded-lg border border-outline-subtle p-4">

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  UnauthorizedException,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -18,7 +19,11 @@ import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import { AuthGuard, CurrentUser } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
-import { DmarcService, UploadedReportFile } from '../application/dmarc.service';
+import {
+  DmarcService,
+  PostmarkInboundPayload,
+  UploadedReportFile,
+} from '../application/dmarc.service';
 import { UpdateSenderDecisionDto } from './dto/dmarc.dto';
 
 @ApiTags('dmarc')
@@ -146,6 +151,34 @@ export class DmarcInboundController {
     }
     if (!file) throw new BadRequestException('A raw message is required.');
     return this.dmarcService.uploadInboundEmail(secret, recipient, file);
+  }
+
+  @Post('postmark')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Postmark inbound webhook (HTTP Basic auth; password = shared secret)',
+  })
+  async receivePostmark(
+    @Headers('authorization') authorization: string | undefined,
+    @Body() body: PostmarkInboundPayload,
+  ) {
+    const secret = this.extractBasicPassword(authorization);
+    if (!secret) {
+      throw new UnauthorizedException('Inbound webhook credentials required.');
+    }
+    if (!body || typeof body !== 'object') {
+      throw new BadRequestException('Invalid inbound payload.');
+    }
+    return this.dmarcService.uploadPostmarkInbound(secret, body);
+  }
+
+  private extractBasicPassword(header: string | undefined): string | null {
+    const match = /^Basic\s+(.+)$/i.exec(header ?? '');
+    if (!match) return null;
+    const decoded = Buffer.from(match[1], 'base64').toString('utf8');
+    const idx = decoded.indexOf(':');
+    return idx >= 0 ? decoded.slice(idx + 1) : null;
   }
 
   @Post(':domainId')

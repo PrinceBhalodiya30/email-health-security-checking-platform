@@ -3,6 +3,16 @@ import { DkimChecker } from '../infrastructure/checkers/dkim.checker';
 import { ScanRecheckService } from './scan-recheck.service';
 import { ScoringService } from './scoring.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
+
+const allowAllRateLimit = {
+  consume: jest.fn().mockResolvedValue({
+    allowed: true,
+    current: 1,
+    limit: 100,
+    retryAfterSeconds: 0,
+  }),
+} as unknown as RateLimitService;
 
 function createPrismaMock() {
   const create = jest.fn((args: { data: Record<string, unknown> }) =>
@@ -45,6 +55,7 @@ describe('ScanRecheckService', () => {
       {} as DkimChecker,
       new ScoringService(),
       createPrismaMock().prisma,
+      allowAllRateLimit,
     );
 
     const res = await service.recheckSingleCheck({
@@ -119,6 +130,7 @@ describe('ScanRecheckService', () => {
       {} as DkimChecker,
       new ScoringService(),
       prisma,
+      allowAllRateLimit,
     );
     const res = await service.recheckSingleCheck({
       scanId: 'scan-1',
@@ -172,6 +184,7 @@ describe('ScanRecheckService', () => {
       {} as DkimChecker,
       new ScoringService(),
       createPrismaMock().prisma,
+      allowAllRateLimit,
     );
 
     const res = await service.recheckSingleCheck({
@@ -245,6 +258,7 @@ describe('ScanRecheckService', () => {
       {} as DkimChecker,
       new ScoringService(),
       prisma,
+      allowAllRateLimit,
     );
 
     const result = await service.recheckSingleCheck({
@@ -288,6 +302,7 @@ describe('ScanRecheckService', () => {
       {} as DkimChecker,
       new ScoringService(),
       createPrismaMock().prisma,
+      allowAllRateLimit,
     );
 
     await expect(
@@ -323,6 +338,7 @@ describe('ScanRecheckService', () => {
       dkimChecker,
       new ScoringService(),
       prisma,
+      allowAllRateLimit,
     );
 
     const result = await service.checkCustomDkimSelector(
@@ -341,5 +357,74 @@ describe('ScanRecheckService', () => {
     expect(savedResult?.result_kind).toBe('CUSTOM_DKIM_SELECTOR');
     expect(savedResult?.selector).toBe('selector1');
     expect(savedResult?.outcome).toBe('VALID');
+  });
+});
+
+describe('ScanRecheckService rate limiting', () => {
+  const build = (allowed: boolean) => {
+    const consume = jest.fn().mockResolvedValue({
+      allowed,
+      current: 21,
+      limit: 20,
+      retryAfterSeconds: 42,
+    });
+    const checkCustomSelector = jest.fn();
+    const checker = { checkType: 'DMARC', check: jest.fn() };
+    const service = new ScanRecheckService(
+      [checker as never],
+      { checkCustomSelector } as unknown as DkimChecker,
+      new ScoringService(),
+      {} as never,
+      { consume } as unknown as RateLimitService,
+    );
+    return { service, consume, checker, checkCustomSelector };
+  };
+
+  const input = {
+    scanId: 'scan-1',
+    domain: 'example.com',
+    checkType: 'DMARC' as const,
+    rulesVersion: 'v1.1.1',
+    previousScoreTotal: null,
+    previousChecks: [],
+  };
+
+  it('rejects with 429 before running any probe once the scan bucket is exhausted', async () => {
+    const { service, checker } = build(false);
+
+    await expect(service.recheckSingleCheck(input)).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(checker.check).not.toHaveBeenCalled();
+  });
+
+  it('applies the same limit to custom DKIM selector probes', async () => {
+    const { service, checkCustomSelector } = build(false);
+
+    await expect(
+      service.checkCustomDkimSelector('scan-1', 'example.com', 'sel1'),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(checkCustomSelector).not.toHaveBeenCalled();
+  });
+
+  it('also meters per user for signed-in callers, per scan only for token callers', async () => {
+    const authed = build(false);
+    await authed.service
+      .recheckSingleCheck({ ...input, actorUserId: 'user-1' })
+      .catch(() => undefined);
+    expect(authed.consume).toHaveBeenCalledWith('recheck:scan:scan-1', 20, 600);
+
+    const allowedAuthed = build(true);
+    await allowedAuthed.service
+      .recheckSingleCheck({ ...input, actorUserId: 'user-1' })
+      .catch(() => undefined);
+    const keys = allowedAuthed.consume.mock.calls.map((c) => c[0] as string);
+    expect(keys).toEqual(['recheck:scan:scan-1', 'recheck:user:user-1']);
+
+    const anonymous = build(true);
+    await anonymous.service.recheckSingleCheck(input).catch(() => undefined);
+    expect(anonymous.consume.mock.calls.map((c) => c[0] as string)).toEqual([
+      'recheck:scan:scan-1',
+    ]);
   });
 });

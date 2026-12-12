@@ -103,6 +103,17 @@ export function PublicFooter() {
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-outline-subtle pt-6 text-[12px] text-on-surface-muted">
           <span>DomainPulse — Email Health &amp; Security Platform</span>
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-4 gap-y-1">
+            <Link href="/privacy" className="hover:text-primary hover:underline">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-primary hover:underline">
+              Terms
+            </Link>
+            <Link href="/cookies" className="hover:text-primary hover:underline">
+              Cookies
+            </Link>
+          </nav>
           <span>Read-only DNS &amp; RDAP diagnostics</span>
         </div>
       </div>

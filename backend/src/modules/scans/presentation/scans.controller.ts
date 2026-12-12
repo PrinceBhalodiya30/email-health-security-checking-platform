@@ -174,6 +174,7 @@ export class ScansController {
     const report = await this.scanClaimService.getAuthenticatedScanReport(
       scanId,
       ctx.userId,
+      'operate',
     );
     return this.scanRecheckService.checkCustomDkimSelector(
       scanId,
@@ -200,6 +201,7 @@ export class ScansController {
     const report = await this.scanClaimService.getAuthenticatedScanReport(
       scanId,
       ctx.userId,
+      'operate',
     );
     return this.scanRecheckService.recheckSingleCheck({
       scanId: report.scanId,

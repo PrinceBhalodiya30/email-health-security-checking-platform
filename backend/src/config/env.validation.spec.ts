@@ -68,6 +68,14 @@ describe('validateEnv', () => {
         NODE_ENV: 'production',
         IP_HASH_SECRET: 'a'.repeat(32),
         CAPTCHA_ENABLED: 'false',
+        TRUST_PROXY: 'true',
+        SMTP_HOST: 'smtp.example.com',
+        NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString(
+          'base64',
+        ),
+        APP_PUBLIC_URL: 'https://app.example.com',
+        API_PUBLIC_URL: 'https://api.example.com',
+        CORS_ORIGINS: 'https://app.example.com',
       });
 
       expect(warnSpy).toHaveBeenCalledTimes(1);
