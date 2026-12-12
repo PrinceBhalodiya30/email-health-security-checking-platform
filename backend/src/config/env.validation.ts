@@ -208,6 +208,31 @@ export class EnvironmentVariables {
   @IsOptional()
   NOTIFICATION_WEBHOOK_ENCRYPTION_KEY?: string;
 
+  /** Zone DomainPulse is authoritative for; customers CNAME/redirect into it. */
+  @IsString()
+  @IsOptional()
+  HOSTED_DNS_ZONE: string = 'hosted.domainpulse.example';
+
+  @IsString()
+  @IsOptional()
+  HOSTED_DNS_BIND: string = '127.0.0.1';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  @IsOptional()
+  HOSTED_DNS_PORT: number = 5300;
+
+  /** AES-256-GCM key (32 bytes, base64) for stored Cloudflare API tokens. */
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_TOKEN_ENCRYPTION_KEY?: string;
+
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_API_BASE: string = 'https://api.cloudflare.com/client/v4';
+
   // Phase 7: Authentication, OAuth, Email Delivery & Disposable Email Policy
   @Type(() => Number)
   @IsInt()
@@ -611,6 +636,13 @@ export function collectProductionConfigErrors(
   } else if (Buffer.from(webhookKey, 'base64').length !== 32) {
     problems.push(
       'NOTIFICATION_WEBHOOK_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
+    );
+  }
+
+  const cfKey = (env.CLOUDFLARE_TOKEN_ENCRYPTION_KEY ?? '').trim();
+  if (cfKey && Buffer.from(cfKey, 'base64').length !== 32) {
+    problems.push(
+      'CLOUDFLARE_TOKEN_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
     );
   }
 

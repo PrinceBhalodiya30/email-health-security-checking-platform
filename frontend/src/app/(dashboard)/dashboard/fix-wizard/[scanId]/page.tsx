@@ -9,6 +9,7 @@ import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { WizardCloudflareSection } from '@/features/pro/components/domain-pro-panels';
 import { DownloadButton } from '@/features/reports/components/download-button';
 import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
@@ -439,7 +440,8 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         <span>
           <strong>Manual DNS control:</strong> Marking a step applied saves your progress (
           {confirmedCount}/{plan?.steps.length ?? 0} confirmed), but never modifies DNS
-          automatically. Run a new real scan to technically verify fixes.
+          on its own (the optional Cloudflare section below changes DNS only after you
+          preview and confirm). Run a new real scan to technically verify fixes.
         </span>
       </div>
 
@@ -493,6 +495,10 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       )}
 
       {plan && plan.steps.length > 0 && <EmailFixesCard scanId={scanId} />}
+
+      {plan && plan.steps.length > 0 && (
+        <WizardCloudflareSection domainName={plan.domain} />
+      )}
 
       {planContent}
     </div>

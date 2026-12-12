@@ -3,6 +3,7 @@
 import {
   Activity,
   BellRing,
+  Cloud,
   Cpu,
   Globe,
   Mail,
@@ -76,6 +77,12 @@ function AdminSidebarNav() {
       active: pathname === '/admin/monitoring',
     },
     {
+      href: '/admin/dns-fixes',
+      label: 'DNS Fix Requests',
+      icon: Cloud,
+      active: pathname === '/admin/dns-fixes',
+    },
+    {
       href: '/admin/abuse',
       label: 'Abuse & Traffic',
       icon: ShieldAlert,
@@ -123,6 +130,7 @@ function AdminSidebarNav() {
 const ADMIN_TITLES: Record<string, string> = {
   '/admin': 'Platform Overview',
   '/admin/abuse': 'Abuse & Traffic',
+  '/admin/dns-fixes': 'DNS Fix Requests',
   '/admin/audit-logs': 'Platform Audit Logs',
   '/admin/monitoring': 'Monitoring Operations',
   '/admin/scans': 'Domain Scans',

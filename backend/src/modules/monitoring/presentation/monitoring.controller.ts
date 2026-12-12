@@ -27,8 +27,9 @@ import {
 } from '../application/monitoring.service';
 
 class UpdateLookalikeStatusDto {
-  @IsIn(['NEW', 'REVIEWED', 'DISMISSED', 'REPORTED', 'TAKEN_DOWN'])
-  status!: 'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN';
+  @IsIn(['NEW', 'REVIEWED', 'DISMISSED', 'REPORTED', 'TAKEN_DOWN', 'OWNED'])
+  status!:
+    'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN' | 'OWNED';
 }
 
 class EnableMonitoringDto {

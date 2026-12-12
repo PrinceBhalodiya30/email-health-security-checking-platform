@@ -4,7 +4,9 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateWorkspaceDto {
@@ -44,4 +46,30 @@ export class AcceptWorkspaceInvitationDto {
   @IsString()
   @MaxLength(128)
   token?: string;
+}
+
+export class UpdateWorkspaceBrandingDto {
+  @ApiPropertyOptional({ nullable: true })
+  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @IsString()
+  @MaxLength(80)
+  companyName?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'https URL only' })
+  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @IsString()
+  @MaxLength(500)
+  logoUrl?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#1A2B3C' })
+  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @IsString()
+  @Matches(/^#[0-9A-Fa-f]{6}$/)
+  brandColor?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @IsString()
+  @MaxLength(500)
+  reportFooter?: string | null;
 }

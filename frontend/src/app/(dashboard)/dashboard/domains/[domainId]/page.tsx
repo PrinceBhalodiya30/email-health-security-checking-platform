@@ -37,6 +37,7 @@ import {
 import { DmarcAnalyticsCard } from "@/features/dmarc/dmarc-analytics";
 import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
+import { AgencyToolsSection } from "@/features/pro/components/domain-pro-panels";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import {
   DomainVerificationStatusResponse,
@@ -1359,7 +1360,8 @@ function MonitoringHistoryCard({
 }
 
 function getLookalikeBadge(status: LookalikeStatus): string {
-  if (status === "DISMISSED" || status === "TAKEN_DOWN") return "PASS";
+  if (status === "DISMISSED" || status === "TAKEN_DOWN" || status === "OWNED")
+    return "PASS";
   if (status === "REPORTED") return "FAIL";
   if (status === "REVIEWED") return "INFO";
   return "WARN";
@@ -1461,7 +1463,17 @@ function LookalikeWatchCard({
                   disabled={isUpdating}
                   onClick={() => onStatusChange(item.id, "DISMISSED")}
                 >
-                  Dismiss
+                  Ignore
+                </Button>
+              )}
+              {item.status !== "OWNED" && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={isUpdating}
+                  onClick={() => onStatusChange(item.id, "OWNED")}
+                >
+                  This is mine
                 </Button>
               )}
             </div>}
@@ -2592,6 +2604,8 @@ function DomainDetailContent({
           <DmarcReportsPanel domainId={domainId} canEdit={canEdit} />
         </div>
       )}
+
+      <AgencyToolsSection domainId={domainId} />
 
       {activeTab === "alerts" && (
         <div

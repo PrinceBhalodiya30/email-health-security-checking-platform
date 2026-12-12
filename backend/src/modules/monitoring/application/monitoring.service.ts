@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
-import { Prisma } from '@prisma/client';
+import { grade, monitor_state, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   MONITORING_DOMAIN_LOCK_TTL_MS,
@@ -714,87 +714,33 @@ export class MonitoringService {
             checkerResults,
           });
 
-      await this.prisma.$transaction(async (tx) => {
-        const nextStatus = this.getNextMonitoringLifecycleStatus(
-          isScanFailed,
-          monitor.baseline_scan_id,
-        );
-        await tx.monitoring_domains.update({
-          where: { id: monitor.id },
-          data: {
-            status: nextStatus,
-            baseline_scan_id:
-              !isScanFailed && !monitor.baseline_scan_id
-                ? scan.id
-                : monitor.baseline_scan_id,
-            consecutive_failures: isScanFailed
-              ? monitor.consecutive_failures + 1
-              : 0,
-            previous_grade: monitor.current_grade,
-            current_score: isScanFailed ? monitor.current_score : score,
-            current_grade: isScanFailed
-              ? monitor.current_grade
-              : scanOutcome.scores.grade,
-            last_state: state,
-            last_good_state: nextSnapshot as Prisma.InputJsonValue,
-            last_scanned_at: now,
-            next_scan_at: nextScanAt,
-          },
-        });
-
-        const history = await tx.monitoring_history.create({
-          data: {
-            monitoring_domain_id: monitor.id,
-            scan_id: scan.id,
-            score,
-            grade,
-            state,
-            changes: changes as unknown as Prisma.InputJsonValue,
-          },
-        });
-
-        await this.persistMonitoringFindings(tx, {
-          monitoringDomainId: monitor.id,
-          monitoringHistoryId: history.id,
-          scanId: scan.id,
-          domainName: monitor.name,
-          changes,
-          availabilityGaps,
-        });
-
-        if (!isScanFailed) {
-          newlyObservedLookalikes = await this.persistLookalikeObservations(
-            tx,
-            monitor.domain_id,
-            checkerResults,
-            now,
-          );
-        }
+      await this.commitMonitoringRunState({
+        monitor,
+        scanId: scan.id,
+        domainName: monitor.name,
+        isScanFailed,
+        score,
+        grade: scanOutcome.scores.grade,
+        historyGrade: grade,
+        state,
+        nextSnapshot,
+        now,
+        nextScanAt,
+        changes,
+        availabilityGaps,
+        checkerResults,
+        onNewLookalikes: (items) => {
+          newlyObservedLookalikes = items;
+        },
       });
 
-      // The first successful scan is the baseline: every lookalike is "new" to
-      // us then, so record them silently and only alert on later arrivals.
-      const isBaselineRun = !monitor.baseline_scan_id;
       if (!isScanFailed) {
-        const lookalikeAlertIds =
-          newlyObservedLookalikes.length > 0 && !isBaselineRun
-            ? await this.createNewLookalikeAlerts(
-                monitor.id,
-                monitor.domain_id,
-                monitor.user_id,
-                monitor.name,
-                scan.id,
-                newlyObservedLookalikes,
-              )
-            : [];
-        await Promise.all(
-          [...detectionAlertIds, ...lookalikeAlertIds].map((alertId) =>
-            Promise.all([
-              this.notificationsService.dispatchAlertNotifications(alertId),
-              this.notificationsService.dispatchWebhookNotifications(alertId),
-            ]),
-          ),
-        );
+        await this.dispatchMonitoringRunAlerts({
+          monitor,
+          scanId: scan.id,
+          detectionAlertIds,
+          newlyObservedLookalikes,
+        });
       }
 
       return {
@@ -805,6 +751,160 @@ export class MonitoringService {
         await this.releaseDomainLock(monitoringDomainId, lockToken);
       }
     }
+  }
+
+  private async commitMonitoringRunState(input: {
+    monitor: {
+      id: string;
+      domain_id: string;
+      baseline_scan_id: string | null;
+      consecutive_failures: number;
+      current_score: number | null;
+      current_grade: grade | null;
+    };
+    scanId: string;
+    isScanFailed: boolean;
+    score: number | null;
+    grade: grade | null;
+    historyGrade: grade;
+    state: monitor_state;
+    nextSnapshot: MonitoredObservationSnapshot | null;
+    now: Date;
+    nextScanAt: Date;
+    changes: DetectedMonitoringChange[];
+    availabilityGaps: AvailabilityGapObservation[];
+    checkerResults: CheckerResult[];
+    onNewLookalikes: (
+      items: Array<{
+        candidate: string;
+        kind: string;
+        registeredAt: string | null;
+        registrar: string | null;
+        hasMx: boolean;
+        hasA: boolean;
+      }>,
+    ) => void;
+    domainName?: string;
+  }) {
+    const {
+      monitor,
+      scanId,
+      isScanFailed,
+      score,
+      grade,
+      historyGrade,
+      state,
+      nextSnapshot,
+      now,
+      nextScanAt,
+      changes,
+      availabilityGaps,
+      checkerResults,
+      onNewLookalikes,
+    } = input;
+
+    await this.prisma.$transaction(async (tx) => {
+      const nextStatus = this.getNextMonitoringLifecycleStatus(
+        isScanFailed,
+        monitor.baseline_scan_id,
+      );
+      await tx.monitoring_domains.update({
+        where: { id: monitor.id },
+        data: {
+          status: nextStatus,
+          baseline_scan_id:
+            !isScanFailed && !monitor.baseline_scan_id
+              ? scanId
+              : monitor.baseline_scan_id,
+          consecutive_failures: isScanFailed
+            ? monitor.consecutive_failures + 1
+            : 0,
+          previous_grade: monitor.current_grade,
+          current_score: isScanFailed ? monitor.current_score : score,
+          current_grade: isScanFailed ? monitor.current_grade : grade,
+          last_state: state,
+          last_good_state: nextSnapshot as Prisma.InputJsonValue,
+          last_scanned_at: now,
+          next_scan_at: nextScanAt,
+        },
+      });
+
+      const history = await tx.monitoring_history.create({
+        data: {
+          monitoring_domain_id: monitor.id,
+          scan_id: scanId,
+          score,
+          grade: historyGrade,
+          state,
+          changes: changes as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      await this.persistMonitoringFindings(tx, {
+        monitoringDomainId: monitor.id,
+        monitoringHistoryId: history.id,
+        scanId,
+        domainName: input.domainName ?? '',
+        changes,
+        availabilityGaps,
+      });
+
+      if (!isScanFailed) {
+        onNewLookalikes(
+          await this.persistLookalikeObservations(
+            tx,
+            monitor.domain_id,
+            checkerResults,
+            now,
+          ),
+        );
+      }
+    });
+  }
+
+  private async dispatchMonitoringRunAlerts(input: {
+    monitor: {
+      id: string;
+      domain_id: string;
+      user_id: string;
+      name: string;
+      baseline_scan_id: string | null;
+    };
+    scanId: string;
+    detectionAlertIds: string[];
+    newlyObservedLookalikes: Array<{
+      candidate: string;
+      kind: string;
+      registeredAt: string | null;
+      registrar: string | null;
+      hasMx: boolean;
+      hasA: boolean;
+    }>;
+  }) {
+    const { monitor, scanId, detectionAlertIds, newlyObservedLookalikes } =
+      input;
+    // The first successful scan is the baseline: every lookalike is "new" to
+    // us then, so record them silently and only alert on later arrivals.
+    const isBaselineRun = !monitor.baseline_scan_id;
+    const lookalikeAlertIds =
+      newlyObservedLookalikes.length > 0 && !isBaselineRun
+        ? await this.createNewLookalikeAlerts(
+            monitor.id,
+            monitor.domain_id,
+            monitor.user_id,
+            monitor.name,
+            scanId,
+            newlyObservedLookalikes,
+          )
+        : [];
+    await Promise.all(
+      [...detectionAlertIds, ...lookalikeAlertIds].map((alertId) =>
+        Promise.all([
+          this.notificationsService.dispatchAlertNotifications(alertId),
+          this.notificationsService.dispatchWebhookNotifications(alertId),
+        ]),
+      ),
+    );
   }
 
   async recoverStaleMonitoringRuns(maxAgeMinutes = 30): Promise<number> {
@@ -1468,7 +1568,8 @@ export class MonitoringService {
     domainId: string,
     lookalikeId: string,
     userId: string,
-    status: 'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN',
+    status:
+      'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN' | 'OWNED',
   ) {
     await this.assertManagedDomain(domainId, userId, true);
     const domainRow = await this.prisma.domains.findFirst({
@@ -1707,7 +1808,7 @@ export class MonitoringService {
           payload: {
             count: sorted.length,
             candidates: sorted.slice(0, 50),
-          } as unknown as Prisma.InputJsonValue,
+          },
           dedupe_key: dedupeKey,
         },
       });

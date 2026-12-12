@@ -21,8 +21,8 @@ import { PublicScanProcessor } from './processors/public-scan.processor';
 import { RecurringJobsScheduler } from './schedulers/recurring-jobs.scheduler';
 import { DmarcModule } from '../modules/dmarc/dmarc.module';
 import { DmarcReportProcessor } from './processors/dmarc-report.processor';
+import { HostedDnsModule } from '../modules/hosted-dns/hosted-dns.module';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
-import { WorkerHeartbeatService } from './worker-heartbeat.service';
 import { RetentionModule } from '../modules/retention/retention.module';
 import { RetentionProcessor } from './processors/retention.processor';
 
@@ -49,6 +49,7 @@ import { RetentionProcessor } from './processors/retention.processor';
     MonitoringModule,
     DmarcModule,
     WorkspacesModule,
+    HostedDnsModule,
     RetentionModule,
   ],
   providers: [

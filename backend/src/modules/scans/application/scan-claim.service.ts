@@ -497,6 +497,14 @@ export class ScanClaimService {
       const activeWorkspaceId = this.workspaceAccess
         ? await this.workspaceAccess.getActiveWorkspaceId(userId)
         : null;
+      if (this.workspaceAccess && activeWorkspaceId) {
+        // Linking writes to the workspace's domain: viewers must not do it.
+        const membership = await this.workspaceAccess.assertMembership(
+          userId,
+          activeWorkspaceId,
+        );
+        this.workspaceAccess.assertCanOperate(membership);
+      }
       const domain = await tx.domains.findFirst({
         where: {
           id: domainId,
@@ -613,7 +621,7 @@ export class ScanClaimService {
           before: {
             domain: scan.normalized_domain,
             source: scan.source,
-          } as Prisma.InputJsonValue,
+          },
         },
       });
 

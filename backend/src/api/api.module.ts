@@ -23,6 +23,9 @@ import { RemediationModule } from '../modules/remediation/remediation.module';
 import { ScansModule } from '../modules/scans/scans.module';
 import { UsersModule } from '../modules/users/users.module';
 import { DmarcModule } from '../modules/dmarc/dmarc.module';
+import { ClientReportsModule } from '../modules/client-reports/client-reports.module';
+import { HostedDnsModule } from '../modules/hosted-dns/hosted-dns.module';
+import { CloudflareModule } from '../modules/cloudflare/cloudflare.module';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
 
 @Module({
@@ -52,6 +55,9 @@ import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
     PublicScansModule,
     DmarcModule,
     WorkspacesModule,
+    ClientReportsModule,
+    HostedDnsModule,
+    CloudflareModule,
   ],
   providers: [
     {

@@ -45,6 +45,9 @@ export const NOTIFICATION_RECOVERY_SCHEDULER_ID =
 export const DMARC_PURGE_SCHEDULER_ID = 'dmarc-purge-scheduler';
 export const DMARC_RECOVERY_SCHEDULER_ID = 'dmarc-recovery-scheduler';
 export const RETENTION_PURGE_SCHEDULER_ID = 'retention-purge-scheduler';
+export const HOSTED_SPF_REFRESH_SCHEDULER_ID = 'hosted-spf-refresh-scheduler';
+export const HOSTED_CONNECTION_SCHEDULER_ID = 'hosted-connection-scheduler';
+export const LOOKALIKE_WEEKLY_SCHEDULER_ID = 'lookalike-weekly-scheduler';
 
 /**
  * Worker-only recurring job scheduler.
@@ -163,6 +166,40 @@ export class RecurringJobsScheduler implements OnModuleInit {
           data: recheckPayload,
         },
       );
+
+      const dailyBase = {
+        requestedAt: new Date().toISOString(),
+      };
+      for (const [id, name, every] of [
+        [
+          HOSTED_SPF_REFRESH_SCHEDULER_ID,
+          MONITORING_JOBS.HOSTED_SPF_REFRESH,
+          24 * 60 * 60 * 1_000,
+        ],
+        [
+          HOSTED_CONNECTION_SCHEDULER_ID,
+          MONITORING_JOBS.HOSTED_CONNECTION_CHECK,
+          24 * 60 * 60 * 1_000,
+        ],
+        [
+          LOOKALIKE_WEEKLY_SCHEDULER_ID,
+          MONITORING_JOBS.LOOKALIKE_WEEKLY_TICK,
+          24 * 60 * 60 * 1_000,
+        ],
+      ] as const) {
+        await this.monitoringQueue.upsertJobScheduler(
+          id,
+          { every },
+          {
+            name,
+            data: {
+              ...dailyBase,
+              correlationId: `scheduled-${id}`,
+              idempotencyKey: id,
+            },
+          },
+        );
+      }
 
       const recoveryPayload: RecoverStaleRunsPayload = {
         correlationId: 'scheduled-monitoring-recovery',

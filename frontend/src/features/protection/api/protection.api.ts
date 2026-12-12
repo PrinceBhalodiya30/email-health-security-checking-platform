@@ -81,7 +81,8 @@ export type LookalikeStatus =
   | 'REVIEWED'
   | 'DISMISSED'
   | 'REPORTED'
-  | 'TAKEN_DOWN';
+  | 'TAKEN_DOWN'
+  | 'OWNED';
 
 export interface LookalikeDomainItem {
   id: string;

@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   HttpException,
   HttpStatus,
   Query,
@@ -28,11 +29,13 @@ import {
   RequireWorkspaceRole,
   WorkspaceRoleGuard,
 } from './guards/workspace-role.guard';
+import { WorkspaceBrandingService } from '../application/workspace-branding.service';
 import { WorkspacesService } from '../application/workspaces.service';
 import {
   AcceptWorkspaceInvitationDto,
   CreateWorkspaceDto,
   CreateWorkspaceInvitationDto,
+  UpdateWorkspaceBrandingDto,
   UpdateWorkspaceDto,
   UpdateWorkspaceMemberDto,
 } from './dto/workspaces.dto';
@@ -248,5 +251,31 @@ export class PublicWorkspaceInvitationsController {
       throw new BadRequestException('Invitation token is required.');
     }
     return this.workspaces.previewInvitation(token);
+  }
+}
+
+@ApiTags('workspaces')
+@Controller('workspaces/:workspaceId/branding')
+@UseGuards(AuthGuard, CsrfGuard)
+export class WorkspaceBrandingController {
+  constructor(private readonly branding: WorkspaceBrandingService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Get workspace branding (any member)' })
+  get(
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.branding.get(ctx.userId, workspaceId);
+  }
+
+  @Put()
+  @ApiOperation({ summary: 'Replace workspace branding (OWNER/ADMIN)' })
+  update(
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: UpdateWorkspaceBrandingDto,
+  ) {
+    return this.branding.update(ctx.userId, workspaceId, dto);
   }
 }

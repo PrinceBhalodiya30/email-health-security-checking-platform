@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -231,6 +232,12 @@ function WorkspaceTeamContent() {
           {workspaceQuery.data?.name ?? 'Workspace'} team
         </h1>
         <p className="mt-1 text-[14px] text-on-surface-subtle">Manage members and pending invitations.</p>
+        <Link
+          href={`/dashboard/workspaces/${workspaceId}/branding`}
+          className="mt-2 inline-block text-[13px] text-primary hover:underline"
+        >
+          Report branding
+        </Link>
       </div>
 
       {canManageTeam && (

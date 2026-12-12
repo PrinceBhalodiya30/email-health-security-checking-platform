@@ -38,6 +38,10 @@ export const MONITORING_JOBS = {
   RUN_DOMAIN_CHECK: 'monitoring.run-domain',
   VERIFICATION_RECHECK: 'monitoring.verification-recheck',
   RECOVER_STALE_RUNS: 'monitoring.recover-stale-runs',
+  HOSTED_SPF_REFRESH: 'monitoring.hosted-spf-refresh',
+  HOSTED_CONNECTION_CHECK: 'monitoring.hosted-connection-check',
+  LOOKALIKE_WEEKLY_TICK: 'monitoring.lookalike-weekly-tick',
+  LOOKALIKE_WEEKLY_DOMAIN: 'monitoring.lookalike-weekly-domain',
 } as const;
 
 export const NOTIFICATION_JOBS = {

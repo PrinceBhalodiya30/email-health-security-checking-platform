@@ -10,18 +10,25 @@ import {
 } from '../../infrastructure/queue/queue.constants';
 import {
   MonitoringScanTickPayload,
+  HostedDnsMaintenancePayload,
+  LookalikeWeeklyDomainPayload,
   RecoverStaleRunsPayload,
   RunMonitoringDomainPayload,
   VerificationRecheckPayload,
 } from '../../infrastructure/queue/queue.types';
 import { DomainVerificationMaintenanceService } from '../../modules/domains/application/domain-verification-maintenance.service';
+import { HostedConnectionService } from '../../modules/hosted-dns/application/hosted-connection.service';
+import { HostedDnsService } from '../../modules/hosted-dns/application/hosted-dns.service';
+import { LookalikeMonitorService } from '../../modules/monitoring/application/lookalike-monitor.service';
 import { MonitoringService } from '../../modules/monitoring/application/monitoring.service';
 
 type MonitoringQueueData =
   | MonitoringScanTickPayload
   | RunMonitoringDomainPayload
   | VerificationRecheckPayload
-  | RecoverStaleRunsPayload;
+  | RecoverStaleRunsPayload
+  | HostedDnsMaintenancePayload
+  | LookalikeWeeklyDomainPayload;
 
 @Processor(MONITORING_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
@@ -33,6 +40,9 @@ export class MonitoringProcessor extends WorkerHost {
     private readonly monitoringService: MonitoringService,
     @Optional()
     private readonly verificationMaintenance?: DomainVerificationMaintenanceService,
+    @Optional() private readonly hostedDns?: HostedDnsService,
+    @Optional() private readonly hostedConnections?: HostedConnectionService,
+    @Optional() private readonly lookalikes?: LookalikeMonitorService,
   ) {
     super();
   }
@@ -50,7 +60,10 @@ export class MonitoringProcessor extends WorkerHost {
     try {
       return await this.withTimeout(
         this.handleJob(job),
-        job.name === MONITORING_JOBS.RUN_DOMAIN_CHECK
+        job.name === MONITORING_JOBS.RUN_DOMAIN_CHECK ||
+          job.name === MONITORING_JOBS.LOOKALIKE_WEEKLY_DOMAIN ||
+          job.name === MONITORING_JOBS.HOSTED_CONNECTION_CHECK ||
+          job.name === MONITORING_JOBS.HOSTED_SPF_REFRESH
           ? MONITORING_RUN_JOB_TIMEOUT_MS
           : DEFAULT_JOB_TIMEOUT_MS,
         job.id ?? 'unknown',
@@ -135,6 +148,36 @@ export class MonitoringProcessor extends WorkerHost {
         payload.maxAgeMinutes || 30,
       );
       return { outcome: 'recovery_complete', queued: recovered };
+    }
+
+    if (job.name === MONITORING_JOBS.HOSTED_SPF_REFRESH) {
+      const res = await this.hostedDns?.refreshSpfRecords();
+      return { outcome: 'hosted_spf_refreshed', queued: res?.refreshed ?? 0 };
+    }
+
+    if (job.name === MONITORING_JOBS.HOSTED_CONNECTION_CHECK) {
+      const res = await this.hostedConnections?.checkAll();
+      return {
+        outcome: 'hosted_connections_checked',
+        queued: res?.checked ?? 0,
+      };
+    }
+
+    if (job.name === MONITORING_JOBS.LOOKALIKE_WEEKLY_TICK) {
+      const queued = (await this.lookalikes?.enqueueDue(50)) ?? 0;
+      return { outcome: 'lookalike_tick_complete', queued };
+    }
+
+    if (job.name === MONITORING_JOBS.LOOKALIKE_WEEKLY_DOMAIN) {
+      const payload = job.data as LookalikeWeeklyDomainPayload;
+      if (typeof payload.domainId !== 'string' || !payload.domainId) {
+        throw new UnrecoverableError('Look-alike job requires domainId');
+      }
+      const res = await this.lookalikes?.scanDomain(payload.domainId);
+      return {
+        outcome: res?.outcome ?? 'skipped_no_service',
+        queued: res?.newCount ?? 0,
+      };
     }
 
     throw new UnrecoverableError(`Unknown monitoring job name: ${job.name}`);

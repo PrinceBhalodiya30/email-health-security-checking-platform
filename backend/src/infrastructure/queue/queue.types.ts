@@ -31,6 +31,12 @@ export interface VerificationRecheckPayload extends BaseJobPayload {
   batchSize: number;
 }
 
+export type HostedDnsMaintenancePayload = BaseJobPayload;
+
+export interface LookalikeWeeklyDomainPayload extends BaseJobPayload {
+  domainId: string;
+}
+
 export interface RecoverStaleRunsPayload extends BaseJobPayload {
   maxAgeMinutes: number;
 }

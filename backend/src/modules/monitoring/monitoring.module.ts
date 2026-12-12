@@ -3,6 +3,7 @@ import { DomainsModule } from '../domains/domains.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ScannerModule } from '../scanner/scanner.module';
 import { MonitoringChangeDetectorService } from './application/monitoring-change-detector.service';
+import { LookalikeMonitorService } from './application/lookalike-monitor.service';
 import { MonitoringService } from './application/monitoring.service';
 import { MonitoringController } from './presentation/monitoring.controller';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
@@ -15,7 +16,15 @@ import { WorkspacesModule } from '../workspaces/workspaces.module';
     WorkspacesModule,
   ],
   controllers: [MonitoringController],
-  providers: [MonitoringChangeDetectorService, MonitoringService],
-  exports: [MonitoringService, MonitoringChangeDetectorService],
+  providers: [
+    MonitoringChangeDetectorService,
+    MonitoringService,
+    LookalikeMonitorService,
+  ],
+  exports: [
+    MonitoringService,
+    MonitoringChangeDetectorService,
+    LookalikeMonitorService,
+  ],
 })
 export class MonitoringModule {}

@@ -139,6 +139,9 @@ model domains {
   scans_domains_last_scan_idToscans                             scans?                      @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
   users                                                         users?                      @relation(fields: [user_id], references: [id], onUpdate: NoAction)
   lookalike_domains                                             lookalike_domains[]
+  report_share_links                                            report_share_links[]
+  hosted_dns_records                                            hosted_dns_records[]
+  dns_fix_proposals                                             dns_fix_proposals[]
   monitoring_domains_monitoring_domains_domain_idTodomains      monitoring_domains[]        @relation("monitoring_domains_domain_idTodomains")
   monitoring_domains_monitoring_domains_domain_id_nameTodomains monitoring_domains[]        @relation("monitoring_domains_domain_id_nameTodomains")
   orders                                                        orders[]
@@ -428,6 +431,7 @@ model lookalike_domains {
   registrar        String?
   has_mx           Boolean?
   has_web          Boolean?
+  alert_sent_at    DateTime?        @db.Timestamptz(6)
   status           lookalike_status @default(NEW)
   first_seen_at    DateTime         @default(now()) @db.Timestamptz(6)
   last_seen_at     DateTime         @default(now()) @db.Timestamptz(6)
@@ -1156,24 +1160,38 @@ model users {
   workspace_invitations_invited_by                     workspace_invitations[]     @relation("workspace_invitation_invited_by")
   workspace_invitations_accepted_by                    workspace_invitations[]     @relation("workspace_invitation_accepted_by")
   created_workspaces                                   workspaces[]                @relation("workspace_created_by")
+  report_share_links_created                           report_share_links[]        @relation("report_share_link_creator")
+  hosted_records_created                               hosted_dns_records[]        @relation("hosted_record_creator")
+  cloudflare_connections_created                       cloudflare_connections[]    @relation("cloudflare_connection_creator")
+  dns_fix_requested                                    dns_fix_proposals[]         @relation("dns_fix_requester")
+  dns_fix_proposed                                     dns_fix_proposals[]         @relation("dns_fix_proposer")
+  dns_fix_decided                                      dns_fix_proposals[]         @relation("dns_fix_decider")
 
   @@index([created_at])
   @@index([role])
 }
 
 model workspaces {
-  id                 String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
-  name               String
-  workspace_type     workspace_type          @default(CLIENT)
-  created_by_user_id String
-  created_at         DateTime                @default(now()) @db.Timestamptz(6)
-  updated_at         DateTime                @default(now()) @db.Timestamptz(6)
-  deleted_at         DateTime?
-  created_by         users                   @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  active_users       users[]                 @relation("users_active_workspace")
-  members            workspace_memberships[]
-  invitations        workspace_invitations[]
-  domains            domains[]
+  id                    String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
+  name                  String
+  workspace_type        workspace_type          @default(CLIENT)
+  created_by_user_id    String
+  created_at            DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at            DateTime?
+  brand_company_name    String?
+  brand_logo_url        String?
+  brand_color           String?                 @db.VarChar(7)
+  brand_report_footer   String?
+  report_share_links    report_share_links[]
+  hosted_dns_records    hosted_dns_records[]
+  dns_fix_proposals     dns_fix_proposals[]
+  cloudflare_connection cloudflare_connections?
+  created_by            users                   @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  active_users          users[]                 @relation("users_active_workspace")
+  members               workspace_memberships[]
+  invitations           workspace_invitations[]
+  domains               domains[]
 
   @@index([created_by_user_id], map: "workspaces_created_by_idx")
   @@index([deleted_at], map: "workspaces_deleted_idx")
@@ -1279,6 +1297,8 @@ enum alert_type {
   FORGOTTEN_SERVICE
   RECOVERED
   VERIFICATION_LOST
+  HOSTED_CONNECTION_LOST
+  DNS_FIX_PROPOSED
 }
 
 enum dmarc_report_source {
@@ -1420,6 +1440,7 @@ enum lookalike_kind {
 }
 
 enum lookalike_status {
+  OWNED
   NEW
   REVIEWED
   DISMISSED
@@ -1571,4 +1592,125 @@ enum monitoring_lifecycle_status {
   PAUSED
   SUSPENDED
   FAILED
+}
+
+model report_share_links {
+  id                 String     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id       String
+  domain_id          String
+  token_hash         String     @unique
+  created_by_user_id String
+  expires_at         DateTime?  @db.Timestamptz(6)
+  revoked_at         DateTime?  @db.Timestamptz(6)
+  last_viewed_at     DateTime?  @db.Timestamptz(6)
+  created_at         DateTime   @default(now()) @db.Timestamptz(6)
+  workspace          workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domain             domains    @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  created_by         users      @relation("report_share_link_creator", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([workspace_id, domain_id], map: "report_share_links_workspace_idx")
+}
+
+model hosted_dns_records {
+  id                    String                     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id          String
+  domain_id             String
+  kind                  hosted_record_kind
+  hosted_label          String                     @unique
+  dmarc_policy          String?
+  dmarc_rua             String?
+  spf_services          Json                       @default("[]")
+  spf_ip_ranges         Json                       @default("[]")
+  spf_linked_record_ids Json                       @default("[]")
+  rendered_value        String
+  lookup_count          Int                        @default(0)
+  version               Int                        @default(1)
+  last_refreshed_at     DateTime?                  @db.Timestamptz(6)
+  disabled_at           DateTime?                  @db.Timestamptz(6)
+  created_by_user_id    String
+  created_at            DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime                   @default(now()) @db.Timestamptz(6)
+  workspace             workspaces                 @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domain                domains                    @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  created_by            users                      @relation("hosted_record_creator", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  checks                hosted_connection_checks[]
+
+  @@unique([domain_id, kind], map: "hosted_dns_records_domain_kind_uq")
+  @@index([workspace_id], map: "hosted_dns_records_workspace_idx")
+}
+
+model hosted_connection_checks {
+  id               String                   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  hosted_record_id String
+  status           hosted_connection_status
+  observed_target  String?
+  checked_at       DateTime                 @default(now()) @db.Timestamptz(6)
+  record           hosted_dns_records       @relation(fields: [hosted_record_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([hosted_record_id, checked_at(sort: Desc)], map: "hosted_connection_checks_record_idx")
+}
+
+model cloudflare_connections {
+  id                 String     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id       String     @unique
+  token_ciphertext   String
+  token_iv           String
+  token_tag          String
+  token_last4        String     @db.VarChar(4)
+  created_by_user_id String
+  last_verified_at   DateTime?  @db.Timestamptz(6)
+  revoked_at         DateTime?  @db.Timestamptz(6)
+  created_at         DateTime   @default(now()) @db.Timestamptz(6)
+  workspace          workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  created_by         users      @relation("cloudflare_connection_creator", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+}
+
+enum hosted_record_kind {
+  DMARC
+  SPF
+}
+
+enum hosted_connection_status {
+  CONNECTED
+  MISSING
+  MISPOINTED
+  ERROR
+}
+
+model dns_fix_proposals {
+  id                   String         @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id         String
+  domain_id            String
+  status               dns_fix_status @default(REQUESTED)
+  request_note         String?
+  requested_by_user_id String
+  action               String?
+  service              String?
+  plan                 Json?
+  proposed_by_user_id  String?
+  decided_by_user_id   String?
+  result_note          String?
+  expires_at           DateTime?      @db.Timestamptz(6)
+  decided_at           DateTime?      @db.Timestamptz(6)
+  applied_at           DateTime?      @db.Timestamptz(6)
+  created_at           DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime       @default(now()) @db.Timestamptz(6)
+  workspace            workspaces     @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domain               domains        @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  requested_by         users          @relation("dns_fix_requester", fields: [requested_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  proposed_by          users?         @relation("dns_fix_proposer", fields: [proposed_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  decided_by           users?         @relation("dns_fix_decider", fields: [decided_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([workspace_id, status, created_at(sort: Desc)], map: "dns_fix_proposals_workspace_idx")
+  @@index([status, created_at(sort: Desc)], map: "dns_fix_proposals_status_idx")
+}
+
+enum dns_fix_status {
+  REQUESTED
+  PROPOSED
+  APPLIED
+  REJECTED
+  EXPIRED
+  FAILED
+  CLOSED
 }

@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   X,
   Users,
+  Cloud,
 } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -39,6 +40,7 @@ const NAV_ITEMS = [
     label: 'Alerts',
     icon: Bell,
   },
+  { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud },
   { href: '/dashboard/settings', label: 'Settings', icon: Settings },
   { href: '/', label: 'Public Scanner', icon: Radar },
 ];
