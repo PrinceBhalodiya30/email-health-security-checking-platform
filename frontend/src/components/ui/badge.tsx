@@ -24,6 +24,16 @@ const STATUS_STYLE: Record<
     dot: 'bg-warn',
     label: "Some checks couldn't be completed",
   },
+  VERIFIED: {
+    container: 'bg-pass-container text-on-pass-container',
+    dot: 'bg-pass',
+    label: 'VERIFIED',
+  },
+  UNVERIFIED: {
+    container: 'bg-warn-container text-on-warn-container',
+    dot: 'bg-warn',
+    label: 'UNVERIFIED',
+  },
   FAIL: {
     container: 'bg-error-container text-on-error-container',
     dot: 'bg-error',

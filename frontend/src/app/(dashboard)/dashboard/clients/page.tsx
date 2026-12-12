@@ -3,11 +3,10 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
+import { useCurrentUser } from '@/features/auth/current-user';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
-import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 
 interface WorkspaceItem {
   id: string;
@@ -25,16 +24,14 @@ interface WorkspaceOverview {
 }
 
 export default function ClientsPage() {
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <ClientsContent userId={user.id} />}
-    </DashboardShell>
+    <ClientsContent userId={user.id} />
   );
 }
 
 function ClientsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
-  const { isViewer } = useActiveWorkspace();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const workspacesQuery = useQuery({
@@ -80,8 +77,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
         </div>
       </div>
 
-      {!isViewer && (
-        <Card>
+      <Card>
           <h2 className="text-[17px] font-semibold text-on-surface">Create client</h2>
           <form
             className="mt-4 flex flex-col gap-3 sm:flex-row"
@@ -103,7 +99,6 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
           </form>
           {error && <p role="alert" className="mt-3 text-[13px] text-error">{error}</p>}
         </Card>
-      )}
 
       {workspacesQuery.isLoading ? (
         <Card><p className="text-[13px] text-on-surface-muted">Loading clients...</p></Card>

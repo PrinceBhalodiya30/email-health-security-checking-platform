@@ -3,7 +3,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, Search } from 'lucide-react';
 import { useState } from 'react';
-import { AdminShell } from '@/components/layout/admin-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -328,8 +327,6 @@ function AdminMonitoringContent() {
 
 export default function AdminMonitoringPage() {
   return (
-    <AdminShell title="Monitoring Operations">
-      {() => <AdminMonitoringContent />}
-    </AdminShell>
+    <AdminMonitoringContent />
   );
 }

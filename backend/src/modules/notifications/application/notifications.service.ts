@@ -79,6 +79,9 @@ export class NotificationsService {
       ...scopeWhere,
       ...(query.domainId ? { domain_id: query.domainId } : {}),
       ...(query.status ? { status: query.status } : {}),
+      ...(query.lifecycleStatus
+        ? { lifecycle_status: query.lifecycleStatus }
+        : {}),
       ...(query.severity ? { severity: query.severity } : {}),
     };
 

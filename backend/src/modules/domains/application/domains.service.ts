@@ -184,8 +184,10 @@ export class DomainsService {
     let workspaceId: string | null = null;
     if (this.workspaceAccess) {
       workspaceId =
-        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
-        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+        (await this.workspaceAccess.getWorkspaceIdForDomain(
+          userId,
+          domainId,
+        )) ?? (await this.workspaceAccess.ensurePersonalWorkspace(userId));
       await this.workspaceAccess.assertMembership(userId, workspaceId);
     }
     const row = await this.prisma.domains.findFirst({
@@ -233,8 +235,10 @@ export class DomainsService {
     let workspaceId: string | null = null;
     if (this.workspaceAccess) {
       workspaceId =
-        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
-        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+        (await this.workspaceAccess.getWorkspaceIdForDomain(
+          userId,
+          domainId,
+        )) ?? (await this.workspaceAccess.ensurePersonalWorkspace(userId));
       const membership = await this.workspaceAccess.assertMembership(
         userId,
         workspaceId,
@@ -280,8 +284,10 @@ export class DomainsService {
     let workspaceId: string | null = null;
     if (this.workspaceAccess) {
       workspaceId =
-        (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
-        (await this.workspaceAccess.ensurePersonalWorkspace(userId));
+        (await this.workspaceAccess.getWorkspaceIdForDomain(
+          userId,
+          domainId,
+        )) ?? (await this.workspaceAccess.ensurePersonalWorkspace(userId));
       const membership = await this.workspaceAccess.assertMembership(
         userId,
         workspaceId,

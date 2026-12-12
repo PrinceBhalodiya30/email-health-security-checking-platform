@@ -37,14 +37,6 @@ export const domainScanSchema = z.object({
     .trim()
     .min(3, 'Enter a valid domain such as shop.example.com')
     .max(253, 'Domain is too long')
-    .refine(
-      (val) => !/^https?:\/\//i.test(val),
-      'Enter a bare domain only (for example: shop.example.com)',
-    )
-    .refine(
-      (val) => !val.includes('/') && !val.includes('?') && !val.includes('#'),
-      'Enter a bare domain only (for example: shop.example.com)',
-    )
     .transform((val) => normalizeDomainInput(val))
     .refine(
       (val) => !val.includes('@'),

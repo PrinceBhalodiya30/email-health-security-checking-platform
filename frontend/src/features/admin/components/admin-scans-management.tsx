@@ -1,5 +1,6 @@
 'use client';
 
+import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -262,7 +263,7 @@ function ScanDetailDrawer({
                       Failure Reason
                     </span>
                     <p className="font-mono text-[12px] text-on-error-container">
-                      {detail.failureReason}
+                      {summariseFailureReason(detail.failureReason)}
                     </p>
                   </div>
                 </section>
@@ -333,21 +334,28 @@ function ScanDetailDrawer({
   );
 }
 
+/** Admin-facing: keep the first line and cap length so raw TLS/OpenSSL dumps stay readable. */
+function summariseFailureReason(reason: string): string {
+  const firstLine = reason.split(/\r?\n/)[0]?.trim() ?? reason;
+  return firstLine.length > 180 ? `${firstLine.slice(0, 177)}…` : firstLine;
+}
+
 export function AdminScansManagement() {
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search);
   const [scope, setScope] = useState<ScanScope>('all');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ScanStatus>('ALL');
   const [page, setPage] = useState(1);
   const [selectedScanId, setSelectedScanId] = useState<string | null>(null);
 
   const scansQuery = useQuery({
-    queryKey: ['admin-scans', search, scope, statusFilter, page],
+    queryKey: ['admin-scans', debouncedSearch, scope, statusFilter, page],
     queryFn: () => {
       const params = new URLSearchParams({
         limit: '20',
         page: String(page),
       });
-      if (search.trim()) params.set('search', search.trim());
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (scope !== 'all') params.set('scope', scope);
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       return apiRequest<{ items: AdminScanItem[]; total: number }>(

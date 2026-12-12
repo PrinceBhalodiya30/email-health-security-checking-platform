@@ -17,8 +17,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, Suspense, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { ThemeSelector } from '@/components/theme/theme-provider';
+import { CurrentUserContext } from '@/features/auth/current-user';
 import {
-  AuthUser,
   useAuthSession,
   useLogoutMutation,
 } from '@/features/auth/use-auth';
@@ -97,14 +97,24 @@ function AdminSidebarNav() {
   );
 }
 
+const ADMIN_TITLES: Record<string, string> = {
+  '/admin': 'Platform Overview',
+  '/admin/abuse': 'Abuse & Traffic',
+  '/admin/audit-logs': 'Platform Audit Logs',
+  '/admin/monitoring': 'Monitoring Operations',
+  '/admin/scans': 'Domain Scans',
+  '/admin/system': 'System & Queue Health',
+  '/admin/users': 'Users & Platform Roles',
+};
+
 export function AdminShell({
-  title,
   children,
 }: Readonly<{
-  title: string;
-  children: (ctx: { user: AuthUser }) => ReactNode;
+  children: ReactNode;
 }>) {
   const router = useRouter();
+  const pathname = usePathname();
+  const title = ADMIN_TITLES[pathname.replace(/\/$/, '')] ?? 'Admin';
   const { data: user, isLoading, isError } = useAuthSession();
   const logout = useLogoutMutation();
 
@@ -184,7 +194,9 @@ export function AdminShell({
 
         <main className="flex-1 p-4 sm:p-8 lg:overflow-y-auto">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-            {children({ user })}
+            <CurrentUserContext.Provider value={user}>
+              {children}
+            </CurrentUserContext.Provider>
           </div>
         </main>
       </div>

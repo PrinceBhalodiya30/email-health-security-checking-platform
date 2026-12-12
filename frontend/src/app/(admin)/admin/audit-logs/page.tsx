@@ -1,9 +1,9 @@
 'use client';
 
+import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
-import { AdminShell } from '@/components/layout/admin-shell';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
@@ -30,6 +30,7 @@ interface AdminAuditResponse {
 function AuditLogsContent() {
   const [page, setPage] = useState(1);
   const [actorSearch, setActorSearch] = useState('');
+  const debouncedActorSearch = useDebouncedValue(actorSearch);
   const [actionFilter, setActionFilter] = useState('ALL');
   const [entityFilter, setEntityFilter] = useState('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -38,12 +39,13 @@ function AuditLogsContent() {
     limit: '25',
     page: String(page),
   });
-  if (actorSearch.trim()) queryParams.set('search', actorSearch.trim());
+  if (debouncedActorSearch.trim())
+    queryParams.set('search', debouncedActorSearch.trim());
   if (actionFilter !== 'ALL') queryParams.set('action', actionFilter);
   if (entityFilter !== 'ALL') queryParams.set('entityType', entityFilter);
 
   const auditQuery = useQuery({
-    queryKey: ['admin-audit', page, actorSearch, actionFilter, entityFilter],
+    queryKey: ['admin-audit', page, debouncedActorSearch, actionFilter, entityFilter],
     queryFn: () =>
       apiRequest<AdminAuditResponse>(
         `/admin/audit-logs?${queryParams.toString()}`,
@@ -314,8 +316,6 @@ function formatAuditAction(action: string): string {
 
 export default function AdminAuditLogsPage() {
   return (
-    <AdminShell title="Platform Audit Logs">
-      {() => <AuditLogsContent />}
-    </AdminShell>
+    <AuditLogsContent />
   );
 }

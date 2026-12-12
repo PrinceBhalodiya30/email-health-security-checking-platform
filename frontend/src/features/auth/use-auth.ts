@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { apiRequest } from '@/lib/api/client';
 import {
+  clearAllScanTokens,
   clearPendingClaimScan,
   clearPendingInvite,
 } from '@/lib/auth/scan-token-store';
@@ -23,8 +24,9 @@ export function useAuthSession(options: { enabled?: boolean } = {}) {
     queryFn: () => apiRequest<AuthUser>('/auth/me'),
     retry: false,
     enabled: options.enabled ?? true,
-    staleTime: 0,
-    refetchOnMount: 'always',
+    // Session is re-validated by every API call (401 -> refresh) and on window
+    // focus; avoid an extra /auth/me round trip on each navigation.
+    staleTime: 60_000,
     refetchOnWindowFocus: true,
   });
 }
@@ -36,11 +38,11 @@ export function useLogoutMutation() {
     mutationFn: () =>
       apiRequest<{ loggedOut: true }>('/auth/logout', {
         method: 'POST',
-        skipAuthRefresh: true,
       }),
     onSettled: async () => {
       await queryClient.cancelQueries();
       clearPendingClaimScan();
+      clearAllScanTokens();
       clearPendingInvite();
       queryClient.clear();
       router.replace('/login');

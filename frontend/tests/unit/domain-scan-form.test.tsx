@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DomainScanForm } from '@/features/scanner/components/domain-scan-form';
+import { domainScanSchema } from '@/lib/validations/scan';
 import { getScanToken } from '@/lib/auth/scan-token-store';
 
 const pushMock = jest.fn();
@@ -28,17 +29,11 @@ describe('DomainScanForm', () => {
     global.fetch = jest.fn();
   });
 
-  it('rejects full URLs with https:// and shows validation error', async () => {
-    renderWithQuery(<DomainScanForm />);
-
-    const input = screen.getByLabelText('Store domain');
-    fireEvent.change(input, { target: { value: 'https://example.com/shop' } });
-    fireEvent.click(screen.getByRole('button', { name: /Scan Domain/i }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /Enter a bare domain only/i,
-    );
-    expect(global.fetch).not.toHaveBeenCalled();
+  it('normalises a pasted URL to the bare domain', () => {
+    const parsed = domainScanSchema.parse({
+      domain: 'https://Example.COM/shop?x=1',
+    });
+    expect(parsed.domain).toBe('example.com');
   });
 
   it('supports a second form with a distinct input id and no quick-domain suggestions', () => {

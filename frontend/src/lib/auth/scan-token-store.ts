@@ -71,6 +71,26 @@ export function listStoredScanTokens(): Array<{ scanId: string; token: string }>
   return items;
 }
 
+/** Removes every stored anonymous-scan capability token (used on sign-out). */
+export function clearAllScanTokens(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (
+        key &&
+        (key.startsWith(STORAGE_PREFIX) || key.startsWith(ENTERED_DOMAIN_PREFIX))
+      ) {
+        keys.push(key);
+      }
+    }
+    keys.forEach((key) => storage.removeItem(key));
+  }
+}
+
 export function savePendingClaimScan(scanId: string): void {
   if (typeof window === 'undefined') {
     return;

@@ -1,12 +1,11 @@
 'use client';
 
-import { AdminShell } from '@/components/layout/admin-shell';
+import { useCurrentUser } from '@/features/auth/current-user';
 import { AdminUsersManagement } from '@/features/admin/components/admin-users-management';
 
 export default function AdminUsersPage() {
+  const user = useCurrentUser();
   return (
-    <AdminShell title="Users & Platform Roles">
-      {({ user }) => <AdminUsersManagement currentUser={user} />}
-    </AdminShell>
+    <AdminUsersManagement currentUser={user} />
   );
 }

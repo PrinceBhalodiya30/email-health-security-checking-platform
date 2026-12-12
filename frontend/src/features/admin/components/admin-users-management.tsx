@@ -1,5 +1,6 @@
 'use client';
 
+import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -52,6 +53,7 @@ export function AdminUsersManagement({
 }: Readonly<{ currentUser: AuthUser }>) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search);
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'USER'>('ALL');
   const [page, setPage] = useState(1);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -65,13 +67,13 @@ export function AdminUsersManagement({
   }, [statusMsg]);
 
   const usersQuery = useQuery({
-    queryKey: ['admin-users', search, roleFilter, page],
+    queryKey: ['admin-users', debouncedSearch, roleFilter, page],
     queryFn: () => {
       const params = new URLSearchParams({
         limit: '20',
         page: String(page),
       });
-      if (search.trim()) params.set('search', search.trim());
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (roleFilter !== 'ALL') params.set('role', roleFilter);
       return apiRequest<{ items: AdminUserItem[]; total: number }>(
         `/admin/users?${params.toString()}`,
@@ -99,6 +101,29 @@ export function AdminUsersManagement({
     onError: (err: unknown) => {
       setErrMsg(
         err instanceof Error ? err.message : 'Unable to revoke sessions.',
+      );
+    },
+  });
+
+  const changeRoleMutation = useMutation({
+    mutationFn: (input: { userId: string; role: 'USER' | 'ADMIN' }) =>
+      apiRequest<{ id: string; role: 'USER' | 'ADMIN' }>(
+        `/admin/users/${input.userId}/role`,
+        {
+          method: 'PATCH',
+          body: { role: input.role, reason: 'Changed from admin console' },
+        },
+      ),
+    onSuccess: (res) => {
+      setErrMsg(null);
+      setStatusMsg(`Platform role updated to ${res.role}.`);
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+    onError: (err: unknown) => {
+      setStatusMsg(null);
+      setErrMsg(
+        err instanceof Error ? err.message : 'Unable to change platform role.',
       );
     },
   });
@@ -245,10 +270,42 @@ export function AdminUsersManagement({
                   <Button
                     size="sm"
                     variant="secondary"
+                    disabled={changeRoleMutation.isPending}
+                    onClick={() => {
+                      const target = userDetailQuery.data;
+                      const nextRole = target.role === 'ADMIN' ? 'USER' : 'ADMIN';
+                      const verb =
+                        nextRole === 'ADMIN'
+                          ? 'Grant platform ADMIN access to'
+                          : 'Remove platform ADMIN access from';
+                      if (window.confirm(`${verb} ${target.email}?`)) {
+                        changeRoleMutation.mutate({
+                          userId: target.id,
+                          role: nextRole,
+                        });
+                      }
+                    }}
+                  >
+                    {userDetailQuery.data.role === 'ADMIN'
+                      ? 'Remove Admin Role'
+                      : 'Make Platform Admin'}
+                  </Button>
+                )}
+              {userDetailQuery.data &&
+                userDetailQuery.data.id !== currentUser.id && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
                     disabled={revokeSessionsMutation.isPending}
-                    onClick={() =>
-                      revokeSessionsMutation.mutate(userDetailQuery.data.id)
-                    }
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Force sign-out all sessions for ${userDetailQuery.data.email}?`,
+                        )
+                      ) {
+                        revokeSessionsMutation.mutate(userDetailQuery.data.id);
+                      }
+                    }}
                   >
                     {revokeSessionsMutation.isPending
                       ? 'Revoking...'

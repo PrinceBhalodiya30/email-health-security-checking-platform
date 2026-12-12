@@ -55,11 +55,67 @@ export class ScanClaimService {
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
+  /**
+   * Links a claimed scan to the managed domain of the same name in the given
+   * workspace (if any) and refreshes that domain's latest score. Scans started
+   * from inside the dashboard are public scans; without this link they would
+   * never appear in scan history or update the domain.
+   */
+  private async linkClaimedScanToWorkspaceDomain(
+    tx: Prisma.TransactionClient,
+    scan: {
+      id: string;
+      domain_id: string | null;
+      normalized_domain: string;
+      status: string;
+      score_total: number | null;
+      grade: Prisma.domainsUncheckedUpdateInput['current_grade'] | null;
+      completed_at?: Date | null;
+    },
+    workspaceId: string | null,
+  ): Promise<void> {
+    if (!workspaceId || scan.domain_id) return;
+    const domain = await tx.domains.findFirst({
+      where: {
+        workspace_id: workspaceId,
+        name: scan.normalized_domain,
+        deleted_at: null,
+      },
+      select: { id: true, last_scanned_at: true },
+    });
+    if (!domain) return;
+
+    await tx.scans.update({
+      where: { id: scan.id },
+      data: { domain_id: domain.id },
+    });
+
+    const hasResult =
+      (scan.status === 'COMPLETE' || scan.status === 'PARTIAL') &&
+      typeof scan.score_total === 'number';
+    if (hasResult) {
+      const scannedAt = scan.completed_at ?? new Date();
+      if (!domain.last_scanned_at || domain.last_scanned_at <= scannedAt) {
+        await tx.domains.update({
+          where: { id: domain.id },
+          data: {
+            current_score: scan.score_total,
+            current_grade: scan.grade,
+            last_scan_id: scan.id,
+            last_scanned_at: scannedAt,
+          },
+        });
+      }
+    }
+  }
+
   async claimAnonymousScan(input: ClaimScanInput): Promise<ClaimScanResult> {
+    let activeWorkspaceId: string | null = null;
     if (this.workspaceAccess) {
       const workspaceId = await this.workspaceAccess.getActiveWorkspaceId(
         input.userId,
       );
+      activeWorkspaceId = workspaceId;
       if (workspaceId) {
         const membership = await this.workspaceAccess.assertMembership(
           input.userId,
@@ -90,6 +146,11 @@ export class ScanClaimService {
 
       // Idempotent retry if already claimed by the same user
       if (scan.user_id === input.userId) {
+        await this.linkClaimedScanToWorkspaceDomain(
+          tx,
+          scan,
+          activeWorkspaceId,
+        );
         return {
           scanId: scan.id,
           userId: input.userId,
@@ -162,6 +223,12 @@ export class ScanClaimService {
         );
       }
 
+      await this.linkClaimedScanToWorkspaceDomain(
+        tx,
+        scan,
+        activeWorkspaceId,
+      );
+
       await tx.audit_logs.create({
         data: {
           actor_user_id: input.userId,
@@ -182,6 +249,49 @@ export class ScanClaimService {
     });
   }
 
+  /**
+   * One-off repair for scans claimed before dashboard scans were linked: link
+   * the user's own unlinked scans to the same-named managed domain. Idempotent
+   * and bounded, so it is cheap once everything is linked.
+   */
+  private async backfillUnlinkedScans(
+    userId: string,
+    workspaceId: string,
+  ): Promise<void> {
+    try {
+      const domains = await this.prisma.domains.findMany({
+        where: { workspace_id: workspaceId, deleted_at: null },
+        select: { name: true },
+      });
+      if (domains.length === 0) return;
+      const orphans = await this.prisma.scans.findMany({
+        where: {
+          user_id: userId,
+          domain_id: null,
+          normalized_domain: { in: domains.map((d) => d.name) },
+        },
+        orderBy: { created_at: 'asc' },
+        take: 50,
+        select: {
+          id: true,
+          domain_id: true,
+          normalized_domain: true,
+          status: true,
+          score_total: true,
+          grade: true,
+          completed_at: true,
+        },
+      });
+      for (const orphan of orphans) {
+        await this.prisma.$transaction((tx) =>
+          this.linkClaimedScanToWorkspaceDomain(tx, orphan, workspaceId),
+        );
+      }
+    } catch {
+      // Best-effort repair; never block the history list.
+    }
+  }
+
   async listUserScans(userId: string, query: ListScanHistoryQueryDto) {
     let workspaceId: string | null = null;
     if (this.workspaceAccess) {
@@ -190,13 +300,23 @@ export class ScanClaimService {
         (await this.workspaceAccess.ensurePersonalWorkspace(userId));
       await this.workspaceAccess.assertMembership(userId, workspaceId);
     }
+    if (workspaceId) {
+      await this.backfillUnlinkedScans(userId, workspaceId);
+    }
     const where: Prisma.scansWhereInput = {
       ...(workspaceId
         ? {
-            domains_scans_domain_idTodomains: {
-              workspace_id: workspaceId,
-              deleted_at: null,
-            },
+            OR: [
+              {
+                domains_scans_domain_idTodomains: {
+                  workspace_id: workspaceId,
+                  deleted_at: null,
+                },
+              },
+              // Own claimed scans not yet linked to a managed domain, so they
+              // stay visible and can be linked from scan history.
+              { domain_id: null, user_id: userId },
+            ],
           }
         : { user_id: userId }),
       ...(query.domain?.trim()
@@ -299,21 +419,9 @@ export class ScanClaimService {
         (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
         (await this.workspaceAccess.ensurePersonalWorkspace(userId));
       await this.workspaceAccess.assertMembership(userId, workspaceId);
-      if (row.domain_id) {
-        const domain = await this.prisma.domains.findFirst({
-          where: {
-            id: row.domain_id,
-            workspace_id: workspaceId,
-            deleted_at: null,
-          },
-          select: { id: true },
-        });
-        if (!domain) {
-          throw new ForbiddenException('You do not have access to this scan.');
-        }
-      } else if (row.user_id !== userId) {
-        throw new ForbiddenException('You do not have access to this scan.');
-      }
+      // Access follows membership of the domain's own workspace, so deep links
+      // work even when another workspace is currently active.
+      await this.workspaceAccess.assertScanAccess(row, userId, 'view');
     } else if (row.user_id !== userId) {
       throw new ForbiddenException('You do not have access to this scan.');
     }
@@ -389,11 +497,16 @@ export class ScanClaimService {
         throw new ForbiddenException('Insufficient permissions.');
       }
 
+      const activeWorkspaceId = this.workspaceAccess
+        ? await this.workspaceAccess.getActiveWorkspaceId(userId)
+        : null;
       const domain = await tx.domains.findFirst({
         where: {
           id: domainId,
-          user_id: userId,
           deleted_at: null,
+          ...(activeWorkspaceId
+            ? { workspace_id: activeWorkspaceId }
+            : { user_id: userId }),
         },
       });
 
@@ -431,6 +544,7 @@ export class ScanClaimService {
         select: {
           id: true,
           user_id: true,
+          domain_id: true,
           normalized_domain: true,
           source: true,
           monitoring_domains: { select: { id: true }, take: 1 },
@@ -439,8 +553,16 @@ export class ScanClaimService {
         },
       });
 
-      if (!scan || scan.user_id !== userId) {
+      if (!scan) {
         throw new NotFoundException('Scan not found.');
+      }
+
+      if (scan.user_id !== userId) {
+        // Teammates may delete workspace scans only with admin rights.
+        if (!this.workspaceAccess || !scan.domain_id) {
+          throw new NotFoundException('Scan not found.');
+        }
+        await this.workspaceAccess.assertScanAccess(scan, userId, 'admin');
       }
 
       if (
@@ -531,7 +653,10 @@ export class ScanClaimService {
       throw new NotFoundException('One or both scans were not found.');
     }
 
-    if (baseline.user_id !== userId || target.user_id !== userId) {
+    if (this.workspaceAccess) {
+      await this.workspaceAccess.assertScanAccess(baseline, userId, 'view');
+      await this.workspaceAccess.assertScanAccess(target, userId, 'view');
+    } else if (baseline.user_id !== userId || target.user_id !== userId) {
       throw new ForbiddenException('You do not have access to both scans.');
     }
 

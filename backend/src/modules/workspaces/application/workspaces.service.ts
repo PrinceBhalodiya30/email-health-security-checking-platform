@@ -86,10 +86,8 @@ export class WorkspacesService {
         },
       },
     });
-    await this.prisma.users.update({
-      where: { id: userId },
-      data: { active_workspace_id: workspace.id },
-    });
+    // Deliberately not activated: creating a client must not silently switch
+    // the workspace the user is working in. They switch via the workspace menu.
     return this.getWorkspace(userId, workspace.id);
   }
 
@@ -171,6 +169,7 @@ export class WorkspacesService {
           orderBy: { created_at: 'desc' },
           take: 1,
           select: {
+            score_total: true,
             findings: {
               where: { severity: { in: ['HIGH', 'CRITICAL'] } },
               select: { id: true },
@@ -192,8 +191,14 @@ export class WorkspacesService {
         (domain.scans_scans_domain_idTodomains[0]?.findings.length ?? 0),
       0,
     );
+    // Prefer the stored domain score; fall back to the latest linked scan.
     const scores = domains
-      .map((domain) => domain.current_score)
+      .map(
+        (domain) =>
+          domain.current_score ??
+          domain.scans_scans_domain_idTodomains[0]?.score_total ??
+          null,
+      )
       .filter((score): score is number => typeof score === 'number');
     const averageHealthScore =
       scores.length === 0
@@ -209,7 +214,10 @@ export class WorkspacesService {
       domains: domains.map((domain) => ({
         id: domain.id,
         name: domain.name,
-        healthScore: domain.current_score,
+        healthScore:
+          domain.current_score ??
+          domain.scans_scans_domain_idTodomains[0]?.score_total ??
+          null,
         grade: domain.current_grade,
         isVerified: domain.verified_at !== null,
       })),
@@ -384,7 +392,11 @@ export class WorkspacesService {
       id: invitation.id,
       email: invitation.invited_email,
       role: invitation.role,
-      status: invitation.status,
+      status:
+        invitation.status === 'PENDING' &&
+        invitation.expires_at.getTime() <= Date.now()
+          ? 'EXPIRED'
+          : invitation.status,
       expiresAt: invitation.expires_at,
       acceptedAt: invitation.accepted_at,
       revokedAt: invitation.revoked_at,

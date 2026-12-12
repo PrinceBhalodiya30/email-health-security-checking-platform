@@ -10,7 +10,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type SyntheticEvent } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
+import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -66,10 +66,9 @@ function getAverageScoreValue(
   return `${averageScore}/100`;
 }
 
+// Scan job status is not a security verdict; show it as-is (the grade conveys security).
 function getScanStatusBadge(status: string): string {
-  if (status === 'COMPLETE') return 'PASS';
-  if (status === 'PARTIAL') return 'WARN';
-  return 'FAIL';
+  return status;
 }
 
 function DashboardKpiCards({
@@ -197,7 +196,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const alertsQuery = useQuery({
     queryKey: ['alerts-count', userId],
     queryFn: () =>
-      apiRequest<AlertsSummary>('/notifications/alerts?status=PENDING&limit=1'),
+      apiRequest<AlertsSummary>('/notifications/alerts?lifecycleStatus=OPEN&limit=1'),
   });
 
   const recentScans = recentScansQuery.data?.items ?? [];
@@ -414,9 +413,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
 }
 
 export default function DashboardOverviewPage() {
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <DashboardOverviewContent userId={user.id} />}
-    </DashboardShell>
+    <DashboardOverviewContent userId={user.id} />
   );
 }

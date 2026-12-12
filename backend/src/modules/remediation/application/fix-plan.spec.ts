@@ -1,6 +1,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { FixPlanService } from './fix-plan.service';
 import { FixWizardGeneratorService } from './fix-wizard-generator.service';
 
@@ -30,6 +31,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       prisma,
       new FixWizardGeneratorService(),
       scanRecheckService,
+      new WorkspaceAccessService(prisma),
     );
 
     await expect(
@@ -86,6 +88,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       prisma,
       new FixWizardGeneratorService(),
       scanRecheckService,
+      new WorkspaceAccessService(prisma),
     );
 
     await expect(
@@ -144,6 +147,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       prisma,
       new FixWizardGeneratorService(),
       scanRecheckService,
+      new WorkspaceAccessService(prisma),
     );
 
     await expect(

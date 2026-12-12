@@ -16,6 +16,7 @@ import { useAuthSession } from '@/features/auth/use-auth';
 import { getApiBaseUrl } from '@/lib/api/client';
 import {
   getPendingClaimScan,
+  clearPendingInvite,
   getPendingInvite,
   savePendingClaimScan,
 } from '@/lib/auth/scan-token-store';
@@ -32,6 +33,7 @@ function LoginContent() {
   const searchParams = useSearchParams();
   const tokenParam = searchParams.get('token');
   const claimParam = searchParams.get('claim');
+  const oauthErrorParam = searchParams.get('error');
   const authQuery = useAuthSession();
 
   const [hasPendingClaim, setHasPendingClaim] = useState(false);
@@ -67,7 +69,11 @@ function LoginContent() {
       { credentials: 'include' },
     )
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok) {
+          // Unknown or invalid token: stop re-sending it on later pages.
+          if (res.status === 404) clearPendingInvite();
+          return null;
+        }
         return (await res.json()) as {
           workspaceName: string;
           role: string;
@@ -76,9 +82,18 @@ function LoginContent() {
         };
       })
       .then((preview) => {
-        if (!cancelled && preview) {
-          setInvitePreview(preview);
+        if (cancelled) return;
+        if (!preview) {
+          setHasPendingInvite(Boolean(getPendingInvite()));
+          return;
         }
+        if (preview.status !== 'PENDING') {
+          clearPendingInvite();
+          setHasPendingInvite(false);
+          setInvitePreview(null);
+          return;
+        }
+        setInvitePreview(preview);
       })
       .catch(() => undefined);
     return () => {
@@ -290,6 +305,17 @@ function LoginContent() {
               </>
             )}
           </span>
+        </div>
+      )}
+
+      {oauthErrorParam?.startsWith('google_') && !errorMessage && (
+        <div
+          role="alert"
+          className="mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+        >
+          {oauthErrorParam === 'google_unavailable'
+            ? 'Google sign-in is not available right now. Use the email option instead.'
+            : 'Google sign-in could not be completed. Please try again or use the email option.'}
         </div>
       )}
 

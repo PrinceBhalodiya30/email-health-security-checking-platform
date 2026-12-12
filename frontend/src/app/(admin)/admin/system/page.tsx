@@ -11,7 +11,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { AdminShell } from '@/components/layout/admin-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
@@ -121,7 +120,7 @@ function AdminSystemContent() {
                   {q.queueName}
                 </h2>
                 <span className="text-[12px] text-on-surface-muted">
-                  {q.counts.failed} failed
+                  {q.counts.failed ?? '—'} failed
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-2">
@@ -354,8 +353,6 @@ function AdminSystemContent() {
 
 export default function AdminSystemPage() {
   return (
-    <AdminShell title="System & Queue Health">
-      {() => <AdminSystemContent />}
-    </AdminShell>
+    <AdminSystemContent />
   );
 }

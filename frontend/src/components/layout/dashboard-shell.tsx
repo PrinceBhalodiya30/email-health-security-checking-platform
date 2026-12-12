@@ -7,7 +7,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { AuthUser, useAuthSession } from '@/features/auth/use-auth';
+import { CurrentUserContext } from '@/features/auth/current-user';
+import { useAuthSession } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import {
   clearPendingClaimScan,
@@ -22,7 +23,7 @@ import { DashboardSidebar } from './dashboard-sidebar';
 export function DashboardShell({
   children,
 }: Readonly<{
-  children: (ctx: { user: AuthUser }) => ReactNode;
+  children: ReactNode;
 }>) {
   const router = useRouter();
   const pathname = usePathname();
@@ -158,7 +159,11 @@ export function DashboardShell({
       </Card>
     );
   } else {
-    mainContent = children({ user });
+    mainContent = (
+      <CurrentUserContext.Provider value={user}>
+        {children}
+      </CurrentUserContext.Provider>
+    );
   }
 
   return (

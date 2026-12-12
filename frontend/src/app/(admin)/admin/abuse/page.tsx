@@ -3,7 +3,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import { AdminShell } from '@/components/layout/admin-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
@@ -72,6 +71,12 @@ function AdminAbuseContent() {
         </div>
       </div>
 
+      {abuseQuery.isLoading && (
+        <p role="status" className="text-[13px] text-on-surface-muted">
+          Loading abuse overview...
+        </p>
+      )}
+
       {abuseQuery.error && (
         <div
           role="alert"
@@ -102,7 +107,7 @@ function AdminAbuseContent() {
         </Card>
         <Card className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-            Auth / Policy Events
+            Auth / Policy Events (latest 20)
           </p>
           <p className="mt-1 font-display text-[28px] font-bold text-on-warn-container">
             {data?.recentSecurityEvents.length ?? '—'}
@@ -206,8 +211,6 @@ function AdminAbuseContent() {
 
 export default function AdminAbusePage() {
   return (
-    <AdminShell title="Abuse & Traffic">
-      {() => <AdminAbuseContent />}
-    </AdminShell>
+    <AdminAbuseContent />
   );
 }

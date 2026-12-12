@@ -21,9 +21,9 @@ export class UsersService {
     return this.prisma.users.update({
       where: { id: userId },
       data: {
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.name !== undefined ? { name: input.name.trim() || null } : {}),
         ...(input.companyName !== undefined
-          ? { company_name: input.companyName.trim() }
+          ? { company_name: input.companyName.trim() || null }
           : {}),
         ...(input.marketingOptIn !== undefined
           ? { marketing_opt_in: input.marketingOptIn }

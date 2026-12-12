@@ -88,7 +88,7 @@ export class MonitoringService {
     }
 
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainRow.id, user_id: userId },
+      where: { domain_id: domainRow.id },
     });
 
     // A previously disabled record keeps its saved interval unless the caller
@@ -194,7 +194,7 @@ export class MonitoringService {
     }
 
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, user_id: userId },
+      where: { domain_id: domainId },
     });
     if (!existing) {
       throw new NotFoundException(
@@ -252,7 +252,7 @@ export class MonitoringService {
     }
 
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domain.id, user_id: userId },
+      where: { domain_id: domain.id },
     });
     if (!existing) {
       throw new NotFoundException(
@@ -306,7 +306,7 @@ export class MonitoringService {
     await this.domainVerification.assertDomainVerified(domainId, userId);
     await this.assertManagedDomain(domainId, userId, true);
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, user_id: userId },
+      where: { domain_id: domainId },
     });
     if (!existing || existing.status === 'INACTIVE') {
       throw new NotFoundException(
@@ -382,7 +382,7 @@ export class MonitoringService {
   async disableMonitoring(domainId: string, userId: string) {
     await this.assertManagedDomain(domainId, userId, true);
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, user_id: userId },
+      where: { domain_id: domainId },
     });
     if (!existing) {
       throw new NotFoundException(
@@ -412,7 +412,7 @@ export class MonitoringService {
   async getMonitoringStatus(userId: string, domainId: string) {
     await this.assertManagedDomain(domainId, userId, false);
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, user_id: userId },
+      where: { domain_id: domainId },
     });
     if (!existing) {
       return {
@@ -438,7 +438,7 @@ export class MonitoringService {
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, user_id: userId },
+      where: { domain_id: domainId },
     });
     if (!existing) {
       return { items: [], total: 0, page, limit };
@@ -491,7 +491,7 @@ export class MonitoringService {
     const page = pagination?.page ?? 1;
     const limit = pagination?.limit ?? 20;
     const existing = await this.prisma.monitoring_domains.findFirst({
-      where: { domain_id: domainId, user_id: userId },
+      where: { domain_id: domainId },
     });
     if (!existing) {
       return { items: [], total: 0, page, limit };
@@ -1313,7 +1313,6 @@ export class MonitoringService {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        user_id: userId,
         deleted_at: null,
       },
       select: { id: true, name: true },
@@ -1362,7 +1361,6 @@ export class MonitoringService {
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
-        user_id: userId,
         deleted_at: null,
       },
       select: { id: true },
@@ -1645,8 +1643,10 @@ export class MonitoringService {
       return null;
     }
     if (this.workspaceAccess) {
-      const workspaceId =
-        await this.workspaceAccess.getActiveWorkspaceId(userId);
+      const workspaceId = await this.workspaceAccess.getWorkspaceIdForDomain(
+        userId,
+        domainId,
+      );
       if (!workspaceId) {
         throw new NotFoundException('Managed domain not found.');
       }

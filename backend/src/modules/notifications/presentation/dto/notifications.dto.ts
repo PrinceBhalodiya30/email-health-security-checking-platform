@@ -80,6 +80,13 @@ export class ListAlertsQueryDto {
   @IsIn(['PENDING', 'SENT', 'FAILED', 'SUPPRESSED'])
   status?: 'PENDING' | 'SENT' | 'FAILED' | 'SUPPRESSED';
 
+  @ApiPropertyOptional({
+    enum: ['OPEN', 'ACKNOWLEDGED', 'RESOLVED', 'DISMISSED'],
+  })
+  @IsOptional()
+  @IsIn(['OPEN', 'ACKNOWLEDGED', 'RESOLVED', 'DISMISSED'])
+  lifecycleStatus?: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'DISMISSED';
+
   @ApiPropertyOptional({ enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] })
   @IsOptional()
   @IsIn(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])

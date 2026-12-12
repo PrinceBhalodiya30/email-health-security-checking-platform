@@ -5,7 +5,7 @@ import { ArrowRight, Globe, Plus, Radar, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -117,7 +117,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     const timer = setTimeout(() => setSuccessMsg(null), 4000);
     return () => clearTimeout(timer);
   }, [successMsg]);
-  const { canEdit } = useActiveWorkspace();
+  const { canEdit, canManageWorkspace } = useActiveWorkspace();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(25);
   const orgScanMutation = useCreateUserScanMutation(userId);
@@ -321,7 +321,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
-              {canEdit && (
+              {canManageWorkspace && (
                 <button
                   type="button"
                   disabled={removeMutation.isPending}
@@ -359,7 +359,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             Managed Domains
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {domains.length} / 25
+            {domainsQuery.data?.total ?? domains.length} / 25
           </p>
           <p className="mt-1 text-[12px] text-on-surface-subtle">
             {verifiedCount} DNS-verified
@@ -550,9 +550,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
 }
 
 export default function DomainsListPage() {
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <DomainsListContent userId={user.id} />}
-    </DashboardShell>
+    <DomainsListContent userId={user.id} />
   );
 }

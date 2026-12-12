@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -123,7 +123,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     page: String(alertPage),
   });
   if (alertStatus) {
-    alertParams.set("status", alertStatus);
+    alertParams.set("lifecycleStatus", alertStatus);
   }
   if (alertSeverity) {
     alertParams.set("severity", alertSeverity);
@@ -344,10 +344,10 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                 className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
               >
                 <option value="">All Alert Statuses</option>
-                <option value="PENDING">PENDING</option>
-                <option value="SENT">SENT</option>
-                <option value="FAILED">FAILED</option>
-                <option value="SUPPRESSED">SUPPRESSED</option>
+                <option value="OPEN">OPEN</option>
+                <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+                <option value="RESOLVED">RESOLVED</option>
+                <option value="DISMISSED">DISMISSED</option>
               </select>
 
               <select
@@ -574,9 +574,8 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 }
 
 export default function NotificationsPage() {
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <NotificationsContent userId={user.id} />}
-    </DashboardShell>
+    <NotificationsContent userId={user.id} />
   );
 }

@@ -11,7 +11,7 @@ test('landing page renders DomainPulse scanner and validates bare domains', asyn
     }),
   ).toBeVisible();
 
-  await page.locator('#store-domain-input').fill('https://invalid-url.com');
+  await page.locator('#store-domain-input').fill('not a domain!');
   await page
     .locator('#hero-scanner')
     .getByRole('button', { name: /Scan Domain/i })
@@ -20,7 +20,7 @@ test('landing page renders DomainPulse scanner and validates bare domains', asyn
   await expect(
     page.locator('#hero-scanner').getByRole('alert'),
   ).toContainText(
-    /Enter a bare domain only/i,
+    /Enter a valid public domain name/i,
   );
 });
 

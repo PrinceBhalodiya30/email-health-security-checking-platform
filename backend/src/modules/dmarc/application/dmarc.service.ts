@@ -1367,8 +1367,10 @@ export class DmarcService {
     requireWrite = false,
   ) {
     if (this.workspaceAccess) {
-      const workspaceId =
-        await this.workspaceAccess.getActiveWorkspaceId(userId);
+      const workspaceId = await this.workspaceAccess.getWorkspaceIdForDomain(
+        userId,
+        domainId,
+      );
       if (!workspaceId) {
         throw new NotFoundException('Managed domain not found.');
       }

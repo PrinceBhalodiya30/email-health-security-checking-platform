@@ -144,11 +144,7 @@ export function DashboardSidebar() {
             </div>
           )}
           <nav aria-label="Dashboard navigation" className="space-y-1">
-            {NAV_ITEMS.filter(
-              (item) =>
-                !workspacesQuery.isViewer ||
-                item.href !== '/dashboard/clients',
-            ).map((item) => {
+            {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === '/dashboard'

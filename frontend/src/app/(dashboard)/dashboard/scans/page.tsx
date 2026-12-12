@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
+import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -52,10 +52,9 @@ interface ManagedDomainSummary {
   isVerified: boolean;
 }
 
+// Scan job status is not a security verdict; show it as-is (the grade conveys security).
 function getScanStatusBadge(status: string): string {
-  if (status === 'COMPLETE') return 'PASS';
-  if (status === 'PARTIAL') return 'WARN';
-  return 'FAIL';
+  return status;
 }
 
 function getMatchingManagedDomain(
@@ -115,6 +114,8 @@ function ScanHistoryFilters({
         className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[13px] text-on-surface"
       >
         <option value="">All Statuses</option>
+        <option value="QUEUED">QUEUED</option>
+        <option value="RUNNING">RUNNING</option>
         <option value="COMPLETE">COMPLETE</option>
         <option value="PARTIAL">PARTIAL</option>
         <option value="FAILED">FAILED</option>
@@ -655,9 +656,8 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
 }
 
 export default function DashboardScansPage() {
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <ScansHistoryContent userId={user.id} />}
-    </DashboardShell>
+    <ScansHistoryContent userId={user.id} />
   );
 }

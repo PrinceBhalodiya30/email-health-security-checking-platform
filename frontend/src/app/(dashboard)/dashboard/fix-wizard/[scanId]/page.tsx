@@ -5,7 +5,7 @@ import { Check, Copy, Loader2, Radar, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ReactNode, useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
+import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -422,9 +422,8 @@ export default function FixWizardPage() {
   const params = useParams<{ scanId: string }>();
   const scanId = params?.scanId ?? '';
 
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <FixWizardContent scanId={scanId} userId={user.id} />}
-    </DashboardShell>
+    <FixWizardContent scanId={scanId} userId={user.id} />
   );
 }

@@ -204,8 +204,19 @@ export class AuthController {
       path: '/api/auth/google',
     });
 
+    const loginErrorRedirect = (code: string): void => {
+      const appUrl = this.configService.get<string>(
+        'APP_PUBLIC_URL',
+        'http://localhost:3001',
+      );
+      res.redirect(
+        `${appUrl.replace(/\/$/, '')}/login?error=${encodeURIComponent(code)}`,
+      );
+    };
+
     if (!query.code || !query.state) {
-      throw new BadRequestException('Missing OAuth code or state.');
+      loginErrorRedirect('google_incomplete');
+      return;
     }
 
     try {
@@ -227,10 +238,12 @@ export class AuthController {
       res.redirect(`${appUrl.replace(/\/$/, '')}${targetPath}`);
     } catch (error) {
       if (error instanceof GoogleOAuthNotConfiguredError) {
-        throw new ServiceUnavailableException(error.message);
+        loginErrorRedirect('google_unavailable');
+        return;
       }
       if (error instanceof GoogleOAuthFailedError) {
-        throw new UnauthorizedException(error.message);
+        loginErrorRedirect('google_failed');
+        return;
       }
       throw error;
     }

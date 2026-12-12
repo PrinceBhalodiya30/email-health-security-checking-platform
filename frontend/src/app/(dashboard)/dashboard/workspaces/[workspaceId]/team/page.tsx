@@ -3,11 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { apiRequest } from '@/lib/api/client';
+import { ApiError, apiRequest } from '@/lib/api/client';
 
 type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
 
@@ -36,9 +35,7 @@ interface Invitation {
 
 export default function WorkspaceTeamPage() {
   return (
-    <DashboardShell>
-      {() => <WorkspaceTeamContent />}
-    </DashboardShell>
+    <WorkspaceTeamContent />
   );
 }
 
@@ -126,7 +123,11 @@ function WorkspaceTeamContent() {
     );
   } else if (membersQuery.isError) {
     membersContent = (
-      <p role="alert" className="mt-4 text-[13px] text-error">Could not load workspace members.</p>
+      <p role="alert" className="mt-4 text-[13px] text-error">
+        {membersQuery.error instanceof ApiError && membersQuery.error.statusCode === 403
+          ? 'Only workspace owners and admins can view the member list.'
+          : 'Could not load workspace members.'}
+      </p>
     );
   } else {
     membersContent = (
@@ -137,7 +138,9 @@ function WorkspaceTeamContent() {
               <p className="text-[13px] font-medium text-on-surface">{member.name || member.email}</p>
               <p className="text-[12px] text-on-surface-muted">{member.email}</p>
             </div>
-            {canManageTeam && member.role !== 'OWNER' ? (
+            {canManageTeam &&
+            member.role !== 'OWNER' &&
+            (workspaceRole === 'OWNER' || member.role !== 'ADMIN') ? (
               <select
                 aria-label={`Role for ${member.email}`}
                 value={member.role}

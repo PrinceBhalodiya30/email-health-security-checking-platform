@@ -3,12 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
+import { useCurrentUser } from '@/features/auth/current-user';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AuthUser } from '@/features/auth/use-auth';
 import { NotificationPreferencesCard } from '@/features/notifications/components/notification-preferences-card';
-import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
 import {
   clearPendingClaimScan,
@@ -32,7 +31,6 @@ interface UserProfileResponse {
 }
 
 function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
-  const { isViewer } = useActiveWorkspace();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [name, setName] = useState(user.name ?? '');
@@ -91,8 +89,8 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
       apiRequest('/users/me', {
         method: 'PATCH',
         body: {
-          ...(name.trim() ? { name: name.trim() } : {}),
-          ...(companyName.trim() ? { companyName: companyName.trim() } : {}),
+          name: name.trim(),
+          companyName: companyName.trim(),
           marketingOptIn,
         },
       }),
@@ -292,7 +290,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
         <div className="mt-3 space-y-2">{sessionsBody}</div>
       </Card>
 
-      {!isViewer && <NotificationPreferencesCard userId={user.id} />}
+      <NotificationPreferencesCard userId={user.id} />
 
       {/* Danger Zone — Deactivate Account */}
       <Card className="border-error/30 bg-error-container/20">
@@ -341,9 +339,8 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 }
 
 export default function SettingsPage() {
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => <SettingsContent user={user} />}
-    </DashboardShell>
+    <SettingsContent user={user} />
   );
 }

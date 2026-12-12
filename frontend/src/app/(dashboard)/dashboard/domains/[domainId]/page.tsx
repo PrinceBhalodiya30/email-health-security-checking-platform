@@ -15,7 +15,7 @@ import {
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -43,7 +43,7 @@ import {
   regenerateDomainVerificationChallenge,
   updateLookalikeStatus,
 } from "@/features/protection/api/protection.api";
-import { apiRequest } from "@/lib/api/client";
+import { ApiError, apiRequest } from "@/lib/api/client";
 
 interface DomainDetail {
   id: string;
@@ -188,13 +188,17 @@ function getFindingBadgeStatus(
 ): string {
   if (classification === "SECURITY_DEGRADATION") return "FAIL";
   if (classification === "SECURITY_IMPROVEMENT") return "PASS";
+  if (
+    classification === "ASSESSMENT_UNAVAILABLE" ||
+    classification === "TEMPORARY_LOOKUP_FAILURE"
+  ) {
+    return "NOT_ASSESSED";
+  }
   return "WARN";
 }
 
 function getScanBadgeStatus(status: string): string {
-  if (status === "COMPLETE") return "PASS";
-  if (status === "PARTIAL") return "WARN";
-  return "FAIL";
+  return status;
 }
 
 function getChallengeButtonLabel(
@@ -609,81 +613,62 @@ function MonitoringActionControls({
     );
   }
 
-  // Changing the frequency counts from the last completed check, never from
-  // "now", so the saved next-check time is predictable.
-  let scheduleHint: string | null = null;
-  if (mon.active && schedule.intervalHours !== (mon.intervalHours ?? 24)) {
-    const base = mon.lastScannedAt ? new Date(mon.lastScannedAt) : null;
-    const candidate = base
-      ? new Date(base.getTime() + schedule.intervalHours * 3600 * 1000)
-      : null;
-    scheduleHint =
-      candidate && candidate.getTime() > Date.now()
-        ? `After saving, the next check will be ${candidate.toLocaleString()} (last check + ${describeSchedule(schedule).toLowerCase()}).`
-        : "After saving, the next check will run on the next worker cycle because the new frequency is already due.";
-  } else if (mon.active && mon.nextScanAt) {
-    scheduleHint = `Next check: ${new Date(mon.nextScanAt).toLocaleString()}.`;
-  }
-
   const action = mon.active ? "pause" : "resume";
   const ActionIcon = mon.active ? Pause : Play;
   const actionLabel = mon.active ? "Pause" : "Resume";
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <MonitoringScheduleEditor
-        draft={schedule}
-        onChange={onScheduleChange}
-        disabled={isMonitorPending}
-        intervalLabel="Update monitoring check interval"
-      />
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => onMonitorAction("updateSchedule")}
-        disabled={
-          isMonitorPending || schedule.intervalHours === (mon.intervalHours ?? 24)
-        }
-        title={
-          schedule.intervalHours === (mon.intervalHours ?? 24)
-            ? "Pick a different frequency to update the schedule"
-            : undefined
-        }
-      >
-        Update Schedule
-      </Button>
-      <Button
-        size="sm"
-        variant={mon.active ? "secondary" : "primary"}
-        onClick={() => onMonitorAction(action)}
-        disabled={isMonitorPending}
-      >
-        <ActionIcon className="h-3.5 w-3.5" />
-        <span>{actionLabel}</span>
-      </Button>
-      {mon.active && (
+    <div className="w-full sm:w-auto">
+      <div className="flex flex-wrap items-center gap-2">
+        <MonitoringScheduleEditor
+          draft={schedule}
+          onChange={onScheduleChange}
+          disabled={isMonitorPending}
+          intervalLabel="Update monitoring check interval"
+        />
         <Button
           size="sm"
           variant="secondary"
-          onClick={() => onMonitorAction("runNow")}
+          onClick={() => onMonitorAction("updateSchedule")}
+          disabled={
+            isMonitorPending || schedule.intervalHours === (mon.intervalHours ?? 24)
+          }
+          title={
+            schedule.intervalHours === (mon.intervalHours ?? 24)
+              ? "Pick a different frequency to update the schedule"
+              : undefined
+          }
+        >
+          Update Schedule
+        </Button>
+        <Button
+          size="sm"
+          variant={mon.active ? "secondary" : "primary"}
+          onClick={() => onMonitorAction(action)}
           disabled={isMonitorPending}
         >
-          Check Now
+          <ActionIcon className="h-3.5 w-3.5" />
+          <span>{actionLabel}</span>
         </Button>
-      )}
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => setConfirmDisableOpen(true)}
-        disabled={isMonitorPending}
-      >
-        Disable
-      </Button>
-      {scheduleHint && (
-        <p className="w-full text-[11px] text-on-surface-muted">
-          {scheduleHint}
-        </p>
-      )}
+        {mon.active && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => onMonitorAction("runNow")}
+            disabled={isMonitorPending}
+          >
+            Check Now
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => setConfirmDisableOpen(true)}
+          disabled={isMonitorPending}
+        >
+          Disable
+        </Button>
+      </div>
       <ConfirmDialog
         open={confirmDisableOpen}
         title="Disable continuous monitoring?"
@@ -764,7 +749,7 @@ function MonitoringControlCard({
 
   return (
     <Card>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col items-start gap-3">
         <div className="flex items-center gap-2">
           <Activity className="h-5 w-5 text-primary" aria-hidden="true" />
           <h2 className="text-[17px] font-semibold text-on-surface">
@@ -783,6 +768,7 @@ function MonitoringControlCard({
           onMonitorAction={onMonitorAction}
         />
       </div>
+
 
       {statusMessage}
 
@@ -1745,7 +1731,13 @@ function DmarcReportsPanel({
       {setupQuery.isLoading ? (
         <Card><p className="text-[13px] text-on-surface-muted">Loading DMARC setup record...</p></Card>
       ) : setupQuery.isError ? (
-        <Card><p className="text-[13px] text-error">Could not generate the DMARC setup record.</p></Card>
+        <Card>
+          <p className="text-[13px] text-on-surface-subtle">
+            {setupQuery.error instanceof ApiError && setupQuery.error.statusCode === 403
+              ? "The DMARC setup helper is available to workspace members who can edit domains. Ask an owner, admin or member to set it up."
+              : "Could not generate the DMARC setup record."}
+          </p>
+        </Card>
       ) : setup ? (
         <Card>
           <h2 className="text-[17px] font-semibold text-on-surface">DMARC setup helper</h2>
@@ -2213,6 +2205,32 @@ function DomainDetailContent({
     document.getElementById(`domain-tab-${nextKey}`)?.focus();
   };
 
+  if (domainQuery.error && !dom) {
+    return (
+      <div className="space-y-4">
+        <Link
+          href="/dashboard/domains"
+          className="text-[13px] font-medium text-primary hover:underline"
+        >
+          ← Back to Managed Domains
+        </Link>
+        <h1 className="text-[22px] font-bold text-on-surface">
+          Domain Unavailable
+        </h1>
+        <div
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+        >
+          {domainQuery.error instanceof Error
+            ? domainQuery.error.message
+            : "Unable to load domain details."}{" "}
+          If this domain belongs to another workspace, switch workspace and try
+          again.
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -2223,12 +2241,12 @@ function DomainDetailContent({
           >
             ← Back to Managed Domains
           </Link>
-          <div className="mt-1 flex items-center gap-3">
-            <h1 className="font-mono text-[26px] font-bold text-on-surface">
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <h1 className="min-w-0 break-all font-mono text-[26px] font-bold text-on-surface">
               {dom?.name ??
                 (domainQuery.error ? "Domain Unavailable" : "Loading...")}
             </h1>
-            {dom && <StatusBadge status={dom.isVerified ? "PASS" : "WARN"} />}
+            {dom && <StatusBadge status={dom.isVerified ? "VERIFIED" : "UNVERIFIED"} />}
           </div>
         </div>
         {dom && canEdit && (
@@ -2557,11 +2575,8 @@ export default function DomainDetailPage() {
   const params = useParams<{ domainId: string }>();
   const domainId = params?.domainId ?? "";
 
+  const user = useCurrentUser();
   return (
-    <DashboardShell>
-      {({ user }) => (
-        <DomainDetailContent userId={user.id} domainId={domainId} />
-      )}
-    </DashboardShell>
+    <DomainDetailContent userId={user.id} domainId={domainId} />
   );
 }

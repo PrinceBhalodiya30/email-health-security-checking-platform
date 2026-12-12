@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,6 +10,7 @@ import {
   mapPrismaScanCheckToDomain,
 } from '../../public-scans/infrastructure/public-scan.prisma-mapper';
 import { FixWizardGeneratorService } from './fix-wizard-generator.service';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { FixPlanStepDomain } from '../domain/fix-wizard.types';
 
 @Injectable()
@@ -19,6 +19,7 @@ export class FixPlanService {
     private readonly prisma: PrismaService,
     private readonly fixWizardGenerator: FixWizardGeneratorService,
     private readonly scanRecheckService: ScanRecheckService,
+    private readonly workspaceAccess: WorkspaceAccessService,
   ) {}
 
   async createOrGetFixPlan(scanId: string, userId: string) {
@@ -129,7 +130,7 @@ export class FixPlanService {
   }
 
   async getFixPlan(scanId: string, userId: string) {
-    const scan = await this.loadAuthorizedScan(scanId, userId);
+    const scan = await this.loadAuthorizedScan(scanId, userId, 'view');
     const plan = await this.prisma.fix_plans.findUnique({
       where: { scan_id: scan.id },
       include: {
@@ -286,7 +287,11 @@ export class FixPlanService {
     return result;
   }
 
-  private async loadAuthorizedScan(scanId: string, userId: string) {
+  private async loadAuthorizedScan(
+    scanId: string,
+    userId: string,
+    level: 'view' | 'operate' = 'operate',
+  ) {
     const scan = await this.prisma.scans.findUnique({
       where: { id: scanId },
       include: {
@@ -302,9 +307,7 @@ export class FixPlanService {
       throw new NotFoundException('Authorised scan not found.');
     }
 
-    if (scan.user_id !== userId) {
-      throw new ForbiddenException('You do not have access to this scan.');
-    }
+    await this.workspaceAccess.assertScanAccess(scan, userId, level);
 
     return scan;
   }

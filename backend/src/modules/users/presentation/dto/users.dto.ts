@@ -5,21 +5,18 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  MinLength,
 } from 'class-validator';
 
 export class UpdateUserProfileDto {
   @ApiPropertyOptional({ example: 'Alex Mercer' })
   @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(120)
   name?: string;
 
   @ApiPropertyOptional({ example: 'Mercer Online Store' })
   @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(160)
   companyName?: string;
 

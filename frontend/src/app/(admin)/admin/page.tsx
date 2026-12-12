@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import { AdminShell } from '@/components/layout/admin-shell';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
@@ -308,7 +307,7 @@ function AdminOverviewContent() {
             {overviewQuery.isLoading ? '...' : (ov?.windowScans ?? ov?.totalScans ?? '—')}
           </span>
           <Link
-            href="/admin/abuse"
+            href="/admin/scans"
             className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
           >
             <span>All {ov?.totalScans ?? 0} platform scans</span>
@@ -355,8 +354,6 @@ function AdminOverviewContent() {
 
 export default function AdminOverviewPage() {
   return (
-    <AdminShell title="Platform Overview">
-      {() => <AdminOverviewContent />}
-    </AdminShell>
+    <AdminOverviewContent />
   );
 }

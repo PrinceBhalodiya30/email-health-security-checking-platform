@@ -86,7 +86,6 @@ export function NotificationPreferencesCard({
     ['emailEnabled', 'Email Notifications Enabled'],
     ['criticalAlerts', 'Critical & High Security Alerts'],
     ['warningAlerts', 'Warning & Configuration Drift Alerts'],
-    ['dailySummary', 'Daily Monitoring Summary'],
     ['weeklySummary', 'Weekly Posture Digest'],
     ['slackEnabled', 'Slack Notifications'],
     ['teamsEnabled', 'Microsoft Teams Notifications'],

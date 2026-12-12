@@ -4,15 +4,16 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Loader2, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ShareReportControl } from '@/features/reports/components/share-report-control';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
+import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
 import { PublicScanReportResponse } from '@/types/public-scan';
 
 function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>) {
+  const { canEdit } = useActiveWorkspace();
   const reportQuery = useQuery({
     queryKey: ['authenticated-scan-report', scanId],
     queryFn: () =>
@@ -74,7 +75,7 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
             <Wrench className="h-4 w-4" aria-hidden="true" />
             <span>Guided Fix Wizard</span>
           </Link>
-          <ShareReportControl scanId={scanId} />
+          {canEdit && <ShareReportControl scanId={scanId} />}
         </>
       }
     />
@@ -85,8 +86,6 @@ export default function DashboardScanReportPage() {
   const params = useParams<{ scanId: string }>();
 
   return (
-    <DashboardShell>
-      {() => <AuthenticatedScanReportContent scanId={params.scanId} />}
-    </DashboardShell>
+    <AuthenticatedScanReportContent scanId={params.scanId} />
   );
 }
