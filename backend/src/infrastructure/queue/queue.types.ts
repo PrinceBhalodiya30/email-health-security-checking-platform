@@ -72,6 +72,18 @@ export interface PurgeExpiredDmarcReportsPayload extends BaseJobPayload {
   batchSize: number;
 }
 
+export interface RecoverStuckDmarcImportsPayload extends BaseJobPayload {
+  batchSize: number;
+  /** Imports younger than this are left alone. */
+  minAgeMinutes: number;
+  /** Imports older than this are marked FAILED instead of re-enqueued. */
+  maxAgeHours: number;
+}
+
+export interface RetentionPurgePayload extends BaseJobPayload {
+  batchSize: number;
+}
+
 export interface SendWorkspaceInvitationPayload extends BaseJobPayload {
   invitationId: string;
   workspaceId: string;

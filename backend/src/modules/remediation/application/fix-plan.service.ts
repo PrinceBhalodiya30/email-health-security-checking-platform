@@ -11,7 +11,18 @@ import {
 } from '../../public-scans/infrastructure/public-scan.prisma-mapper';
 import { FixWizardGeneratorService } from './fix-wizard-generator.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
-import { FixPlanStepDomain } from '../domain/fix-wizard.types';
+import {
+  FixPlanDomain,
+  FixPlanStepDomain,
+} from '../domain/fix-wizard.types';
+import {
+  detectDnsProvider,
+  DNS_PROVIDER_OPTIONS,
+  DnsProviderId,
+  getProviderLabel,
+  isDnsProviderId,
+  nameserversFromSummary,
+} from './dns-provider-guides';
 
 @Injectable()
 export class FixPlanService {
@@ -22,7 +33,11 @@ export class FixPlanService {
     private readonly workspaceAccess: WorkspaceAccessService,
   ) {}
 
-  async createOrGetFixPlan(scanId: string, userId: string) {
+  async createOrGetFixPlan(
+    scanId: string,
+    userId: string,
+    providerOverride?: string,
+  ) {
     const scan = await this.loadAuthorizedScan(scanId, userId);
 
     const existing = await this.prisma.fix_plans.findUnique({
@@ -41,49 +56,11 @@ export class FixPlanService {
     });
 
     if (existing) {
-      const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
-      const findings = scan.findings.map(mapPrismaFindingToDomain);
-      const generated = this.fixWizardGenerator.generateFromScan({
-        scanId: scan.id,
-        domain: scan.normalized_domain,
-        checks: checks.map((c) => ({
-          checkType: c.checkType,
-          status: c.status,
-          observedValue: c.observedValue,
-          summary: c.summary,
-          recommendationCode: c.recommendationCode,
-          evidence: c.evidenceSummary,
-        })),
-        findings: findings.map((f) => ({
-          checkType: f.checkType,
-          severity: f.severity,
-          title: f.title,
-          detail: f.detail,
-        })),
-      });
-      return this.mapPlan(existing, scan.normalized_domain, generated.steps);
+      const { generated, provider } = this.generateForScan(scan, providerOverride);
+      return this.mapPlan(existing, scan.normalized_domain, generated.steps, provider);
     }
 
-    const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
-    const findings = scan.findings.map(mapPrismaFindingToDomain);
-    const generated = this.fixWizardGenerator.generateFromScan({
-      scanId: scan.id,
-      domain: scan.normalized_domain,
-      checks: checks.map((c) => ({
-        checkType: c.checkType,
-        status: c.status,
-        observedValue: c.observedValue,
-        summary: c.summary,
-        recommendationCode: c.recommendationCode,
-        evidence: c.evidenceSummary,
-      })),
-      findings: findings.map((f) => ({
-        checkType: f.checkType,
-        severity: f.severity,
-        title: f.title,
-        detail: f.detail,
-      })),
-    });
+    const { generated, provider } = this.generateForScan(scan, providerOverride);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const plan = await tx.fix_plans.create({
@@ -126,10 +103,10 @@ export class FixPlanService {
       });
     });
 
-    return this.mapPlan(created, scan.normalized_domain, generated.steps);
+    return this.mapPlan(created, scan.normalized_domain, generated.steps, provider);
   }
 
-  async getFixPlan(scanId: string, userId: string) {
+  async getFixPlan(scanId: string, userId: string, providerOverride?: string) {
     const scan = await this.loadAuthorizedScan(scanId, userId, 'view');
     const plan = await this.prisma.fix_plans.findUnique({
       where: { scan_id: scan.id },
@@ -148,27 +125,8 @@ export class FixPlanService {
     if (!plan) {
       throw new NotFoundException('Fix plan not found for this scan.');
     }
-    const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
-    const findings = scan.findings.map(mapPrismaFindingToDomain);
-    const generated = this.fixWizardGenerator.generateFromScan({
-      scanId: scan.id,
-      domain: scan.normalized_domain,
-      checks: checks.map((c) => ({
-        checkType: c.checkType,
-        status: c.status,
-        observedValue: c.observedValue,
-        summary: c.summary,
-        recommendationCode: c.recommendationCode,
-        evidence: c.evidenceSummary,
-      })),
-      findings: findings.map((f) => ({
-        checkType: f.checkType,
-        severity: f.severity,
-        title: f.title,
-        detail: f.detail,
-      })),
-    });
-    return this.mapPlan(plan, scan.normalized_domain, generated.steps);
+    const { generated, provider } = this.generateForScan(scan, providerOverride);
+    return this.mapPlan(plan, scan.normalized_domain, generated.steps, provider);
   }
 
   async updateStepProgress(
@@ -287,6 +245,67 @@ export class FixPlanService {
     return result;
   }
 
+  /**
+   * Fix pack for download (TXT/CSV/JSON). Needs only 'view' access and is
+   * generated from the live scan data, so it matches what the wizard shows.
+   */
+  async getFixPackPlan(
+    scanId: string,
+    userId: string,
+    providerOverride?: string,
+  ): Promise<FixPlanDomain> {
+    const scan = await this.loadAuthorizedScan(scanId, userId, 'view');
+    return this.generateForScan(scan, providerOverride).generated;
+  }
+
+  private generateForScan(
+    scan: Awaited<ReturnType<FixPlanService['loadAuthorizedScan']>>,
+    providerOverride?: string,
+  ) {
+    const checks = scan.scan_checks.map(mapPrismaScanCheckToDomain);
+    const findings = scan.findings.map(mapPrismaFindingToDomain);
+    const detection = detectDnsProvider({
+      storedProvider: scan.domains_scans_domain_idTodomains?.dns_provider,
+      nameservers: nameserversFromSummary(scan.scan_results?.summary),
+    });
+    const overridden =
+      isDnsProviderId(providerOverride) &&
+      providerOverride !== detection.providerId;
+    const selectedId: DnsProviderId = isDnsProviderId(providerOverride)
+      ? providerOverride
+      : detection.providerId;
+    const generated = this.fixWizardGenerator.generateFromScan({
+      scanId: scan.id,
+      domain: scan.normalized_domain,
+      providerId: selectedId,
+      checks: checks.map((c) => ({
+        checkType: c.checkType,
+        status: c.status,
+        observedValue: c.observedValue,
+        summary: c.summary,
+        recommendationCode: c.recommendationCode,
+        evidence: c.evidenceSummary,
+      })),
+      findings: findings.map((f) => ({
+        checkType: f.checkType,
+        severity: f.severity,
+        title: f.title,
+        detail: f.detail,
+      })),
+    });
+    const provider = {
+      selected: selectedId,
+      selectedLabel: getProviderLabel(selectedId),
+      detected: detection.providerId,
+      detectedLabel: detection.label,
+      detectionSource: detection.source,
+      detectionReason: detection.reason,
+      overridden,
+      options: DNS_PROVIDER_OPTIONS,
+    };
+    return { generated, provider };
+  }
+
   private async loadAuthorizedScan(
     scanId: string,
     userId: string,
@@ -299,6 +318,10 @@ export class FixPlanService {
         findings: {
           orderBy: { created_at: 'asc' },
           include: { scan_checks: { select: { check_type: true } } },
+        },
+        scan_results: { select: { summary: true } },
+        domains_scans_domain_idTodomains: {
+          select: { dns_provider: true },
         },
       },
     });
@@ -341,8 +364,10 @@ export class FixPlanService {
     },
     domain: string,
     generatedSteps: FixPlanStepDomain[] = [],
+    provider: unknown = null,
   ) {
     return {
+      dnsProvider: provider,
       id: plan.id,
       scanId: plan.scan_id,
       domain,
@@ -371,6 +396,7 @@ export class FixPlanService {
           ttl: generated?.ttl ?? null,
           copyValue:
             generated?.copyValue ?? generated?.recordText ?? s.record_text,
+          providerInstructions: generated?.providerInstructions ?? [],
           userConfirmed: s.unlocked,
           technicallyVerified:
             s.unlocked &&

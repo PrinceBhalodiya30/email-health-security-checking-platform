@@ -3,7 +3,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -18,7 +17,8 @@ export class DomainsService {
     private readonly prisma: PrismaService,
     private readonly domainValidator: DomainValidatorService,
     private readonly verificationService: DomainVerificationService,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
@@ -87,11 +87,26 @@ export class DomainsService {
       dns_provider: input.dnsProvider?.trim() || null,
       mail_provider: input.mailProvider?.trim() || null,
     };
-    const created = await this.createWithinLimit(
-      workspaceId,
-      input.userId,
-      createData,
-    );
+    let created: Awaited<ReturnType<DomainsService['createWithinLimit']>>;
+    try {
+      created = await this.createWithinLimit(
+        workspaceId,
+        input.userId,
+        createData,
+      );
+    } catch (error) {
+      // Two members adding the same domain at once both pass the check above;
+      // the partial unique indexes (workspace+name, user+name) decide the race.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          `Domain ${normalized} is already managed in your account.`,
+        );
+      }
+      throw error;
+    }
 
     await this.prisma.audit_logs.create({
       data: {
@@ -181,7 +196,8 @@ export class DomainsService {
                 where: {
                   severity: { in: ['HIGH', 'CRITICAL'] },
                 },
-                select: { id: true },
+                orderBy: { severity: 'desc' },
+                select: { id: true, title: true, severity: true },
               },
               scan_checks: {
                 where: { check_type: 'DMARC' },
@@ -208,6 +224,7 @@ export class DomainsService {
       total,
       page,
       limit,
+      maxDomains: MAX_DOMAINS_PER_ACCOUNT,
     };
   }
 
@@ -385,7 +402,7 @@ export class DomainsService {
       score_total: number | null;
       grade: string | null;
       created_at: Date;
-      findings: Array<{ id: string }>;
+      findings: Array<{ id: string; title?: string; severity?: string }>;
       scan_checks: Array<{ status: string; details: unknown }>;
     }>,
     unreadAlerts?: Array<{ id: string }>,
@@ -442,6 +459,15 @@ export class DomainsService {
         })),
       dmarcPolicy,
       urgentFixes: latestScan?.findings.length ?? 0,
+      /** Top HIGH/CRITICAL findings of the latest scan (max 3) for dashboards. */
+      urgentFindings: (latestScan?.findings ?? [])
+        .filter((f) => typeof f.title === 'string')
+        .slice(0, 3)
+        .map((f) => ({
+          id: f.id,
+          title: f.title as string,
+          severity: f.severity ?? null,
+        })),
       unreadAlerts: unreadAlerts?.length ?? 0,
       createdAt: row.created_at.toISOString(),
     };

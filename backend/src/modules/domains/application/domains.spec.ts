@@ -5,6 +5,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { resolveDomainInput } from '../../../common/domain/registrable-domain';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -167,6 +168,22 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
+  it('turns a concurrent duplicate insert (partial unique index P2002) into a 409', async () => {
+    const { domains, findDomain, createDomain } = makeVerificationService();
+    // Both members pass the application-level check...
+    findDomain.mockResolvedValue(null);
+    // ...and the database's unique index rejects the loser.
+    createDomain.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    await expect(
+      domains.addDomain({ userId: 'member-b', rawDomain: 'mystore.com' }),
+    ).rejects.toThrow(ConflictException);
+  });
+
   it('enforces the 25-domain limit before creating another managed domain', async () => {
     const prisma = {
       domains: {
@@ -214,7 +231,9 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
                 score_total: 82,
                 grade: 'B',
                 created_at: now,
-                findings: [{ id: 'finding-1' }],
+                findings: [
+                  { id: 'finding-1', title: 'No DMARC', severity: 'HIGH' },
+                ],
                 scan_checks: [
                   {
                     status: 'PASS',
@@ -257,6 +276,9 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
         currentScore: 82,
         dmarcPolicy: 'reject',
         urgentFixes: 1,
+        urgentFindings: [
+          { id: 'finding-1', title: 'No DMARC', severity: 'HIGH' },
+        ],
         unreadAlerts: 2,
         scoreTrend: [
           expect.objectContaining({ score: 75 }),
@@ -264,6 +286,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
         ],
       }),
     );
+    expect(result.maxDomains).toBe(25);
   });
 
   it('derives dashboard score and grade from the latest scored scan when domains.current_score was never written', async () => {

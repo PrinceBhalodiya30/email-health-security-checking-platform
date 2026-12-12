@@ -56,7 +56,7 @@ const SECURITY_ROWS: WeightRow[] = [
     name: 'DMARC',
     maxPoints: 20,
     countsToward: 'Both',
-    rule: '20 for quarantine or reject; 10 for monitoring only (p=none); 0 if missing, invalid or duplicated. The older percentage setting is ignored. Missing DMARC caps the overall score at 59 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C).',
+    rule: '20 for quarantine or reject; 10 for monitoring only (p=none); about 11 to 19 if an enforcing policy applies to only part of your mail (pct below 100); 0 if missing, invalid or duplicated. Missing DMARC caps the overall score at 49 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C); a pct below 100 caps it at 89 (Grade B).',
   },
   {
     name: 'SPF',
@@ -68,7 +68,7 @@ const SECURITY_ROWS: WeightRow[] = [
     name: 'DKIM',
     maxPoints: 14,
     countsToward: 'Both',
-    rule: '14 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 7 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key.',
+    rule: '14 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 7 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key (DKIM could not be verified, not failed), in which case the overall score is capped at 89 (Grade B) until you verify your selector.',
   },
   {
     name: 'Domain Expiry',
@@ -159,7 +159,7 @@ export default function HowScoringWorksPage() {
                   Example, not your result:
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-primary-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-primary-container">
-                  89/100, 10 of 12 checks completed.
+                  89/100, 11 of 13 checks completed.
                 </span>
               </div>
             </div>
@@ -400,11 +400,25 @@ export default function HowScoringWorksPage() {
               </div>
               <p className="text-[13px] leading-[18px] text-on-surface-subtle">
                 <strong>DMARC caps:</strong> Domains without a DMARC record are
-                capped at <span className="font-mono">59</span> (Grade{' '}
+                capped at <span className="font-mono">49</span> (Grade{' '}
                 <span className="font-mono">F</span>). Domains in monitoring mode
                 (<span className="font-mono">p=none</span>) are capped at{' '}
                 <span className="font-mono">79</span> (Grade{' '}
-                <span className="font-mono">C</span>).
+                <span className="font-mono">C</span>). An enforcing policy that
+                applies to only part of your mail (
+                <span className="font-mono">pct</span> below 100) is capped at{' '}
+                <span className="font-mono">89</span> (Grade{' '}
+                <span className="font-mono">B</span>).
+              </p>
+              <p className="text-[13px] leading-[18px] text-on-surface-subtle">
+                <strong>DKIM cap:</strong> DNS cannot list a domain&apos;s DKIM
+                selectors, so when we do not find a DKIM key among the common
+                selector names we report DKIM as not assessed (never as failed).
+                Because that check is then left out of the score, we cap the
+                overall score at <span className="font-mono">89</span> (Grade{' '}
+                <span className="font-mono">B</span>) until you verify your
+                selector with the DKIM selector tester. Intentional no-email
+                domains (null MX) are exempt.
               </p>
             </div>
 

@@ -8,16 +8,26 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  HttpException,
+  HttpStatus,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request, Response } from 'express';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
   AuthGuard,
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
+import {
+  RequireWorkspaceRole,
+  WorkspaceRoleGuard,
+} from './guards/workspace-role.guard';
 import { WorkspacesService } from '../application/workspaces.service';
 import {
   AcceptWorkspaceInvitationDto,
@@ -58,6 +68,8 @@ export class WorkspacesController {
   }
 
   @Patch(':workspaceId')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER')
   @ApiOperation({ summary: 'Update workspace details' })
   update(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -68,6 +80,8 @@ export class WorkspacesController {
   }
 
   @Delete(':workspaceId')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER')
   @ApiOperation({ summary: 'Soft-delete a client workspace' })
   delete(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -97,6 +111,8 @@ export class WorkspacesController {
   }
 
   @Get(':workspaceId/members')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: 'List workspace members' })
   members(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -106,6 +122,8 @@ export class WorkspacesController {
   }
 
   @Patch(':workspaceId/members/:memberUserId')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: 'Update a workspace member role' })
   updateMember(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -122,6 +140,8 @@ export class WorkspacesController {
   }
 
   @Delete(':workspaceId/members/:memberUserId')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: 'Remove a workspace member' })
   removeMember(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -132,6 +152,8 @@ export class WorkspacesController {
   }
 
   @Post(':workspaceId/invitations')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: 'Create a workspace invitation' })
   createInvitation(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -147,6 +169,8 @@ export class WorkspacesController {
   }
 
   @Get(':workspaceId/invitations')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: 'List workspace invitations' })
   listInvitations(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -156,6 +180,8 @@ export class WorkspacesController {
   }
 
   @Post(':workspaceId/invitations/:invitationId/revoke')
+  @UseGuards(WorkspaceRoleGuard)
+  @RequireWorkspaceRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: 'Revoke a pending workspace invitation' })
   revokeInvitation(
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
@@ -185,13 +211,39 @@ export class WorkspacesController {
 @ApiTags('workspaces')
 @Controller('workspaces/invitations')
 export class PublicWorkspaceInvitationsController {
-  constructor(private readonly workspaces: WorkspacesService) {}
+  constructor(
+    private readonly workspaces: WorkspacesService,
+    private readonly rateLimitService: RateLimitService,
+  ) {}
 
   @Get('preview')
   @ApiOperation({
     summary: 'Preview non-sensitive metadata for a workspace invitation',
   })
-  previewInvitation(@Query('token') token?: string) {
+  async previewInvitation(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Query('token') token?: string,
+  ) {
+    // Public, unauthenticated token lookup: throttle per IP to stop guessing.
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rate = await this.rateLimitService.consume(
+      `ratelimit:workspace:invitation-preview:ip:${clientIp}`,
+      30,
+      60,
+    );
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          error: 'Too Many Requests',
+          message: 'Too many requests. Please retry shortly.',
+          retryAfterSeconds: rate.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     if (!token) {
       throw new BadRequestException('Invitation token is required.');
     }

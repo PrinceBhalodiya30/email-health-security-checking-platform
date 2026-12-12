@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
+import { Prisma } from '@prisma/client';
 import { gzipSync } from 'node:zlib';
 import {
   DnsLookupError,
@@ -63,6 +64,7 @@ function makeMocks() {
     dmarc_readiness_snapshots: {
       create: jest.fn().mockResolvedValue({}),
     },
+    $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
       fn(prisma),
     ),
@@ -70,6 +72,7 @@ function makeMocks() {
 
   const queue = {
     add: jest.fn().mockResolvedValue({ id: 'job-1' }),
+    getJob: jest.fn().mockResolvedValue(null),
   } as unknown as Queue;
 
   const storage = {
@@ -95,6 +98,24 @@ function makeMocks() {
   const service = new DmarcService(prisma, parser, queue, storage, dns, config);
 
   return { service, prisma, queue, storage, dns, config };
+}
+
+function rec(
+  providerHint: string | null,
+  sourceIp: string,
+  count: number,
+  pass: boolean,
+) {
+  return {
+    provider_hint: providerHint,
+    source_ip: sourceIp,
+    message_count: count,
+    dmarc_pass: pass,
+    spf_result: pass ? 'PASS' : 'FAIL',
+    dkim_result: pass ? 'PASS' : 'FAIL',
+    spf_domain: null,
+    dkim_domains: [],
+  };
 }
 
 describe('DmarcService', () => {
@@ -232,6 +253,7 @@ describe('DmarcService', () => {
     (prisma.dmarc_senders.findMany as jest.Mock).mockResolvedValue([
       {
         id: 's1',
+        provider_key: 'provider:klaviyo',
         provider_name: 'Klaviyo',
         classification: 'IDENTIFIED',
         total_messages: 100,
@@ -258,6 +280,7 @@ describe('DmarcService', () => {
     (prisma.dmarc_senders.findMany as jest.Mock).mockResolvedValue([
       {
         id: 's1',
+        provider_key: 'provider:klaviyo',
         provider_name: 'Klaviyo',
         classification: 'IDENTIFIED',
         total_messages: 100,
@@ -268,6 +291,7 @@ describe('DmarcService', () => {
       },
       {
         id: 's2',
+        provider_key: 'unknown:203.0.113.9',
         provider_name: 'Unknown sender',
         classification: 'UNKNOWN',
         total_messages: 10,
@@ -278,6 +302,10 @@ describe('DmarcService', () => {
       },
     ]);
 
+    (prisma.dmarc_report_records.findMany as jest.Mock).mockResolvedValue([
+      rec('Klaviyo', '198.51.100.10', 100, true),
+      rec(null, '203.0.113.9', 10, false),
+    ]);
     const ready = await service.getReadiness('dom-1', 'user-1');
     expect(ready.status).toBe('READY_FOR_QUARANTINE');
     expect(ready.blockedSenders).toBe(1);
@@ -286,6 +314,7 @@ describe('DmarcService', () => {
     (prisma.dmarc_senders.findMany as jest.Mock).mockResolvedValue([
       {
         id: 's1',
+        provider_key: 'provider:klaviyo',
         provider_name: 'Klaviyo',
         classification: 'IDENTIFIED',
         total_messages: 100,
@@ -296,6 +325,7 @@ describe('DmarcService', () => {
       },
       {
         id: 's3',
+        provider_key: 'provider:shopify',
         provider_name: 'Shopify',
         classification: 'IDENTIFIED',
         total_messages: 20,
@@ -306,6 +336,10 @@ describe('DmarcService', () => {
       },
     ]);
 
+    (prisma.dmarc_report_records.findMany as jest.Mock).mockResolvedValue([
+      rec('Klaviyo', '198.51.100.10', 100, true),
+      rec('Shopify', '198.51.100.20', 20, false),
+    ]);
     const blockedByIgnored = await service.getReadiness('dom-1', 'user-1');
     expect(blockedByIgnored.status).toBe('ACTION_REQUIRED');
     expect(blockedByIgnored.actionableSenders.length).toBeGreaterThan(0);
@@ -373,6 +407,390 @@ describe('DmarcService', () => {
     });
     expect(p.dmarc_senders.deleteMany).toHaveBeenCalledWith({
       where: { domain_id: 'dom-1', provider_key: { notIn: [] } },
+    });
+  });
+});
+
+describe('DmarcService batch-2 reliability', () => {
+  const p2002 = () =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+  const xmlFile = () => ({
+    originalname: 'report.xml',
+    mimetype: 'application/xml',
+    size: 20,
+    buffer: Buffer.from('<feedback></feedback>'),
+  });
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+  describe('upload', () => {
+    it('handles a concurrent duplicate upload (P2002) without a 500, removes the orphan file and enqueues nothing', async () => {
+      const { service, prisma, storage, queue } = makeMocks();
+      (prisma.dmarc_report_imports.create as jest.Mock).mockRejectedValue(
+        p2002(),
+      );
+      (prisma.dmarc_report_imports.findFirst as jest.Mock)
+        .mockResolvedValueOnce(null) // pre-check: not yet visible
+        .mockResolvedValueOnce({ id: 'winner-1', received_at: new Date() });
+
+      const res = await service.uploadReport('dom-1', 'user-1', xmlFile());
+
+      expect(res).toMatchObject({
+        duplicate: true,
+        status: 'DUPLICATE',
+        importId: 'winner-1',
+      });
+      expect(
+        (storage as unknown as Record<string, jest.Mock>).deleteObject,
+      ).toHaveBeenCalledWith('k1');
+      expect(
+        (queue as unknown as Record<string, jest.Mock>).add,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('removes the stored file and rethrows when the import row cannot be created for another reason', async () => {
+      const { service, prisma, storage } = makeMocks();
+      (prisma.dmarc_report_imports.create as jest.Mock).mockRejectedValue(
+        new Error('db down'),
+      );
+      await expect(
+        service.uploadReport('dom-1', 'user-1', xmlFile()),
+      ).rejects.toThrow('db down');
+      expect(
+        (storage as unknown as Record<string, jest.Mock>).deleteObject,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the upload QUEUED (recoverable) when the queue is unavailable instead of failing the request', async () => {
+      const { service, queue } = makeMocks();
+      (queue as unknown as Record<string, jest.Mock>).add.mockRejectedValue(
+        new Error('redis down'),
+      );
+      const res = await service.uploadReport('dom-1', 'user-1', xmlFile());
+      expect(res).toMatchObject({ status: 'QUEUED', duplicate: false });
+    });
+  });
+
+  describe('recoverStuckImports', () => {
+    const input = { batchSize: 100, minAgeMinutes: 10, maxAgeHours: 6 };
+
+    it('re-enqueues stuck QUEUED/PROCESSING imports, fails very old ones and only looks at old pending rows', async () => {
+      const { service, prisma, queue } = makeMocks();
+      const findMany = mp(prisma).dmarc_report_imports.findMany;
+      findMany.mockResolvedValue([
+        {
+          id: 'a',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'QUEUED',
+          received_at: minutesAgo(20),
+        },
+        {
+          id: 'b',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'PROCESSING',
+          received_at: minutesAgo(30),
+        },
+        {
+          id: 'c',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'QUEUED',
+          received_at: minutesAgo(7 * 60),
+        },
+      ]);
+
+      const result = await service.recoverStuckImports(input);
+
+      expect(result).toEqual({ requeued: 2, expired: 1, failedToEnqueue: 0 });
+      const where = (
+        findMany.mock.calls[0] as [{ where: { OR: unknown[] } }]
+      )[0].where;
+      expect(JSON.stringify(where)).toContain('RECEIVED');
+      expect(JSON.stringify(where)).toContain('PROCESSING');
+      expect(JSON.stringify(where)).not.toContain('PROCESSED');
+      const add = (queue as unknown as Record<string, jest.Mock>).add;
+      expect(
+        add.mock.calls.map((c: unknown[]) => (c[2] as { jobId: string }).jobId),
+      ).toEqual(['dmarc-import-a', 'dmarc-import-b']);
+      const updates = (prisma.dmarc_report_imports.update as jest.Mock).mock
+        .calls as Array<
+        [{ where: { id: string }; data: Record<string, unknown> }]
+      >;
+      expect(
+        updates.find((u) => u[0].where.id === 'c')?.[0].data,
+      ).toMatchObject({
+        status: 'FAILED',
+        error_code: 'STUCK_TIMEOUT',
+      });
+      expect(updates.find((u) => u[0].where.id === 'b')?.[0].data).toEqual({
+        status: 'QUEUED',
+        processing_started_at: null,
+      });
+      expect(updates.find((u) => u[0].where.id === 'a')).toBeUndefined();
+    });
+
+    it('ages PROCESSING imports from processing_started_at, not from receipt', async () => {
+      const { service, prisma, queue } = makeMocks();
+      const findMany = mp(prisma).dmarc_report_imports.findMany;
+      findMany.mockResolvedValue([
+        {
+          id: 'slow',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'PROCESSING',
+          received_at: minutesAgo(7 * 60), // queued for hours...
+          processing_started_at: minutesAgo(20), // ...picked up only 20 min ago
+        },
+      ]);
+
+      const result = await service.recoverStuckImports(input);
+
+      // Not failed as STUCK_TIMEOUT: the worker only started 20 minutes ago.
+      expect(result).toEqual({ requeued: 1, expired: 0, failedToEnqueue: 0 });
+      const update = mp(prisma).dmarc_report_imports.update;
+      expect((update.mock.calls[0] as [{ data: unknown }])[0].data).toEqual({
+        status: 'QUEUED',
+        processing_started_at: null,
+      });
+      expect(
+        (queue as unknown as Record<string, jest.Mock>).add,
+      ).toHaveBeenCalledTimes(1);
+
+      const where = (
+        findMany.mock.calls[0] as [
+          { where: { OR: Array<Record<string, unknown>> } },
+        ]
+      )[0].where;
+      expect(where.OR).toHaveLength(2);
+      expect(where.OR[1]).toMatchObject({ status: 'PROCESSING' });
+      expect(JSON.stringify(where.OR[1])).toContain('processing_started_at');
+      // Pending rows are still aged from receipt only.
+      expect(where.OR[0]).toMatchObject({
+        status: { in: ['RECEIVED', 'QUEUED'] },
+      });
+    });
+
+    it('stamps processing_started_at when a worker picks an import up', async () => {
+      const { service, prisma } = makeMocks();
+      mp(prisma).dmarc_report_imports.findUnique.mockResolvedValue({
+        id: 'imp-9',
+        status: 'QUEUED',
+        domain_id: 'dom-1',
+        original_name: 'r.xml',
+        storage_key: 'k',
+      });
+      mp(prisma).domains.findUnique.mockResolvedValue(null);
+      await service.processImport('imp-9').catch(() => undefined);
+      const [first] = mp(prisma).dmarc_report_imports.update.mock.calls[0] as [
+        { data: Record<string, unknown> },
+      ];
+      expect(first.data.status).toBe('PROCESSING');
+      expect(first.data.processing_started_at).toBeInstanceOf(Date);
+    });
+
+    it('removes a retained finished job (BullMQ would ignore the add) and skips imports whose job is still live', async () => {
+      const { service, prisma, queue } = makeMocks();
+      (prisma.dmarc_report_imports.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'done',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'QUEUED',
+          received_at: minutesAgo(20),
+        },
+        {
+          id: 'live',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'QUEUED',
+          received_at: minutesAgo(20),
+        },
+      ]);
+      const remove = jest.fn().mockResolvedValue(undefined);
+      (queue as unknown as Record<string, jest.Mock>).getJob.mockImplementation(
+        (id: string) =>
+          Promise.resolve(
+            id === 'dmarc-import-done'
+              ? { getState: () => Promise.resolve('failed'), remove }
+              : {
+                  getState: () => Promise.resolve('active'),
+                  remove: jest.fn(),
+                },
+          ),
+      );
+
+      const result = await service.recoverStuckImports(input);
+
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(result.requeued).toBe(1);
+      const add = (queue as unknown as Record<string, jest.Mock>).add;
+      expect(add).toHaveBeenCalledTimes(1);
+      expect((add.mock.calls[0] as unknown[])[2]).toMatchObject({
+        jobId: 'dmarc-import-done',
+      });
+    });
+
+    it('counts imports it could not enqueue (Redis still down) and leaves them for the next sweep', async () => {
+      const { service, prisma, queue } = makeMocks();
+      (prisma.dmarc_report_imports.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'a',
+          domain_id: 'dom-1',
+          user_id: 'u1',
+          status: 'PROCESSING',
+          received_at: minutesAgo(20),
+        },
+      ]);
+      (queue as unknown as Record<string, jest.Mock>).add.mockRejectedValue(
+        new Error('redis down'),
+      );
+      const result = await service.recoverStuckImports(input);
+      expect(result).toEqual({ requeued: 0, expired: 0, failedToEnqueue: 1 });
+      // status untouched so the next sweep still sees it
+      expect(mp(prisma).dmarc_report_imports.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('readiness', () => {
+    const sevenDays = [
+      {
+        begin_date: new Date('2026-12-01T00:00:00Z'),
+        end_date: new Date('2026-12-09T00:00:00Z'),
+      },
+    ];
+    const sender = (key: string, name: string, decision: string | null) => ({
+      id: key,
+      provider_key: key,
+      provider_name: name,
+      classification: 'IDENTIFIED',
+      total_messages: 500,
+      passing_messages: 0,
+      failing_messages: 500, // all-time totals deliberately misleading
+      dmarc_pass_count: 0,
+      dmarc_sender_decisions: decision ? { status: decision } : null,
+    });
+
+    it('does not let an undecided sender that passes DMARC block enforcement', async () => {
+      const { service, prisma } = makeMocks();
+      (prisma.dmarc_reports.findMany as jest.Mock).mockResolvedValue(sevenDays);
+      (prisma.dmarc_senders.findMany as jest.Mock).mockResolvedValue([
+        sender('provider:klaviyo', 'Klaviyo', null),
+        sender('provider:shopify', 'Shopify', 'UNREVIEWED'),
+      ]);
+      (prisma.dmarc_report_records.findMany as jest.Mock).mockResolvedValue([
+        rec('Klaviyo', '198.51.100.10', 80, true),
+        rec('Shopify', '198.51.100.20', 40, true),
+      ]);
+      const res = await service.getReadiness('dom-1', 'user-1');
+      expect(res.status).toBe('READY_FOR_QUARANTINE');
+      expect(res.fixSendersFirst).toBe(0);
+      expect(res.unresolvedDecisions).toBe(2);
+    });
+
+    it('ignores a sender whose only failures are outside the recent window', async () => {
+      const { service, prisma } = makeMocks();
+      (prisma.dmarc_reports.findMany as jest.Mock).mockResolvedValue(sevenDays);
+      (prisma.dmarc_senders.findMany as jest.Mock).mockResolvedValue([
+        sender('provider:klaviyo', 'Klaviyo', 'APPROVED'),
+        sender('provider:oldsender', 'Old sender', null),
+      ]);
+      // Only Klaviyo has records inside the window.
+      (prisma.dmarc_report_records.findMany as jest.Mock).mockResolvedValue([
+        rec('Klaviyo', '198.51.100.10', 120, true),
+      ]);
+      const res = await service.getReadiness('dom-1', 'user-1');
+      expect(res.status).toBe('READY_FOR_QUARANTINE');
+      expect(res.outdatedSenders).toBe(1);
+
+      const where = (
+        (prisma.dmarc_report_records.findMany as jest.Mock).mock.calls[0] as [
+          { where: { dmarc_reports: { end_date: { gte: Date } } } },
+        ]
+      )[0].where;
+      const ageDays =
+        (Date.now() - where.dmarc_reports.end_date.gte.getTime()) / 86_400_000;
+      expect(Math.round(ageDays)).toBe(30);
+    });
+
+    it('still blocks on a recent failing sender', async () => {
+      const { service, prisma } = makeMocks();
+      (prisma.dmarc_reports.findMany as jest.Mock).mockResolvedValue(sevenDays);
+      (prisma.dmarc_senders.findMany as jest.Mock).mockResolvedValue([
+        sender('provider:klaviyo', 'Klaviyo', 'APPROVED'),
+      ]);
+      (prisma.dmarc_report_records.findMany as jest.Mock).mockResolvedValue([
+        rec('Klaviyo', '198.51.100.10', 100, true),
+        rec('Klaviyo', '198.51.100.11', 30, false),
+      ]);
+      const res = await service.getReadiness('dom-1', 'user-1');
+      expect(res.status).toBe('ACTION_REQUIRED');
+      expect(res.fixSendersFirst).toBe(1);
+    });
+  });
+
+  describe('stats and time series', () => {
+    it('returns domain-level pass statistics, with a null rate when there is no data', async () => {
+      const { service, prisma } = makeMocks();
+      (prisma.$queryRaw as jest.Mock).mockResolvedValueOnce([
+        {
+          total: 200n,
+          passing: 150n,
+          spf_pass: 160n,
+          dkim_pass: 140n,
+          quarantined: 10n,
+          rejected: 5n,
+          reports: 4n,
+        },
+      ]);
+      const stats = await service.getStats('dom-1', 'user-1', 30);
+      expect(stats).toMatchObject({
+        windowDays: 30,
+        totalMessages: 200,
+        dmarcPassMessages: 150,
+        dmarcFailMessages: 50,
+        dmarcPassRate: 75,
+        reports: 4,
+      });
+
+      (prisma.$queryRaw as jest.Mock).mockResolvedValueOnce([]);
+      const empty = await service.getStats('dom-1', 'user-1', 9999);
+      expect(empty.dmarcPassRate).toBeNull();
+      expect(empty.windowDays).toBe(120); // clamped to retention
+    });
+
+    it('returns an ordered daily series and enforces domain access first', async () => {
+      const { service, prisma } = makeMocks();
+      (prisma.$queryRaw as jest.Mock).mockResolvedValueOnce([
+        { day: new Date('2026-12-01T00:00:00Z'), total: 100n, passing: 90n },
+        { day: new Date('2026-12-02T00:00:00Z'), total: 0n, passing: 0n },
+      ]);
+      const series = await service.getTimeSeries('dom-1', 'user-1', 7);
+      expect(series.points).toEqual([
+        {
+          date: '2026-12-01',
+          totalMessages: 100,
+          dmarcPassMessages: 90,
+          dmarcFailMessages: 10,
+          dmarcPassRate: 90,
+        },
+        {
+          date: '2026-12-02',
+          totalMessages: 0,
+          dmarcPassMessages: 0,
+          dmarcFailMessages: 0,
+          dmarcPassRate: null,
+        },
+      ]);
+
+      (prisma.domains.findFirst as jest.Mock).mockResolvedValue(null);
+      (prisma.domains.findUnique as jest.Mock).mockResolvedValue(null);
+      await expect(service.getTimeSeries('dom-x', 'user-1')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

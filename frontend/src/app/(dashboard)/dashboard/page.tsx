@@ -9,7 +9,24 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type SyntheticEvent } from 'react';
+import { Suspense, useMemo, useState, type SyntheticEvent } from 'react';
+import { DomainFilterBar } from '@/features/domains/domain-filter-bar';
+import {
+  DEFAULT_DOMAIN_FILTERS,
+  aggregateTrend,
+  averageDomainScore,
+  collectUrgentFixes,
+  filterAndSortDomains,
+  type UrgentFindingSummary,
+} from '@/features/domains/domain-list-utils';
+import { ScoreSparkline } from '@/features/domains/score-sparkline';
+import { useDomainFilters } from '@/features/domains/use-domain-filters';
+import {
+  LIST_POLL_MS,
+  LIVE_QUERY_OPTIONS,
+  scansListRefetchInterval,
+} from '@/features/live/polling';
+import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
@@ -41,10 +58,11 @@ interface ManagedDomainSummary {
   id: string;
   name: string;
   isVerified: boolean;
-}
-
-interface AlertsSummary {
-  total: number;
+  currentScore: number | null;
+  currentGrade: string | null;
+  scoreTrend?: Array<{ score: number; scannedAt: string }>;
+  urgentFixes?: number;
+  urgentFindings?: UrgentFindingSummary[];
 }
 
 function getMetricValue(
@@ -118,12 +136,12 @@ function DashboardKpiCards({
           Avg Health Score
         </p>
         <p className="mt-2 text-[28px] font-bold text-on-surface">
-          {getAverageScoreValue(scansIsLoading, averageScore)}
+          {getAverageScoreValue(domainIsLoading, averageScore)}
         </p>
         <p className="mt-1 text-[12px] text-on-surface-subtle">
-          {scansHaveError
-            ? 'Unable to load scan scores'
-            : `Across ${scoredScanCount} recent scored scan(s)`}
+          {domainHasError
+            ? 'Unable to load domain scores'
+            : `Across ${scoredScanCount} scored domain${scoredScanCount === 1 ? '' : 's'} (current scores)`}
         </p>
       </Card>
       <Card>
@@ -183,6 +201,9 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const recentScansQuery = useQuery({
     queryKey: ['scans', userId, 'recent-overview'],
     queryFn: () => apiRequest<ScanHistoryResponse>('/scans?page=1&limit=5'),
+    refetchInterval: (query) =>
+      scansListRefetchInterval(query.state.data?.items) || LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
   const domainsQuery = useQuery({
@@ -191,25 +212,26 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       apiRequest<PaginatedResponse<ManagedDomainSummary>>(
         '/domains?page=1&limit=100',
       ),
+    refetchInterval: LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
-  const alertsQuery = useQuery({
-    queryKey: ['alerts-count', userId],
-    queryFn: () =>
-      apiRequest<AlertsSummary>('/notifications/alerts?lifecycleStatus=OPEN&limit=1'),
-  });
+  const alertsQuery = useUnreadAlertCount(userId);
+  const [filters, setFilters] = useDomainFilters();
 
   const recentScans = recentScansQuery.data?.items ?? [];
-  const domains = domainsQuery.data?.items ?? [];
+  const domains = useMemo(
+    () => domainsQuery.data?.items ?? [],
+    [domainsQuery.data],
+  );
   const verifiedDomains = domains.filter((d) => d.isVerified).length;
-  const scoredScans = recentScans.filter((s) => typeof s.scoreTotal === 'number');
-  const avgScore =
-    scoredScans.length > 0
-      ? Math.round(
-          scoredScans.reduce((acc, s) => acc + (s.scoreTotal ?? 0), 0) /
-            scoredScans.length,
-        )
-      : null;
+  const { average: avgScore, scoredCount } = averageDomainScore(domains);
+  const visibleDomains = useMemo(
+    () => filterAndSortDomains(domains, filters),
+    [domains, filters],
+  );
+  const urgentFixes = useMemo(() => collectUrgentFixes(domains), [domains]);
+  const aggregate = useMemo(() => aggregateTrend(domains), [domains]);
 
   return (
     <div className="space-y-6">
@@ -290,14 +312,208 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
         domainIsLoading={domainsQuery.isLoading}
         domainHasError={Boolean(domainsQuery.error)}
         averageScore={avgScore}
-        scoredScanCount={scoredScans.length}
+        scoredScanCount={scoredCount}
         scanCount={recentScansQuery.data?.total}
         scansIsLoading={recentScansQuery.isLoading}
         scansHaveError={Boolean(recentScansQuery.error)}
-        alertCount={alertsQuery.data?.total}
+        alertCount={alertsQuery.data?.unreadCount}
         alertsIsLoading={alertsQuery.isLoading}
         alertsHaveError={Boolean(alertsQuery.error)}
       />
+
+      {/* Urgent fixes + trend */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <h2 className="text-[16px] font-semibold text-on-surface">
+            Urgent fixes
+          </h2>
+          <p className="text-[12px] text-on-surface-muted">
+            Highest-severity findings from the latest scan of each domain.
+          </p>
+          {domainsQuery.isLoading && (
+            <p className="mt-4 text-[13px] text-on-surface-muted">
+              Loading urgent fixes...
+            </p>
+          )}
+          {domainsQuery.error && (
+            <p role="alert" className="mt-4 text-[13px] text-error">
+              Unable to load urgent fixes.
+            </p>
+          )}
+          {!domainsQuery.isLoading &&
+            !domainsQuery.error &&
+            urgentFixes.length === 0 && (
+              <p className="mt-4 text-[13px] text-on-surface-muted">
+                No urgent fixes right now. Nothing high or critical was found in
+                the latest scans.
+              </p>
+            )}
+          {urgentFixes.length > 0 && (
+            <ul className="mt-3 divide-y divide-outline-subtle">
+              {urgentFixes.map((fix) => (
+                <li
+                  key={`${fix.domainId}-${fix.title}`}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[13px]"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-on-surface">{fix.title}</p>
+                    <p className="font-mono text-[12px] text-on-surface-muted">
+                      {fix.domainName}
+                      {fix.severity ? ` · ${fix.severity}` : ''}
+                    </p>
+                  </div>
+                  <Link
+                    href={`/dashboard/domains/${fix.domainId}`}
+                    className={getButtonClassName('secondary', 'sm')}
+                  >
+                    <span>Open domain</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card>
+          <h2 className="text-[16px] font-semibold text-on-surface">
+            Score trend
+          </h2>
+          <p className="text-[12px] text-on-surface-muted">
+            Average of your domains across their recent scans.
+          </p>
+          <div className="mt-4 text-primary">
+            {domainsQuery.isLoading ? (
+              <span className="text-[13px] text-on-surface-muted">Loading...</span>
+            ) : aggregate.length >= 2 ? (
+              <ScoreSparkline
+                scores={aggregate}
+                width={220}
+                height={64}
+                label="Average score trend"
+              />
+            ) : (
+              <p className="text-[13px] text-on-surface-muted">
+                Not enough scan history yet. Run at least two scans to see a trend.
+              </p>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Domain list with search / sort / filter */}
+      <Card className="p-0 overflow-hidden">
+        <div className="space-y-3 border-b border-outline-subtle px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[16px] font-semibold text-on-surface">
+              Your domains
+            </h2>
+            <Link
+              href="/dashboard/domains"
+              className={getButtonClassName('secondary', 'sm')}
+            >
+              <span>Manage Domains</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+          <DomainFilterBar
+            idPrefix="overview-domains"
+            filters={filters}
+            onChange={setFilters}
+            resultCount={visibleDomains.length}
+            totalCount={domains.length}
+          />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[13px]">
+            <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
+              <tr>
+                <th className="px-5 py-3">Domain</th>
+                <th className="px-5 py-3">Verification</th>
+                <th className="px-5 py-3">Score / Grade</th>
+                <th className="px-5 py-3">Trend</th>
+                <th className="px-5 py-3 text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-outline-subtle">
+              {domainsQuery.isLoading && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+                    Loading domains...
+                  </td>
+                </tr>
+              )}
+              {domainsQuery.error && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-error">
+                    {domainsQuery.error instanceof Error
+                      ? domainsQuery.error.message
+                      : 'Unable to load domains.'}
+                  </td>
+                </tr>
+              )}
+              {!domainsQuery.isLoading &&
+                !domainsQuery.error &&
+                domains.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+                      No managed domains yet. Add one from Manage Domains.
+                    </td>
+                  </tr>
+                )}
+              {!domainsQuery.isLoading &&
+                !domainsQuery.error &&
+                domains.length > 0 &&
+                visibleDomains.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-8 text-center text-on-surface-muted">
+                      <p className="font-medium text-on-surface">
+                        No domains match your filters.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
+                        className="mt-2 text-[13px] font-medium text-primary hover:underline"
+                      >
+                        Clear search and filters
+                      </button>
+                    </td>
+                  </tr>
+                )}
+              {visibleDomains.map((dom) => (
+                <tr key={dom.id} className="hover:bg-surface-subtle/60">
+                  <td className="px-5 py-3 font-mono font-semibold text-on-surface">
+                    {dom.name}
+                  </td>
+                  <td className="px-5 py-3">
+                    <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />
+                    <span className="ml-2 text-[12px] text-on-surface-subtle">
+                      {dom.isVerified ? 'Verified' : 'Not verified'}
+                    </span>
+                  </td>
+                  <td className="px-5 py-3 font-mono text-[12px] tabular-nums">
+                    {dom.currentScore !== null
+                      ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
+                      : '—'}
+                  </td>
+                  <td className="px-5 py-3 text-primary">
+                    <ScoreSparkline
+                      scores={(dom.scoreTrend ?? []).map((p) => p.score)}
+                    />
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <Link
+                      href={`/dashboard/domains/${dom.id}`}
+                      className={getButtonClassName('secondary', 'sm')}
+                    >
+                      <span>{dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}</span>
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
       {/* Recent Scans Preview */}
       <Card className="p-0 overflow-hidden">
@@ -415,6 +631,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
 export default function DashboardOverviewPage() {
   const user = useCurrentUser();
   return (
-    <DashboardOverviewContent userId={user.id} />
+    <Suspense fallback={null}>
+      <DashboardOverviewContent userId={user.id} />
+    </Suspense>
   );
 }

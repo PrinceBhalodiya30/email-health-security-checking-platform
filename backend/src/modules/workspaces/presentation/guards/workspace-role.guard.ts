@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   ForbiddenException,
@@ -12,6 +13,9 @@ import {
   WorkspaceAccessService,
   WorkspaceRole,
 } from '../../application/workspace-access.service';
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const WORKSPACE_ROLES_KEY = 'workspace_roles';
 
@@ -47,8 +51,12 @@ export class WorkspaceRoleGuard implements CanActivate {
       WORKSPACE_ROLES_KEY,
       [context.getHandler(), context.getClass()],
     );
+    // Fail closed: applying this guard without @RequireWorkspaceRole(...) is a
+    // programming error and must never silently grant access.
     if (!requiredRoles || requiredRoles.length === 0) {
-      return true;
+      throw new ForbiddenException(
+        'Workspace role requirements are not configured for this route.',
+      );
     }
 
     const req = context.switchToHttp().getRequest<{
@@ -76,6 +84,9 @@ export class WorkspaceRoleGuard implements CanActivate {
 
     if (!workspaceId) {
       throw new ForbiddenException('No active workspace selected.');
+    }
+    if (!UUID_RE.test(workspaceId)) {
+      throw new BadRequestException('Invalid workspace id.');
     }
 
     const membership = await this.workspaceAccess.assertMembership(

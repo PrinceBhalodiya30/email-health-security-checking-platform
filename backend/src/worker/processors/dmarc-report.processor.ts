@@ -8,6 +8,7 @@ import {
 import {
   ProcessDmarcReportPayload,
   PurgeExpiredDmarcReportsPayload,
+  RecoverStuckDmarcImportsPayload,
 } from '../../infrastructure/queue/queue.types';
 import { DmarcService } from '../../modules/dmarc/application/dmarc.service';
 
@@ -20,8 +21,35 @@ export class DmarcReportProcessor extends WorkerHost {
   }
 
   async process(
-    job: Job<ProcessDmarcReportPayload | PurgeExpiredDmarcReportsPayload>,
-  ): Promise<{ outcome: string; deletedCount?: number }> {
+    job: Job<
+      | ProcessDmarcReportPayload
+      | PurgeExpiredDmarcReportsPayload
+      | RecoverStuckDmarcImportsPayload
+    >,
+  ): Promise<{
+    outcome: string;
+    deletedCount?: number;
+    requeued?: number;
+    expired?: number;
+  }> {
+    if (job.name === DMARC_REPORT_JOBS.RECOVER_STUCK_IMPORTS) {
+      const data = job.data as RecoverStuckDmarcImportsPayload;
+      if (
+        !data?.batchSize ||
+        !data.minAgeMinutes ||
+        !data.maxAgeHours ||
+        !data.correlationId ||
+        !data.idempotencyKey
+      ) {
+        throw new UnrecoverableError('DMARC recovery job payload is invalid.');
+      }
+      const result = await this.dmarcService.recoverStuckImports({
+        batchSize: data.batchSize,
+        minAgeMinutes: data.minAgeMinutes,
+        maxAgeHours: data.maxAgeHours,
+      });
+      return { outcome: 'RECOVERED', ...result };
+    }
     if (job.name === DMARC_REPORT_JOBS.PURGE_EXPIRED) {
       const data = job.data as PurgeExpiredDmarcReportsPayload;
       if (!data?.batchSize || !data.correlationId || !data.idempotencyKey) {

@@ -12,6 +12,8 @@ import {
   PUBLIC_SCANS_QUEUE,
   DMARC_REPORT_JOBS,
   DMARC_REPORTS_QUEUE,
+  RETENTION_JOBS,
+  RETENTION_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
 import {
   CleanupExpiredScansPayload,
@@ -21,6 +23,8 @@ import {
   VerificationRecheckPayload,
   SendWeeklySummaryPayload,
   PurgeExpiredDmarcReportsPayload,
+  RecoverStuckDmarcImportsPayload,
+  RetentionPurgePayload,
 } from '../../infrastructure/queue/queue.types';
 import { RedisService } from '../../infrastructure/redis/redis.service';
 
@@ -39,6 +43,8 @@ export const WEEKLY_SUMMARY_SCHEDULER_ID = 'weekly-summary-scheduler';
 export const NOTIFICATION_RECOVERY_SCHEDULER_ID =
   'notification-recovery-scheduler';
 export const DMARC_PURGE_SCHEDULER_ID = 'dmarc-purge-scheduler';
+export const DMARC_RECOVERY_SCHEDULER_ID = 'dmarc-recovery-scheduler';
+export const RETENTION_PURGE_SCHEDULER_ID = 'retention-purge-scheduler';
 
 /**
  * Worker-only recurring job scheduler.
@@ -63,6 +69,9 @@ export class RecurringJobsScheduler implements OnModuleInit {
     @Optional()
     @InjectQueue(DMARC_REPORTS_QUEUE)
     private readonly dmarcReportsQueue?: Queue,
+    @Optional()
+    @InjectQueue(RETENTION_QUEUE)
+    private readonly retentionQueue?: Queue,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -186,6 +195,23 @@ export class RecurringJobsScheduler implements OnModuleInit {
           data: purgePayload,
         },
       );
+
+      const dmarcRecoveryPayload: RecoverStuckDmarcImportsPayload = {
+        correlationId: 'scheduled-dmarc-recovery',
+        idempotencyKey: DMARC_RECOVERY_SCHEDULER_ID,
+        requestedAt: new Date().toISOString(),
+        batchSize: 100,
+        minAgeMinutes: 10,
+        maxAgeHours: 6,
+      };
+      await this.dmarcReportsQueue.upsertJobScheduler(
+        DMARC_RECOVERY_SCHEDULER_ID,
+        { every: 5 * 60 * 1_000 },
+        {
+          name: DMARC_REPORT_JOBS.RECOVER_STUCK_IMPORTS,
+          data: dmarcRecoveryPayload,
+        },
+      );
     }
 
     if (this.notificationsQueue) {
@@ -216,6 +242,23 @@ export class RecurringJobsScheduler implements OnModuleInit {
             idempotencyKey: NOTIFICATION_RECOVERY_SCHEDULER_ID,
             requestedAt: new Date().toISOString(),
           },
+        },
+      );
+    }
+
+    if (this.retentionQueue) {
+      const retentionPayload: RetentionPurgePayload = {
+        correlationId: 'scheduled-retention-purge',
+        idempotencyKey: RETENTION_PURGE_SCHEDULER_ID,
+        requestedAt: new Date().toISOString(),
+        batchSize: 500,
+      };
+      await this.retentionQueue.upsertJobScheduler(
+        RETENTION_PURGE_SCHEDULER_ID,
+        { every: 24 * 60 * 60 * 1_000 },
+        {
+          name: RETENTION_JOBS.PURGE,
+          data: retentionPayload,
         },
       );
     }

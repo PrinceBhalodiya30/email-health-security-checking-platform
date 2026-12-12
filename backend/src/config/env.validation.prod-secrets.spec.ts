@@ -63,6 +63,7 @@ describe('Item 5: Production default secret validation', () => {
       APP_PUBLIC_URL: 'https://app.example.com',
       API_PUBLIC_URL: 'https://api.example.com',
       CORS_ORIGINS: 'https://app.example.com',
+      ARTIFACT_STORAGE_DIR: '/data/artifacts',
     });
 
     expect(result.NODE_ENV).toBe(NodeEnvironment.Production);
@@ -103,6 +104,7 @@ describe('Production deployment settings', () => {
     APP_PUBLIC_URL: 'https://app.example.com',
     API_PUBLIC_URL: 'https://api.example.com',
     CORS_ORIGINS: 'https://app.example.com',
+    ARTIFACT_STORAGE_DIR: '/data/artifacts',
   };
 
   afterEach(() => {
@@ -126,7 +128,24 @@ describe('Production deployment settings', () => {
     expect(message).toContain('NOTIFICATION_WEBHOOK_ENCRYPTION_KEY');
     expect(message).toContain('APP_PUBLIC_URL');
     expect(message).toContain('CORS_ORIGINS');
+    expect(message).toContain('ARTIFACT_STORAGE_DIR');
     expect(message).not.toContain('x'.repeat(40));
+  });
+
+  it('requires one absolute shared ARTIFACT_STORAGE_DIR so the API and worker see the same DMARC files', () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const without: Record<string, unknown> = { ...validProd };
+    delete without.ARTIFACT_STORAGE_DIR;
+    expect(() => validateEnv(without)).toThrow(/ARTIFACT_STORAGE_DIR/);
+    expect(() =>
+      validateEnv({ ...validProd, ARTIFACT_STORAGE_DIR: './storage' }),
+    ).toThrow(/ARTIFACT_STORAGE_DIR/);
+    expect(() =>
+      validateEnv({
+        ...validProd,
+        ARTIFACT_STORAGE_DIR: 'D:\\data\\artifacts',
+      }),
+    ).not.toThrow();
   });
 
   it('accepts an explicit TRUST_PROXY=false but rejects it being unset', () => {

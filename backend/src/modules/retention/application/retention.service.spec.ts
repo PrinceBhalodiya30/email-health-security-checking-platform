@@ -1,0 +1,181 @@
+import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { PROTECTED_AUDIT_ACTIONS, RetentionService } from './retention.service';
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = new Date('2026-12-12T00:00:00.000Z');
+
+type Model = {
+  findMany: jest.Mock;
+  deleteMany: jest.Mock;
+  updateMany: jest.Mock;
+};
+
+function model(pages: number[] = []): Model {
+  // pages = successive findMany result sizes; afterwards empty.
+  const findMany = jest.fn();
+  pages.forEach((size, index) =>
+    findMany.mockResolvedValueOnce(
+      Array.from({ length: size }, (_, i) => ({ id: `r${index}-${i}` })),
+    ),
+  );
+  findMany.mockResolvedValue([]);
+  return {
+    findMany,
+    deleteMany: jest.fn((args: { where: { id: { in: string[] } } }) =>
+      Promise.resolve({ count: args.where.id.in.length }),
+    ),
+    updateMany: jest.fn((args: { where: { id: { in: string[] } } }) =>
+      Promise.resolve({ count: args.where.id.in.length }),
+    ),
+  };
+}
+
+interface FindArgs {
+  take: number;
+  where: Record<string, unknown> & { OR?: unknown[] };
+}
+function firstFind(m: Model): FindArgs {
+  return (m.findMany.mock.calls as unknown[][])[0][0] as FindArgs;
+}
+
+function build(
+  env: Record<string, number> = {},
+  overrides: Partial<Record<string, Model>> = {},
+) {
+  const tables = [
+    'sessions',
+    'magic_link_tokens',
+    'blocklist_cache',
+    'rdap_cache',
+    'workspace_invitations',
+    'email_headers',
+    'notification_logs',
+    'monitoring_history',
+    'scan_recheck_results',
+    'audit_logs',
+  ];
+  const prisma: Record<string, Model> = {};
+  for (const t of tables) prisma[t] = overrides[t] ?? model();
+  const config = {
+    get: (key: string, fallback?: unknown) => env[key] ?? fallback,
+  } as unknown as ConfigService;
+  const service = new RetentionService(
+    prisma as unknown as PrismaService,
+    config,
+  );
+  return { service, prisma };
+}
+
+describe('RetentionService', () => {
+  it('deletes in batches until a short page, never exceeding the batch size', async () => {
+    const sessions = model([3, 3, 1]);
+    const { service } = build({ RETENTION_PURGE_BATCH_SIZE: 3 }, { sessions });
+    const counts = await service.purge(NOW);
+
+    expect(counts.sessions).toBe(7);
+    expect(sessions.findMany).toHaveBeenCalledTimes(3);
+    for (const call of sessions.findMany.mock.calls) {
+      expect((call as FindArgs[])[0].take).toBe(3);
+    }
+    expect(sessions.deleteMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops after the batch cap so one run cannot loop forever', async () => {
+    const sessions = model();
+    sessions.findMany.mockResolvedValue([{ id: 'x' }]);
+    const { service } = build({ RETENTION_PURGE_BATCH_SIZE: 1 }, { sessions });
+    await service.purge(NOW);
+    expect(sessions.findMany).toHaveBeenCalledTimes(200);
+  });
+
+  it('uses the payload batch size as a ceiling over the env value', () => {
+    const { service } = build({ RETENTION_PURGE_BATCH_SIZE: 1000 });
+    expect(service.getSettings(200).batchSize).toBe(200);
+    expect(service.getSettings(5000).batchSize).toBe(1000);
+  });
+
+  it('applies the configured cut-off dates per table', async () => {
+    const { service, prisma } = build();
+    await service.purge(NOW);
+
+    const where = (t: string) => firstFind(prisma[t]).where;
+    const sessionsCutoff = new Date(NOW.getTime() - 30 * DAY);
+    expect(where('sessions').OR).toEqual([
+      { expires_at: { lt: sessionsCutoff } },
+      { revoked_at: { lt: sessionsCutoff } },
+    ]);
+    const magicCutoff = new Date(NOW.getTime() - 1 * DAY);
+    expect(where('magic_link_tokens').OR).toEqual([
+      { used_at: { lt: magicCutoff } },
+      { expires_at: { lt: magicCutoff } },
+    ]);
+    expect(where('blocklist_cache')).toEqual({ expires_at: { lt: NOW } });
+    expect(where('rdap_cache')).toEqual({ expires_at: { lt: NOW } });
+    expect(where('notification_logs')).toEqual({
+      created_at: { lt: new Date(NOW.getTime() - 180 * DAY) },
+    });
+    expect(where('monitoring_history')).toEqual({
+      created_at: { lt: new Date(NOW.getTime() - 400 * DAY) },
+    });
+    expect(where('scan_recheck_results')).toEqual({
+      checked_at: { lt: new Date(NOW.getTime() - 400 * DAY) },
+    });
+    const inviteCutoff = new Date(NOW.getTime() - 30 * DAY);
+    expect(where('workspace_invitations').OR).toEqual([
+      {
+        status: { in: ['ACCEPTED', 'REVOKED', 'EXPIRED'] },
+        updated_at: { lt: inviteCutoff },
+      },
+      { expires_at: { lt: inviteCutoff } },
+    ]);
+  });
+
+  it('blanks raw test-email content instead of deleting the row', async () => {
+    const emailHeaders = model([2]);
+    const { service } = build({}, { email_headers: emailHeaders });
+    const counts = await service.purge(NOW);
+
+    expect(counts.email_headers_raw).toBe(2);
+    expect(emailHeaders.deleteMany).not.toHaveBeenCalled();
+    expect(emailHeaders.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['r0-0', 'r0-1'] } },
+      data: { raw: null, raw_purged_at: NOW },
+    });
+    const filter = firstFind(emailHeaders).where;
+    expect(filter).toMatchObject({ raw: { not: null }, raw_purged_at: null });
+  });
+
+  it('does not touch audit_logs unless a max age is configured', async () => {
+    const { service, prisma } = build();
+    const counts = await service.purge(NOW);
+    expect(prisma.audit_logs.findMany).not.toHaveBeenCalled();
+    expect(counts.audit_logs).toBeUndefined();
+  });
+
+  it('never purges share-link revocation audit rows when audit purging is on', async () => {
+    const audit = model([2]);
+    const { service } = build(
+      { RETENTION_AUDIT_LOGS_DAYS: 730 },
+      {
+        audit_logs: audit,
+      },
+    );
+    const counts = await service.purge(NOW);
+
+    expect(counts.audit_logs).toBe(2);
+    const where = firstFind(audit).where;
+    expect(where).toEqual({
+      created_at: { lt: new Date(NOW.getTime() - 730 * DAY) },
+      action: { notIn: ['scan.share_links_revoked'] },
+    });
+    expect(PROTECTED_AUDIT_ACTIONS).toContain('scan.share_links_revoked');
+  });
+
+  it('is idempotent: a second run with nothing left deletes nothing', async () => {
+    const { service, prisma } = build();
+    const counts = await service.purge(NOW);
+    expect(Object.values(counts).every((c) => c === 0)).toBe(true);
+    expect(prisma.sessions.deleteMany).not.toHaveBeenCalled();
+  });
+});

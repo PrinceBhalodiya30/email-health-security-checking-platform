@@ -44,6 +44,12 @@ export class NotificationsController {
     return this.notificationsService.listAlerts(ctx.userId, query);
   }
 
+  @Get('alerts/unread-count')
+  @ApiOperation({ summary: 'Count unread (OPEN) alerts for the sidebar badge' })
+  async getUnreadCount(@CurrentUser() ctx: AuthenticatedContext) {
+    return this.notificationsService.getUnreadCount(ctx.userId);
+  }
+
   @Post('alerts/mark-all-read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark all unread alerts as read' })

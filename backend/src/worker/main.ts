@@ -49,7 +49,11 @@ async function bootstrap(): Promise<void> {
     // hangs, exit anyway: BullMQ's stalled-job check re-queues the job, whereas a
     // half-closed worker would keep its lock and leave the scan stuck in QUEUED.
     const forceExit = setTimeout(() => {
-      logger.error('Graceful shutdown timed out; forcing exit', undefined, 'WorkerBootstrap');
+      logger.error(
+        'Graceful shutdown timed out; forcing exit',
+        undefined,
+        'WorkerBootstrap',
+      );
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS);
     forceExit.unref();

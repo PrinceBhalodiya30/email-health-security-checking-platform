@@ -361,7 +361,15 @@ export class MtaStsChecker implements DomainChecker {
         severity: 'LOW',
         observedValue: `${dnsTxt} (mode=${policy.mode})`,
         expectedCondition: 'Valid MTA-STS policy in enforce mode',
-        evidence: { dnsTxt, policyUrl, policy, policyFetched: true },
+        evidence: {
+          dnsTxt,
+          policyUrl,
+          policy,
+          policyFetched: true,
+          // Scoring reads this flag (not the explanation text) so a recheck
+          // rebuilt from stored evidence scores identically.
+          mxMismatch: mismatchedMxHosts.length > 0,
+        },
         source: 'mta-sts-https',
         observedAt,
         explanation,

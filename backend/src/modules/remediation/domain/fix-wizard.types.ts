@@ -34,6 +34,8 @@ export interface FixPlanStepDomain {
   recommendedValue?: string | null;
   ttl?: string | null;
   copyValue?: string | null;
+  /** Provider-specific steps for adding this record (see dns-provider-guides). */
+  providerInstructions?: string[];
   userConfirmedAt: Date | null;
   verifiedResolvedAt: Date | null;
   verificationScanId: string | null;

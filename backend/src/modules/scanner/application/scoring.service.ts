@@ -10,7 +10,35 @@ import {
   ScanGrade,
 } from '../domain/scanner.types';
 
-export const CURRENT_SCORING_RULES_VERSION = 'v1.1.1';
+/**
+ * Rules history:
+ *  - v1.0.0  legacy flat scoring.
+ *  - v1.1.x  outcome-specific scoring (DMARC p=none cap 79, missing DMARC cap 59).
+ *  - v1.2.0  DMARC pct partial enforcement (partial credit + cap 89), DKIM
+ *            "could not be verified" cap 89, DMARC-failure cap lowered to 49 so
+ *            the capped grade is F by gradeForScore() without an override.
+ * Stored scans keep the rules version they were produced with; rechecks of
+ * those scans are re-scored with that same version (see rulesAtLeast).
+ */
+export const CURRENT_SCORING_RULES_VERSION = 'v1.2.0';
+export const DKIM_UNVERIFIED_SCORE_CAP = 89;
+export const DMARC_MISSING_SCORE_CAP = 49;
+export const DMARC_PARTIAL_ENFORCEMENT_SCORE_CAP = 89;
+export const DMARC_MONITORING_SCORE_CAP = 79;
+const LEGACY_DMARC_FAIL_SCORE_CAP = 59;
+
+/** True when `version` (vMAJOR.MINOR.PATCH) is at least major.minor. */
+export function rulesAtLeast(
+  version: string,
+  major: number,
+  minor: number,
+): boolean {
+  const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!match) return false;
+  const maj = Number(match[1]);
+  const min = Number(match[2]);
+  return maj > major || (maj === major && min >= minor);
+}
 
 export function resolveScoringRulesVersion(configuredVersion?: string): string {
   return !configuredVersion || configuredVersion === 'v1.1.0'
@@ -128,6 +156,9 @@ const CORE_CHECK_TYPES = new Set<ScannerCheckType>(['MX', 'SPF', 'DMARC']);
 const NON_BLOCKING_PARTIAL_CHECKS = new Set<ScannerCheckType>([
   'DKIM',
   'DOMAIN_EXPIRY',
+  // Depends on crt.sh (third-party, frequently slow); its outage must not turn
+  // every scan PARTIAL. It is still listed in the scan limitations.
+  'FORGOTTEN_SERVICES',
 ]);
 const MX_DEPENDENT_CHECKS = new Set<ScannerCheckType>([
   'MTA_STS',
@@ -180,6 +211,11 @@ function getRecordPolicyMode(evidence: Record<string, unknown>): string | null {
   return null;
 }
 
+function readPct(evidence: Record<string, unknown> | undefined): number {
+  const pct = evidence?.pct;
+  return typeof pct === 'number' && pct >= 0 && pct <= 100 ? pct : 100;
+}
+
 function evaluateMtaStsWarning(
   result: CheckerResult,
   maxScore: number,
@@ -199,6 +235,7 @@ function evaluateMtaStsWarning(
   if (
     rec === 'FIX_MTA_STS_POLICY_HOST' ||
     evidence.policyFetched === false ||
+    evidence.mxMismatch === true ||
     result.explanation.includes('different mail servers')
   ) {
     return {
@@ -323,6 +360,20 @@ function evaluateV1_1OutcomeScore(
             'DMARC record not found — no points awarded for this check.',
         };
       }
+      if (
+        result.recommendationCode === 'RAISE_DMARC_PCT' ||
+        result.evidence?.partialEnforcement === true
+      ) {
+        // Enforcing policy applied to only pct% of mail: between p=none (half
+        // credit) and full enforcement, scaled linearly by pct.
+        const pct = readPct(result.evidence);
+        return {
+          includedInScore: true,
+          score: Math.round(weight.maxScore * (0.5 + 0.5 * (pct / 100))),
+          maxScore: weight.maxScore,
+          scoreReason: `DMARC enforces its policy on only ${pct}% of mail (pct=${pct}) — partial points awarded; raise pct to 100 for full points.`,
+        };
+      }
       return {
         includedInScore: true,
         score: Math.round(weight.maxScore * weight.warnRatio),
@@ -355,6 +406,17 @@ function evaluateV1_1OutcomeScore(
         scoreReason:
           'Partial configuration or warning detected — partial points awarded.',
       };
+  }
+}
+
+function describeDmarcFailure(dmarc: CheckerResult): string {
+  switch (dmarc.recommendationCode) {
+    case 'DEDUPLICATE_DMARC_RECORD':
+      return 'multiple DMARC records are published, so receivers ignore DMARC entirely — anyone can spoof this domain';
+    case 'FIX_DMARC_SYNTAX':
+      return 'the published DMARC record is malformed (missing or invalid p= policy), so receivers ignore it — anyone can spoof this domain';
+    default:
+      return 'no DMARC record is published — anyone can spoof this domain';
   }
 }
 
@@ -392,6 +454,8 @@ export class ScoringService {
       (mxResult.logicalStatus === 'FAIL' || mxResult.evidence?.nullMx === true);
     const isIntentionalNoEmailDomain =
       mxResult?.evidence?.intentionalNoEmailDomain === true;
+    const isNullMxEvidence =
+      mxResult?.evidence?.nullMx === true || isIntentionalNoEmailDomain;
     const allCoreFourErrored = ['MX', 'SPF', 'DKIM', 'DMARC'].every(
       (type) =>
         results.find((r) => r.checkType === type)?.logicalStatus === 'ERROR',
@@ -466,32 +530,86 @@ export class ScoringService {
           : null;
       const effectiveDmarcPolicy = rawPolicy ?? tagsPolicy;
 
+      const capsV12 = rulesAtLeast(effectiveRulesVersion, 1, 2);
+      const capTo = (cap: number): void => {
+        if (scoreTotal !== null && scoreTotal > cap) {
+          scoreTotal = cap;
+        }
+      };
+
       if (dmarcResult?.logicalStatus === 'FAIL') {
-        if (scoreTotal > 59) {
-          scoreTotal = 59;
+        const failReason = describeDmarcFailure(dmarcResult);
+        if (capsV12) {
+          // 49 so that gradeForScore() itself yields F: the stored grade and
+          // the stored score always agree.
+          capTo(DMARC_MISSING_SCORE_CAP);
+          grade = gradeForScore(scoreTotal);
+          limitations.push(
+            `Score capped at ${DMARC_MISSING_SCORE_CAP} (Grade F) because ${failReason}.`,
+          );
+        } else {
+          // Rules before v1.2.0 forced grade F on a score capped at 59 (which
+          // gradeForScore() would call E). Kept so stored scans re-score as
+          // they were originally reported.
+          capTo(LEGACY_DMARC_FAIL_SCORE_CAP);
+          grade = 'F';
+          limitations.push(
+            `Score capped at ${LEGACY_DMARC_FAIL_SCORE_CAP} (Grade F) because ${failReason}.`,
+          );
         }
-        grade = 'F';
-        limitations.push(
-          'Score capped at 59 (Grade F) because no DMARC record is published — anyone can spoof this domain.',
-        );
-      } else if (
-        dmarcResult?.logicalStatus === 'ERROR' ||
-        dmarcResult?.logicalStatus === 'NOT_ASSESSED'
-      ) {
-        if (scoreTotal > 59) {
-          scoreTotal = 59;
+      } else if (dmarcResult?.logicalStatus === 'NOT_ASSESSED') {
+        // (An ERROR DMARC result never reaches here: it is a core error, so the
+        // overall score is already withheld above.)
+        if (capsV12) {
+          capTo(DMARC_MISSING_SCORE_CAP);
+          grade = gradeForScore(scoreTotal);
+        } else {
+          capTo(LEGACY_DMARC_FAIL_SCORE_CAP);
+          grade = 'F';
         }
-        grade = 'F';
         limitations.push(
-          'Score is conservatively capped at 59 (Grade F) because DMARC could not be determined. The result is UNKNOWN/ERROR, not proof that no DMARC record exists.',
+          `Score is conservatively capped at ${capsV12 ? DMARC_MISSING_SCORE_CAP : LEGACY_DMARC_FAIL_SCORE_CAP} (Grade F) because DMARC could not be determined. The result is UNKNOWN, not proof that no DMARC record exists.`,
         );
       } else if (effectiveDmarcPolicy === 'none') {
-        if (scoreTotal > 79) {
-          scoreTotal = 79;
-        }
+        capTo(DMARC_MONITORING_SCORE_CAP);
         grade = gradeForScore(scoreTotal);
         limitations.push(
-          'Score capped at 79 (Grade C) because DMARC policy is p=none (monitoring only) — unauthorized senders are not blocked yet.',
+          `Score capped at ${DMARC_MONITORING_SCORE_CAP} (Grade C) because DMARC policy is p=none (monitoring only) — unauthorized senders are not blocked yet.`,
+        );
+      } else if (
+        capsV12 &&
+        dmarcResult?.evidence?.partialEnforcement === true &&
+        scoreTotal > DMARC_PARTIAL_ENFORCEMENT_SCORE_CAP
+      ) {
+        const pct = readPct(dmarcResult.evidence);
+        capTo(DMARC_PARTIAL_ENFORCEMENT_SCORE_CAP);
+        grade = gradeForScore(scoreTotal);
+        limitations.push(
+          `Score capped at ${DMARC_PARTIAL_ENFORCEMENT_SCORE_CAP} (Grade B) because DMARC enforcement applies to only ${pct}% of mail (pct=${pct}) — raise pct to 100.`,
+        );
+      }
+
+      // DKIM selectors cannot be enumerated over DNS, so "not found" is reported
+      // as NOT_ASSESSED (never FAIL). NOT_ASSESSED is excluded from the score
+      // denominator, which would let a domain with unverifiable DKIM score the
+      // same as one with perfect DKIM. Cap the overall score at 89 (max Grade B)
+      // until the owner verifies a selector. Not applied to intentional
+      // no-email domains (null MX), which legitimately publish no DKIM.
+      const dkimResult = results.find((r) => r.checkType === 'DKIM');
+      const dkimUnverified =
+        dkimResult?.logicalStatus === 'NOT_ASSESSED' ||
+        dkimResult?.logicalStatus === 'ERROR';
+      if (
+        capsV12 &&
+        dkimUnverified &&
+        !isNullMxEvidence &&
+        scoreTotal !== null &&
+        scoreTotal > DKIM_UNVERIFIED_SCORE_CAP
+      ) {
+        capTo(DKIM_UNVERIFIED_SCORE_CAP);
+        grade = gradeForScore(scoreTotal);
+        limitations.push(
+          `Score capped at ${DKIM_UNVERIFIED_SCORE_CAP} (Grade B) because DKIM could not be verified — DNS cannot list DKIM selectors, so we cannot confirm your mail is signed. Test your DKIM selector to confirm and lift this cap.`,
         );
       }
     }
@@ -616,6 +734,12 @@ export class ScoringService {
       if (!legacyRules) {
         if (result.logicalStatus === 'INFO') {
           scoreReason = 'Informational check — not included in the score.';
+        } else if (
+          result.logicalStatus === 'NOT_ASSESSED' &&
+          result.checkType === 'DKIM' &&
+          rulesAtLeast(rulesVersion, 1, 2)
+        ) {
+          scoreReason = `DKIM could not be verified (not a failure) and is excluded from the score denominator; the overall score is capped at ${DKIM_UNVERIFIED_SCORE_CAP} until a DKIM selector is verified.`;
         } else if (result.logicalStatus === 'NOT_ASSESSED') {
           scoreReason =
             'Check was not assessed and is excluded from the score denominator.';

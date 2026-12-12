@@ -7,8 +7,10 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  ParseIntPipe,
   Patch,
   Post,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -17,7 +19,10 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
-import { AuthGuard, CurrentUser } from '../../auth/presentation/guards/auth.guard';
+import {
+  AuthGuard,
+  CurrentUser,
+} from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import {
   DmarcService,
@@ -109,6 +114,26 @@ export class DmarcController {
     @CurrentUser() ctx: AuthenticatedContext,
   ) {
     return this.dmarcService.getReadiness(domainId, ctx.userId);
+  }
+
+  @Get('stats')
+  @ApiOperation({ summary: 'Domain-level DMARC pass statistics' })
+  getStats(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Query('days', new ParseIntPipe({ optional: true })) days?: number,
+  ) {
+    return this.dmarcService.getStats(domainId, ctx.userId, days);
+  }
+
+  @Get('timeseries')
+  @ApiOperation({ summary: 'Daily DMARC volume and pass-rate time series' })
+  getTimeSeries(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Query('days', new ParseIntPipe({ optional: true })) days?: number,
+  ) {
+    return this.dmarcService.getTimeSeries(domainId, ctx.userId, days);
   }
 
   @Get('setup')

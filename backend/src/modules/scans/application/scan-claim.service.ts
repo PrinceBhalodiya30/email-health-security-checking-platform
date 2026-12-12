@@ -5,7 +5,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -51,7 +50,8 @@ export class ScanClaimService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly recommendationEngine: BasicRecommendationEngine,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 

@@ -88,6 +88,9 @@ export interface UploadedReportFile {
   buffer: Buffer;
 }
 
+/** Readiness only considers sender traffic from reports ending within this window. */
+export const DMARC_READINESS_RECENT_DAYS = 30;
+
 @Injectable()
 export class DmarcService {
   private readonly logger = new Logger(DmarcService.name);
@@ -103,7 +106,8 @@ export class DmarcService {
     private readonly dnsResolver: DnsResolver,
     @Optional()
     private readonly configService?: ConfigService,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 
@@ -405,42 +409,227 @@ export class DmarcService {
       content: file.buffer,
       contentType: file.mimetype || 'application/octet-stream',
     });
-    const created = await this.prisma.dmarc_report_imports.create({
-      data: {
-        id,
-        domain_id: domainId,
-        user_id: userId,
-        source,
-        original_name: file.originalname.slice(0, 255),
-        mime_type: file.mimetype || 'application/octet-stream',
-        size_bytes: BigInt(metadata.sizeBytes),
-        sha256,
-        storage_key: metadata.storageKey,
-        status: 'QUEUED',
-      },
-    });
-    await this.queue.add(
-      DMARC_REPORT_JOBS.PROCESS_IMPORT,
-      {
-        correlationId: randomUUID(),
-        idempotencyKey: `dmarc-import:${created.id}`,
-        requestedAt: new Date().toISOString(),
+    let created: { id: string; received_at: Date };
+    try {
+      created = await this.prisma.dmarc_report_imports.create({
+        data: {
+          id,
+          domain_id: domainId,
+          user_id: userId,
+          source,
+          original_name: file.originalname.slice(0, 255),
+          mime_type: file.mimetype || 'application/octet-stream',
+          size_bytes: BigInt(metadata.sizeBytes),
+          sha256,
+          storage_key: metadata.storageKey,
+          status: 'QUEUED',
+        },
+      });
+    } catch (error) {
+      // The object was written before the row; never leave it orphaned.
+      await this.storage
+        .deleteObject(metadata.storageKey)
+        .catch((cleanupError: unknown) =>
+          this.logger.warn(
+            `Could not remove orphaned DMARC upload (${cleanupError instanceof Error ? cleanupError.message : 'unknown error'})`,
+          ),
+        );
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        // Concurrent upload of the same file for this domain won the race.
+        const winner = await this.prisma.dmarc_report_imports.findFirst({
+          where: { domain_id: domainId, sha256 },
+          select: { id: true, received_at: true },
+        });
+        return {
+          importId: winner?.id ?? null,
+          status: 'DUPLICATE',
+          duplicate: true,
+          receivedAt: winner?.received_at ?? null,
+        };
+      }
+      throw error;
+    }
+    try {
+      await this.enqueueImport({
         importId: created.id,
         domainId,
         userId,
-      },
-      {
-        jobId: `dmarc-import-${created.id}`,
-        removeOnComplete: { count: 500 },
-        removeOnFail: { count: 1000 },
-      },
-    );
+      });
+    } catch (error) {
+      // The import row is durable and QUEUED; the recovery sweep re-enqueues
+      // it, so a queue outage must not turn a stored upload into a 500.
+      this.logger.warn(
+        `DMARC import ${created.id} stored but not enqueued; recovery sweep will retry (${error instanceof Error ? error.message : 'unknown error'})`,
+      );
+    }
     return {
       importId: created.id,
       status: 'QUEUED',
       duplicate: false,
       receivedAt: created.received_at,
     };
+  }
+
+  /**
+   * Adds the processing job for an import. The jobId is deterministic, so a
+   * duplicate add is a no-op. `replaceFinished` (used by the recovery sweep)
+   * first removes a retained completed/failed job with the same id, because
+   * BullMQ silently ignores an add whose id is still stored in Redis.
+   * Bounded so a Redis outage fails fast instead of hanging the caller.
+   */
+  private async enqueueImport(
+    input: { importId: string; domainId: string; userId: string },
+    options: { replaceFinished?: boolean; timeoutMs?: number } = {},
+  ): Promise<'ENQUEUED' | 'ALREADY_QUEUED'> {
+    const jobId = `dmarc-import-${input.importId}`;
+    const timeoutMs = options.timeoutMs ?? 5_000;
+    let timer: NodeJS.Timeout | undefined;
+    const work = async (): Promise<'ENQUEUED' | 'ALREADY_QUEUED'> => {
+      if (options.replaceFinished) {
+        const existing = await this.queue.getJob(jobId);
+        if (existing) {
+          const state = await existing.getState();
+          if (state === 'completed' || state === 'failed') {
+            await existing.remove();
+          } else {
+            return 'ALREADY_QUEUED';
+          }
+        }
+      }
+      await this.queue.add(
+        DMARC_REPORT_JOBS.PROCESS_IMPORT,
+        {
+          correlationId: randomUUID(),
+          idempotencyKey: `dmarc-import:${input.importId}`,
+          requestedAt: new Date().toISOString(),
+          importId: input.importId,
+          domainId: input.domainId,
+          userId: input.userId,
+        },
+        {
+          jobId,
+          removeOnComplete: { count: 500 },
+          removeOnFail: { count: 1000 },
+        },
+      );
+      return 'ENQUEUED';
+    };
+    try {
+      return await Promise.race([
+        work(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Queue unavailable (enqueue timed out)')),
+            timeoutMs,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Recovery sweep (worker, every 5 min). Imports left QUEUED/RECEIVED (Redis
+   * was down or the process died between insert and enqueue) or PROCESSING (the
+   * worker died mid-import) for longer than `minAgeMinutes` are re-enqueued.
+   * Imports older than `maxAgeHours` are marked FAILED/STUCK_TIMEOUT so they
+   * never stay pending forever. Safe to run concurrently: the jobId is
+   * deterministic and processImport is idempotent.
+   */
+  async recoverStuckImports(input: {
+    batchSize: number;
+    minAgeMinutes: number;
+    maxAgeHours: number;
+  }): Promise<{ requeued: number; expired: number; failedToEnqueue: number }> {
+    const now = Date.now();
+    const minCutoff = new Date(now - input.minAgeMinutes * 60_000);
+    const maxCutoff = new Date(now - input.maxAgeHours * 3_600_000);
+    const stuck = await this.prisma.dmarc_report_imports.findMany({
+      where: {
+        // Pending rows age from receipt; PROCESSING rows age from the moment a
+        // worker picked them up (falling back to receipt for rows that predate
+        // the column), so a slow but healthy import is not re-enqueued.
+        OR: [
+          {
+            status: { in: ['RECEIVED', 'QUEUED'] },
+            received_at: { lt: minCutoff },
+          },
+          {
+            status: 'PROCESSING',
+            OR: [
+              { processing_started_at: { lt: minCutoff } },
+              {
+                processing_started_at: null,
+                received_at: { lt: minCutoff },
+              },
+            ],
+          },
+        ],
+      },
+      orderBy: { received_at: 'asc' },
+      take: Math.max(1, Math.min(input.batchSize, 500)),
+      select: {
+        id: true,
+        domain_id: true,
+        user_id: true,
+        status: true,
+        received_at: true,
+        processing_started_at: true,
+      },
+    });
+    let requeued = 0;
+    let expired = 0;
+    let failedToEnqueue = 0;
+    for (const item of stuck) {
+      const pendingSince =
+        item.status === 'PROCESSING'
+          ? (item.processing_started_at ?? item.received_at)
+          : item.received_at;
+      if (pendingSince < maxCutoff) {
+        await this.prisma.dmarc_report_imports.update({
+          where: { id: item.id },
+          data: {
+            status: 'FAILED',
+            error_code: 'STUCK_TIMEOUT',
+            error_detail:
+              'The report was not processed in time. Upload it again to retry.',
+            processed_at: new Date(),
+          },
+        });
+        expired += 1;
+        continue;
+      }
+      try {
+        const outcome = await this.enqueueImport(
+          { importId: item.id, domainId: item.domain_id, userId: item.user_id },
+          { replaceFinished: true },
+        );
+        if (outcome === 'ENQUEUED') {
+          requeued += 1;
+          if (item.status !== 'QUEUED') {
+            await this.prisma.dmarc_report_imports.update({
+              where: { id: item.id },
+              data: { status: 'QUEUED', processing_started_at: null },
+            });
+          }
+        }
+      } catch (error) {
+        failedToEnqueue += 1;
+        this.logger.warn(
+          `DMARC recovery could not enqueue importId=${item.id} (${error instanceof Error ? error.message : 'unknown error'})`,
+        );
+      }
+    }
+    if (requeued + expired + failedToEnqueue > 0) {
+      this.logger.log(
+        `DMARC recovery sweep requeued=${requeued} expired=${expired} failedToEnqueue=${failedToEnqueue}`,
+      );
+    }
+    return { requeued, expired, failedToEnqueue };
   }
 
   async listImports(domainId: string, userId: string) {
@@ -513,7 +702,7 @@ export class DmarcService {
 
     await this.prisma.dmarc_report_imports.update({
       where: { id: importId },
-      data: { status: 'PROCESSING' },
+      data: { status: 'PROCESSING', processing_started_at: new Date() },
     });
     try {
       return await this.executeImportPipeline(importRow);
@@ -662,6 +851,105 @@ export class DmarcService {
   async getReadiness(domainId: string, userId: string) {
     await this.assertDomain(domainId, userId);
     return this.recalculateReadiness(domainId, { persistSnapshot: false });
+  }
+
+  private clampDays(days: number | undefined): number {
+    const value = Number.isFinite(days) ? Math.trunc(days as number) : 30;
+    return Math.min(Math.max(value, 1), 120);
+  }
+
+  /**
+   * Domain-level aggregate statistics over reports that ended in the last
+   * `days` days (default 30, max 120 = retention). Counts are in messages, not
+   * report rows. Read-only; any workspace member (incl. VIEWER) may call it.
+   */
+  async getStats(domainId: string, userId: string, days?: number) {
+    await this.assertDomain(domainId, userId);
+    const windowDays = this.clampDays(days);
+    const since = new Date(Date.now() - windowDays * 86_400_000);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        total: bigint | number | null;
+        passing: bigint | number | null;
+        spf_pass: bigint | number | null;
+        dkim_pass: bigint | number | null;
+        quarantined: bigint | number | null;
+        rejected: bigint | number | null;
+        reports: bigint | number | null;
+      }>
+    >(Prisma.sql`
+      SELECT
+        COALESCE(SUM(rec.message_count), 0) AS total,
+        COALESCE(SUM(rec.message_count) FILTER (WHERE rec.dmarc_pass), 0) AS passing,
+        COALESCE(SUM(rec.message_count) FILTER (WHERE rec.spf_result = 'PASS'), 0) AS spf_pass,
+        COALESCE(SUM(rec.message_count) FILTER (WHERE rec.dkim_result = 'PASS'), 0) AS dkim_pass,
+        COALESCE(SUM(rec.message_count) FILTER (WHERE rec.disposition = 'QUARANTINE'), 0) AS quarantined,
+        COALESCE(SUM(rec.message_count) FILTER (WHERE rec.disposition = 'REJECT'), 0) AS rejected,
+        COUNT(DISTINCT rep.id) AS reports
+      FROM dmarc_report_records rec
+      JOIN dmarc_reports rep ON rep.id = rec.report_id
+      WHERE rec.domain_id = ${domainId} AND rep.end_date >= ${since}
+    `);
+    const row = rows[0];
+    const total = Number(row?.total ?? 0);
+    const passing = Number(row?.passing ?? 0);
+    return {
+      windowDays,
+      since: since.toISOString(),
+      reports: Number(row?.reports ?? 0),
+      totalMessages: total,
+      dmarcPassMessages: passing,
+      dmarcFailMessages: total - passing,
+      // null (not 0) when there is no data: "no data" is not "0% passing".
+      dmarcPassRate:
+        total > 0 ? Math.round((passing / total) * 1000) / 10 : null,
+      spfPassMessages: Number(row?.spf_pass ?? 0),
+      dkimPassMessages: Number(row?.dkim_pass ?? 0),
+      quarantinedMessages: Number(row?.quarantined ?? 0),
+      rejectedMessages: Number(row?.rejected ?? 0),
+    };
+  }
+
+  /**
+   * Daily DMARC volume/pass series (UTC days, attributed to the report's begin
+   * date) for charts. Days without reports are omitted, not zero-filled.
+   */
+  async getTimeSeries(domainId: string, userId: string, days?: number) {
+    await this.assertDomain(domainId, userId);
+    const windowDays = this.clampDays(days);
+    const since = new Date(Date.now() - windowDays * 86_400_000);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        day: Date;
+        total: bigint | number | null;
+        passing: bigint | number | null;
+      }>
+    >(Prisma.sql`
+      SELECT
+        date_trunc('day', rep.begin_date AT TIME ZONE 'UTC') AS day,
+        COALESCE(SUM(rec.message_count), 0) AS total,
+        COALESCE(SUM(rec.message_count) FILTER (WHERE rec.dmarc_pass), 0) AS passing
+      FROM dmarc_report_records rec
+      JOIN dmarc_reports rep ON rep.id = rec.report_id
+      WHERE rec.domain_id = ${domainId} AND rep.end_date >= ${since}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `);
+    return {
+      windowDays,
+      points: rows.map((row) => {
+        const total = Number(row.total ?? 0);
+        const passing = Number(row.passing ?? 0);
+        return {
+          date: new Date(row.day).toISOString().slice(0, 10),
+          totalMessages: total,
+          dmarcPassMessages: passing,
+          dmarcFailMessages: total - passing,
+          dmarcPassRate:
+            total > 0 ? Math.round((passing / total) * 1000) / 10 : null,
+        };
+      }),
+    };
   }
 
   async getSetupHelper(domainId: string, userId: string) {
@@ -890,7 +1178,7 @@ export class DmarcService {
       select: { begin_date: true, end_date: true },
       orderBy: { begin_date: 'asc' },
     });
-    const senders = await this.prisma.dmarc_senders.findMany({
+    const allSenders = await this.prisma.dmarc_senders.findMany({
       where: { domain_id: domainId },
       include: { dmarc_sender_decisions: true },
     });
@@ -904,6 +1192,47 @@ export class DmarcService {
     );
     const { coverageStart, coverageEnd, coverageDays } =
       this.computeCoverageWindow(reports);
+
+    // Readiness is judged on RECENT traffic only. All-time sender totals would
+    // let one failure from months ago block enforcement until retention purges
+    // it. Senders with no records in the window are "outdated": they are not
+    // counted and cannot block.
+    const recentCutoff = new Date(
+      Date.now() - DMARC_READINESS_RECENT_DAYS * 86_400_000,
+    );
+    const recentRecords = await this.prisma.dmarc_report_records.findMany({
+      where: {
+        domain_id: domainId,
+        dmarc_reports: { end_date: { gte: recentCutoff } },
+      },
+      select: {
+        provider_hint: true,
+        source_ip: true,
+        message_count: true,
+        dmarc_pass: true,
+        spf_result: true,
+        dkim_result: true,
+        spf_domain: true,
+        dkim_domains: true,
+      },
+    });
+    const recentBySender = this.groupSenderRecords(recentRecords);
+    const senders = allSenders.flatMap((sender) => {
+      const recent = sender.provider_key
+        ? recentBySender.get(sender.provider_key)
+        : undefined;
+      if (!recent) return [];
+      return [
+        {
+          ...sender,
+          total_messages: recent.total,
+          passing_messages: recent.passing,
+          failing_messages: recent.failing,
+          dmarc_pass_count: recent.dmarc,
+        },
+      ];
+    });
+    const outdatedSenders = allSenders.length - senders.length;
 
     const nonBlockedSenders = senders.filter(
       (s) => s.dmarc_sender_decisions?.status !== 'BLOCKED',
@@ -924,6 +1253,8 @@ export class DmarcService {
         sender.classification === 'UNKNOWN' ||
         sender.classification === 'UNVERIFIED',
     );
+    // Informational only: an undecided sender that authenticates cleanly must
+    // not hold up enforcement. Failing senders are already blockers above.
     const unresolvedDecisions = senders.filter(
       (sender) =>
         !sender.dmarc_sender_decisions ||
@@ -939,8 +1270,6 @@ export class DmarcService {
 
     const actionableSenders = this.buildActionableSenders(
       failingNonBlocked,
-      unknownNonBlocked,
-      unresolvedDecisions,
       ignoredUnauthenticated,
     );
 
@@ -968,6 +1297,8 @@ export class DmarcService {
       fixSendersFirst: actionableSenders.length,
       blockedSenders: blockedCount,
       unresolvedDecisions: unresolvedDecisions.length,
+      outdatedSenders,
+      recentWindowDays: DMARC_READINESS_RECENT_DAYS,
       ignoredUnauthenticatedSenders: ignoredUnauthenticated.length,
       recommendedNextPolicy,
       actionableSenders,
@@ -1001,6 +1332,9 @@ export class DmarcService {
       unknownSenders: unknownNonBlocked.length,
       fixSendersFirst: actionableSenders.length,
       blockedSenders: blockedCount,
+      unresolvedDecisions: unresolvedDecisions.length,
+      outdatedSenders,
+      recentWindowDays: DMARC_READINESS_RECENT_DAYS,
       recommendedNextPolicy,
       actionableSenders,
     };
@@ -1068,17 +1402,6 @@ export class DmarcService {
       failing_messages: number;
       dmarc_sender_decisions: { status: string } | null;
     }>,
-    unknownNonBlocked: Array<{
-      id: string;
-      provider_name: string;
-      failing_messages: number;
-      dmarc_sender_decisions: { status: string } | null;
-    }>,
-    unresolvedDecisions: Array<{
-      id: string;
-      provider_name: string;
-      failing_messages: number;
-    }>,
     ignoredUnauthenticated: Array<{
       id: string;
       provider_name: string;
@@ -1106,29 +1429,6 @@ export class DmarcService {
             ? `${s.failing_messages} failing message(s) — fix SPF/DKIM alignment or mark as spoofing (BLOCKED).`
             : 'No DMARC-passing messages observed yet.',
       });
-    }
-    for (const s of unknownNonBlocked) {
-      if (!actionableMap.has(s.id)) {
-        actionableMap.set(s.id, {
-          id: s.id,
-          providerName: s.provider_name,
-          status: s.dmarc_sender_decisions?.status ?? 'UNREVIEWED',
-          failingMessages: s.failing_messages,
-          reason:
-            'Unknown sender — identify and approve if legitimate, or block if spoofing.',
-        });
-      }
-    }
-    for (const s of unresolvedDecisions) {
-      if (!actionableMap.has(s.id)) {
-        actionableMap.set(s.id, {
-          id: s.id,
-          providerName: s.provider_name,
-          status: 'UNREVIEWED',
-          failingMessages: s.failing_messages,
-          reason: 'Sender decision is still UNREVIEWED.',
-        });
-      }
     }
     for (const s of ignoredUnauthenticated) {
       actionableMap.set(s.id, {

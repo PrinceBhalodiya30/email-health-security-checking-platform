@@ -74,6 +74,7 @@ describe('validateEnv', () => {
           'base64',
         ),
         APP_PUBLIC_URL: 'https://app.example.com',
+        ARTIFACT_STORAGE_DIR: '/data/artifacts',
         API_PUBLIC_URL: 'https://api.example.com',
         CORS_ORIGINS: 'https://app.example.com',
       });

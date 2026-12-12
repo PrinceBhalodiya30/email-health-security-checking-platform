@@ -3,7 +3,6 @@ import {
   GoneException,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveIpHashSecret } from '../../../config/env.validation';
@@ -50,7 +49,8 @@ export class ShareLinkService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly scanClaimService: ScanClaimService,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 

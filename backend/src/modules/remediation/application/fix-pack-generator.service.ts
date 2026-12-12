@@ -96,12 +96,14 @@ export class FixPackGeneratorService {
           s.checkType,
           s.timing,
           s.status,
-          this.csvEscape(s.title),
-          this.csvEscape(s.location),
-          this.csvEscape(s.recordText ?? ''),
-        ].join(','),
+          s.title,
+          s.location,
+          s.recordText ?? '',
+        ]
+          .map((cell) => csvCell(cell))
+          .join(','),
       );
-      return Buffer.from([header, ...rows].join('\n'), 'utf8');
+      return Buffer.from([header, ...rows].join('\r\n'), 'utf8');
     }
 
     const lines: string[] = [
@@ -127,8 +129,33 @@ export class FixPackGeneratorService {
     return Buffer.from(lines.join('\n'), 'utf8');
   }
 
-  private csvEscape(value: string): string {
-    const escaped = value.replaceAll('"', '""');
-    return `"${escaped}"`;
+  /** Renders a pack for direct download (no storage round trip). */
+  render(
+    plan: FixPlanDomain,
+    format: string,
+  ): { buffer: Buffer; fileName: string; mimeType: string } {
+    const key = format.toUpperCase();
+    if (key !== 'TXT' && key !== 'CSV' && key !== 'JSON') {
+      throw new UnsupportedArtifactFormatError(format);
+    }
+    const spec = FORMAT_MAP[key];
+    return {
+      buffer: this.renderBuffer(plan, key),
+      fileName: `fix-pack-${plan.domain.replace(/[^a-z0-9.-]/gi, '_')}.${spec.ext}`,
+      mimeType: spec.mimeType,
+    };
   }
+}
+
+/**
+ * CSV cell writer. Values starting with = + - @ tab or CR are prefixed with a
+ * single quote so spreadsheet apps treat them as text (formula injection),
+ * and every text cell is quoted with embedded quotes doubled so commas,
+ * quotes and newlines stay inside the cell.
+ */
+export function csvCell(value: string | number | null | undefined): string {
+  if (typeof value === 'number') return String(value);
+  let text = value ?? '';
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
 }

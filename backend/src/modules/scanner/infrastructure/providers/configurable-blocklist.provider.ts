@@ -19,7 +19,6 @@ export const DEFAULT_IP_BLOCKLIST_PROVIDERS = [
   'bl.spamcop.net',
   'cbl.abuseat.org',
   'psbl.surriel.com',
-  'dnsbl.sorbs.net',
   'ix.dnsbl.manitu.net',
   'bl.mailspike.net',
   'dnsbl-1.uceprotect.net',
@@ -126,7 +125,7 @@ export class ConfigurableBlocklistProvider implements BlocklistProvider {
     @Inject(DNS_RESOLVER)
     private readonly dnsResolver: DnsResolver,
     private readonly prisma: PrismaService,
-  ) { }
+  ) {}
 
   async checkDomain(
     domain: string,

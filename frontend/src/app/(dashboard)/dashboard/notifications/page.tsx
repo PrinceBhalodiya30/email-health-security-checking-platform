@@ -2,7 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ALERT_POLL_MS, LIVE_QUERY_OPTIONS, newAlertsMessage } from "@/features/live/polling";
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
@@ -139,6 +140,8 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
       }>(
         `/notifications/alerts?${alertParams.toString()}`,
       ),
+    refetchInterval: ALERT_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
   const alertDetailQuery = useQuery({
@@ -170,6 +173,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     onSuccess: () => {
       setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
+      void queryClient.invalidateQueries({ queryKey: ["alerts-unread-count", userId] });
       if (selectedAlertId) {
         void queryClient.invalidateQueries({
           queryKey: ["alert-detail", userId, selectedAlertId],
@@ -192,6 +196,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     onSuccess: () => {
       setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
+      void queryClient.invalidateQueries({ queryKey: ["alerts-unread-count", userId] });
     },
     onError: (err: unknown) => {
       setActionError(
@@ -202,6 +207,20 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 
   const alerts = alertsQuery.data?.items ?? [];
   const unreadCount = alertsQuery.data?.unreadCount ?? 0;
+  // Polite live-region announcement when polling reveals new unread alerts.
+  const prevUnreadRef = useRef<number | null>(null);
+  const [liveMessage, setLiveMessage] = useState("");
+  useEffect(() => {
+    if (alertsQuery.data?.unreadCount === undefined) return;
+    const current = alertsQuery.data.unreadCount;
+    const previous = prevUnreadRef.current;
+    prevUnreadRef.current = current;
+    if (previous !== null && current > previous) {
+      setLiveMessage(newAlertsMessage(current - previous));
+    } else if (previous !== null && current < previous) {
+      setLiveMessage("");
+    }
+  }, [alertsQuery.data?.unreadCount]);
   const logs = logsQuery.data?.items ?? [];
 
   let activeQueryErr: Error | null = null;
@@ -300,6 +319,10 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
           </Link>
         )}
       </div>
+
+      <p role="status" aria-live="polite" aria-atomic="true" className={liveMessage ? "text-[13px] font-medium text-primary" : "sr-only"}>
+        {liveMessage}
+      </p>
 
       {(actionError || activeQueryErr) && (
         <div

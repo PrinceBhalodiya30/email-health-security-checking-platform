@@ -530,6 +530,14 @@ export function getRecheckDisplayMeta(outcome: RecheckCheckResult['outcome']) {
       bannerTitle: 'Not yet fixed.',
     };
   }
+  if (outcome === 'REGRESSED') {
+    return {
+      badgeClass: 'bg-error-container text-on-error-container',
+      badgeLabel: 'Regressed',
+      bannerClass: 'border-error/30 bg-error-container text-on-error-container',
+      bannerTitle: 'Got worse since the scan.',
+    };
+  }
   return {
     badgeClass: 'bg-surface-muted text-on-surface-muted',
     badgeLabel: 'Unknown',
@@ -1425,7 +1433,8 @@ export function extractSavedRecheckState(
         outcome:
           item.outcome === 'FIXED' ||
           item.outcome === 'ALREADY_OK' ||
-          item.outcome === 'NOT_YET'
+          item.outcome === 'NOT_YET' ||
+          item.outcome === 'REGRESSED'
             ? item.outcome
             : 'UNKNOWN',
         previousScore: item.previousScore,

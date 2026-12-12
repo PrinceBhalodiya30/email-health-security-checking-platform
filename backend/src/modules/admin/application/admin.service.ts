@@ -5,81 +5,249 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { eraseUserAccount } from '../../users/application/account-erasure';
+import {
+  adminAuditData,
+  AdminAuditContext,
+} from './admin-audit';
+import { redactAuditPayload } from './redact-audit-payload';
+import {
+  AdminWindow,
+  BoolString,
+} from '../presentation/dto/admin-ops.dto';
+
+const WINDOW_MS: Record<Exclude<AdminWindow, 'all'>, number> = {
+  '24h': 24 * 3600 * 1000,
+  '7d': 7 * 24 * 3600 * 1000,
+  '30d': 30 * 24 * 3600 * 1000,
+};
+
+/** Below this many rows an exact count is cheap; above it we use the estimate. */
+const EXACT_COUNT_THRESHOLD = 50_000;
+const DEFAULT_ACTIVE_DAYS = 30;
+const DISTINCT_CACHE_TTL_MS = 5 * 60 * 1000;
+const DISTINCT_LOOKBACK_DAYS = 90;
+
+/** Actions written by the admin module itself; always offered as filters. */
+const KNOWN_ADMIN_ACTIONS = [
+  'admin.user_viewed',
+  'admin.user_role_updated',
+  'admin.user_sessions_revoked',
+  'admin.user_deleted',
+  'admin.scan_viewed',
+  'admin.scan_retried',
+  'admin.domain_viewed',
+  'admin.domain_removed',
+  'admin.queue_job_retried',
+  'admin.notification_retried',
+];
+const KNOWN_ENTITY_TYPES = [
+  'user',
+  'scan',
+  'domain',
+  'monitoring_domain',
+  'alert',
+  'notification_log',
+  'queue_job',
+];
+
+export function windowSince(window: AdminWindow): Date | undefined {
+  return window === 'all' ? undefined : new Date(Date.now() - WINDOW_MS[window]);
+}
 
 @Injectable()
 export class AdminService {
+  private distinctCache?: {
+    expiresAt: number;
+    actions: string[];
+    entityTypes: string[];
+  };
+
   constructor(private readonly prisma: PrismaService) {}
 
-  async getOverview(window?: '24h' | '7d' | '30d' | 'all') {
+  /**
+   * Cheap row estimate for huge tables: planner statistics (pg_class.reltuples)
+   * when the table is large, an exact COUNT only when it is small (so the
+   * number stays exact until it would become expensive).
+   */
+  private async countOrEstimate(
+    table: 'scans',
+  ): Promise<{ value: number; estimated: boolean }> {
+    try {
+      const rows = await this.prisma.$queryRaw<Array<{ estimate: bigint | number }>>`
+        SELECT reltuples::bigint AS estimate FROM pg_class
+        WHERE oid = to_regclass(${`public.${table}`})`;
+      const estimate = Number(rows?.[0]?.estimate ?? -1);
+      if (Number.isFinite(estimate) && estimate >= EXACT_COUNT_THRESHOLD) {
+        return { value: estimate, estimated: true };
+      }
+    } catch {
+      // fall through to the exact count
+    }
+    return { value: await this.prisma.scans.count(), estimated: false };
+  }
+
+  /**
+   * Platform KPIs. Definitions (documented decisions):
+   * - activeUsers: not deleted and `last_login_at` within `activeDays`
+   *   (default 30); inactiveUsers = totalUsers - activeUsers (never signed in
+   *   counts as inactive).
+   * - scan success rate: (COMPLETE + PARTIAL) / (COMPLETE + PARTIAL + FAILED)
+   *   among scans created in the window; null when none finished.
+   *   PARTIAL counts as success because a result was produced.
+   * - totalScans: exact below 50k rows, planner estimate above
+   *   (`totalScansEstimated`) so this endpoint never scans the whole table.
+   */
+  async getOverview(window: AdminWindow = '7d', activeDays = DEFAULT_ACTIVE_DAYS) {
+    const since = windowSince(window);
+    const createdAtFilter = since ? { created_at: { gte: since } } : {};
+    const receivedAtFilter = since ? { received_at: { gte: since } } : {};
+    const activeSince = new Date(Date.now() - activeDays * 24 * 3600 * 1000);
+    const durationSince = since ? Prisma.sql`AND created_at >= ${since}` : Prisma.empty;
+
     const [
       totalUsers,
+      activeUsers,
+      newUsers,
       totalDomains,
       verifiedDomains,
-      totalScans,
-      activeMonitors,
+      totalScansInfo,
+      scansByStatus,
+      avgDurationRows,
+      lastScheduledScan,
+      alertsBySeverity,
+      alertsByStatus,
       pendingAlerts,
+      notificationsByStatus,
+      dmarcImportsByStatus,
+      totalStoredReports,
+      monitorsByStatus,
+      activeMonitors,
+      failingMonitors,
     ] = await Promise.all([
       this.prisma.users.count({ where: { deleted_at: null } }),
+      this.prisma.users.count({
+        where: { deleted_at: null, last_login_at: { gte: activeSince } },
+      }),
+      this.prisma.users.count({
+        where: { deleted_at: null, ...createdAtFilter },
+      }),
       this.prisma.domains.count({ where: { deleted_at: null } }),
       this.prisma.domains.count({
         where: { deleted_at: null, verified_at: { not: null } },
       }),
-      this.prisma.scans.count(),
-      this.prisma.monitoring_domains.count({
-        where: { active: true },
+      this.countOrEstimate('scans'),
+      this.prisma.scans.groupBy({
+        by: ['status'],
+        where: createdAtFilter,
+        _count: { _all: true },
+      }),
+      this.prisma.$queryRaw<Array<{ avg_seconds: number | null }>>`
+        SELECT AVG(EXTRACT(EPOCH FROM (completed_at - started_at)))::float AS avg_seconds
+        FROM scans
+        WHERE status IN ('COMPLETE', 'PARTIAL')
+          AND started_at IS NOT NULL AND completed_at IS NOT NULL
+          ${durationSince}`,
+      this.prisma.scans.findFirst({
+        where: { source: 'MONITOR', status: { in: ['COMPLETE', 'PARTIAL'] } },
+        orderBy: { completed_at: 'desc' },
+        select: { completed_at: true },
+      }),
+      this.prisma.alerts.groupBy({
+        by: ['severity'],
+        where: createdAtFilter,
+        _count: { _all: true },
+      }),
+      this.prisma.alerts.groupBy({
+        by: ['status'],
+        where: createdAtFilter,
+        _count: { _all: true },
       }),
       this.prisma.alerts.count({ where: { status: 'PENDING' } }),
+      this.prisma.notification_logs.groupBy({
+        by: ['status'],
+        where: createdAtFilter,
+        _count: { _all: true },
+      }),
+      this.prisma.dmarc_report_imports.groupBy({
+        by: ['status'],
+        where: receivedAtFilter,
+        _count: { _all: true },
+      }),
+      this.prisma.dmarc_reports.count(),
+      this.prisma.monitoring_domains.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      }),
+      this.prisma.monitoring_domains.count({ where: { active: true } }),
+      this.prisma.monitoring_domains.count({
+        where: { consecutive_failures: { gt: 0 } },
+      }),
     ]);
 
-    const base = {
+    const toMap = <K extends string>(
+      rows: Array<{ _count: { _all: number } } & Record<string, unknown>>,
+      key: K,
+    ): Record<string, number> =>
+      Object.fromEntries(
+        rows.map((r) => [String(r[key]), r._count._all]),
+      );
+    const scanStatus = toMap(scansByStatus, 'status');
+    const complete = scanStatus.COMPLETE ?? 0;
+    const partial = scanStatus.PARTIAL ?? 0;
+    const failed = scanStatus.FAILED ?? 0;
+    const finished = complete + partial + failed;
+    const windowScans = Object.values(scanStatus).reduce((a, b) => a + b, 0);
+    const avgSeconds = avgDurationRows?.[0]?.avg_seconds ?? null;
+    const importStatus = toMap(dmarcImportsByStatus, 'status');
+
+    return {
+      // Backwards-compatible flat fields
       totalUsers,
       totalDomains,
       verifiedDomains,
-      totalScans,
+      totalScans: totalScansInfo.value,
       activeMonitors,
       pendingAlerts,
-    };
-
-    if (!window) {
-      return base;
-    }
-
-    const windowMs: Record<'24h' | '7d' | '30d', number> = {
-      '24h': 24 * 3600 * 1000,
-      '7d': 7 * 24 * 3600 * 1000,
-      '30d': 30 * 24 * 3600 * 1000,
-    };
-    const since =
-      window === 'all' ? undefined : new Date(Date.now() - windowMs[window]);
-    const createdAtFilter = since ? { created_at: { gte: since } } : {};
-
-    const [windowScans, windowFailedScans, windowNewUsers, lastScheduledScan] =
-      await Promise.all([
-        this.prisma.scans.count({ where: createdAtFilter }),
-        this.prisma.scans.count({
-          where: { ...createdAtFilter, status: 'FAILED' },
-        }),
-        this.prisma.users.count({
-          where: { deleted_at: null, ...createdAtFilter },
-        }),
-        this.prisma.scans.findFirst({
-          where: {
-            source: 'MONITOR',
-            status: { in: ['COMPLETE', 'PARTIAL'] },
-          },
-          orderBy: { completed_at: 'desc' },
-          select: { completed_at: true },
-        }),
-      ]);
-
-    return {
-      ...base,
       window,
       windowScans,
-      windowFailedScans,
-      windowNewUsers,
-      lastMonitoringRunAt:
-        lastScheduledScan?.completed_at?.toISOString() ?? null,
+      windowFailedScans: failed,
+      windowNewUsers: newUsers,
+      lastMonitoringRunAt: lastScheduledScan?.completed_at?.toISOString() ?? null,
+      // KPI groups
+      totalScansEstimated: totalScansInfo.estimated,
+      users: {
+        total: totalUsers,
+        active: activeUsers,
+        inactive: Math.max(0, totalUsers - activeUsers),
+        activeDays,
+        newInWindow: newUsers,
+      },
+      scans: {
+        inWindow: windowScans,
+        byStatus: scanStatus,
+        failed,
+        successRate: finished > 0 ? (complete + partial) / finished : null,
+        avgDurationSeconds: avgSeconds === null ? null : Math.round(avgSeconds * 10) / 10,
+      },
+      alerts: {
+        bySeverity: toMap(alertsBySeverity, 'severity'),
+        byDeliveryStatus: toMap(alertsByStatus, 'status'),
+        notificationsByStatus: toMap(notificationsByStatus, 'status'),
+        pending: pendingAlerts,
+      },
+      dmarc: {
+        importsByStatus: importStatus,
+        failedImports: importStatus.FAILED ?? 0,
+        duplicateImports: importStatus.DUPLICATE ?? 0,
+        totalStoredReports,
+      },
+      monitoring: {
+        active: activeMonitors,
+        failing: failingMonitors,
+        paused: toMap(monitorsByStatus, 'status').PAUSED ?? 0,
+        byStatus: toMap(monitorsByStatus, 'status'),
+      },
     };
   }
 
@@ -88,11 +256,21 @@ export class AdminService {
     limit = 20,
     search?: string,
     role?: 'USER' | 'ADMIN',
+    options: {
+      emailVerified?: BoolString;
+      sort?: 'created_at' | 'last_login_at' | 'email' | 'role';
+      order?: 'asc' | 'desc';
+    } = {},
   ) {
     const skip = (page - 1) * limit;
     const where: Prisma.usersWhereInput = {
       deleted_at: null,
       ...(role ? { role } : {}),
+      ...(options.emailVerified === 'true'
+        ? { email_verified_at: { not: null } }
+        : options.emailVerified === 'false'
+          ? { email_verified_at: null }
+          : {}),
       ...(search?.trim()
         ? {
             OR: [
@@ -109,11 +287,18 @@ export class AdminService {
           }
         : {}),
     };
+    const sortField = options.sort ?? 'created_at';
+    const order = options.order ?? 'desc';
+    // Nulls last so "last login" sorts never lead with never-signed-in users.
+    const orderBy: Prisma.usersOrderByWithRelationInput[] =
+      sortField === 'last_login_at'
+        ? [{ last_login_at: { sort: order, nulls: 'last' } }, { id: 'asc' }]
+        : [{ [sortField]: order }, { id: 'asc' }];
 
     const [rows, total] = await Promise.all([
       this.prisma.users.findMany({
         where,
-        orderBy: { created_at: 'desc' },
+        orderBy,
         skip,
         take: limit,
         select: {
@@ -156,6 +341,7 @@ export class AdminService {
     role: 'USER' | 'ADMIN',
     actorUserId: string,
     reason?: string,
+    ctx?: AdminAuditContext,
   ) {
     if (targetUserId === actorUserId && role !== 'ADMIN') {
       throw new BadRequestException(
@@ -216,14 +402,17 @@ export class AdminService {
       });
 
       await tx.audit_logs.create({
-        data: {
-          actor_user_id: actorUserId,
-          action: 'admin.user_role_updated',
-          entity_type: 'user',
-          entity_id: targetUserId,
-          before: { role: current.role },
-          after: trimmedReason ? { role, reason: trimmedReason } : { role },
-        },
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.user_role_updated',
+            entityType: 'user',
+            entityId: targetUserId,
+            before: { role: current.role },
+            after: trimmedReason ? { role, reason: trimmedReason } : { role },
+          },
+          ctx,
+        ),
       });
 
       return row;
@@ -232,7 +421,11 @@ export class AdminService {
     return updated;
   }
 
-  async getUserDetail(userId: string, actorUserId?: string) {
+  async getUserDetail(
+    userId: string,
+    actorUserId?: string,
+    ctx?: AdminAuditContext,
+  ) {
     const now = new Date();
     const user = await this.prisma.users.findFirst({
       where: { id: userId, deleted_at: null },
@@ -277,14 +470,19 @@ export class AdminService {
 
     if (actorUserId) {
       await this.prisma.audit_logs.create({
-        data: {
-          actor_user_id: actorUserId,
-          action: 'admin.user_viewed',
-          entity_type: 'user',
-          entity_id: userId,
-        },
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.user_viewed',
+            entityType: 'user',
+            entityId: userId,
+          },
+          ctx,
+        ),
       });
     }
+
+    const activity = await this.getUserActivity(userId, 1, 10);
 
     return {
       id: user.id,
@@ -309,6 +507,99 @@ export class AdminService {
         lastSeenAt: s.last_seen_at?.toISOString() ?? null,
         expiresAt: s.expires_at.toISOString(),
       })),
+      recentActivity: activity.items,
+      recentActivityTotal: activity.total,
+    };
+  }
+
+  /**
+   * Paginated activity timeline for one user: audit rows where the user is the
+   * actor or the entity, merged with their scans, newest first. Each source is
+   * fetched up to `page * limit` rows and merged in memory (page is capped at
+   * 50 by the DTO), which keeps ordering exact without a SQL UNION.
+   */
+  async getUserActivity(userId: string, page = 1, limit = 20) {
+    const exists = await this.prisma.users.findFirst({
+      where: { id: userId },
+      select: { id: true },
+    });
+    if (!exists) {
+      throw new NotFoundException('User not found.');
+    }
+    const skip = (page - 1) * limit;
+    const take = skip + limit;
+    const auditWhere: Prisma.audit_logsWhereInput = {
+      OR: [
+        { actor_user_id: userId },
+        { entity_type: 'user', entity_id: userId },
+      ],
+    };
+    const scanWhere: Prisma.scansWhereInput = { user_id: userId };
+
+    const [audits, auditTotal, scans, scanTotal] = await Promise.all([
+      this.prisma.audit_logs.findMany({
+        where: auditWhere,
+        orderBy: { created_at: 'desc' },
+        take,
+        select: {
+          id: true,
+          action: true,
+          entity_type: true,
+          entity_id: true,
+          after: true,
+          created_at: true,
+        },
+      }),
+      this.prisma.audit_logs.count({ where: auditWhere }),
+      this.prisma.scans.findMany({
+        where: scanWhere,
+        orderBy: { created_at: 'desc' },
+        take,
+        select: {
+          id: true,
+          normalized_domain: true,
+          status: true,
+          grade: true,
+          source: true,
+          created_at: true,
+        },
+      }),
+      this.prisma.scans.count({ where: scanWhere }),
+    ]);
+
+    const merged = [
+      ...audits.map((a) => ({
+        type: 'AUDIT' as const,
+        id: a.id,
+        title: a.action,
+        entityType: a.entity_type,
+        entityId: a.entity_id,
+        details: redactAuditPayload(a.after),
+        createdAt: a.created_at,
+      })),
+      ...scans.map((sc) => ({
+        type: 'SCAN' as const,
+        id: sc.id,
+        title: `scan.${sc.status.toLowerCase()}`,
+        entityType: 'scan',
+        entityId: sc.id,
+        details: {
+          domain: sc.normalized_domain,
+          status: sc.status,
+          grade: sc.grade,
+          source: sc.source,
+        } as unknown,
+        createdAt: sc.created_at,
+      })),
+    ]
+      .sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())
+      .slice(skip, skip + limit);
+
+    return {
+      items: merged.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
+      total: auditTotal + scanTotal,
+      page,
+      limit,
     };
   }
 
@@ -316,10 +607,18 @@ export class AdminService {
     userId: string,
     actorUserId: string,
     reason?: string,
+    ctx?: AdminAuditContext,
   ) {
+    // Revoking your own sessions would just sign the admin out mid-action;
+    // the self-service sign-out routes exist for that.
+    if (userId === actorUserId) {
+      throw new BadRequestException(
+        'You cannot revoke your own sessions from the admin console. Use sign out instead.',
+      );
+    }
     const existing = await this.prisma.users.findFirst({
       where: { id: userId, deleted_at: null },
-      select: { id: true },
+      select: { id: true, role: true },
     });
     if (!existing) {
       throw new NotFoundException('User not found.');
@@ -334,22 +633,82 @@ export class AdminService {
       });
 
       await tx.audit_logs.create({
-        data: {
-          actor_user_id: actorUserId,
-          action: 'admin.user_sessions_revoked',
-          entity_type: 'user',
-          entity_id: userId,
-          after: {
-            revokedCount: res.count,
-            ...(trimmedReason ? { reason: trimmedReason } : {}),
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.user_sessions_revoked',
+            entityType: 'user',
+            entityId: userId,
+            after: {
+              revokedCount: res.count,
+              targetRole: existing.role,
+              ...(trimmedReason ? { reason: trimmedReason } : {}),
+            },
           },
-        },
+          ctx,
+        ),
       });
 
       return res.count;
     });
 
     return { userId, revokedCount };
+  }
+
+  /**
+   * Admin-initiated account deletion. Reuses the single erasure routine (so
+   * the last-admin and sole-owner protections apply) and requires a written
+   * reason plus the target email typed back as confirmation. Deleting yourself
+   * is refused here: the self-service flow exists for that. The audit row never
+   * stores the (now erased) email.
+   */
+  async deleteUser(
+    targetUserId: string,
+    actorUserId: string,
+    input: { reason: string; confirmEmail: string },
+    ctx?: AdminAuditContext,
+  ) {
+    if (targetUserId === actorUserId) {
+      throw new BadRequestException(
+        'You cannot delete your own account from the admin console. Use account settings instead.',
+      );
+    }
+    const target = await this.prisma.users.findFirst({
+      where: { id: targetUserId, deleted_at: null },
+      select: { id: true, email: true, role: true },
+    });
+    if (!target) {
+      throw new NotFoundException('User not found.');
+    }
+    if (target.email.toLowerCase() !== input.confirmEmail.trim().toLowerCase()) {
+      throw new BadRequestException(
+        'Confirmation email does not match the user being deleted.',
+      );
+    }
+
+    const now = new Date();
+    const result = await this.prisma.$transaction(async (tx) => {
+      const erased = await eraseUserAccount(tx, targetUserId, now, actorUserId);
+      if (!erased.erased) {
+        throw new NotFoundException('User not found.');
+      }
+      await tx.audit_logs.create({
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.user_deleted',
+            entityType: 'user',
+            entityId: targetUserId,
+            before: { role: target.role },
+            after: { reason: input.reason.trim(), deletedAt: now.toISOString() },
+          },
+          ctx,
+        ),
+      });
+      return erased;
+    });
+
+    return { userId: targetUserId, deleted: true as const, deletedAt: result.deletedAt.toISOString() };
   }
 
   async listScans(

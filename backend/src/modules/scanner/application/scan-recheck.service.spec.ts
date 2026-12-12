@@ -427,4 +427,83 @@ describe('ScanRecheckService rate limiting', () => {
       'recheck:scan:scan-1',
     ]);
   });
+
+  it('does not move the overall score when a rechecked finding is unchanged', async () => {
+    const spfChecker: DomainChecker = {
+      checkType: 'SPF',
+      execute: jest.fn().mockResolvedValue({
+        checkType: 'SPF',
+        category: 'SECURITY',
+        logicalStatus: 'PASS',
+        severity: 'LOW',
+        observedValue: 'v=spf1 -all',
+        expectedCondition: 'Valid SPF',
+        evidence: { allQualifier: '-' },
+        source: 'dns',
+        observedAt: new Date(),
+        explanation: 'SPF ok.',
+        recommendationCode: null,
+        errorReason: null,
+        checkerVersion: '1.0.0',
+        dnsRecords: [],
+      }),
+    };
+    const service = new ScanRecheckService(
+      [spfChecker],
+      {} as DkimChecker,
+      new ScoringService(),
+      createPrismaMock().prisma,
+      allowAllRateLimit,
+    );
+    const base = {
+      category: 'SECURITY',
+      observedValue: null,
+      expectedCondition: null,
+      recommendationCode: null,
+      errorReason: null,
+    };
+    const res = await service.recheckSingleCheck({
+      scanId: 'scan-2',
+      domain: 'example.com',
+      checkType: 'SPF',
+      rulesVersion: 'v1.2.0',
+      // Deliberately differs from what a clean re-score would give (drift).
+      previousScoreTotal: 73,
+      previousChecks: [
+        {
+          ...base,
+          checkType: 'MX',
+          category: 'DELIVERY',
+          status: 'PASS',
+          evidenceSummary: null,
+        },
+        {
+          ...base,
+          checkType: 'SPF',
+          status: 'PASS',
+          evidenceSummary: { allQualifier: '-' },
+        },
+        {
+          ...base,
+          checkType: 'DMARC',
+          status: 'PASS',
+          evidenceSummary: {
+            policy: 'reject',
+            pct: 10,
+            partialEnforcement: true,
+          },
+          recommendationCode: 'RAISE_DMARC_PCT',
+        },
+        {
+          ...base,
+          checkType: 'DKIM',
+          status: 'SKIPPED',
+          evidenceSummary: null,
+        },
+      ],
+    });
+    expect(res.outcome).toBe('ALREADY_OK');
+    expect(res.scoreDelta).toBe(0);
+    expect(res.newScore).toBe(73);
+  });
 });

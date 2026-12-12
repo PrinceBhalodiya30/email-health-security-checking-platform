@@ -29,7 +29,7 @@ export class DnsOverHttpsDnssecAdapter implements DnssecProvider {
         source: 'none',
         observedAt: new Date(),
         reason:
-          'Trustworthy validating DoH resolver (DOH_DNSSEC_URL) is not configured',
+          'DNSSEC could not be assessed because no validating DNS-over-HTTPS resolver is configured (set DOH_DNSSEC_URL, e.g. https://dns.google/resolve)',
       };
     }
 

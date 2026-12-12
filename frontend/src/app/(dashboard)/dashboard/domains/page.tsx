@@ -4,7 +4,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Globe, Plus, Radar, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { DomainFilterBar } from "@/features/domains/domain-filter-bar";
+import {
+  averageDomainScore,
+  filterAndSortDomains,
+  DEFAULT_DOMAIN_FILTERS,
+} from "@/features/domains/domain-list-utils";
+import { useDomainFilters } from "@/features/domains/use-domain-filters";
+import { LIST_POLL_MS, LIVE_QUERY_OPTIONS } from "@/features/live/polling";
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
@@ -125,10 +133,14 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const domainsQuery = useQuery({
     queryKey: ["domains", userId, page, limit],
     queryFn: () =>
-      apiRequest<PaginatedResponse<ManagedDomain>>(
+      apiRequest<PaginatedResponse<ManagedDomain> & { maxDomains?: number }>(
         `/domains?page=${page}&limit=${limit}`,
       ),
+    // Verification / monitoring / score status refresh while the tab is visible.
+    refetchInterval: LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
+  const [filters, setFilters] = useDomainFilters();
 
   const addMutation = useMutation({
     mutationFn: () =>
@@ -200,20 +212,17 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     },
   });
 
-  const domains = domainsQuery.data?.items ?? [];
-  const verifiedCount = domains.filter((domain) => domain.isVerified).length;
-  const scoredDomains = domains.filter(
-    (domain) => domain.currentScore !== null,
+  const domains = useMemo(
+    () => domainsQuery.data?.items ?? [],
+    [domainsQuery.data],
   );
-  const averageScore =
-    scoredDomains.length > 0
-      ? Math.round(
-          scoredDomains.reduce(
-            (total, domain) => total + (domain.currentScore ?? 0),
-            0,
-          ) / scoredDomains.length,
-        )
-      : null;
+  const verifiedCount = domains.filter((domain) => domain.isVerified).length;
+  const { average: averageScore } = averageDomainScore(domains);
+  const visibleDomains = useMemo(
+    () => filterAndSortDomains(domains, filters),
+    [domains, filters],
+  );
+  const maxDomains = domainsQuery.data?.maxDomains;
   const urgentFixCount = domains.reduce(
     (total, domain) => total + (domain.urgentFixes ?? 0),
     0,
@@ -246,8 +255,28 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         </td>
       </tr>
     );
+  } else if (visibleDomains.length === 0) {
+    tableBody = (
+      <tr>
+        <td
+          colSpan={9}
+          className="px-5 py-10 text-center text-on-surface-muted"
+        >
+          <p className="font-medium text-on-surface">
+            No domains match your filters.
+          </p>
+          <button
+            type="button"
+            onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
+            className="mt-2 text-[13px] font-medium text-primary hover:underline"
+          >
+            Clear search and filters
+          </button>
+        </td>
+      </tr>
+    );
   } else {
-    tableBody = domains.map((dom) => {
+    tableBody = visibleDomains.map((dom) => {
       const verification = formatVerificationLabel(dom);
       return (
         <tr key={dom.id} className="hover:bg-surface-subtle/60">
@@ -359,7 +388,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             Managed Domains
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {domainsQuery.data?.total ?? domains.length} / 25
+            {domainsQuery.data?.total ?? domains.length}
+            {maxDomains ? ` / ${maxDomains}` : ""}
           </p>
           <p className="mt-1 text-[12px] text-on-surface-subtle">
             {verifiedCount} DNS-verified
@@ -493,6 +523,15 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
       )}
 
       <Card className="p-0 overflow-hidden">
+        <div className="border-b border-outline-subtle p-4">
+          <DomainFilterBar
+            idPrefix="domains-list"
+            filters={filters}
+            onChange={setFilters}
+            resultCount={visibleDomains.length}
+            totalCount={domains.length}
+          />
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
@@ -552,6 +591,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
 export default function DomainsListPage() {
   const user = useCurrentUser();
   return (
-    <DomainsListContent userId={user.id} />
+    <Suspense fallback={null}>
+      <DomainsListContent userId={user.id} />
+    </Suspense>
   );
 }

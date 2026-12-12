@@ -1,0 +1,94 @@
+import {
+  ArgumentsHost,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { AllExceptionsFilter } from './all-exceptions.filter';
+
+function run(exception: unknown) {
+  const json = jest.fn();
+  const status = jest.fn().mockReturnValue({ json });
+  const host = {
+    switchToHttp: () => ({
+      getResponse: () => ({ status }),
+      getRequest: () => ({ method: 'POST', url: '/api/x' }),
+    }),
+  } as unknown as ArgumentsHost;
+  new AllExceptionsFilter().catch(exception, host);
+  return {
+    status: status.mock.calls[0][0] as number,
+    body: json.mock.calls[0][0] as Record<string, unknown>,
+  };
+}
+
+function prismaError(code: string, meta?: Record<string, unknown>) {
+  return new Prisma.PrismaClientKnownRequestError(
+    'Unique constraint failed on the fields: (`name`) domains_verified_name_key',
+    { code, clientVersion: 'test', meta },
+  );
+}
+
+describe('AllExceptionsFilter', () => {
+  let errorSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('maps P2002 on domains to a domain-specific 409 without leaking constraints', () => {
+    const { status, body } = run(prismaError('P2002', { modelName: 'domains' }));
+    expect(status).toBe(409);
+    expect(body.message).toMatch(/domain is already registered/i);
+    expect(JSON.stringify(body)).not.toMatch(/domains_verified_name_key|name`/);
+  });
+
+  it('maps P2002 on other models to a generic 409', () => {
+    const { status, body } = run(prismaError('P2002', { modelName: 'users' }));
+    expect(status).toBe(409);
+    expect(body.message).toBe('A record with these details already exists.');
+  });
+
+  it('maps P2025 to 404 and P2003 to 409', () => {
+    expect(run(prismaError('P2025')).status).toBe(404);
+    const fk = run(prismaError('P2003', { field_name: 'secret_fk' }));
+    expect(fk.status).toBe(409);
+    expect(JSON.stringify(fk.body)).not.toContain('secret_fk');
+  });
+
+  it('keeps unknown Prisma codes as 500 with no internals', () => {
+    const { status, body } = run(prismaError('P2034'));
+    expect(status).toBe(500);
+    expect(body.message).toBe('An unexpected error occurred');
+    expect(JSON.stringify(body)).not.toContain('domains_verified_name_key');
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it('keeps unknown errors as 500 without stack or message leakage', () => {
+    const { status, body } = run(new Error('password=hunter2 at db'));
+    expect(status).toBe(500);
+    expect(JSON.stringify(body)).not.toContain('hunter2');
+    expect(body).not.toHaveProperty('stack');
+  });
+
+  it('passes HttpExceptions through and does not log 4xx', () => {
+    const { status, body } = run(new ConflictException('dup'));
+    expect(status).toBe(409);
+    expect(body.message).toBe('dup');
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('logs 5xx HttpExceptions', () => {
+    const { status } = run(
+      new HttpException('down', HttpStatus.SERVICE_UNAVAILABLE),
+    );
+    expect(status).toBe(503);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+});

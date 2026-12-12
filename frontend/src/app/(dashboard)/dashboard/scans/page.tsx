@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import {
+  LIVE_QUERY_OPTIONS,
+  scansListRefetchInterval,
+} from '@/features/live/polling';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
@@ -377,6 +381,10 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
       pageSize,
     ],
     queryFn: () => apiRequest<ScanHistoryResponse>(`/scans?${params.toString()}`),
+    // Poll only while a visible row is still queued/running.
+    refetchInterval: (query) =>
+      scansListRefetchInterval(query.state.data?.items),
+    ...LIVE_QUERY_OPTIONS,
   });
 
   const domainsQuery = useQuery({

@@ -100,7 +100,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   const verifyStep = useMutation({
     mutationFn: (stepId: string) =>
       apiRequest<{
-        outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'UNKNOWN';
+        outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'REGRESSED' | 'UNKNOWN';
         currentStatus: string;
         summary: string;
       }>(`/fix-plans/by-scan/${scanId}/steps/${stepId}/verify`, {
@@ -116,6 +116,8 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         FIXED: 'The DNS check passed with fresh evidence.',
         ALREADY_OK: 'This check was already passing, so nothing needed fixing.',
         NOT_YET: 'The DNS change is not visible yet.',
+        REGRESSED:
+          'This check passed in the original scan but is now failing or warning. A recent DNS change may have broken it.',
       };
       setStepStatusMsg(
         outcomeMessages[result.outcome] ??

@@ -62,7 +62,7 @@ describe('Real subdomain discovery & registrable lookalike handling', () => {
     ]);
   });
 
-  it('DanglingDnsChecker falls back cleanly to standard probes if CT lookup fails', async () => {
+  it('DanglingDnsChecker is NOT_ASSESSED (never PASS) when CT discovery fails', async () => {
     const dns = {
       resolveCname: jest
         .fn()
@@ -76,10 +76,79 @@ describe('Real subdomain discovery & registrable lookalike handling', () => {
     const checker = new DanglingDnsChecker(dns, httpClient);
     const result = await checker.execute(makeBaseContext('example.com'));
 
-    expect(result.logicalStatus).toBe('PASS');
+    expect(result.logicalStatus).toBe('NOT_ASSESSED');
+    expect(result.evidence.ctDiscoveryFailed).toBe(true);
     expect(result.evidence.discoverySource).toBe('standard');
     expect(result.evidence.discoveredSubdomains).toEqual([]);
     expect(result.evidence.checkedCount).toBe(15);
+    expect(result.explanation).toContain('crt.sh');
+    expect(result.errorReason).toContain('crt.sh');
+  });
+
+  it('DanglingDnsChecker is NOT_ASSESSED on non-2xx CT responses and when no HTTP client is wired', async () => {
+    const dns = {
+      resolveCname: jest
+        .fn()
+        .mockRejectedValue(new DnsLookupError('NXDOMAIN', 'none')),
+      resolveA: jest.fn(),
+    } as unknown as DnsResolver;
+    const http503 = {
+      get: jest
+        .fn()
+        .mockResolvedValue({ statusCode: 503, finalUrl: '', body: '' }),
+    } as unknown as SafeHttpClientService;
+    expect(
+      (
+        await new DanglingDnsChecker(dns, http503).execute(
+          makeBaseContext('example.com'),
+        )
+      ).logicalStatus,
+    ).toBe('NOT_ASSESSED');
+    expect(
+      (
+        await new DanglingDnsChecker(dns, undefined).execute(
+          makeBaseContext('example.com'),
+        )
+      ).logicalStatus,
+    ).toBe('NOT_ASSESSED');
+  });
+
+  it('DanglingDnsChecker is PASS when CT discovery ran and legitimately found no extra names', async () => {
+    const dns = {
+      resolveCname: jest
+        .fn()
+        .mockRejectedValue(new DnsLookupError('NXDOMAIN', 'none')),
+      resolveA: jest.fn(),
+    } as unknown as DnsResolver;
+    const httpClient = {
+      get: jest
+        .fn()
+        .mockResolvedValue({ statusCode: 200, finalUrl: '', body: '[]' }),
+    } as unknown as SafeHttpClientService;
+    const result = await new DanglingDnsChecker(dns, httpClient).execute(
+      makeBaseContext('example.com'),
+    );
+    expect(result.logicalStatus).toBe('PASS');
+    expect(result.evidence.ctDiscoveryFailed).toBe(false);
+  });
+
+  it('DanglingDnsChecker still reports a real dangling CNAME even if CT discovery failed', async () => {
+    const dns = {
+      resolveCname: jest.fn((fqdn: string) =>
+        fqdn === 'shop.example.com'
+          ? Promise.resolve(['gone.example.net'])
+          : Promise.reject(new DnsLookupError('NXDOMAIN', 'none')),
+      ),
+      resolveA: jest.fn(),
+    } as unknown as DnsResolver;
+    const httpClient = {
+      get: jest.fn().mockRejectedValue(new Error('CT timeout')),
+    } as unknown as SafeHttpClientService;
+    const result = await new DanglingDnsChecker(dns, httpClient).execute(
+      makeBaseContext('example.com'),
+    );
+    expect(result.logicalStatus).toBe('WARNING');
+    expect(result.evidence.ctDiscoveryFailed).toBe(true);
   });
 
   it('DanglingDnsChecker follows CNAME chains and distinguishes NXDOMAIN, SERVFAIL, loops, and NODATA', async () => {

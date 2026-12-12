@@ -16,6 +16,11 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useCurrentUser } from '@/features/auth/current-user';
+import {
+  LIST_POLL_MS,
+  LIVE_QUERY_OPTIONS,
+  verificationRefetchInterval,
+} from '@/features/live/polling';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -1875,7 +1880,8 @@ function DomainDetailContent({
     queryKey: ["monitoring", userId, domainId],
     queryFn: () =>
       apiRequest<MonitoringStatus>(`/domains/${domainId}/monitoring`),
-    refetchInterval: pendingCheck ? 3000 : false,
+    refetchInterval: pendingCheck ? 3000 : LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
   useEffect(() => {
@@ -1928,7 +1934,23 @@ function DomainDetailContent({
   const verificationQuery = useQuery({
     queryKey: ["domain-verification", userId, domainId],
     queryFn: () => fetchDomainVerificationStatus(domainId),
+    // After a challenge is issued, poll until verified / expired / failed.
+    refetchInterval: (query) =>
+      verificationRefetchInterval(
+        Boolean(challenge) || Boolean(query.state.data?.hasActiveChallenge),
+        query.state.data?.verificationStatus,
+      ),
+    ...LIVE_QUERY_OPTIONS,
   });
+
+  const polledVerificationStatus = verificationQuery.data?.verificationStatus;
+  useEffect(() => {
+    if (polledVerificationStatus === "VERIFIED") {
+      void queryClient.invalidateQueries({
+        queryKey: ["domain", userId, domainId],
+      });
+    }
+  }, [polledVerificationStatus, queryClient, userId, domainId]);
 
   const historyQuery = useQuery({
     queryKey: ["monitoring-history", userId, domainId, historyPage],
@@ -1936,16 +1958,22 @@ function DomainDetailContent({
       apiRequest<PaginatedResponse<MonitoringHistoryItem>>(
         `/domains/${domainId}/monitoring/history?page=${historyPage}&limit=20`,
       ),
+    refetchInterval: LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
   const findingsQuery = useQuery({
     queryKey: ["monitoring-findings", userId, domainId, findingsPage],
     queryFn: () => fetchMonitoringFindings(domainId, findingsPage, 10),
+    refetchInterval: LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
   const lookalikesQuery = useQuery({
     queryKey: ["monitoring-lookalikes", userId, domainId, lookalikesPage],
     queryFn: () => fetchDomainLookalikes(domainId, lookalikesPage, 10),
+    refetchInterval: LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
   });
 
   const lookalikeStatusMutation = useMutation({

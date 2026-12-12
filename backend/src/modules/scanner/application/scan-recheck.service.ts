@@ -33,7 +33,14 @@ export interface RecheckCheckInput {
     expectedCondition: string | null;
     recommendationCode: string | null;
     errorReason: string | null;
+    /**
+     * Must be the FULL stored check evidence: scoring reads keys such as
+     * policy, pct, partialEnforcement, nullMx, intentionalNoEmailDomain,
+     * mxMismatch and policyFetched from it.
+     */
     evidenceSummary: Record<string, unknown> | null;
+    /** Stored check summary text; optional. */
+    summary?: string | null;
   }>;
 }
 
@@ -44,9 +51,10 @@ export interface RecheckCheckResult {
   /**
    * FIXED: failing/warning before, passes now. ALREADY_OK: it already passed in
    * the original scan and still does (nothing was fixed). NOT_YET: still not
-   * passing. UNKNOWN: could not be assessed.
+   * passing. REGRESSED: it passed in the original scan but is now WARNING or
+   * FAIL. UNKNOWN: could not be assessed.
    */
-  outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'UNKNOWN';
+  outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'REGRESSED' | 'UNKNOWN';
   previousScore: number | null;
   newScore: number | null;
   scoreDelta: number | null;
@@ -105,6 +113,8 @@ function mapDbStatusToLogical(status: string): LogicalCheckStatus {
       return 'FAIL';
     case 'ERROR':
       return 'ERROR';
+    case 'INFO':
+      return 'INFO';
     default:
       return 'NOT_ASSESSED';
   }
@@ -246,27 +256,28 @@ export class ScanRecheckService {
       rulesVersion: input.rulesVersion,
     });
 
-    const combinedResults: CheckerResult[] = input.previousChecks.map((c) => {
-      if (c.checkType === input.checkType) {
-        return freshResult;
-      }
-      return {
-        checkType: c.checkType as ScannerCheckType,
-        category: c.category === 'DELIVERY' ? 'DELIVERY' : 'SECURITY',
-        logicalStatus: mapDbStatusToLogical(c.status),
-        severity: 'LOW',
-        observedValue: c.observedValue,
-        expectedCondition: c.expectedCondition ?? '',
-        evidence: c.evidenceSummary ?? {},
-        source: 'cached-scan-check',
-        observedAt: new Date(),
-        explanation: '',
-        recommendationCode: c.recommendationCode,
-        errorReason: c.errorReason,
-        checkerVersion: '1.0.0',
-        dnsRecords: [],
-      };
+    const toCachedResult = (
+      c: RecheckCheckInput['previousChecks'][number],
+    ): CheckerResult => ({
+      checkType: c.checkType as ScannerCheckType,
+      category: c.category === 'DELIVERY' ? 'DELIVERY' : 'SECURITY',
+      logicalStatus: mapDbStatusToLogical(c.status),
+      severity: 'LOW',
+      observedValue: c.observedValue,
+      expectedCondition: c.expectedCondition ?? '',
+      evidence: c.evidenceSummary ?? {},
+      source: 'cached-scan-check',
+      observedAt: new Date(),
+      explanation: c.summary ?? '',
+      recommendationCode: c.recommendationCode,
+      errorReason: c.errorReason,
+      checkerVersion: '1.0.0',
+      dnsRecords: [],
     });
+
+    const combinedResults: CheckerResult[] = input.previousChecks.map((c) =>
+      c.checkType === input.checkType ? freshResult : toCachedResult(c),
+    );
 
     if (!combinedResults.some((r) => r.checkType === input.checkType)) {
       combinedResults.push(freshResult);
@@ -276,11 +287,23 @@ export class ScanRecheckService {
       combinedResults,
       input.rulesVersion,
     );
+    // Baseline: the same scan re-scored from its stored checks only. The score
+    // shown after a recheck must move only because the rechecked finding moved,
+    // never because rebuilding the stored checks differs slightly from the
+    // original scoring pass (evidence/state drift).
+    const baselineScores = this.scoringService.calculate(
+      input.previousChecks.map(toCachedResult),
+      input.rulesVersion,
+    );
+    const scoreUnchangedByRecheck =
+      baselineScores.scoreTotal !== null &&
+      updatedScores.scoreTotal === baselineScores.scoreTotal;
 
     const hasEvidence =
       Boolean(freshResult.observedValue?.trim()) ||
       Object.keys(freshResult.evidence).length > 0 ||
       freshResult.dnsRecords.length > 0;
+    const previousLogical = mapDbStatusToLogical(previousCheck.status);
     let outcome: RecheckCheckResult['outcome'] = 'NOT_YET';
     if (
       freshResult.logicalStatus === 'ERROR' ||
@@ -291,18 +314,21 @@ export class ScanRecheckService {
       if (!hasEvidence) {
         outcome = 'UNKNOWN';
       } else {
-        outcome =
-          mapDbStatusToLogical(previousCheck.status) === 'PASS'
-            ? 'ALREADY_OK'
-            : 'FIXED';
+        outcome = previousLogical === 'PASS' ? 'ALREADY_OK' : 'FIXED';
       }
+    } else if (previousLogical === 'PASS') {
+      // WARNING / FAIL now, but it passed in the original scan.
+      outcome = 'REGRESSED';
     }
 
     const scoreDelta =
       outcome !== 'UNKNOWN' &&
       input.previousScoreTotal !== null &&
       updatedScores.scoreTotal !== null
-        ? updatedScores.scoreTotal - input.previousScoreTotal
+        ? scoreUnchangedByRecheck
+          ? 0
+          : updatedScores.scoreTotal -
+            (baselineScores.scoreTotal ?? input.previousScoreTotal)
         : null;
 
     const checkedAt = new Date();
@@ -312,7 +338,12 @@ export class ScanRecheckService {
       currentStatus: mapLogicalToUiStatus(freshResult.logicalStatus),
       outcome,
       previousScore: input.previousScoreTotal,
-      newScore: outcome === 'UNKNOWN' ? null : updatedScores.scoreTotal,
+      newScore:
+        outcome === 'UNKNOWN'
+          ? null
+          : scoreUnchangedByRecheck && input.previousScoreTotal !== null
+            ? input.previousScoreTotal
+            : updatedScores.scoreTotal,
       scoreDelta,
       newGrade: outcome === 'UNKNOWN' ? null : updatedScores.grade,
       summary: freshResult.explanation,

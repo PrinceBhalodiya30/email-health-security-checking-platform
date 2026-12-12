@@ -109,7 +109,7 @@ describe('Item 1: AuthService & AuthController verify rate limiting and OTP lock
       repo,
     );
 
-    const controller = new AuthController(service, config);
+    const controller = new AuthController(service, config, rateLimitService);
 
     return { service, controller, activeChallenge };
   }

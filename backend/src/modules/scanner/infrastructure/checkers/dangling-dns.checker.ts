@@ -132,11 +132,14 @@ export class DanglingDnsChecker implements DomainChecker {
     private readonly httpClient?: SafeHttpClientService,
   ) {}
 
-  private async discoverSubdomainsFromCt(
-    rootDomain: string,
-  ): Promise<{ names: string[]; fallbackUsed: boolean }> {
+  private async discoverSubdomainsFromCt(rootDomain: string): Promise<{
+    names: string[];
+    fallbackUsed: boolean;
+    /** true when crt.sh was unreachable, timed out, errored or unparseable. */
+    discoveryFailed: boolean;
+  }> {
     if (!this.httpClient) {
-      return { names: [], fallbackUsed: true };
+      return { names: [], fallbackUsed: true, discoveryFailed: true };
     }
 
     const normalizedRoot = rootDomain.trim().toLowerCase().replace(/\.$/, '');
@@ -151,12 +154,16 @@ export class DanglingDnsChecker implements DomainChecker {
         headers: { Accept: 'application/json' },
       });
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        return { names: [], fallbackUsed: true };
+        return { names: [], fallbackUsed: true, discoveryFailed: true };
       }
       const names = parseCtSubdomains(response.body, normalizedRoot);
-      return { names, fallbackUsed: names.length === 0 };
+      return {
+        names,
+        fallbackUsed: names.length === 0,
+        discoveryFailed: false,
+      };
     } catch {
-      return { names: [], fallbackUsed: true };
+      return { names: [], fallbackUsed: true, discoveryFailed: true };
     }
   }
 
@@ -209,6 +216,41 @@ export class DanglingDnsChecker implements DomainChecker {
       };
     }
 
+    // Certificate Transparency discovery is what finds non-standard subdomains.
+    // If it did not run, a clean standard-name sample must not be reported as a
+    // PASS for the whole domain. (A real dangling finding is still reported.)
+    if (suspectedDangling.length === 0 && ctDiscovery.discoveryFailed) {
+      return {
+        checkType: this.checkType,
+        category: 'SECURITY',
+        logicalStatus: 'NOT_ASSESSED',
+        severity: 'LOW',
+        observedValue: null,
+        expectedCondition: 'No CNAME records pointing to NXDOMAIN targets',
+        evidence: {
+          checkedCount: subdomainsToProbe.length,
+          discoveredSubdomains,
+          activeCnames,
+          suspectedDangling,
+          discoverySource: 'standard',
+          ctFallbackUsed: true,
+          ctDiscoveryFailed: true,
+          ctSource: 'crt.sh',
+          ctTimeoutMs: CT_TIMEOUT_MS,
+          limitation:
+            'Certificate Transparency subdomain discovery (crt.sh) was unavailable, so only a small list of common subdomain names was checked.',
+        },
+        source: 'dns-cname-dangling',
+        observedAt,
+        explanation: `Subdomain discovery via Certificate Transparency (crt.sh) was unavailable, so we could not fully assess forgotten services. The ${subdomainsToProbe.length} common subdomain names we did check showed no dangling CNAME targets, but this is not a complete result. Re-run the scan later.`,
+        recommendationCode: null,
+        errorReason:
+          'Certificate Transparency discovery (crt.sh) unavailable or timed out',
+        checkerVersion: DOMAIN_CHECKER_VERSION,
+        dnsRecords: [],
+      };
+    }
+
     const hasThirdPartyTakeoverRisk = suspectedDangling.some(
       (s) => s.classification !== 'BROKEN_RECORD',
     );
@@ -246,6 +288,7 @@ export class DanglingDnsChecker implements DomainChecker {
         suspectedDangling,
         discoverySource: ctSubdomains.length > 0 ? 'ct+standard' : 'standard',
         ctFallbackUsed: ctDiscovery.fallbackUsed,
+        ctDiscoveryFailed: ctDiscovery.discoveryFailed,
         ctSource: 'crt.sh',
         ctTimeoutMs: CT_TIMEOUT_MS,
         limitation:

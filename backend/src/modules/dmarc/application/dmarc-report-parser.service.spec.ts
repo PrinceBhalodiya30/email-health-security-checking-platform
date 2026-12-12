@@ -1,6 +1,7 @@
 import { gzipSync } from 'node:zlib';
 import {
   DmarcReportParserService,
+  MAX_RECORDS_PER_REPORT,
   UnsafeDmarcReportError,
 } from './dmarc-report-parser.service';
 
@@ -153,7 +154,10 @@ describe('DmarcReportParserService', () => {
     ).rejects.toThrow(UnsafeDmarcReportError);
 
     await expect(
-      parser.extractXmlBuffer(Buffer.alloc(10 * 1024 * 1024 + 1, 65), 'big.xml'),
+      parser.extractXmlBuffer(
+        Buffer.alloc(10 * 1024 * 1024 + 1, 65),
+        'big.xml',
+      ),
     ).rejects.toThrow(UnsafeDmarcReportError);
 
     await expect(
@@ -161,7 +165,10 @@ describe('DmarcReportParserService', () => {
     ).rejects.toThrow(UnsafeDmarcReportError);
 
     await expect(
-      parser.extractXmlBuffer(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]), 'bad.zip'),
+      parser.extractXmlBuffer(
+        Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]),
+        'bad.zip',
+      ),
     ).rejects.toThrow(UnsafeDmarcReportError);
 
     await expect(
@@ -212,5 +219,156 @@ describe('DmarcReportParserService', () => {
   it('rejects oversized decompressed XML', () => {
     const xml = Buffer.alloc(25 * 1024 * 1024 + 1, 32);
     expect(() => parser.parseXml(xml)).toThrow(UnsafeDmarcReportError);
+  });
+});
+
+function reportXml(opts: {
+  adkim?: string;
+  aspf?: string;
+  headerFrom?: string;
+  policyDkim?: string;
+  policySpf?: string;
+  auth?: string;
+  records?: number;
+}): string {
+  const record = `<record>
+    <row><source_ip>192.0.2.77</source_ip><count>3</count>
+      <policy_evaluated><disposition>none</disposition>${opts.policyDkim ? `<dkim>${opts.policyDkim}</dkim>` : ''}${opts.policySpf ? `<spf>${opts.policySpf}</spf>` : ''}</policy_evaluated>
+    </row>
+    <identifiers><header_from>${opts.headerFrom ?? 'seller.example'}</header_from></identifiers>
+    ${opts.auth ?? ''}
+  </record>`;
+  return `<?xml version="1.0"?><feedback>
+  <report_metadata><org_name>Agg</org_name><report_id>r-align</report_id><date_range><begin>1760000000</begin><end>1760086400</end></date_range></report_metadata>
+  <policy_published><domain>seller.example</domain>${opts.adkim ? `<adkim>${opts.adkim}</adkim>` : ''}${opts.aspf ? `<aspf>${opts.aspf}</aspf>` : ''}<p>none</p></policy_published>
+  ${record.repeat(opts.records ?? 1)}
+</feedback>`;
+}
+
+describe('DmarcReportParserService alignment and caps', () => {
+  const parser = new DmarcReportParserService();
+  const parse = (xml: string) => parser.parseXml(Buffer.from(xml)).records[0];
+
+  it('passes via DKIM only (receiver verdict authoritative)', () => {
+    const r = parse(
+      reportXml({
+        policyDkim: 'pass',
+        policySpf: 'fail',
+        auth: '<auth_results><dkim><domain>seller.example</domain><result>pass</result></dkim><spf><domain>bounce.esp.net</domain><result>pass</result></spf></auth_results>',
+      }),
+    );
+    expect(r.dmarcPass).toBe(true);
+    expect(r.dkimAligned).toBe(true);
+    expect(r.spfAligned).toBe(false);
+    expect(r.dkimAlignedLocal).toBe(true);
+    expect(r.spfAlignedLocal).toBe(false);
+  });
+
+  it('passes via SPF only', () => {
+    const r = parse(
+      reportXml({
+        policyDkim: 'fail',
+        policySpf: 'pass',
+        auth: '<auth_results><dkim><domain>esp.net</domain><result>pass</result></dkim><spf><domain>mail.seller.example</domain><result>pass</result></spf></auth_results>',
+      }),
+    );
+    expect(r.dmarcPass).toBe(true);
+    expect(r.spfAligned).toBe(true);
+    expect(r.spfAlignedLocal).toBe(true);
+    expect(r.dkimAlignedLocal).toBe(false);
+  });
+
+  it('fails when both receiver verdicts fail', () => {
+    const r = parse(
+      reportXml({
+        policyDkim: 'fail',
+        policySpf: 'fail',
+        auth: '<auth_results><dkim><domain>esp.net</domain><result>pass</result></dkim><spf><domain>esp.net</domain><result>pass</result></spf></auth_results>',
+      }),
+    );
+    expect(r.dmarcPass).toBe(false);
+    expect(r.spfAlignedLocal).toBe(false);
+    expect(r.dkimAlignedLocal).toBe(false);
+  });
+
+  it('keeps a receiver-verified pass when auth_results is missing', () => {
+    const r = parse(reportXml({ policyDkim: 'pass', policySpf: 'pass' }));
+    expect(r.dmarcPass).toBe(true);
+    expect(r.spfResult).toBe('NONE');
+    expect(r.dkimResult).toBe('NONE');
+    expect(r.dkimAlignedLocal).toBe(false);
+  });
+
+  it('falls back to local alignment when policy_evaluated omits fields', () => {
+    const r = parse(
+      reportXml({
+        auth: '<auth_results><dkim><domain>seller.example</domain><result>pass</result></dkim></auth_results>',
+      }),
+    );
+    expect(r.dmarcPass).toBe(true);
+    expect(r.dkimAligned).toBe(true);
+  });
+
+  it('relaxed mode aligns subdomains, strict mode requires an exact match', () => {
+    const auth =
+      '<auth_results><dkim><domain>mail.seller.example</domain><result>pass</result></dkim><spf><domain>bounce.seller.example</domain><result>pass</result></spf></auth_results>';
+    const relaxed = parse(reportXml({ adkim: 'r', aspf: 'r', auth }));
+    expect(relaxed.dkimAlignedLocal).toBe(true);
+    expect(relaxed.spfAlignedLocal).toBe(true);
+    const strict = parse(reportXml({ adkim: 's', aspf: 's', auth }));
+    expect(strict.dkimAlignedLocal).toBe(false);
+    expect(strict.spfAlignedLocal).toBe(false);
+    const mixed = parse(reportXml({ adkim: 's', aspf: 'r', auth }));
+    expect(mixed.dkimAlignedLocal).toBe(false);
+    expect(mixed.spfAlignedLocal).toBe(true);
+  });
+
+  it('forwarded mail: SPF passes for the forwarder (unaligned) and DKIM broken by a list footer', () => {
+    const r = parse(
+      reportXml({
+        policyDkim: 'fail',
+        policySpf: 'fail',
+        auth: '<auth_results><dkim><domain>seller.example</domain><result>fail</result></dkim><spf><domain>lists.forwarder.org</domain><result>pass</result></spf></auth_results>',
+      }),
+    );
+    expect(r.spfResult).toBe('PASS');
+    expect(r.dkimResult).toBe('FAIL');
+    expect(r.dmarcPass).toBe(false);
+    expect(r.spfAlignedLocal).toBe(false);
+    expect(r.dkimAlignedLocal).toBe(false);
+  });
+
+  it('does not treat a DKIM failure for the aligned domain as aligned', () => {
+    const r = parse(
+      reportXml({
+        policyDkim: 'fail',
+        auth: '<auth_results><dkim><domain>seller.example</domain><result>fail</result></dkim></auth_results>',
+      }),
+    );
+    expect(r.dkimAlignedLocal).toBe(false);
+    expect(r.dmarcPass).toBe(false);
+  });
+
+  it('rejects reports exceeding the record cap with a permanent error', () => {
+    const xml = reportXml({
+      policyDkim: 'pass',
+      records: MAX_RECORDS_PER_REPORT + 1,
+    });
+    expect(() => parser.parseXml(Buffer.from(xml))).toThrow(
+      UnsafeDmarcReportError,
+    );
+    expect(() => parser.parseXml(Buffer.from(xml))).toThrow(
+      /exceeds the limit/,
+    );
+  });
+
+  it('accepts a report at the record cap', () => {
+    const xml = reportXml({
+      policyDkim: 'pass',
+      records: MAX_RECORDS_PER_REPORT,
+    });
+    expect(parser.parseXml(Buffer.from(xml)).records).toHaveLength(
+      MAX_RECORDS_PER_REPORT,
+    );
   });
 });

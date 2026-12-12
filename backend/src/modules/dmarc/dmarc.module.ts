@@ -3,7 +3,10 @@ import { DnsModule } from '../../infrastructure/dns/dns.module';
 import { StorageModule } from '../../infrastructure/storage/storage.module';
 import { DmarcReportParserService } from './application/dmarc-report-parser.service';
 import { DmarcService } from './application/dmarc.service';
-import { DmarcController, DmarcInboundController } from './presentation/dmarc.controller';
+import {
+  DmarcController,
+  DmarcInboundController,
+} from './presentation/dmarc.controller';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 
 @Module({

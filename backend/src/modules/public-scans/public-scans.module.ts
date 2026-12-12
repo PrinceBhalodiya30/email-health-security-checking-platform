@@ -10,6 +10,7 @@ import { PUBLIC_SCAN_QUEUE_PORT } from './domain/public-scan-queue.port';
 import { PUBLIC_SCAN_REPOSITORY } from './domain/public-scan.repository.port';
 import { BullmqPublicScanQueueAdapter } from './infrastructure/bullmq-public-scan-queue.adapter';
 import { PrismaPublicScanRepository } from './infrastructure/prisma-public-scan.repository';
+import { ScanReportPdfService } from '../scans/application/scan-report-pdf.service';
 import { PublicScansController } from './presentation/public-scans.controller';
 
 @Module({
@@ -17,6 +18,7 @@ import { PublicScansController } from './presentation/public-scans.controller';
   controllers: [PublicScansController],
   providers: [
     DomainValidatorService,
+    ScanReportPdfService,
     CreatePublicScanUseCase,
     GetPublicScanStatusUseCase,
     GetPublicScanReportUseCase,

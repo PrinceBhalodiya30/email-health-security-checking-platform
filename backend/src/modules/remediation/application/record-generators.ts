@@ -540,7 +540,21 @@ export function proposeDmarcFix(
 ): string | null {
   const policy =
     typeof tags?.p === 'string' ? tags.p.trim().toLowerCase() : null;
-  if (policy === 'quarantine' || policy === 'reject') return null;
+  if (policy === 'quarantine' || policy === 'reject') {
+    // An enforcing policy applied to only part of the mail (pct < 100) still
+    // needs a fix: raise pct to 100 and keep every other tag untouched.
+    const pct =
+      typeof tags?.pct === 'string' && /^\d{1,3}$/.test(tags.pct.trim())
+        ? Number(tags.pct.trim())
+        : 100;
+    if (pct < 100 && observedValue) {
+      return observedValue
+        .replace(/(^|;)\s*pct\s*=\s*\d+/i, '$1 pct=100')
+        .replace(/^\s+/, '')
+        .replace(/;\s+pct=/i, '; pct=');
+    }
+    return null;
+  }
   if (policy === 'none' && observedValue) {
     return observedValue
       .replace(/(^|;)\s*p\s*=\s*none(?=\s*(?:;|$))/i, '$1 p=quarantine')

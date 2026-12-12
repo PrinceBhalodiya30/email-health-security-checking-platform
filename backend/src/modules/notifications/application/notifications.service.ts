@@ -45,7 +45,8 @@ export class NotificationsService {
     >,
     @Optional()
     private readonly webhookChannels?: WebhookChannelService,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
     @Optional()
     @Inject(EMAIL_PROVIDER)
@@ -137,6 +138,18 @@ export class NotificationsService {
       page: query.page,
       limit: query.limit,
     };
+  }
+
+  /**
+   * Lightweight unread badge count. "Unread" is defined exactly as in
+   * listAlerts(): lifecycle_status OPEN within the caller's workspace scope.
+   */
+  async getUnreadCount(userId: string): Promise<{ unreadCount: number }> {
+    const scopeWhere = await this.resolveAlertWhereScope(userId, false);
+    const unreadCount = await this.prisma.alerts.count({
+      where: { ...scopeWhere, lifecycle_status: 'OPEN' },
+    });
+    return { unreadCount };
   }
 
   /** Marks every unread (OPEN) alert in the caller's scope as read. */

@@ -5,6 +5,22 @@ export const PUBLIC_SCANS_QUEUE = 'public-scans';
 export const MONITORING_QUEUE = 'monitoring';
 export const NOTIFICATIONS_QUEUE = 'notifications';
 export const DMARC_REPORTS_QUEUE = 'dmarc-reports';
+export const RETENTION_QUEUE = 'retention';
+
+/** Every registered BullMQ queue (keep in sync with QueueModule). */
+export const ALL_QUEUE_NAMES = [
+  PUBLIC_SCANS_QUEUE,
+  MONITORING_QUEUE,
+  NOTIFICATIONS_QUEUE,
+  DMARC_REPORTS_QUEUE,
+  DIAGNOSTICS_QUEUE,
+] as const;
+export type KnownQueueName = (typeof ALL_QUEUE_NAMES)[number];
+
+/** Worker liveness: the worker writes `<prefix><hostname>-<pid>` with a TTL. */
+export const WORKER_HEARTBEAT_KEY_PREFIX = 'worker:heartbeat:';
+export const WORKER_HEARTBEAT_INTERVAL_MS = 15_000;
+export const WORKER_HEARTBEAT_TTL_SECONDS = 45;
 
 export const DIAGNOSTICS_JOBS = {
   PING: 'diagnostics.ping',
@@ -35,7 +51,14 @@ export const NOTIFICATION_JOBS = {
 export const DMARC_REPORT_JOBS = {
   PROCESS_IMPORT: 'dmarc-reports.process-import',
   PURGE_EXPIRED: 'dmarc-reports.purge-expired',
+  RECOVER_STUCK_IMPORTS: 'dmarc-reports.recover-stuck-imports',
 } as const;
+
+export const RETENTION_JOBS = {
+  PURGE: 'retention.purge',
+} as const;
+
+export const RETENTION_JOB_TIMEOUT_MS = 10 * 60_000;
 
 export const DEFAULT_WORKER_CONCURRENCY = 5;
 export const DEFAULT_JOB_TIMEOUT_MS = 30_000;

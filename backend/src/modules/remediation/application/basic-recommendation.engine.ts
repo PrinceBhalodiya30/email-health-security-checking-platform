@@ -402,6 +402,19 @@ export class BasicRecommendationEngine {
 
     if (
       check.checkType === 'DMARC' &&
+      check.recommendationCode === 'RAISE_DMARC_PCT'
+    ) {
+      return {
+        title: 'Raise your DMARC pct to 100',
+        suggestedAction:
+          'Your DMARC policy is enforcing, but the pct= tag applies it to only part of your mail, so the rest of any spoofed mail is treated as p=none. If your aggregate (rua) reports are clean, raise pct gradually (for example 25, 50, 100) or remove the pct tag, which defaults to 100.',
+        limitationsOrPrerequisites:
+          'Raise pct in stages and check your aggregate reports between steps so legitimate senders are not quarantined or rejected.',
+      };
+    }
+
+    if (
+      check.checkType === 'DMARC' &&
       check.observedValue?.includes('p=none')
     ) {
       return {

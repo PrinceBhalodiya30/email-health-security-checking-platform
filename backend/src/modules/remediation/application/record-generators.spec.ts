@@ -270,12 +270,13 @@ describe('record generators', () => {
 
     it('DMARC: never downgrades an enforcing policy', () => {
       expect(proposeDmarcFix('v=DMARC1; p=reject', { p: 'reject' })).toBeNull();
+      // pct below 100 is partial enforcement: keep the policy, raise coverage.
       expect(
         proposeDmarcFix('v=DMARC1; p=quarantine; pct=25', {
           p: 'quarantine',
           pct: '25',
         }),
-      ).toBeNull();
+      ).toBe('v=DMARC1; p=quarantine; pct=100');
     });
 
     it('DMARC: missing/invalid record gets p=none and keeps any valid reporting tags', () => {

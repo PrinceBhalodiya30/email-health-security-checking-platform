@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -11,11 +12,14 @@ import {
   Post,
   Query,
   Req,
+  Res,
   ServiceUnavailableException,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
   AuthGuard,
@@ -28,6 +32,7 @@ import {
   RecheckCheckDto,
 } from '../../public-scans/presentation/dto/recheck-scan.dto';
 import { ScanRecheckService } from '../../scanner/application/scan-recheck.service';
+import { ScanReportPdfService } from '../application/scan-report-pdf.service';
 import { ShareLinkService } from '../application/share-link.service';
 import {
   ClaimScanResult,
@@ -40,6 +45,7 @@ import {
   LinkScanDomainDto,
   ListScanHistoryQueryDto,
 } from './dto/scans.dto';
+import { enforcePdfRateLimit, sendPdf } from './pdf-response';
 
 @ApiTags('scans')
 @Controller('scans')
@@ -51,6 +57,10 @@ export class ScansController {
     private readonly scanRecheckService?: ScanRecheckService,
     @Optional()
     private readonly shareLinkService?: ShareLinkService,
+    @Optional()
+    private readonly pdfService?: ScanReportPdfService,
+    @Optional()
+    private readonly rateLimit?: RateLimitService,
   ) {}
 
   @Post(':scanId/claim')
@@ -107,6 +117,30 @@ export class ScansController {
     @CurrentUser() ctx: AuthenticatedContext,
   ): Promise<PublicScanReportView> {
     return this.scanClaimService.getAuthenticatedScanReport(scanId, ctx.userId);
+  }
+
+  @Get(':scanId/report.pdf')
+  @ApiOperation({ summary: 'Download the report for a claimed scan as a PDF' })
+  async downloadClaimedReportPdf(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    if (!this.pdfService) {
+      throw new ServiceUnavailableException('PDF reports unavailable.');
+    }
+    await enforcePdfRateLimit(this.rateLimit, `user:${ctx.userId}`);
+    // Same workspace 'view' access as the JSON report (404/403 otherwise).
+    const report = await this.scanClaimService.getAuthenticatedScanReport(
+      scanId,
+      ctx.userId,
+      'view',
+    );
+    if (report.status === 'QUEUED' || report.status === 'RUNNING') {
+      throw new ConflictException('The report is not ready until the scan finishes.');
+    }
+    const buffer = await this.pdfService.render(report);
+    return sendPdf(res, buffer, this.pdfService.buildFileName(report.domain));
   }
 
   @Post(':scanId/share-links')

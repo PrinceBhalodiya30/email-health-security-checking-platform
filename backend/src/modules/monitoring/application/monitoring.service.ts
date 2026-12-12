@@ -73,7 +73,8 @@ export class MonitoringService {
     private readonly configService?: ConfigService,
     @Optional()
     private readonly redisService?: RedisService,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 

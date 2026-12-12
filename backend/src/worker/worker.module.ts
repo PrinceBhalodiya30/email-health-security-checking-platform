@@ -22,6 +22,9 @@ import { RecurringJobsScheduler } from './schedulers/recurring-jobs.scheduler';
 import { DmarcModule } from '../modules/dmarc/dmarc.module';
 import { DmarcReportProcessor } from './processors/dmarc-report.processor';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
+import { WorkerHeartbeatService } from './worker-heartbeat.service';
+import { RetentionModule } from '../modules/retention/retention.module';
+import { RetentionProcessor } from './processors/retention.processor';
 
 /**
  * WorkerModule hosts background job processors and schedulers (BullMQ)
@@ -46,6 +49,7 @@ import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
     MonitoringModule,
     DmarcModule,
     WorkspacesModule,
+    RetentionModule,
   ],
   providers: [
     {
@@ -58,6 +62,7 @@ import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
     NotificationsProcessor,
     RecurringJobsScheduler,
     DmarcReportProcessor,
+    RetentionProcessor,
   ],
 })
 export class WorkerModule {}

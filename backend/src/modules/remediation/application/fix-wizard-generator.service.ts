@@ -4,6 +4,10 @@ import {
   BasicRecommendationCheckInput,
   BasicRecommendationFindingInput,
 } from '../domain/basic-recommendation.types';
+import {
+  buildProviderInstructions,
+  DnsProviderId,
+} from './dns-provider-guides';
 import { proposeDmarcFix, proposeSpfFix } from './record-generators';
 import {
   assertValidFixStepTransition,
@@ -19,6 +23,8 @@ export interface GenerateFixPlanInput {
   checks: BasicRecommendationCheckInput[];
   findings: Array<BasicRecommendationFindingInput & { id?: string }>;
   knownSenders?: string[];
+  /** When set, steps that publish a DNS record get provider-specific instructions. */
+  providerId?: DnsProviderId;
 }
 
 @Injectable()
@@ -43,15 +49,25 @@ export class FixWizardGeneratorService {
     let order = 1;
     for (const check of actionableChecks) {
       const finding = findingByCheck.get(check.checkType);
-      steps.push(
-        this.buildStep(
-          order++,
-          input.domain,
-          check,
-          finding?.id ?? null,
-          input.knownSenders ?? [],
-        ),
+      const step = this.buildStep(
+        order++,
+        input.domain,
+        check,
+        finding?.id ?? null,
+        input.knownSenders ?? [],
       );
+      if (input.providerId && step.recordType) {
+        step.providerInstructions = buildProviderInstructions(
+          input.providerId,
+          {
+            checkType: step.checkType,
+            recordType: step.recordType,
+            host: step.host,
+            domain: input.domain,
+          },
+        );
+      }
+      steps.push(step);
     }
 
     const headline =
@@ -234,6 +250,7 @@ export class FixWizardGeneratorService {
     timing: FixTiming,
   ): FixPlanStepDomain {
     const isMonitoring = check.observedValue?.includes('p=none') ?? false;
+    const isPartialEnforcement = check.recommendationCode === 'RAISE_DMARC_PCT';
     const tags =
       check.evidence?.tags &&
       typeof check.evidence.tags === 'object' &&
@@ -246,9 +263,11 @@ export class FixWizardGeneratorService {
       stepOrder,
       checkType: 'DMARC',
       findingId,
-      title: isMonitoring
-        ? 'Review aggregate reports before enforcing DMARC'
-        : 'Publish a monitoring DMARC record (p=none)',
+      title: isPartialEnforcement
+        ? 'Raise your DMARC pct to 100'
+        : isMonitoring
+          ? 'Review aggregate reports before enforcing DMARC'
+          : 'Publish a monitoring DMARC record (p=none)',
       location: `TXT _dmarc.${domain}`,
       timing,
       status: 'PENDING',
@@ -260,9 +279,11 @@ export class FixWizardGeneratorService {
       expectedImpact:
         'Enables visibility into domain-spoofing attempts and prepares safe progression from p=none -> p=quarantine -> p=reject.',
       instructions: [
-        isMonitoring
-          ? 'Review DMARC aggregate reports (rua) to confirm all legitimate senders pass SPF or DKIM alignment before changing p=none to p=quarantine or p=reject.'
-          : `Publish a TXT record at _dmarc.${domain} starting with p=none and an aggregate reporting address (rua=).`,
+        isPartialEnforcement
+          ? 'Your policy only applies to part of your mail (pct below 100). If your aggregate reports are clean, raise pct to 100 (or remove the pct tag, which defaults to 100).'
+          : isMonitoring
+            ? 'Review DMARC aggregate reports (rua) to confirm all legitimate senders pass SPF or DKIM alignment before changing p=none to p=quarantine or p=reject.'
+            : `Publish a TXT record at _dmarc.${domain} starting with p=none and an aggregate reporting address (rua=).`,
         'Wait 2–4 weeks of aggregate reporting before moving to p=quarantine, then p=reject.',
       ],
       verificationSteps: [

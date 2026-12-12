@@ -21,6 +21,15 @@ import {
 import { FindingGeneratorService } from './finding-generator.service';
 import { ScoringService } from './scoring.service';
 
+/**
+ * Upper bound for ONE checker. The whole-job timeout (120s) does not cancel
+ * anything, so a single slow external call (crt.sh, RDAP, MX STARTTLS) would
+ * otherwise stall the whole scan. Overridable with SCANNER_CHECKER_TIMEOUT_MS.
+ * The abandoned checker keeps running in the background until its own network
+ * timeouts fire; its late result is discarded.
+ */
+export const DEFAULT_CHECKER_TIMEOUT_MS = 30_000;
+
 export interface RunScanCommand {
   scanId: string;
   domain: string;
@@ -64,6 +73,17 @@ export class ScanOrchestratorService {
       4,
     );
 
+    const configuredTimeout = Number(
+      this.configService.get<number>(
+        'SCANNER_CHECKER_TIMEOUT_MS',
+        DEFAULT_CHECKER_TIMEOUT_MS,
+      ),
+    );
+    const checkerTimeoutMs =
+      Number.isFinite(configuredTimeout) && configuredTimeout > 0
+        ? configuredTimeout
+        : DEFAULT_CHECKER_TIMEOUT_MS;
+
     const context: CheckerContext = {
       scanId: command.scanId,
       domain: command.domain,
@@ -78,7 +98,11 @@ export class ScanOrchestratorService {
             this.checkers,
             concurrency,
             async (checker) => {
-              const res = await this.runCheckerSafely(checker, context);
+              const res = await this.runCheckerSafely(
+                checker,
+                context,
+                checkerTimeoutMs,
+              );
               await this.redisService?.recordScanCheckCompleted(
                 command.scanId,
                 checker.checkType,
@@ -239,9 +263,26 @@ export class ScanOrchestratorService {
   private async runCheckerSafely(
     checker: DomainChecker,
     context: CheckerContext,
+    timeoutMs: number = DEFAULT_CHECKER_TIMEOUT_MS,
   ): Promise<CheckerResult> {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      return await checker.execute(context);
+      const execution = checker.execute(context);
+      // If the timeout wins, the late outcome (including a late rejection) must
+      // not surface as an unhandled rejection.
+      execution.catch(() => undefined);
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `${checker.checkType} check timed out after ${Math.round(timeoutMs / 1000)}s`,
+              ),
+            ),
+          timeoutMs,
+        );
+      });
+      return await Promise.race([execution, timeout]);
     } catch (error) {
       const reason =
         error instanceof Error ? error.message : 'Unexpected checker error';
@@ -271,6 +312,10 @@ export class ScanOrchestratorService {
         checkerVersion: DOMAIN_CHECKER_VERSION,
         dnsRecords: [],
       };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
     }
   }
 

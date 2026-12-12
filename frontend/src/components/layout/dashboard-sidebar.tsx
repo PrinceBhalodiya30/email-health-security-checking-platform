@@ -23,6 +23,8 @@ import {
   useLogoutMutation,
 } from '@/features/auth/use-auth';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
+import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
+import { formatBadgeCount } from '@/features/live/polling';
 import { ThemeSelector } from '@/components/theme/theme-provider';
 import { cn } from '@/lib/utils/cn';
 import { apiRequest } from '@/lib/api/client';
@@ -57,6 +59,9 @@ export function DashboardSidebar() {
       await queryClient.invalidateQueries();
     },
   });
+  const unreadQuery = useUnreadAlertCount(user?.id);
+  const unreadAlerts = unreadQuery.data?.unreadCount ?? 0;
+  const alertBadge = formatBadgeCount(unreadAlerts);
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileToggleRef = useRef<HTMLButtonElement>(null);
 
@@ -164,6 +169,15 @@ export function DashboardSidebar() {
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{item.label}</span>
+                  {item.href === '/dashboard/notifications' && alertBadge && (
+                    <span
+                      role="status"
+                      aria-label={`${unreadAlerts} unread alert${unreadAlerts === 1 ? '' : 's'}`}
+                      className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-error px-1.5 text-[11px] font-bold leading-5 text-on-error"
+                    >
+                      <span aria-hidden="true">{alertBadge}</span>
+                    </span>
+                  )}
                 </Link>
               );
             })}

@@ -722,3 +722,115 @@ describe('ScoringService', () => {
     });
   });
 });
+
+describe('ScoringService v1.2.0 audit regressions', () => {
+  const service = new ScoringService();
+  const core = (): CheckerResult[] => [
+    makeResult('MX', 'PASS'),
+    makeResult('SPF', 'PASS'),
+    { ...makeResult('DKIM', 'PASS') },
+  ];
+
+  it('does not give full DMARC credit or Grade A to p=reject with pct=10', () => {
+    const full = service.calculate(
+      [
+        ...core(),
+        {
+          ...makeResult('DMARC', 'PASS'),
+          evidence: { policy: 'reject', pct: 100 },
+        },
+      ],
+      'v1.2.0',
+    );
+    const partial = service.calculate(
+      [
+        ...core(),
+        {
+          ...makeResult('DMARC', 'WARNING'),
+          recommendationCode: 'RAISE_DMARC_PCT',
+          evidence: { policy: 'reject', pct: 10, partialEnforcement: true },
+        },
+      ],
+      'v1.2.0',
+    );
+    expect(full.scoreTotal).toBe(100);
+    expect(partial.scoreTotal).toBeLessThan(full.scoreTotal as number);
+    expect(partial.scoreTotal).toBeLessThanOrEqual(89);
+    expect(partial.grade).not.toBe('A');
+    expect(
+      partial.perCheckScores.find((c) => c.checkType === 'DMARC')?.scoreReason,
+    ).toContain('pct=10');
+  });
+
+  it('caps a domain whose DKIM could not be verified below a verified-DKIM domain', () => {
+    const dmarc = {
+      ...makeResult('DMARC', 'PASS'),
+      evidence: { policy: 'reject', pct: 100 },
+    };
+    const verified = service.calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        dmarc,
+        makeResult('DKIM', 'PASS'),
+      ],
+      'v1.2.0',
+    );
+    const unverified = service.calculate(
+      [
+        makeResult('MX', 'PASS'),
+        makeResult('SPF', 'PASS'),
+        dmarc,
+        makeResult('DKIM', 'NOT_ASSESSED'),
+      ],
+      'v1.2.0',
+    );
+    expect(verified.scoreTotal).toBe(100);
+    expect(unverified.scoreTotal).toBe(89);
+    expect(unverified.grade).toBe('B');
+    expect(unverified.limitations.join(' ')).toContain(
+      'DKIM could not be verified',
+    );
+  });
+
+  it('stores grade F that agrees with gradeForScore() for a DMARC failure under v1.2.0', () => {
+    const report = service.calculate(
+      [...core(), makeResult('DMARC', 'FAIL')],
+      'v1.2.0',
+    );
+    expect(report.scoreTotal).toBeLessThanOrEqual(49);
+    expect(report.grade).toBe('F');
+    expect(gradeForScore(report.scoreTotal)).toBe('F');
+  });
+
+  it('keeps legacy forced-F behaviour for scans stored under pre-1.2 rules', () => {
+    const report = service.calculate(
+      [...core(), makeResult('DMARC', 'FAIL')],
+      'v1.1.1',
+    );
+    expect(report.scoreTotal).toBe(59);
+    expect(report.grade).toBe('F');
+  });
+
+  it('uses the multiple-records wording only for duplicate DMARC records', () => {
+    const multi = service.calculate(
+      [
+        ...core(),
+        {
+          ...makeResult('DMARC', 'FAIL'),
+          recommendationCode: 'DEDUPLICATE_DMARC_RECORD',
+        },
+      ],
+      'v1.2.0',
+    );
+    const missing = service.calculate(
+      [...core(), makeResult('DMARC', 'FAIL')],
+      'v1.2.0',
+    );
+    expect(multi.limitations.join(' ')).toContain('multiple DMARC records');
+    expect(missing.limitations.join(' ')).toContain(
+      'no DMARC record is published',
+    );
+    expect(missing.limitations.join(' ')).not.toContain('multiple');
+  });
+});

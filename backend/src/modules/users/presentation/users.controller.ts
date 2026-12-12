@@ -8,10 +8,13 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
+import type { Response } from 'express';
+import { DataExportService } from '../application/data-export.service';
 import { UsersService } from '../application/users.service';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
@@ -30,7 +33,28 @@ import {
 @Controller('users')
 @UseGuards(AuthGuard, CsrfGuard)
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly dataExportService: DataExportService,
+  ) {}
+
+  @Get('me/export')
+  @ApiOperation({
+    summary:
+      'Download a JSON export of your own personal data (3 per day, audited)',
+  })
+  async exportMyData(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const data = await this.dataExportService.exportForUser(ctx.userId);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="domainpulse-my-data-${data.exportedAt.slice(0, 10)}.json"`,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return data;
+  }
 
   @Get('me')
   @ApiOperation({ summary: 'Retrieve current authenticated user profile' })

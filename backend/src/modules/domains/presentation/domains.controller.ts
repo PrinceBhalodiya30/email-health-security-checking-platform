@@ -87,11 +87,7 @@ export class DomainsController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: UpdateDomainMetadataDto,
   ) {
-    return this.domainsService.updateDomainMetadata(
-      domainId,
-      ctx.userId,
-      dto,
-    );
+    return this.domainsService.updateDomainMetadata(domainId, ctx.userId, dto);
   }
 
   @Delete(':domainId')

@@ -7,7 +7,6 @@ import {
   Inject,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveIpHashSecret } from '../../../config/env.validation';
@@ -118,7 +117,8 @@ export class DomainVerificationService {
     private readonly configService: ConfigService,
     @Inject(DNS_RESOLVER)
     private readonly dnsResolver: DnsResolver,
-    @Optional()
+    // Required for injection: a module that forgot WorkspacesModule must fail at
+    // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
 

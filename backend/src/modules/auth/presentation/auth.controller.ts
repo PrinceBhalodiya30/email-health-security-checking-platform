@@ -21,8 +21,10 @@ import {
   ApiTags,
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
+import { createHash } from 'node:crypto';
 import { plainToInstance } from 'class-transformer';
 import { CookieOptions, Request, Response } from 'express';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { AuthService } from '../application/auth.service';
 import {
   AuthCaptchaRequiredError,
@@ -53,6 +55,9 @@ import {
 } from './dto/auth.dto';
 
 const OAUTH_STATE_COOKIE = 'ehp_oauth_state';
+const REFRESH_WINDOW_SECONDS = 60;
+const REFRESH_IP_LIMIT = 60;
+const REFRESH_SESSION_LIMIT = 10;
 
 @ApiTags('auth')
 @Controller('auth')
@@ -60,6 +65,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly configService: ConfigService,
+    private readonly rateLimitService: RateLimitService,
   ) {}
 
   @Post('magic-link')
@@ -264,6 +270,8 @@ export class AuthController {
       throw new UnauthorizedException('Refresh token is missing.');
     }
 
+    await this.enforceRefreshRateLimit(req, res, refreshToken);
+
     try {
       const result = await this.authService.refreshSession(
         refreshToken,
@@ -328,6 +336,48 @@ export class AuthController {
     await this.authService.deleteAccount(user.userId);
     this.clearSessionCookies(res);
     return { deleted: true };
+  }
+
+  /**
+   * Per-IP and per-session throttle for token rotation. The session bucket is
+   * keyed by a hash of the refresh token so the raw credential never reaches
+   * Redis keys or logs.
+   */
+  private async enforceRefreshRateLimit(
+    req: Request,
+    res: Response,
+    refreshToken: string,
+  ): Promise<void> {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const sessionKey = createHash('sha256')
+      .update(refreshToken)
+      .digest('hex')
+      .slice(0, 32);
+    const checks = [
+      await this.rateLimitService.consume(
+        `ratelimit:auth:refresh:ip:${clientIp}`,
+        REFRESH_IP_LIMIT,
+        REFRESH_WINDOW_SECONDS,
+      ),
+      await this.rateLimitService.consume(
+        `ratelimit:auth:refresh:session:${sessionKey}`,
+        REFRESH_SESSION_LIMIT,
+        REFRESH_WINDOW_SECONDS,
+      ),
+    ];
+    const blocked = checks.find((c) => !c.allowed);
+    if (blocked) {
+      res.setHeader('Retry-After', String(blocked.retryAfterSeconds));
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          error: 'Too Many Requests',
+          message: 'Too many session refresh attempts. Please retry shortly.',
+          retryAfterSeconds: blocked.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   private baseCookieOptions(httpOnly: boolean): CookieOptions {

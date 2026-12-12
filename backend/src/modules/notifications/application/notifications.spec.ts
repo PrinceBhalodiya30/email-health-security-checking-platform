@@ -51,6 +51,61 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     );
   });
 
+  it('getUnreadCount counts only OPEN alerts in the caller scope with one COUNT', async () => {
+    const count = jest.fn().mockResolvedValue(7);
+    const findMany = jest.fn();
+    const prisma = {
+      alerts: { findMany, count },
+    } as unknown as PrismaService;
+    const queue = {
+      add: jest.fn(),
+    } as unknown as Queue<SendAlertEmailPayload>;
+    const service = new NotificationsService(prisma, queue);
+
+    await expect(service.getUnreadCount('user-1')).resolves.toEqual({
+      unreadCount: 7,
+    });
+    expect(count).toHaveBeenCalledTimes(1);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(count).toHaveBeenCalledWith({
+      where: asMatcher({ user_id: 'user-1', lifecycle_status: 'OPEN' }),
+    });
+  });
+
+  it('getUnreadCount is workspace-scoped like the list when workspace access exists', async () => {
+    const count = jest.fn().mockResolvedValue(2);
+    const prisma = { alerts: { count } } as unknown as PrismaService;
+    const queue = {
+      add: jest.fn(),
+    } as unknown as Queue<SendAlertEmailPayload>;
+    const workspaceAccess = {
+      getActiveWorkspaceId: jest.fn().mockResolvedValue('ws-1'),
+      assertMembership: jest.fn().mockResolvedValue({}),
+      assertCanOperate: jest.fn(),
+    };
+    const service = new NotificationsService(
+      prisma,
+      queue,
+      undefined,
+      workspaceAccess as never,
+    );
+
+    await service.getUnreadCount('user-1');
+    expect(workspaceAccess.assertMembership).toHaveBeenCalledWith(
+      'user-1',
+      'ws-1',
+    );
+    expect(count).toHaveBeenCalledWith({
+      where: asMatcher({
+        OR: [
+          { domains: { workspace_id: 'ws-1', deleted_at: null } },
+          { domain_id: null, user_id: 'user-1' },
+        ],
+        lifecycle_status: 'OPEN',
+      }),
+    });
+  });
+
   it('enforces tenant isolation, respects preferences, and prevents duplicate notifications', async () => {
     const queue = {
       add: jest.fn().mockResolvedValue({}),

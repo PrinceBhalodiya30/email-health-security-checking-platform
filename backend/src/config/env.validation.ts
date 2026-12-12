@@ -369,6 +369,71 @@ export class EnvironmentVariables {
   @Max(10080)
   @IsOptional()
   ALERT_COOLDOWN_MINUTES: number = 1440;
+
+  // Data retention (worker job retention.purge)
+  /** Days to keep expired/revoked sessions. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  @IsOptional()
+  RETENTION_SESSIONS_DAYS: number = 30;
+
+  /** Days to keep used/expired magic-link tokens. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  @IsOptional()
+  RETENTION_MAGIC_LINK_DAYS: number = 1;
+
+  /** Days to keep finished (accepted/revoked/expired) workspace invitations. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  @IsOptional()
+  RETENTION_INVITATIONS_DAYS: number = 30;
+
+  /** Days before raw test-email message content is blanked. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  @IsOptional()
+  RETENTION_TEST_EMAIL_RAW_DAYS: number = 30;
+
+  /** Days to keep notification delivery logs. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  @IsOptional()
+  RETENTION_NOTIFICATION_LOGS_DAYS: number = 180;
+
+  /** Days to keep monitoring history and scan recheck results. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  @IsOptional()
+  RETENTION_MONITORING_HISTORY_DAYS: number = 400;
+
+  /** Days to keep audit logs; 0 (default) disables audit-log purging. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(36500)
+  @IsOptional()
+  RETENTION_AUDIT_LOGS_DAYS: number = 0;
+
+  /** Rows deleted per batch by retention.purge. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5000)
+  @IsOptional()
+  RETENTION_PURGE_BATCH_SIZE: number = 500;
 }
 
 export function validateEnv(
@@ -492,6 +557,20 @@ export function collectProductionConfigErrors(
   ) {
     problems.push(
       'TRUST_PROXY must be set explicitly (true behind exactly one reverse proxy/load balancer, false when the API is directly exposed)',
+    );
+  }
+
+  // DMARC archives are written by the API and read by the worker. The default
+  // (./storage/artifacts relative to the process cwd) is only shared when both
+  // processes happen to start in the same folder, so production must name one
+  // absolute directory/volume that both mount.
+  const artifactDir =
+    typeof raw.ARTIFACT_STORAGE_DIR === 'string'
+      ? raw.ARTIFACT_STORAGE_DIR.trim()
+      : '';
+  if (!artifactDir || !/^([a-zA-Z]:[\\/]|\/)/.test(artifactDir)) {
+    problems.push(
+      'ARTIFACT_STORAGE_DIR must be an absolute path to a directory/volume shared by the API and worker (DMARC report archives)',
     );
   }
 

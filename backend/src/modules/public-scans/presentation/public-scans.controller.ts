@@ -13,7 +13,9 @@ import {
   ParseUUIDPipe,
   Post,
   Req,
+  Res,
   ServiceUnavailableException,
+  StreamableFile,
 } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
@@ -22,7 +24,13 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
+import { ScanReportPdfService } from '../../scans/application/scan-report-pdf.service';
+import {
+  enforcePdfRateLimit,
+  sendPdf,
+} from '../../scans/presentation/pdf-response';
 import { InvalidDomainError } from '../../../common/domain/domain-validator.service';
 import {
   CreatePublicScanResult,
@@ -65,6 +73,10 @@ export class PublicScansController {
     private readonly publicScanRepository?: PublicScanRepositoryPort,
     @Optional()
     private readonly scanRecheckService?: ScanRecheckService,
+    @Optional()
+    private readonly pdfService?: ScanReportPdfService,
+    @Optional()
+    private readonly rateLimit?: RateLimitService,
   ) {}
 
   @Post()
@@ -156,6 +168,29 @@ export class PublicScansController {
       }
       throw error;
     }
+  }
+
+  @Get(':scanId/report.pdf')
+  @ApiOperation({ summary: 'Download the public scan report as a PDF' })
+  @ApiHeader({
+    name: 'x-scan-token',
+    required: true,
+    description: 'Capability token returned when creating the public scan',
+  })
+  async getScanReportPdf(
+    @Param('scanId', new ParseUUIDPipe()) scanId: string,
+    @Headers('x-scan-token') scanToken: string | undefined,
+    @Req() request: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    if (!this.pdfService) {
+      throw new ServiceUnavailableException('PDF reports unavailable.');
+    }
+    const ip = request.ip || request.socket.remoteAddress || 'unknown';
+    await enforcePdfRateLimit(this.rateLimit, `public:${ip}`);
+    const report = await this.getScanReport(scanId, scanToken);
+    const buffer = await this.pdfService.render(report);
+    return sendPdf(res, buffer, this.pdfService.buildFileName(report.domain));
   }
 
   @Get(':scanId/recheck-results')

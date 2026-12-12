@@ -523,10 +523,13 @@ function mapDmarcEvidence(ev: Record<string, unknown>): LabelledEvidenceRow[] {
       });
     }
   }
-  if (ev.pctTagIgnored === true) {
+  if (typeof ev.pct === "number") {
     rows.push({
-      label: "Percentage tag",
-      value: "ignored under RFC 9989",
+      label: "Percentage of mail (pct)",
+      value:
+        ev.pct < 100
+          ? `${ev.pct}% - the policy is only applied to part of your mail; raise pct to 100`
+          : "100% (all failing mail)",
     });
   }
   appendDmarcReportingAuthorisationRows(ev, rows);

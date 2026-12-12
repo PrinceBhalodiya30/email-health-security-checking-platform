@@ -587,7 +587,7 @@ describe('Scanner Checkers', () => {
     expect(malformed.logicalStatus).toBe('FAIL');
   });
 
-  it('DmarcChecker ignores non-leading v, ignores pct, and checks external reporting', async () => {
+  it('DmarcChecker ignores non-leading v, warns on pct below 100, and checks external reporting', async () => {
     const vNotFirst = await new DmarcChecker(
       makeDns({
         resolveTxt: jest
@@ -608,8 +608,9 @@ describe('Scanner Checkers', () => {
           .mockResolvedValue([['  V = DMARC1 ; P = reject ; pct = 25 ']]),
       }),
     ).execute(ctx);
-    expect(pct.logicalStatus).toBe('PASS');
-    expect(pct.evidence.pctTagIgnored).toBe(true);
+    expect(pct.logicalStatus).toBe('WARNING');
+    expect(pct.evidence.pct).toBe(25);
+    expect(pct.evidence.partialEnforcement).toBe(true);
 
     const externalMissing = await new DmarcChecker(
       makeDns({

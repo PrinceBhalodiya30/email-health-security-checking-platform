@@ -161,6 +161,7 @@ export class DmarcChecker implements DomainChecker {
       context.domain,
       tags,
     );
+    const { pct, pctInvalid } = this.parsePct(tags.pct);
 
     if (!policy || !validPolicies.includes(policy)) {
       return {
@@ -194,7 +195,8 @@ export class DmarcChecker implements DomainChecker {
         evidence: {
           raw,
           tags,
-          pctTagIgnored: true,
+          pct,
+          ...(pctInvalid ? { pctInvalid: true } : {}),
           reportingAuthorisation,
           policy,
           policySource,
@@ -215,6 +217,41 @@ export class DmarcChecker implements DomainChecker {
       };
     }
 
+    const policyLabel = policySource === 'sp' ? `sp=${policy}` : `p=${policy}`;
+    // pct < 100 means the policy is only applied to a sample of failing mail,
+    // so spoofed mail still reaches inboxes. That is partial enforcement, not
+    // a pass (scoring awards partial credit and caps the overall grade).
+    if (pct < 100) {
+      return {
+        checkType: this.checkType,
+        category: 'SECURITY',
+        logicalStatus: 'WARNING',
+        severity: 'MEDIUM',
+        observedValue: raw,
+        expectedCondition:
+          'DMARC enforcement policy (p=quarantine or p=reject) applied to 100% of mail',
+        evidence: {
+          raw,
+          tags,
+          pct,
+          reportingAuthorisation,
+          policy,
+          policySource,
+          enforced: true,
+          partialEnforcement: true,
+          queriedName: queryName,
+          fallbackUsed,
+        },
+        source: 'dns-txt-dmarc',
+        observedAt,
+        explanation: `DMARC policy ${policyLabel} is only applied to ${pct}% of failing mail (pct=${pct}). The remaining ${100 - pct}% of spoofed mail is treated as if the policy were p=none. Raise pct to 100 once your reports are clean.`,
+        recommendationCode: 'RAISE_DMARC_PCT',
+        errorReason: null,
+        checkerVersion: DOMAIN_CHECKER_VERSION,
+        dnsRecords: [observedRecord],
+      };
+    }
+
     return {
       checkType: this.checkType,
       category: 'SECURITY',
@@ -225,7 +262,8 @@ export class DmarcChecker implements DomainChecker {
       evidence: {
         raw,
         tags,
-        pctTagIgnored: true,
+        pct,
+        ...(pctInvalid ? { pctInvalid: true } : {}),
         reportingAuthorisation,
         policy,
         policySource,
@@ -244,6 +282,28 @@ export class DmarcChecker implements DomainChecker {
       checkerVersion: DOMAIN_CHECKER_VERSION,
       dnsRecords: [observedRecord],
     };
+  }
+
+  /**
+   * pct (RFC 7489 section 6.3): integer 0-100, default 100. A missing tag means
+   * 100. A malformed or out-of-range value is not trusted to lower the score
+   * (receivers disagree on handling it), so it is treated as 100 and flagged.
+   */
+  private parsePct(value: string | undefined): {
+    pct: number;
+    pctInvalid: boolean;
+  } {
+    if (value === undefined) {
+      return { pct: 100, pctInvalid: false };
+    }
+    const trimmed = value.trim();
+    if (/^\d{1,3}$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (parsed >= 0 && parsed <= 100) {
+        return { pct: parsed, pctInvalid: false };
+      }
+    }
+    return { pct: 100, pctInvalid: true };
   }
 
   private async lookupDmarc(
