@@ -327,6 +327,21 @@ export class EnvironmentVariables {
   @IsOptional()
   DMARC_INBOUND_DOMAIN: string = '';
 
+  /** Minimum messages (last 30 days) before DMARC enforcement readiness can be judged. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  DMARC_READINESS_MIN_MESSAGES: number = 100;
+
+  /** Stored reports re-parsed per reprocess batch (1-500). */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  @IsOptional()
+  DMARC_REPROCESS_BATCH_SIZE: number = 100;
+
   @IsString()
   @IsOptional()
   DMARC_INBOUND_WEBHOOK_SECRET: string = '';

@@ -219,6 +219,15 @@ export class AdminReasonDto {
   reason!: string;
 }
 
+export class AdminDmarcReprocessDto extends AdminReasonDto {
+  @ApiPropertyOptional({
+    description: 'Limit to one domain; omit to reprocess every domain.',
+  })
+  @IsOptional()
+  @IsUUID()
+  domainId?: string;
+}
+
 export class AdminRetryDto {
   @ApiPropertyOptional()
   @IsOptional()

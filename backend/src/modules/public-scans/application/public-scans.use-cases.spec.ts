@@ -350,9 +350,26 @@ describe('Public Scans Use Cases', () => {
         .mockResolvedValue(['MX', 'SPF', 'DMARC']),
     } as never);
     const runningStatus = await runningUseCase.execute('scan-1', validToken);
-    expect(runningStatus.progressPercent).toBe(25);
+    expect(runningStatus.progressPercent).toBe(23);
     expect(runningStatus.completedChecks).toEqual(['MX', 'SPF', 'DMARC']);
-    expect(runningStatus.totalChecksCount).toBe(12);
+    expect(runningStatus.totalChecksCount).toBe(13);
+
+    // COMPLETE scan reports only the checks actually persisted for the report
+    const { repo: completeRepo } = makeRepo({
+      findById: jest
+        .fn()
+        .mockResolvedValue({ ...baseScan, status: 'COMPLETE' }),
+      findWithReportById: jest.fn().mockResolvedValue({
+        scan: baseScan,
+        checks: [{ checkType: 'MX' }, { checkType: 'SPF' }],
+        findings: [],
+        summary: null,
+      }),
+    });
+    const completeStatus = await new GetPublicScanStatusUseCase(
+      completeRepo,
+    ).execute('scan-1', validToken);
+    expect(completeStatus.completedChecks).toEqual(['MX', 'SPF']);
   });
 
   it('throws ScanReportNotReadyError when scan is still QUEUED or RUNNING', async () => {

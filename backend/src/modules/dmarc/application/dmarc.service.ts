@@ -20,7 +20,12 @@ import {
 } from 'node:crypto';
 import { isIP } from 'node:net';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
-import { SENDER_PLATFORMS } from '../../scanner/domain/sender-platforms';
+import { validateDmarcRecordStrict } from '../domain/dmarc-record-validation';
+import {
+  recommendSenderAction,
+  resolveSenderIdentity,
+  SenderConfidence,
+} from '../domain/sender-identification';
 import {
   DNS_RESOLVER,
   DnsResolver,
@@ -91,6 +96,8 @@ export interface UploadedReportFile {
 
 /** Readiness only considers sender traffic from reports ending within this window. */
 export const DMARC_READINESS_RECENT_DAYS = 30;
+export const DMARC_READINESS_MIN_COVERAGE_DAYS = 7;
+export const DMARC_READINESS_MIN_MESSAGES_DEFAULT = 100;
 
 @Injectable()
 export class DmarcService {
@@ -117,6 +124,19 @@ export class DmarcService {
       this.configService?.get<string>('DMARC_INBOUND_ADDRESS_PREFIX', '') ?? '';
     const trimmed = raw.trim().toLowerCase();
     return /^[a-z0-9._-]{1,64}$/.test(trimmed) ? trimmed : null;
+  }
+
+  /** Configurable via DMARC_READINESS_MIN_MESSAGES (default 100). */
+  private minReadinessMessages(): number {
+    const value = Number(
+      this.configService?.get<number>(
+        'DMARC_READINESS_MIN_MESSAGES',
+        DMARC_READINESS_MIN_MESSAGES_DEFAULT,
+      ),
+    );
+    return Number.isInteger(value) && value >= 1
+      ? value
+      : DMARC_READINESS_MIN_MESSAGES_DEFAULT;
   }
 
   private getInboundDomain(): string | null {
@@ -773,6 +793,34 @@ export class DmarcService {
     }
   }
 
+  /** Reads the stored raw report, parses it safely and checks it belongs to the managed domain. */
+  private async loadParsedReport(
+    importRow: { original_name: string; storage_key: string },
+    domainName: string,
+  ) {
+    const raw = await this.storage.getObject(importRow.storage_key);
+    if (!raw)
+      throw new UnsafeDmarcReportError('Stored report content is unavailable.');
+
+    const extracted = await this.parser.extractXmlBuffer(
+      raw,
+      importRow.original_name,
+    );
+    const parsed = this.parser.parseXml(extracted.xmlBuffer);
+
+    const allMatchDomain =
+      this.recordMatchesDomain(parsed.headerFromDomain, domainName) &&
+      parsed.records.every((record) =>
+        this.recordMatchesDomain(record.headerFrom, domainName),
+      );
+    if (!allMatchDomain) {
+      throw new UnsafeDmarcReportError(
+        'The report contains records for a domain that does not match this managed domain.',
+      );
+    }
+    return parsed;
+  }
+
   private async executeImportPipeline(importRow: {
     id: string;
     domain_id: string;
@@ -785,26 +833,7 @@ export class DmarcService {
     });
     if (!domain)
       throw new BadRequestException('Managed domain no longer exists.');
-    const raw = await this.storage.getObject(importRow.storage_key);
-    if (!raw)
-      throw new UnsafeDmarcReportError('Stored report content is unavailable.');
-
-    const extracted = await this.parser.extractXmlBuffer(
-      raw,
-      importRow.original_name,
-    );
-    const parsed = this.parser.parseXml(extracted.xmlBuffer);
-
-    const allMatchDomain =
-      this.recordMatchesDomain(parsed.headerFromDomain, domain.name) &&
-      parsed.records.every((record) =>
-        this.recordMatchesDomain(record.headerFrom, domain.name),
-      );
-    if (!allMatchDomain) {
-      throw new UnsafeDmarcReportError(
-        'The report contains records for a domain that does not match this managed domain.',
-      );
-    }
+    const parsed = await this.loadParsedReport(importRow, domain.name);
 
     const duplicateReport = await this.findDuplicateReport(domain.id, parsed);
     if (duplicateReport) {
@@ -851,21 +880,76 @@ export class DmarcService {
       include: { dmarc_sender_decisions: true },
       orderBy: [{ failing_messages: 'desc' }, { total_messages: 'desc' }],
     });
-    return senders.map((sender) => ({
-      id: sender.id,
-      providerName: sender.provider_name,
-      sourceIps: sender.source_ips,
-      messageCount: sender.total_messages,
-      passingMessages: sender.passing_messages,
-      failingMessages: sender.failing_messages,
-      classification: sender.classification,
-      spfPassCount: sender.spf_pass_count,
-      dkimPassCount: sender.dkim_pass_count,
-      dmarcPassCount: sender.dmarc_pass_count,
-      evidence: sender.evidence,
-      status: sender.dmarc_sender_decisions?.status ?? 'UNREVIEWED',
-      lastSeenAt: sender.last_seen_at,
-    }));
+    const records = await this.prisma.dmarc_report_records.findMany({
+      where: { domain_id: domainId },
+      select: {
+        provider_hint: true,
+        source_ip: true,
+        reverse_dns: true,
+        message_count: true,
+        dmarc_pass: true,
+        spf_result: true,
+        dkim_result: true,
+        spf_domain: true,
+        dkim_domains: true,
+        spf_aligned: true,
+        dkim_aligned: true,
+        disposition: true,
+        dmarc_reports: { select: { end_date: true } },
+      },
+    });
+    const detail = this.groupSenderRecords(records);
+    return senders.map((sender) => {
+      const status = sender.dmarc_sender_decisions?.status ?? 'UNREVIEWED';
+      const group = sender.provider_key
+        ? detail.get(sender.provider_key)
+        : undefined;
+      const stats = {
+        total: group?.total ?? sender.total_messages,
+        failing: group?.failing ?? sender.failing_messages,
+        spfAligned: group?.spfAligned ?? 0,
+        dkimAligned: group?.dkimAligned ?? 0,
+      };
+      return {
+        id: sender.id,
+        providerName: sender.provider_name,
+        sourceIps: sender.source_ips,
+        reverseDns: group ? [...group.hostnames].slice(0, 5) : [],
+        messageCount: sender.total_messages,
+        passingMessages: sender.passing_messages,
+        failingMessages: sender.failing_messages,
+        classification: sender.classification,
+        spfPassCount: sender.spf_pass_count,
+        dkimPassCount: sender.dkim_pass_count,
+        dmarcPassCount: sender.dmarc_pass_count,
+        spfAlignedCount: stats.spfAligned,
+        dkimAlignedCount: stats.dkimAligned,
+        receiverDecisions: group?.dispositions ?? {
+          NONE: 0,
+          QUARANTINE: 0,
+          REJECT: 0,
+        },
+        evidence: sender.evidence,
+        status,
+        // Blocked (spoofing) senders must never be counted as legitimate.
+        countsAsLegitimate: status !== 'BLOCKED',
+        recommendation: recommendSenderAction({
+          name: sender.provider_name,
+          confidence: this.confidenceFor(sender.classification),
+          status,
+          totalMessages: stats.total,
+          failingMessages: stats.failing,
+          spfAlignedMessages: stats.spfAligned,
+          dkimAlignedMessages: stats.dkimAligned,
+        }),
+        lastSeenAt: group?.lastSeen ?? sender.last_seen_at,
+      };
+    });
+  }
+
+  private confidenceFor(classification: string): SenderConfidence {
+    if (classification === 'IDENTIFIED') return 'VERIFIED';
+    return classification === 'UNVERIFIED' ? 'UNVERIFIED' : 'UNKNOWN';
   }
 
   async updateSenderDecision(
@@ -999,6 +1083,208 @@ export class DmarcService {
     };
   }
 
+  /**
+   * Chart + table data for the analytics tab (feature 3.6). Windows are
+   * restricted to 7, 30 or 90 days. Every UTC day in the window is returned
+   * (zero-filled) so the chart axis is continuous; each day carries the failing
+   * sources behind it for hover/click details.
+   */
+  async getAnalytics(domainId: string, userId: string, days?: number) {
+    await this.assertDomain(domainId, userId);
+    const windowDays = days ?? 30;
+    if (![7, 30, 90].includes(windowDays)) {
+      throw new BadRequestException('days must be 7, 30 or 90.');
+    }
+    const now = new Date();
+    const todayUtc = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate(),
+    );
+    const startUtc = todayUtc - (windowDays - 1) * 86_400_000;
+    const since = new Date(startUtc);
+
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        day: Date;
+        source_ip: string;
+        provider_hint: string | null;
+        reverse_dns: string | null;
+        spf_result: string;
+        dkim_result: string;
+        dmarc_pass: boolean;
+        disposition: string;
+        messages: bigint | number | null;
+      }>
+    >(Prisma.sql`
+      SELECT
+        date_trunc('day', rep.begin_date AT TIME ZONE 'UTC') AS day,
+        host(rec.source_ip) AS source_ip,
+        rec.provider_hint,
+        rec.reverse_dns,
+        rec.spf_result::text AS spf_result,
+        rec.dkim_result::text AS dkim_result,
+        rec.dmarc_pass,
+        rec.disposition::text AS disposition,
+        COALESCE(SUM(rec.message_count), 0) AS messages
+      FROM dmarc_report_records rec
+      JOIN dmarc_reports rep ON rep.id = rec.report_id
+      WHERE rec.domain_id = ${domainId} AND rep.end_date >= ${since}
+      GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+    `);
+    const decisions = await this.prisma.dmarc_senders.findMany({
+      where: { domain_id: domainId },
+      select: {
+        provider_key: true,
+        dmarc_sender_decisions: { select: { status: true } },
+      },
+    });
+    const statusByKey = new Map<string, string>();
+    for (const item of decisions) {
+      if (item.provider_key) {
+        statusByKey.set(
+          item.provider_key,
+          item.dmarc_sender_decisions?.status ?? 'UNREVIEWED',
+        );
+      }
+    }
+
+    type Bucket = {
+      name: string;
+      confidence: SenderConfidence;
+      status: string;
+      ips: Set<string>;
+      hostnames: Set<string>;
+      messages: number;
+      failing: number;
+      dispositions: { NONE: number; QUARANTINE: number; REJECT: number };
+    };
+    const sources = new Map<string, Bucket>();
+    const dayMap = new Map<
+      string,
+      {
+        total: number;
+        pass: number;
+        fail: number;
+        unknown: number;
+        blocked: number;
+        failing: Map<string, number>;
+      }
+    >();
+    for (let t = startUtc; t <= todayUtc; t += 86_400_000) {
+      dayMap.set(new Date(t).toISOString().slice(0, 10), {
+        total: 0,
+        pass: 0,
+        fail: 0,
+        unknown: 0,
+        blocked: 0,
+        failing: new Map(),
+      });
+    }
+
+    for (const row of rows) {
+      const messages = Number(row.messages ?? 0);
+      const identity = resolveSenderIdentity(row);
+      const status = statusByKey.get(identity.key) ?? 'UNREVIEWED';
+      const bucket = sources.get(identity.key) ?? {
+        name: identity.name,
+        confidence: identity.confidence,
+        status,
+        ips: new Set<string>(),
+        hostnames: new Set<string>(),
+        messages: 0,
+        failing: 0,
+        dispositions: { NONE: 0, QUARANTINE: 0, REJECT: 0 },
+      };
+      bucket.messages += messages;
+      if (!row.dmarc_pass) bucket.failing += messages;
+      if (bucket.ips.size < 5) bucket.ips.add(row.source_ip);
+      if (row.reverse_dns && bucket.hostnames.size < 3) {
+        bucket.hostnames.add(row.reverse_dns);
+      }
+      if (
+        row.disposition === 'NONE' ||
+        row.disposition === 'QUARANTINE' ||
+        row.disposition === 'REJECT'
+      ) {
+        bucket.dispositions[row.disposition] += messages;
+      }
+      sources.set(identity.key, bucket);
+
+      const dayKey = new Date(row.day).toISOString().slice(0, 10);
+      const day = dayMap.get(dayKey);
+      if (!day) continue;
+      day.total += messages;
+      if (row.dmarc_pass) day.pass += messages;
+      else {
+        day.fail += messages;
+        const label =
+          identity.confidence === 'UNKNOWN'
+            ? `${identity.name} (${row.source_ip})`
+            : identity.name;
+        day.failing.set(label, (day.failing.get(label) ?? 0) + messages);
+      }
+      if (status === 'BLOCKED') day.blocked += messages;
+      else if (identity.confidence === 'UNKNOWN' && status !== 'APPROVED') {
+        day.unknown += messages;
+      }
+    }
+
+    const toSource = (bucket: Bucket) => ({
+      name: bucket.name,
+      classification: this.classificationFor(bucket.confidence),
+      status: bucket.status,
+      sourceIps: [...bucket.ips],
+      reverseDns: [...bucket.hostnames],
+      messages: bucket.messages,
+      failingMessages: bucket.failing,
+      receiverDecisions: bucket.dispositions,
+    });
+    const all = [...sources.values()];
+    let total = 0;
+    let pass = 0;
+    const points = [...dayMap.entries()].map(([date, d]) => {
+      total += d.total;
+      pass += d.pass;
+      return {
+        date,
+        totalMessages: d.total,
+        dmarcPassMessages: d.pass,
+        dmarcFailMessages: d.fail,
+        unknownSenderMessages: d.unknown,
+        blockedSenderMessages: d.blocked,
+        dmarcPassRate:
+          d.total > 0 ? Math.round((d.pass / d.total) * 1000) / 10 : null,
+        topFailingSources: [...d.failing.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([name, messages]) => ({ name, messages })),
+      };
+    });
+    return {
+      windowDays,
+      since: since.toISOString(),
+      totals: {
+        totalMessages: total,
+        dmarcPassMessages: pass,
+        dmarcFailMessages: total - pass,
+        dmarcPassRate:
+          total > 0 ? Math.round((pass / total) * 1000) / 10 : null,
+      },
+      points,
+      failingSources: all
+        .filter((b) => b.failing > 0)
+        .sort((a, b) => b.failing - a.failing)
+        .slice(0, 10)
+        .map(toSource),
+      unknownSenders: all
+        .filter((b) => b.confidence === 'UNKNOWN' && b.status !== 'APPROVED')
+        .sort((a, b) => b.messages - a.messages)
+        .slice(0, 10)
+        .map(toSource),
+    };
+  }
+
   async getSetupHelper(domainId: string, userId: string) {
     const domain = await this.assertDomain(domainId, userId);
     const address = await this.getReportingAddress(domainId, userId, true);
@@ -1007,8 +1293,22 @@ export class DmarcService {
       ? `mailto:${address.reportingAddress}`
       : null;
 
-    const { newRecord, malformedRecord, warning } =
+    let { newRecord, malformedRecord, warning } =
       this.buildReplacementDmarcRecord(currentRecord, targetRua);
+    let validation = validateDmarcRecordStrict(newRecord, targetRua);
+    if (!validation.valid && currentRecord && !malformedRecord) {
+      // The existing record passed the loose check but carries values we would
+      // not republish (e.g. pct=abc). Offer a clean record instead.
+      const fallback = this.buildReplacementDmarcRecord(null, targetRua);
+      newRecord = fallback.newRecord;
+      malformedRecord = true;
+      warning = `Existing DMARC record has invalid values (${validation.errors.join(' ')}). Replaced with a clean record.`;
+      validation = validateDmarcRecordStrict(newRecord, targetRua);
+    }
+    const authorization = await this.checkReportAuthorization(
+      domain.name,
+      address.reportingAddress,
+    );
 
     return {
       inboundConfigured: address.inboundConfigured,
@@ -1019,10 +1319,49 @@ export class DmarcService {
       newRecord,
       malformedRecord,
       warning,
+      validation,
+      // The UI only enables "Copy" when the generated record is valid.
+      copyAllowed: validation.valid,
+      reportingAddressIncluded: targetRua !== null && validation.valid,
+      externalReportAuthorization: authorization,
       instructions: address.inboundConfigured
         ? 'Publish the replacement TXT record with your DNS provider. DomainPulse does not publish DNS changes automatically.'
         : 'Automatic inbound DMARC receiving is not configured. Preserve or publish a valid DMARC record below and upload aggregate reports manually.',
     };
+  }
+
+  /**
+   * RFC 7489 section 7.1: when rua points at a different domain, receivers
+   * look for `<your-domain>._report._dmarc.<reporting-domain>` TXT "v=DMARC1"
+   * before sending reports. The operator publishes it (a wildcard works); we
+   * report whether it resolves so missing reports are explainable.
+   */
+  private async checkReportAuthorization(
+    domainName: string,
+    reportingAddress: string | null,
+  ): Promise<{ required: boolean; verified: boolean | null }> {
+    const reportingDomain = reportingAddress?.split('@')[1]?.toLowerCase();
+    if (!reportingDomain) return { required: false, verified: null };
+    const mine = registrableDomain(domainName);
+    if (mine && mine === registrableDomain(reportingDomain)) {
+      return { required: false, verified: null };
+    }
+    try {
+      const rows = await this.dnsResolver.resolveTxt(
+        `${domainName}._report._dmarc.${reportingDomain}`,
+      );
+      return {
+        required: true,
+        verified: rows.some((row) =>
+          /^v\s*=\s*dmarc1/i.test(row.join('').trim()),
+        ),
+      };
+    } catch (error) {
+      return {
+        required: true,
+        verified: isDnsNotFoundError(error) ? false : null,
+      };
+    }
   }
 
   private async fetchCurrentDmarcRecord(
@@ -1076,6 +1415,203 @@ export class DmarcService {
     };
   }
 
+  /**
+   * Admin: queue a reprocess of already-processed reports (one job per domain)
+   * so they are re-parsed with the current identification rules. Domains that
+   * already have a reprocess job waiting or running are skipped.
+   */
+  async requestReprocess(
+    domainId?: string,
+  ): Promise<{ domains: number; enqueued: number; alreadyQueued: number }> {
+    const groups = await this.prisma.dmarc_report_imports.groupBy({
+      by: ['domain_id'],
+      where: {
+        status: 'PROCESSED',
+        ...(domainId ? { domain_id: domainId } : {}),
+      },
+      orderBy: { domain_id: 'asc' },
+      take: 500,
+    });
+    const inFlight = new Set<string>();
+    const jobs = await this.queue.getJobs(
+      ['active', 'waiting', 'delayed', 'prioritized'],
+      0,
+      999,
+    );
+    for (const job of jobs) {
+      const data = job?.data as { domainId?: string } | undefined;
+      if (job?.name === DMARC_REPORT_JOBS.REPROCESS_DOMAIN && data?.domainId) {
+        inFlight.add(data.domainId);
+      }
+    }
+    const requestedBefore = new Date().toISOString();
+    let enqueued = 0;
+    let alreadyQueued = 0;
+    for (const group of groups) {
+      if (inFlight.has(group.domain_id)) {
+        alreadyQueued += 1;
+        continue;
+      }
+      await this.enqueueReprocess(group.domain_id, requestedBefore, 0);
+      enqueued += 1;
+    }
+    return { domains: groups.length, enqueued, alreadyQueued };
+  }
+
+  private async enqueueReprocess(
+    domainId: string,
+    requestedBefore: string,
+    batchNumber: number,
+  ) {
+    await this.queue.add(
+      DMARC_REPORT_JOBS.REPROCESS_DOMAIN,
+      {
+        correlationId: randomUUID(),
+        idempotencyKey: `dmarc-reprocess:${domainId}:${requestedBefore}:${batchNumber}`,
+        requestedAt: new Date().toISOString(),
+        domainId,
+        requestedBefore,
+        batchNumber,
+      },
+      {
+        jobId: `dmarc-reprocess-${domainId}-${new Date(requestedBefore).getTime()}-${batchNumber}`,
+        removeOnComplete: { count: 200 },
+        removeOnFail: { count: 200 },
+        attempts: 1,
+      },
+    );
+  }
+
+  /**
+   * Re-parses up to DMARC_REPROCESS_BATCH_SIZE stored reports of one domain
+   * with the current parser and identification rules.
+   *
+   * - Each report is replaced atomically; a report that can no longer be
+   *   parsed (or whose file is gone) keeps its existing data.
+   * - Imports are selected by processed_at < requestedBefore and stamped with
+   *   processed_at = now afterwards, so a run is resumable and never loops.
+   * - Sender aggregates and the readiness snapshot are rebuilt once at the end.
+   *   Sender decisions follow their sender: if re-identification removes a
+   *   sender key, its decision goes with it (reported as droppedDecisions).
+   */
+  async reprocessDomain(input: {
+    domainId: string;
+    requestedBefore: Date;
+    batchNumber: number;
+  }): Promise<{
+    outcome: 'REPROCESSED' | 'NO_DOMAIN' | 'NOTHING_TO_DO';
+    reprocessed: number;
+    failedKept: number;
+    transientErrors: number;
+    droppedDecisions: number;
+    remaining: number;
+  }> {
+    const empty = {
+      reprocessed: 0,
+      failedKept: 0,
+      transientErrors: 0,
+      droppedDecisions: 0,
+      remaining: 0,
+    };
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: input.domainId, deleted_at: null },
+      select: { id: true, name: true },
+    });
+    if (!domain) return { outcome: 'NO_DOMAIN', ...empty };
+
+    const batchSize = Math.max(
+      1,
+      Math.min(
+        Number(
+          this.configService?.get<number>('DMARC_REPROCESS_BATCH_SIZE', 100),
+        ) || 100,
+        500,
+      ),
+    );
+    const pending = {
+      domain_id: domain.id,
+      status: 'PROCESSED' as const,
+      processed_at: { lt: input.requestedBefore },
+    };
+    const imports = await this.prisma.dmarc_report_imports.findMany({
+      where: pending,
+      orderBy: { processed_at: 'asc' },
+      take: batchSize,
+      select: { id: true, original_name: true, storage_key: true },
+    });
+    if (imports.length === 0)
+      return { outcome: 'NOTHING_TO_DO' as const, ...empty };
+
+    const decisionsBefore = await this.prisma.dmarc_sender_decisions.count({
+      where: { domain_id: domain.id },
+    });
+    let reprocessed = 0;
+    let failedKept = 0;
+    let transientErrors = 0;
+    for (const item of imports) {
+      try {
+        const parsed = await this.loadParsedReport(item, domain.name);
+        const ptrMap = await this.lookupReverseDnsForRecords(
+          parsed.records.map((r) => r.sourceIp),
+        );
+        const replaced = await this.persistParsedReport(
+          item.id,
+          domain.id,
+          parsed,
+          ptrMap,
+          { replaceExisting: true },
+        );
+        if (replaced) reprocessed += 1;
+        else failedKept += 1;
+      } catch (error) {
+        if (error instanceof UnsafeDmarcReportError) {
+          // Permanent: keep the data parsed earlier.
+          failedKept += 1;
+        } else {
+          transientErrors += 1;
+          this.logger.warn(
+            `DMARC reprocess skipped importId=${item.id} (transient error)`,
+          );
+          continue; // left untouched; picked up by a later run
+        }
+      }
+      await this.prisma.dmarc_report_imports.update({
+        where: { id: item.id },
+        data: { processed_at: new Date() },
+      });
+    }
+
+    let droppedDecisions = 0;
+    if (reprocessed > 0) {
+      await this.aggregateSenders(domain.id);
+      await this.recalculateReadiness(domain.id, { persistSnapshot: true });
+      const decisionsAfter = await this.prisma.dmarc_sender_decisions.count({
+        where: { domain_id: domain.id },
+      });
+      droppedDecisions = Math.max(0, decisionsBefore - decisionsAfter);
+    }
+    const remaining = await this.prisma.dmarc_report_imports.count({
+      where: pending,
+    });
+    // Chain the next batch only when this one made progress (never loops on
+    // reports that fail transiently every time).
+    if (remaining > 0 && reprocessed + failedKept > 0) {
+      await this.enqueueReprocess(
+        domain.id,
+        input.requestedBefore.toISOString(),
+        input.batchNumber + 1,
+      );
+    }
+    return {
+      outcome: 'REPROCESSED',
+      reprocessed,
+      failedKept,
+      transientErrors,
+      droppedDecisions,
+      remaining,
+    };
+  }
+
   async purgeExpiredImports(
     batchSize = 500,
   ): Promise<{ deletedCount: number }> {
@@ -1101,9 +1637,31 @@ export class DmarcService {
     return { deletedCount: expired.length };
   }
 
+  private classificationFor(
+    confidence: SenderConfidence,
+  ): 'IDENTIFIED' | 'UNVERIFIED' | 'UNKNOWN' {
+    if (confidence === 'VERIFIED') return 'IDENTIFIED';
+    return confidence === 'UNVERIFIED' ? 'UNVERIFIED' : 'UNKNOWN';
+  }
+
   private async aggregateSenders(domainId: string) {
     const records = await this.prisma.dmarc_report_records.findMany({
       where: { domain_id: domainId },
+      select: {
+        provider_hint: true,
+        source_ip: true,
+        reverse_dns: true,
+        message_count: true,
+        dmarc_pass: true,
+        spf_result: true,
+        dkim_result: true,
+        spf_domain: true,
+        dkim_domains: true,
+        spf_aligned: true,
+        dkim_aligned: true,
+        disposition: true,
+        dmarc_reports: { select: { end_date: true } },
+      },
     });
     const grouped = this.groupSenderRecords(records);
     // Senders with no remaining supporting records (e.g. after the 120-day
@@ -1125,8 +1683,7 @@ export class DmarcService {
             provider_key: key,
             provider_name: value.name,
             source_ips: [...value.ips],
-            classification:
-              value.name === 'Unknown sender' ? 'UNKNOWN' : 'IDENTIFIED',
+            classification: this.classificationFor(value.confidence),
             total_messages: value.total,
             passing_messages: value.passing,
             failing_messages: value.failing,
@@ -1138,8 +1695,7 @@ export class DmarcService {
           update: {
             provider_name: value.name,
             source_ips: [...value.ips],
-            classification:
-              value.name === 'Unknown sender' ? 'UNKNOWN' : 'IDENTIFIED',
+            classification: this.classificationFor(value.confidence),
             total_messages: value.total,
             passing_messages: value.passing,
             failing_messages: value.failing,
@@ -1147,7 +1703,7 @@ export class DmarcService {
             dkim_pass_count: value.dkim,
             dmarc_pass_count: value.dmarc,
             evidence: { sources: [...value.evidence] },
-            last_seen_at: new Date(),
+            last_seen_at: value.lastSeen ?? new Date(),
           },
         }),
       ),
@@ -1164,13 +1720,20 @@ export class DmarcService {
       dkim_result: string;
       spf_domain: string | null;
       dkim_domains: unknown;
+      reverse_dns?: string | null;
+      spf_aligned?: boolean;
+      dkim_aligned?: boolean;
+      disposition?: string;
+      dmarc_reports?: { end_date: Date } | null;
     }>,
   ) {
     const grouped = new Map<
       string,
       {
         name: string;
+        confidence: SenderConfidence;
         ips: Set<string>;
+        hostnames: Set<string>;
         evidence: Set<string>;
         total: number;
         passing: number;
@@ -1178,26 +1741,33 @@ export class DmarcService {
         spf: number;
         dkim: number;
         dmarc: number;
+        spfAligned: number;
+        dkimAligned: number;
+        dispositions: { NONE: number; QUARANTINE: number; REJECT: number };
+        lastSeen: Date | null;
       }
     >();
     for (const record of records) {
-      const provider = record.provider_hint;
-      const key = provider
-        ? `provider:${provider.toLowerCase()}`
-        : `unknown:${record.source_ip}`;
-      const name = provider ?? 'Unknown sender';
-      const current = grouped.get(key) ?? {
-        name,
-        ips: new Set(),
-        evidence: new Set(),
+      const identity = resolveSenderIdentity(record);
+      const current = grouped.get(identity.key) ?? {
+        name: identity.name,
+        confidence: identity.confidence,
+        ips: new Set<string>(),
+        hostnames: new Set<string>(),
+        evidence: new Set<string>(),
         total: 0,
         passing: 0,
         failing: 0,
         spf: 0,
         dkim: 0,
         dmarc: 0,
+        spfAligned: 0,
+        dkimAligned: 0,
+        dispositions: { NONE: 0, QUARANTINE: 0, REJECT: 0 },
+        lastSeen: null as Date | null,
       };
       current.ips.add(record.source_ip);
+      if (record.reverse_dns) current.hostnames.add(record.reverse_dns);
       current.total += record.message_count;
       if (record.dmarc_pass) {
         current.passing += record.message_count;
@@ -1207,11 +1777,27 @@ export class DmarcService {
       }
       if (record.spf_result === 'PASS') current.spf += record.message_count;
       if (record.dkim_result === 'PASS') current.dkim += record.message_count;
+      if (record.spf_aligned) current.spfAligned += record.message_count;
+      if (record.dkim_aligned) current.dkimAligned += record.message_count;
+      if (
+        record.disposition === 'NONE' ||
+        record.disposition === 'QUARANTINE' ||
+        record.disposition === 'REJECT'
+      ) {
+        current.dispositions[record.disposition] += record.message_count;
+      }
+      const seen = record.dmarc_reports?.end_date ?? null;
+      if (seen && (!current.lastSeen || seen > current.lastSeen)) {
+        current.lastSeen = seen;
+      }
       if (record.spf_domain) current.evidence.add(`SPF: ${record.spf_domain}`);
-      for (const d of record.dkim_domains as string[]) {
+      const dkimDomains = Array.isArray(record.dkim_domains)
+        ? (record.dkim_domains as string[])
+        : [];
+      for (const d of dkimDomains) {
         current.evidence.add(`DKIM: ${d}`);
       }
-      grouped.set(key, current);
+      grouped.set(identity.key, current);
     }
     return grouped;
   }
@@ -1261,6 +1847,10 @@ export class DmarcService {
         dkim_result: true,
         spf_domain: true,
         dkim_domains: true,
+        reverse_dns: true,
+        spf_aligned: true,
+        dkim_aligned: true,
+        disposition: true,
       },
     });
     const recentBySender = this.groupSenderRecords(recentRecords);
@@ -1276,6 +1866,15 @@ export class DmarcService {
           passing_messages: recent.passing,
           failing_messages: recent.failing,
           dmarc_pass_count: recent.dmarc,
+          recommendation: recommendSenderAction({
+            name: sender.provider_name,
+            confidence: recent.confidence,
+            status: sender.dmarc_sender_decisions?.status ?? 'UNREVIEWED',
+            totalMessages: recent.total,
+            failingMessages: recent.failing,
+            spfAlignedMessages: recent.spfAligned,
+            dkimAlignedMessages: recent.dkimAligned,
+          }),
         },
       ];
     });
@@ -1320,6 +1919,7 @@ export class DmarcService {
       ignoredUnauthenticated,
     );
 
+    const minMessages = this.minReadinessMessages();
     const status = this.resolveReadinessStatus({
       coverageDays,
       meaningfulMessageCount: senders.reduce(
@@ -1339,7 +1939,43 @@ export class DmarcService {
       (s) => s.classification === 'IDENTIFIED',
     ).length;
 
+    const requirements = [
+      {
+        key: 'coverage',
+        label: `At least ${DMARC_READINESS_MIN_COVERAGE_DAYS} days of report data`,
+        met: coverageDays >= DMARC_READINESS_MIN_COVERAGE_DAYS,
+        detail: `${coverageDays} day(s) of reports received.`,
+      },
+      {
+        key: 'volume',
+        label: `At least ${minMessages} messages reported in the last ${DMARC_READINESS_RECENT_DAYS} days`,
+        met:
+          senders.reduce(
+            (sum, sender) => sum + (sender.total_messages ?? 0),
+            0,
+          ) >= minMessages,
+        detail: null as string | null,
+      },
+      {
+        key: 'senders',
+        label: 'Every legitimate sender passes DMARC',
+        met: actionableSenders.length === 0 && nonBlockedSenders.length > 0,
+        detail:
+          actionableSenders.length > 0
+            ? `${actionableSenders.length} sender(s) need fixing first.`
+            : null,
+      },
+    ];
+    const nextSteps = this.buildNextSteps(
+      status,
+      currentPolicy,
+      recommendedNextPolicy,
+      actionableSenders.length,
+    );
+
     const details = {
+      requirements,
+      nextSteps,
       coverageDays,
       fixSendersFirst: actionableSenders.length,
       blockedSenders: blockedCount,
@@ -1383,8 +2019,42 @@ export class DmarcService {
       outdatedSenders,
       recentWindowDays: DMARC_READINESS_RECENT_DAYS,
       recommendedNextPolicy,
+      requirements,
+      nextSteps,
       actionableSenders,
     };
+  }
+
+  private buildNextSteps(
+    status: string,
+    currentPolicy: string,
+    next: 'quarantine' | 'reject' | null,
+    blockerCount: number,
+  ): string[] {
+    switch (status) {
+      case 'INSUFFICIENT_DATA':
+        return currentPolicy === 'unknown'
+          ? [
+              'We could not read your DMARC record. Retry once DNS is reachable.',
+            ]
+          : [
+              `Keep p=${currentPolicy} and keep collecting reports; at least ${DMARC_READINESS_MIN_COVERAGE_DAYS} days of data are needed before moving to enforcement.`,
+            ];
+      case 'ACTION_REQUIRED':
+        return [
+          `Fix ${blockerCount} failing sender(s) (or mark real spoofing as "Not mine") before moving from p=${currentPolicy} to p=${next ?? 'quarantine'}.`,
+          'Re-check after the next day of reports arrives.',
+        ];
+      case 'READY_FOR_QUARANTINE':
+        return [
+          'All legitimate senders pass. Move to p=quarantine (consider pct=25 first, then raise to 100).',
+          'Watch reports for a week before moving to p=reject.',
+        ];
+      default:
+        return [
+          'All legitimate senders pass. You can move to p=reject once quarantine has run cleanly.',
+        ];
+    }
   }
 
   private async fetchCurrentDmarcPolicy(
@@ -1447,12 +2117,14 @@ export class DmarcService {
       id: string;
       provider_name: string;
       failing_messages: number;
+      recommendation?: string;
       dmarc_sender_decisions: { status: string } | null;
     }>,
     ignoredUnauthenticated: Array<{
       id: string;
       provider_name: string;
       failing_messages: number;
+      recommendation?: string;
     }>,
   ) {
     const actionableMap = new Map<
@@ -1463,6 +2135,7 @@ export class DmarcService {
         status: string;
         failingMessages: number;
         reason: string;
+        recommendation: string | null;
       }
     >();
     for (const s of failingNonBlocked) {
@@ -1475,6 +2148,7 @@ export class DmarcService {
           s.failing_messages > 0
             ? `${s.failing_messages} failing message(s) — fix SPF/DKIM alignment or mark as spoofing (BLOCKED).`
             : 'No DMARC-passing messages observed yet.',
+        recommendation: s.recommendation ?? null,
       });
     }
     for (const s of ignoredUnauthenticated) {
@@ -1485,6 +2159,7 @@ export class DmarcService {
         failingMessages: s.failing_messages,
         reason:
           'Ignored sender is not passing DMARC authentication; resolve or block before enforcing.',
+        recommendation: s.recommendation ?? null,
       });
     }
     return [...actionableMap.values()];
@@ -1505,8 +2180,8 @@ export class DmarcService {
       return 'INSUFFICIENT_DATA';
     }
     if (
-      input.coverageDays < 7 ||
-      input.meaningfulMessageCount < 100 ||
+      input.coverageDays < DMARC_READINESS_MIN_COVERAGE_DAYS ||
+      input.meaningfulMessageCount < this.minReadinessMessages() ||
       input.nonBlockedCount === 0
     ) {
       return 'INSUFFICIENT_DATA';
@@ -1583,9 +2258,16 @@ export class DmarcService {
     domainId: string,
     parsed: Awaited<ReturnType<DmarcReportParserService['parseXml']>>,
     ptrMap: Map<string, string | null>,
+    options: { replaceExisting?: boolean } = {},
   ): Promise<boolean> {
     try {
       await this.prisma.$transaction(async (tx) => {
+        // Reprocessing swaps the old report for the re-parsed one atomically:
+        // if anything below fails the transaction rolls back and the existing
+        // data is left exactly as it was.
+        if (options.replaceExisting) {
+          await tx.dmarc_reports.deleteMany({ where: { import_id: importId } });
+        }
         const report = await tx.dmarc_reports.create({
           data: {
             import_id: importId,
@@ -1602,9 +2284,10 @@ export class DmarcService {
         await tx.dmarc_report_records.createMany({
           data: parsed.records.map((record) => {
             const ptr = ptrMap.get(record.sourceIp) ?? null;
-            const providerHint =
-              record.providerHint ??
-              (ptr ? this.identifyProviderFromHost(ptr) : null);
+            // Only the parser's authenticated-identifier hint is stored as the
+            // provider. PTR is kept in reverse_dns and can only yield an
+            // "unverified" label at grouping time (the IP owner controls PTR).
+            const providerHint = record.providerHint;
             return {
               report_id: report.id,
               domain_id: domainId,
@@ -1688,13 +2371,6 @@ export class DmarcService {
     return result;
   }
 
-  private identifyProviderFromHost(hostname: string): string | null {
-    const match = SENDER_PLATFORMS.find((entry) =>
-      entry.pattern.test(hostname),
-    );
-    return match ? match.platform : null;
-  }
-
   private validateDmarcRecord(record: string): {
     valid: boolean;
     warning: string | null;
@@ -1762,9 +2438,16 @@ export class DmarcService {
     const lowerHeader = headerFrom.toLowerCase();
     const lowerManaged = managedDomain.toLowerCase();
     if (lowerHeader === lowerManaged) return true;
+    // Sub/parent-domain matches only count when the shorter name is a real
+    // registrable domain, never a bare public suffix such as "co.uk" or "com".
     if (
-      lowerHeader.endsWith(`.${lowerManaged}`) ||
-      lowerManaged.endsWith(`.${lowerHeader}`)
+      lowerHeader.endsWith(`.${lowerManaged}`) &&
+      registrableDomain(lowerManaged)
+    )
+      return true;
+    if (
+      lowerManaged.endsWith(`.${lowerHeader}`) &&
+      registrableDomain(lowerHeader)
     )
       return true;
     const headerRoot = registrableDomain(lowerHeader);

@@ -68,6 +68,17 @@ export interface ProcessDmarcReportPayload extends BaseJobPayload {
   userId: string;
 }
 
+/**
+ * Re-parses the stored raw reports of one domain with the current parser and
+ * sender-identification rules. Only imports processed before `requestedBefore`
+ * are touched, so a run is resumable and chained batches always terminate.
+ */
+export interface ReprocessDmarcDomainPayload extends BaseJobPayload {
+  domainId: string;
+  requestedBefore: string;
+  batchNumber: number;
+}
+
 export interface PurgeExpiredDmarcReportsPayload extends BaseJobPayload {
   batchSize: number;
 }

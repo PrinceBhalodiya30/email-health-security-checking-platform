@@ -122,6 +122,11 @@ describe('AdminController authorization boundary (401 / 403)', () => {
     { method: 'get', path: '/admin/dmarc/stats' },
     { method: 'get', path: '/admin/dmarc/imports' },
     { method: 'post', path: `/admin/dmarc/imports/${sampleUuid}/retry` },
+    {
+      method: 'post',
+      path: '/admin/dmarc/reprocess',
+      body: { reason: 'refresh sender identification' },
+    },
   ];
 
   it.each(routes)(

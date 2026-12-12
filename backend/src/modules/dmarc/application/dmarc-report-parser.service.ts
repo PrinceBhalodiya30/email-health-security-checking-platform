@@ -406,10 +406,12 @@ export class DmarcReportParserService {
         : dkimAlignedLocal;
 
     const dmarcPass = spfAligned || dkimAligned;
+    // Only identifiers that actually authenticated may name a provider. The
+    // envelope-from and failed DKIM signatures are attacker-controlled, so a
+    // spoofer must not be able to borrow "Klaviyo" or "Shopify" through them.
     const evidenceDomains = [
-      envelopeFromValue,
-      spfDomain,
-      ...dkimDomains,
+      ...(spfResultFinal === 'PASS' ? [spfDomain] : []),
+      ...dkimEntries.filter((e) => e.result === 'PASS').map((e) => e.domain),
     ].filter((v): v is string => Boolean(v));
     const providerHint = this.identifyProvider(evidenceDomains);
 
@@ -487,7 +489,7 @@ export class DmarcReportParserService {
             );
           });
           zipFile.readEntry();
-          zipFile.on('entry', (entry) => {
+          zipFile.on('entry', (entry: yauzl.Entry) => {
             if (settled) return;
             entries += 1;
             if (entries > MAX_ZIP_ENTRIES) {

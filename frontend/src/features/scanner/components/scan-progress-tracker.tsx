@@ -26,7 +26,7 @@ import {
 } from '@/lib/auth/scan-token-store';
 import { DIAGNOSTIC_CHECKS } from '@/lib/constants/checks';
 
-type CheckStepState = 'done' | 'active' | 'waiting';
+type CheckStepState = 'done' | 'active' | 'waiting' | 'unavailable';
 
 function renderCheckStepIcon(state: CheckStepState) {
   if (state === 'done') {
@@ -38,6 +38,14 @@ function renderCheckStepIcon(state: CheckStepState) {
     return (
       <Loader2
         className="h-5 w-5 shrink-0 animate-spin text-primary"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (state === 'unavailable') {
+    return (
+      <AlertTriangle
+        className="h-5 w-5 shrink-0 text-warn"
         aria-hidden="true"
       />
     );
@@ -56,6 +64,9 @@ function getCheckStepLabel(state: CheckStepState) {
   }
   if (state === 'active') {
     return 'Checking...';
+  }
+  if (state === 'unavailable') {
+    return 'Not completed';
   }
   return 'Waiting';
 }
@@ -130,13 +141,18 @@ function computeProgressSummary(
     !isComplete && !isFailed && data?.status === 'RUNNING'
       ? DIAGNOSTIC_CHECKS.findIndex((c) => !completedSet.has(c.checkType))
       : -1;
-  const doneCount = isComplete
-    ? DIAGNOSTIC_CHECKS.length
-    : DIAGNOSTIC_CHECKS.filter((c) => completedSet.has(c.checkType)).length;
+  // Only checks the backend confirms as completed count as done, even after
+  // the scan finishes, so this screen always matches the final report.
+  const doneCount = DIAGNOSTIC_CHECKS.filter((c) =>
+    completedSet.has(c.checkType),
+  ).length;
   const inProgressCount = activeIndex >= 0 ? 1 : 0;
+  const unavailableCount = isComplete
+    ? DIAGNOSTIC_CHECKS.length - doneCount
+    : 0;
   const waitingCount = Math.max(
     0,
-    DIAGNOSTIC_CHECKS.length - doneCount - inProgressCount,
+    DIAGNOSTIC_CHECKS.length - doneCount - inProgressCount - unavailableCount,
   );
 
   let progressHeadline =
@@ -162,6 +178,7 @@ function computeProgressSummary(
     doneCount,
     inProgressCount,
     waitingCount,
+    unavailableCount,
     progressHeadline,
   };
 }
@@ -253,6 +270,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
     doneCount,
     inProgressCount,
     waitingCount,
+    unavailableCount,
     progressHeadline,
   } = computeProgressSummary(statusQuery.data);
   const data = statusQuery.data;
@@ -338,6 +356,12 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Waiting: {waitingCount}</span>
             </span>
+            {unavailableCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-warn-container">
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Not completed: {unavailableCount}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-start gap-2.5 rounded-lg border border-outline-subtle bg-surface-subtle px-3.5 py-2.5 text-[13px] text-on-surface-subtle">
@@ -388,10 +412,11 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
 
         <div className="divide-y divide-outline-subtle overflow-hidden rounded-xl border border-outline-subtle bg-surface">
           {DIAGNOSTIC_CHECKS.map((check, index) => {
-            const isCheckDone = isComplete || completedSet.has(check.checkType);
             let stepState: CheckStepState = 'waiting';
-            if (isCheckDone) {
+            if (completedSet.has(check.checkType)) {
               stepState = 'done';
+            } else if (isComplete) {
+              stepState = 'unavailable';
             } else if (index === activeIndex) {
               stepState = 'active';
             }
@@ -402,6 +427,8 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
               rowClassName += ' bg-primary-container/40';
             } else if (stepState === 'waiting') {
               rowClassName += ' opacity-70';
+            } else if (stepState === 'unavailable') {
+              rowClassName += ' bg-warn-container/30';
             }
 
             let pillClassName =
@@ -410,6 +437,8 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
               pillClassName = 'bg-pass-container text-on-pass-container';
             } else if (stepState === 'active') {
               pillClassName = 'bg-primary-container text-on-primary-container';
+            } else if (stepState === 'unavailable') {
+              pillClassName = 'bg-warn-container text-on-warn-container';
             }
 
             return (

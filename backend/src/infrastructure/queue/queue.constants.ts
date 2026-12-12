@@ -52,6 +52,7 @@ export const DMARC_REPORT_JOBS = {
   PROCESS_IMPORT: 'dmarc-reports.process-import',
   PURGE_EXPIRED: 'dmarc-reports.purge-expired',
   RECOVER_STUCK_IMPORTS: 'dmarc-reports.recover-stuck-imports',
+  REPROCESS_DOMAIN: 'dmarc-reports.reprocess-domain',
 } as const;
 
 export const RETENTION_JOBS = {

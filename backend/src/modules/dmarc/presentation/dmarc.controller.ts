@@ -136,6 +136,19 @@ export class DmarcController {
     return this.dmarcService.getTimeSeries(domainId, ctx.userId, days);
   }
 
+  @Get('analytics')
+  @ApiOperation({
+    summary:
+      'DMARC analytics for charts: daily pass/fail, failing sources and unknown senders (days = 7, 30 or 90)',
+  })
+  getAnalytics(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Query('days', new ParseIntPipe({ optional: true })) days?: number,
+  ) {
+    return this.dmarcService.getAnalytics(domainId, ctx.userId, days);
+  }
+
   @Get('setup')
   @ApiOperation({ summary: 'Generate an updated DMARC TXT rua setup record' })
   getSetup(

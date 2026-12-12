@@ -7,6 +7,7 @@ import {
 } from '../../infrastructure/queue/queue.constants';
 import {
   ProcessDmarcReportPayload,
+  ReprocessDmarcDomainPayload,
   PurgeExpiredDmarcReportsPayload,
   RecoverStuckDmarcImportsPayload,
 } from '../../infrastructure/queue/queue.types';
@@ -25,13 +26,42 @@ export class DmarcReportProcessor extends WorkerHost {
       | ProcessDmarcReportPayload
       | PurgeExpiredDmarcReportsPayload
       | RecoverStuckDmarcImportsPayload
+      | ReprocessDmarcDomainPayload
     >,
   ): Promise<{
     outcome: string;
     deletedCount?: number;
     requeued?: number;
     expired?: number;
+    reprocessed?: number;
+    remaining?: number;
   }> {
+    if (job.name === DMARC_REPORT_JOBS.REPROCESS_DOMAIN) {
+      const data = job.data as ReprocessDmarcDomainPayload;
+      const requestedBefore = new Date(data?.requestedBefore ?? '');
+      if (
+        !data?.domainId ||
+        Number.isNaN(requestedBefore.getTime()) ||
+        !Number.isInteger(data.batchNumber) ||
+        !data.correlationId ||
+        !data.idempotencyKey
+      ) {
+        throw new UnrecoverableError('DMARC reprocess job payload is invalid.');
+      }
+      const result = await this.dmarcService.reprocessDomain({
+        domainId: data.domainId,
+        requestedBefore,
+        batchNumber: data.batchNumber,
+      });
+      this.logger.log(
+        `DMARC reprocess domainId=${data.domainId} batch=${data.batchNumber} reprocessed=${result.reprocessed} failedKept=${result.failedKept} remaining=${result.remaining}`,
+      );
+      return {
+        outcome: result.outcome,
+        reprocessed: result.reprocessed,
+        remaining: result.remaining,
+      };
+    }
     if (job.name === DMARC_REPORT_JOBS.RECOVER_STUCK_IMPORTS) {
       const data = job.data as RecoverStuckDmarcImportsPayload;
       if (

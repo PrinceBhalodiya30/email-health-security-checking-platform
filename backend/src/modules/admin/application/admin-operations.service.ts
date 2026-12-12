@@ -1046,4 +1046,32 @@ export class AdminOperationsService {
     });
     return result;
   }
+
+  /**
+   * Queues re-parsing of already-processed DMARC reports with the current
+   * parser and sender-identification rules. Audited with the written reason.
+   */
+  async reprocessDmarcReports(
+    input: { domainId?: string; reason: string },
+    actorUserId: string,
+    ctx?: AdminAuditContext,
+  ) {
+    if (!this.dmarc) {
+      throw new ServiceUnavailableException('DMARC processing is unavailable.');
+    }
+    const result = await this.dmarc.requestReprocess(input.domainId);
+    await this.prisma.audit_logs.create({
+      data: adminAuditData(
+        {
+          actorUserId,
+          action: 'admin.dmarc_reprocess_requested',
+          entityType: 'dmarc_import',
+          entityId: input.domainId ?? 'all',
+          after: { ...result, reason: input.reason },
+        },
+        ctx,
+      ),
+    });
+    return result;
+  }
 }

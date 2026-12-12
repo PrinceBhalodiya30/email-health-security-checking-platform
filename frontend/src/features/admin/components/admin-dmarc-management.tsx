@@ -10,6 +10,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { toRangeBound } from './admin-notifications-management';
+import { TypedConfirmDialog } from './typed-confirm-dialog';
 
 interface DmarcStats {
   failedImports: number;
@@ -70,6 +71,8 @@ export function AdminDmarcManagement() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [reprocessOpen, setReprocessOpen] = useState(false);
+  const [reprocessError, setReprocessError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!message) return;
@@ -128,6 +131,26 @@ export function AdminDmarcManagement() {
     onError: (err: unknown) => setMessage(err instanceof Error ? err.message : 'Retry failed.'),
   });
 
+  const reprocess = useMutation({
+    mutationFn: (reason: string) =>
+      apiRequest<{ domains: number; enqueued: number; alreadyQueued: number }>(
+        '/admin/dmarc/reprocess',
+        { method: 'POST', body: { reason } },
+      ),
+    onSuccess: (res) => {
+      setReprocessOpen(false);
+      setReprocessError(null);
+      setMessage(
+        res.domains === 0
+          ? 'No processed reports to reprocess.'
+          : `Reprocessing queued for ${res.enqueued} domain(s)${res.alreadyQueued > 0 ? `; ${res.alreadyQueued} already in progress` : ''}.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['admin-dmarc-stats'] });
+    },
+    onError: (err: unknown) =>
+      setReprocessError(err instanceof Error ? err.message : 'Could not queue reprocessing.'),
+  });
+
   const stats = statsQuery.data;
   const imports = importsQuery.data;
 
@@ -137,6 +160,23 @@ export function AdminDmarcManagement() {
       <p className="text-[13px] text-on-surface-muted">
         Import status, parsing failures, duplicates and storage (status counts: last 30 days).
       </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-2xl text-[12px] text-on-surface-muted">
+          Reprocess re-parses stored reports with the current sender-identification rules.
+          Existing data is kept for any report that can no longer be parsed.
+        </p>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={reprocess.isPending}
+          onClick={() => {
+            setReprocessError(null);
+            setReprocessOpen(true);
+          }}
+        >
+          Reprocess old reports
+        </Button>
+      </div>
 
       {statsQuery.isError && (
         <p role="alert" className="text-[13px] text-error">
@@ -310,6 +350,19 @@ export function AdminDmarcManagement() {
           isLoading={importsQuery.isFetching}
         />
       </Card>
+      <TypedConfirmDialog
+        open={reprocessOpen}
+        title="Reprocess all processed DMARC reports"
+        description="Every processed report is re-parsed in the background. Sender lists are rebuilt, and sender decisions whose sender is re-identified under a different name will need to be set again. This action is recorded in the audit log."
+        confirmLabel="Reprocess reports"
+        pending={reprocess.isPending}
+        error={reprocessError}
+        onCancel={() => {
+          setReprocessOpen(false);
+          setReprocessError(null);
+        }}
+        onConfirm={({ reason }) => reprocess.mutate(reason)}
+      />
     </div>
   );
 }

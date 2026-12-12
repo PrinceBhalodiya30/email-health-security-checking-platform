@@ -111,7 +111,8 @@ function rec(
     source_ip: sourceIp,
     message_count: count,
     dmarc_pass: pass,
-    spf_result: pass ? 'PASS' : 'FAIL',
+    // A named provider that fails DMARC authenticated but did not align.
+    spf_result: pass || providerHint ? 'PASS' : 'FAIL',
     dkim_result: pass ? 'PASS' : 'FAIL',
     spf_domain: null,
     dkim_domains: [],

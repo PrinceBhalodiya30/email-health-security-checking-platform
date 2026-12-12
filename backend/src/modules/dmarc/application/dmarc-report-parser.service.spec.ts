@@ -114,6 +114,38 @@ describe('DmarcReportParserService', () => {
     );
   });
 
+  it('does not name a provider from unauthenticated identifiers (spoof resistance)', () => {
+    // Envelope-from claims klaviyo.com but SPF FAILED and the klaviyo DKIM
+    // signature FAILED: nothing authenticated, so no provider may be assumed.
+    const spoofed = VALID_XML.replace(
+      '<dkim><domain>klaviyo.com</domain><result>pass</result></dkim>',
+      '<dkim><domain>klaviyo.com</domain><result>fail</result></dkim>',
+    )
+      .replace(
+        '<spf><domain>klaviyo.com</domain><result>pass</result></spf>',
+        '<spf><domain>klaviyo.com</domain><result>fail</result></spf>',
+      )
+      .replace(
+        '<dkim>pass</dkim><spf>pass</spf>',
+        '<dkim>fail</dkim><spf>fail</spf>',
+      );
+    const parsed = parser.parseXml(Buffer.from(spoofed));
+    expect(parsed.records[0].providerHint).toBeNull();
+    expect(parsed.records[0].dmarcPass).toBe(false);
+  });
+
+  it('uses only the passing identifier when a spoofer mixes failed and passed signatures', () => {
+    const mixed = VALID_XML.replace(
+      '<dkim><domain>klaviyo.com</domain><result>pass</result></dkim>',
+      '<dkim><domain>klaviyo.com</domain><result>fail</result></dkim><dkim><domain>evil.example</domain><result>pass</result></dkim>',
+    ).replace(
+      '<spf><domain>klaviyo.com</domain><result>pass</result></spf>',
+      '<spf><domain>evil.example</domain><result>pass</result></spf>',
+    );
+    const parsed = parser.parseXml(Buffer.from(mixed));
+    expect(parsed.records[0].providerHint).toBeNull();
+  });
+
   it('extracts XML from GZIP, ZIP, and EML containers', async () => {
     const gz = gzipSync(Buffer.from(VALID_XML));
     const gzRes = await parser.extractXmlBuffer(gz, 'report.xml.gz');

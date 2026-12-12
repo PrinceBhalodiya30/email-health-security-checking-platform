@@ -38,6 +38,7 @@ const KNOWN_ADMIN_ACTIONS = [
   'admin.domain_monitoring_suspended',
   'admin.domain_verification_revoked',
   'admin.dmarc_import_retried',
+  'admin.dmarc_reprocess_requested',
   'admin.queue_job_retried',
   'admin.notification_retried',
 ];

@@ -36,6 +36,7 @@ import {
   AdminDeleteDomainDto,
   AdminDeleteUserDto,
   AdminDmarcImportsQueryDto,
+  AdminDmarcReprocessDto,
   AdminDmarcWindowQueryDto,
   AdminDomainsQueryDto,
   AdminNotificationLogsQueryDto,
@@ -318,5 +319,20 @@ export class AdminOperationsController {
   ) {
     await this.limitWrites(ctx.userId, 'retry_dmarc', 60);
     return this.ops.retryDmarcImport(importId, ctx.userId, this.audit(req));
+  }
+
+  @Post('dmarc/reprocess')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary:
+      'Re-parse already-processed DMARC reports with the current sender-identification rules',
+  })
+  async reprocessDmarcReports(
+    @Body() dto: AdminDmarcReprocessDto,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Req() req: Request,
+  ) {
+    await this.limitWrites(ctx.userId, 'reprocess_dmarc', 10);
+    return this.ops.reprocessDmarcReports(dto, ctx.userId, this.audit(req));
   }
 }

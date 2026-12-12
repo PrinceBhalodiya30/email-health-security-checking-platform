@@ -34,6 +34,7 @@ import {
   scheduleDraftFromStatus,
   toSchedulePayload,
 } from "@/features/protection/components/monitoring-schedule-editor";
+import { DmarcAnalyticsCard } from "@/features/dmarc/dmarc-analytics";
 import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
@@ -139,6 +140,12 @@ interface DmarcSender {
   spfPassCount: number;
   dkimPassCount: number;
   dmarcPassCount: number;
+  spfAlignedCount: number;
+  dkimAlignedCount: number;
+  receiverDecisions: { NONE: number; QUARANTINE: number; REJECT: number };
+  reverseDns: string[];
+  countsAsLegitimate: boolean;
+  recommendation: string;
   evidence: Record<string, unknown>;
   status: "UNREVIEWED" | "APPROVED" | "BLOCKED" | "IGNORED";
   lastSeenAt: string;
@@ -161,7 +168,10 @@ interface DmarcReadiness {
     status: string;
     failingMessages: number;
     reason: string;
+    recommendation?: string | null;
   }>;
+  requirements?: Array<{ key: string; label: string; met: boolean; detail: string | null }>;
+  nextSteps?: string[];
 }
 
 interface DmarcSetup {
@@ -173,6 +183,9 @@ interface DmarcSetup {
   newRecord: string | null;
   malformedRecord?: boolean;
   warning?: string | null;
+  validation?: { valid: boolean; errors: string[]; warnings: string[] };
+  copyAllowed?: boolean;
+  externalReportAuthorization?: { required: boolean; verified: boolean | null };
   instructions: string;
 }
 
@@ -1539,7 +1552,7 @@ function DmarcReportsPanel({
       setUploadError(null);
       void queryClient.invalidateQueries({ queryKey: ["dmarc-imports", domainId] });
       void queryClient.invalidateQueries({ queryKey: ["dmarc-senders", domainId] });
-      void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] });
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] }); void queryClient.invalidateQueries({ queryKey: ["dmarc-analytics", domainId] });
     },
     onError: (error) =>
       setUploadError(error instanceof Error ? error.message : "Upload failed."),
@@ -1560,7 +1573,7 @@ function DmarcReportsPanel({
     onSuccess: () => {
       setDecisionError(null);
       void queryClient.invalidateQueries({ queryKey: ["dmarc-senders", domainId] });
-      void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] });
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] }); void queryClient.invalidateQueries({ queryKey: ["dmarc-analytics", domainId] });
     },
     onError: (error) => {
       setDecisionError(
@@ -1673,6 +1686,19 @@ function DmarcReportsPanel({
               <p className="mt-1 text-[12px] text-on-surface-muted">
                 {readiness.coverageDays} days of data · Current policy: p={readiness.currentPolicy}
               </p>
+              {readiness.requirements && (
+                <ul className="mt-3 space-y-1 text-[12px]">
+                  {readiness.requirements.map((req) => (
+                    <li key={req.key} className="flex gap-2">
+                      <span aria-hidden className={req.met ? "text-pass" : "text-error"}>{req.met ? "✓" : "✗"}</span>
+                      <span className="text-on-surface-subtle">
+                        <span className="sr-only">{req.met ? "Met: " : "Not met: "}</span>
+                        {req.label}{req.detail ? ` — ${req.detail}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {readiness.fixSendersFirst > 0 && (
                 <p className="mt-2 text-[13px] font-semibold text-error">Fix {readiness.fixSendersFirst} sender{readiness.fixSendersFirst === 1 ? "" : "s"} first</p>
               )}
@@ -1681,9 +1707,22 @@ function DmarcReportsPanel({
                   {readiness.actionableSenders.map((item) => (
                     <li key={item.id}>
                       <span className="font-semibold text-on-surface">{item.providerName}:</span> {item.reason}
+                      {item.recommendation && <span className="block text-on-surface-muted">{item.recommendation}</span>}
                     </li>
                   ))}
                 </ul>
+              )}
+              {readiness.nextSteps && readiness.nextSteps.length > 0 && (
+                <div className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-[12px] text-on-surface-subtle">
+                  <p className="font-semibold text-on-surface">
+                    {readiness.recommendedNextPolicy
+                      ? `Next policy: p=${readiness.recommendedNextPolicy}`
+                      : "Next steps"}
+                  </p>
+                  <ul className="mt-1 list-disc pl-4">
+                    {readiness.nextSteps.map((step) => <li key={step}>{step}</li>)}
+                  </ul>
+                </div>
               )}
             </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[12px] text-on-surface-muted">
@@ -1695,6 +1734,8 @@ function DmarcReportsPanel({
           </div>
         ) : null}
       </Card>
+
+      <DmarcAnalyticsCard domainId={domainId} />
 
       <Card>
         <h2 className="text-[17px] font-semibold text-on-surface">Sender overview</h2>
@@ -1714,13 +1755,26 @@ function DmarcReportsPanel({
                     <p className="text-[14px] font-semibold text-on-surface">{sender.providerName}</p>
                     <p className="mt-1 text-[12px] text-on-surface-muted">{sender.sourceIps.join(", ")}</p>
                   </div>
-                  <span className="text-[12px] font-semibold text-on-surface">{sender.status}</span>
+                  <span className={`text-[12px] font-semibold ${sender.status === "BLOCKED" ? "text-error" : "text-on-surface"}`}>
+                    {sender.status === "BLOCKED" ? "BLOCKED (spoofing)" : sender.status === "APPROVED" ? "APPROVED (mine)" : sender.status}
+                  </span>
                 </div>
+                {sender.reverseDns.length > 0 && (
+                  <p className="mt-1 break-all text-[12px] text-on-surface-muted">Reverse DNS: {sender.reverseDns.join(", ")}</p>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2 text-[12px] text-on-surface-muted">
                   <span>{sender.messageCount} messages</span>
                   <span>{sender.passingMessages} passing</span>
                   <span>{sender.failingMessages} failing</span>
                 </div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-on-surface-muted">
+                  <span>SPF: {sender.spfPassCount} pass · {sender.spfAlignedCount} aligned</span>
+                  <span>DKIM: {sender.dkimPassCount} pass · {sender.dkimAlignedCount} aligned</span>
+                  <span>
+                    Receiver: {sender.receiverDecisions.NONE} delivered · {sender.receiverDecisions.QUARANTINE} quarantined · {sender.receiverDecisions.REJECT} rejected
+                  </span>
+                </div>
+                <p className="mt-2 text-[12px] text-on-surface-subtle">{sender.recommendation}</p>
                 {canEdit && <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "APPROVED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "APPROVED" })}>This is mine</Button>
                   <Button size="sm" variant="danger" disabled={decisionMutation.isPending || sender.status === "BLOCKED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "BLOCKED" })}>Not mine (spoofing)</Button>
@@ -1769,11 +1823,36 @@ function DmarcReportsPanel({
               <div>
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-[11px] font-semibold uppercase text-on-surface-muted">New record</p>
-                  <button type="button" onClick={() => void copyValue("setup", setup.newRecord!)} className="text-on-surface-muted hover:text-on-surface" aria-label="Copy updated DMARC record">
+                  <button
+                    type="button"
+                    disabled={setup.copyAllowed === false}
+                    title={setup.copyAllowed === false ? "Fix the validation errors before copying" : undefined}
+                    onClick={() => void copyValue("setup", setup.newRecord!)}
+                    className="text-on-surface-muted hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label="Copy updated DMARC record"
+                  >
                     {copied === "setup" ? <Check className="h-4 w-4 text-pass" /> : <Copy className="h-4 w-4" />}
                   </button>
                 </div>
                 <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-3 font-mono text-[12px] text-on-surface">{setup.newRecord}</code>
+                {setup.validation?.valid && (
+                  <p className="mt-2 text-[12px] text-pass">Record validated — safe to publish.</p>
+                )}
+                {setup.validation && setup.validation.errors.length > 0 && (
+                  <ul role="alert" className="mt-2 list-disc pl-4 text-[12px] text-error">
+                    {setup.validation.errors.map((message) => <li key={message}>{message}</li>)}
+                  </ul>
+                )}
+                {setup.validation && setup.validation.warnings.length > 0 && (
+                  <ul className="mt-2 list-disc pl-4 text-[12px] text-on-warn-container">
+                    {setup.validation.warnings.map((message) => <li key={message}>{message}</li>)}
+                  </ul>
+                )}
+                {setup.externalReportAuthorization?.required && setup.externalReportAuthorization.verified !== true && (
+                  <p className="mt-2 text-[12px] text-on-surface-muted">
+                    Some mailbox providers only send reports to an outside address once the report-authorization record exists on our side. {setup.externalReportAuthorization.verified === false ? "It was not found yet; reports may be delayed until DomainPulse publishes it." : "We could not check it right now."}
+                  </p>
+                )}
               </div>
             )}
           </div>

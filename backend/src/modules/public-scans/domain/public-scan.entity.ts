@@ -76,7 +76,7 @@ export interface PublicScanScoresView {
   scoreExplanation: string | null;
 }
 
-export const TOTAL_DIAGNOSTIC_CHECKS = 12;
+export const TOTAL_DIAGNOSTIC_CHECKS = 13;
 
 export interface PublicScanStatusView {
   scanId: string;
