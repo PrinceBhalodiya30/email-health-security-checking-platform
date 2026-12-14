@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { apiRequest } from '@/lib/api/client';
 
 interface WorkspaceItem {
@@ -43,6 +44,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
     if (!error) return;
@@ -82,6 +84,25 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
     },
     onError: (switchError) =>
       setError(switchError instanceof Error ? switchError.message : 'Could not switch client.'),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (workspaceId: string) =>
+      apiRequest<{ deleted: true; workspaceId: string }>(
+        `/workspaces/${workspaceId}`,
+        { method: 'DELETE' },
+      ),
+    onSuccess: async () => {
+      setPendingDelete(null);
+      setError(null);
+      // The server clears the active workspace if it was the deleted one, so
+      // refetch everything to fall back to the user's remaining workspace.
+      await queryClient.invalidateQueries();
+    },
+    onError: (deleteError) => {
+      setPendingDelete(null);
+      setError(deleteError instanceof Error ? deleteError.message : 'Could not delete client.');
+    },
   });
 
   const workspaces = workspacesQuery.data?.workspaces ?? [];
@@ -192,6 +213,17 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                       Switch to this client
                     </Button>
                   )}
+                  {client.role === 'OWNER' && (
+                    <Button
+                      variant="secondary"
+                      disabled={deleteMutation.isPending}
+                      aria-label={`Delete client ${client.name}`}
+                      onClick={() => setPendingDelete({ id: client.id, name: client.name })}
+                      className="text-error hover:bg-error-container hover:text-on-error-container"
+                    >
+                      Delete client
+                    </Button>
+                  )}
                   {(client.role === 'OWNER' || client.role === 'ADMIN') && (
                     <Link
                       href={`/dashboard/workspaces/${client.id}/team`}
@@ -206,6 +238,22 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
           })}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete client"
+        description={
+          pendingDelete
+            ? `Delete "${pendingDelete.name}"? Its domains, team access and reports will no longer be available and monitoring will stop. Only the workspace owner can do this.`
+            : ''
+        }
+        confirmLabel="Delete client"
+        variant="danger"
+        isPending={deleteMutation.isPending}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) deleteMutation.mutate(pendingDelete.id);
+        }}
+      />
     </div>
   );
 }

@@ -269,6 +269,108 @@ describe('Workspace P1 authorization', () => {
     expect(tx.workspace_memberships.create).not.toHaveBeenCalled();
   });
 
+  describe('deleteWorkspace', () => {
+    function build(opts: { role?: string; type?: 'CLIENT' | 'PERSONAL' }) {
+      const tx = {
+        workspaces: { update: jest.fn().mockResolvedValue({}) },
+        users: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        monitoring_domains: {
+          updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+        },
+        domains: { updateMany: jest.fn().mockResolvedValue({ count: 3 }) },
+        audit_logs: { create: jest.fn().mockResolvedValue({}) },
+      };
+      const prisma = {
+        workspaces: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'ws-1',
+            workspace_type: opts.type ?? 'CLIENT',
+          }),
+        },
+        $transaction: jest.fn((cb: (c: typeof tx) => Promise<unknown>) =>
+          cb(tx),
+        ),
+      } as unknown as PrismaService;
+      const access = {
+        assertMembership: jest
+          .fn()
+          .mockResolvedValue({ role: opts.role ?? 'OWNER' }),
+        assertRoles: jest.fn((m: { role: string }, allowed: string[]) => {
+          if (!allowed.includes(m.role)) throw new ForbiddenException('role');
+        }),
+      } as unknown as WorkspaceAccessService;
+      const service = new WorkspacesService(
+        prisma,
+        access,
+        { get: jest.fn() } as never,
+        { add: jest.fn() } as never,
+      );
+      return { service, tx };
+    }
+
+    it('soft-deletes the workspace, pauses its monitors and removes its domains atomically', async () => {
+      const { service, tx } = build({});
+      await expect(service.deleteWorkspace('user-1', 'ws-1')).resolves.toEqual({
+        deleted: true,
+        workspaceId: 'ws-1',
+      });
+      expect(tx.workspaces.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'ws-1' },
+          data: asMatcher(
+            expect.objectContaining({
+              deleted_at: asMatcher(expect.any(Date)),
+            }),
+          ),
+        }),
+      );
+      expect(tx.users.updateMany).toHaveBeenCalledWith({
+        where: { active_workspace_id: 'ws-1' },
+        data: { active_workspace_id: null },
+      });
+      expect(tx.monitoring_domains.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: asMatcher(
+            expect.objectContaining({ active: false, status: 'PAUSED' }),
+          ),
+        }),
+      );
+      expect(tx.domains.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { workspace_id: 'ws-1', deleted_at: null },
+        }),
+      );
+      expect(tx.audit_logs.create).toHaveBeenCalledWith({
+        data: asMatcher(
+          expect.objectContaining({
+            action: 'workspace.deleted',
+            after: { domainsRemoved: 3 },
+          }),
+        ),
+      });
+    });
+
+    it.each(['ADMIN', 'MEMBER', 'VIEWER'])(
+      'refuses %s (OWNER only) without touching anything',
+      async (role) => {
+        const { service, tx } = build({ role });
+        await expect(service.deleteWorkspace('user-1', 'ws-1')).rejects.toThrow(
+          ForbiddenException,
+        );
+        expect(tx.workspaces.update).not.toHaveBeenCalled();
+        expect(tx.domains.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    it('never deletes the personal workspace', async () => {
+      const { service, tx } = build({ type: 'PERSONAL' });
+      await expect(service.deleteWorkspace('user-1', 'ws-1')).rejects.toThrow(
+        ConflictException,
+      );
+      expect(tx.workspaces.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('createInvitation', () => {
     function build(opts: { member?: boolean; pending?: boolean }) {
       const create = jest

@@ -552,6 +552,9 @@ export class MonitoringService {
         domains_monitoring_domains_domain_idTodomains: {
           deleted_at: null,
           verified_at: { not: null },
+          // Never scan a deleted client's domains (belt and braces: deleting
+          // the workspace also soft-deletes them).
+          OR: [{ workspace_id: null }, { workspaces: { deleted_at: null } }],
         },
       },
       take: batchSize,

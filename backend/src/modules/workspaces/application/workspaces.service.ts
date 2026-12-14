@@ -133,16 +133,46 @@ export class WorkspacesService {
     if (workspace.workspace_type === 'PERSONAL') {
       throw new ConflictException('The personal workspace cannot be deleted.');
     }
-    await this.prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const removedDomains = await this.prisma.$transaction(async (tx) => {
       await tx.workspaces.update({
         where: { id: workspaceId },
-        data: { deleted_at: new Date(), updated_at: new Date() },
+        data: { deleted_at: now, updated_at: now },
       });
       await tx.users.updateMany({
         where: { active_workspace_id: workspaceId },
         data: { active_workspace_id: null },
       });
+      // Stop background work for the deleted client: pause its monitors and
+      // soft-delete its domains exactly like removing a domain does, so the
+      // scheduler, look-alike, hosted-DNS and summary jobs (which all skip
+      // deleted domains) stop touching them. Rows are kept for audit history.
+      await tx.monitoring_domains.updateMany({
+        where: {
+          domains_monitoring_domains_domain_idTodomains: {
+            workspace_id: workspaceId,
+          },
+        },
+        data: { active: false, status: 'PAUSED', updated_at: now },
+      });
+      const domains = await tx.domains.updateMany({
+        where: { workspace_id: workspaceId, deleted_at: null },
+        data: { deleted_at: now },
+      });
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: userId,
+          action: 'workspace.deleted',
+          entity_type: 'workspace',
+          entity_id: workspaceId,
+          after: { domainsRemoved: domains.count },
+        },
+      });
+      return domains.count;
     });
+    this.logger.log(
+      `Workspace deleted workspaceId=${workspaceId} domainsRemoved=${removedDomains}`,
+    );
     return { deleted: true, workspaceId };
   }
 

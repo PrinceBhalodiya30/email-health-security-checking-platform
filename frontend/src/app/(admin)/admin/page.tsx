@@ -42,6 +42,113 @@ interface RecentAuditRow {
   createdAt: string;
 }
 
+function formatScanTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
+function ScanScore({ scan }: Readonly<{ scan: RecentScanRow }>) {
+  if (scan.scoreTotal === null) {
+    return <span className="text-on-surface-muted">—</span>;
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums text-on-surface">
+      {scan.scoreTotal}
+      <span className="font-normal text-on-surface-muted">/100</span>
+      {scan.grade && (
+        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-bold">
+          {scan.grade}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function RecentScansTable({ scans }: Readonly<{ scans: RecentScanRow[] }>) {
+  return (
+    <>
+      {/* Tablet and desktop: a real table with fixed, aligned columns. */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full min-w-[640px] table-fixed text-left text-[13px]">
+          <caption className="sr-only">Most recent domain scans</caption>
+          <thead>
+            <tr className="border-b border-outline-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+              <th scope="col" className="w-[32%] px-5 py-2.5">Domain</th>
+              <th scope="col" className="w-[26%] px-3 py-2.5">Owner</th>
+              <th scope="col" className="w-[19%] px-3 py-2.5">Scanned</th>
+              <th scope="col" className="w-[11%] px-3 py-2.5 text-right">Score</th>
+              <th scope="col" className="w-[12%] px-5 py-2.5 text-right">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-outline-subtle">
+            {scans.map((scan) => (
+              <tr key={scan.scanId} className="hover:bg-surface-muted/50">
+                <td className="px-5 py-3">
+                  <span
+                    title={scan.domain}
+                    className="block truncate font-mono font-semibold text-on-surface"
+                  >
+                    {scan.domain}
+                  </span>
+                </td>
+                <td className="px-3 py-3">
+                  <span
+                    title={scan.ownerEmail ?? 'Anonymous'}
+                    className="block truncate text-on-surface-subtle"
+                  >
+                    {scan.ownerEmail ?? 'Anonymous'}
+                  </span>
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 tabular-nums text-on-surface-muted">
+                  <time dateTime={scan.createdAt}>
+                    {formatScanTime(scan.createdAt)}
+                  </time>
+                </td>
+                <td className="px-3 py-3 text-right">
+                  <ScanScore scan={scan} />
+                </td>
+                <td className="px-5 py-3 text-right">
+                  <StatusBadge status={scan.status} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Mobile: one stacked card per scan so nothing is squeezed or clipped. */}
+      <ul
+        aria-label="Most recent domain scans"
+        className="divide-y divide-outline-subtle md:hidden"
+      >
+        {scans.map((scan) => (
+          <li key={scan.scanId} className="space-y-1.5 px-4 py-3 text-[13px]">
+            <div className="flex items-start justify-between gap-3">
+              <p className="min-w-0 break-all font-mono font-semibold text-on-surface">
+                {scan.domain}
+              </p>
+              <StatusBadge status={scan.status} className="shrink-0" />
+            </div>
+            <p className="break-all text-[12px] text-on-surface-subtle">
+              {scan.ownerEmail ?? 'Anonymous'}
+            </p>
+            <div className="flex items-center justify-between gap-3 text-[12px] text-on-surface-muted">
+              <time dateTime={scan.createdAt}>
+                {formatScanTime(scan.createdAt)}
+              </time>
+              <ScanScore scan={scan} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function RecentScansCard({
   isLoading,
   error,
@@ -71,46 +178,23 @@ function RecentScansCard({
       </p>
     );
   } else {
-    content = scans.map((scan) => (
-      <div
-        key={scan.scanId}
-        className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]"
-      >
-        <div className="min-w-0">
-          <p className="truncate font-mono font-semibold text-on-surface">
-            {scan.domain}
-          </p>
-          <p className="text-[12px] text-on-surface-muted">
-            {scan.ownerEmail ?? 'Anonymous'} ·{' '}
-            {new Date(scan.createdAt).toLocaleString()}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2.5">
-          {scan.scoreTotal !== null && (
-            <span className="font-mono text-[12px] font-semibold text-on-surface">
-              {scan.scoreTotal}/100 ({scan.grade ?? '—'})
-            </span>
-          )}
-          <StatusBadge status={scan.status} />
-        </div>
-      </div>
-    ));
+    content = <RecentScansTable scans={scans} />;
   }
 
   return (
-    <Card className="p-0 overflow-hidden">
-      <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
+    <Card className="overflow-hidden p-0">
+      <div className="flex items-center justify-between gap-3 border-b border-outline-subtle px-4 py-3.5 sm:px-5">
         <h2 className="text-[15px] font-semibold text-on-surface">
           Latest Domain Scans
         </h2>
         <Link
           href="/admin/scans"
-          className="text-[12px] font-medium text-primary hover:underline"
+          className="shrink-0 text-[12px] font-medium text-primary hover:underline"
         >
           All Scans →
         </Link>
       </div>
-      <div className="divide-y divide-outline-subtle">{content}</div>
+      {content}
     </Card>
   );
 }
@@ -336,7 +420,8 @@ function AdminOverviewContent() {
       </section>
 
       {/* Recent Scans & Recent Audit Events */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {/* The scans table needs the full width; audit events sit below it. */}
+      <div className="grid grid-cols-1 gap-6">
         <RecentScansCard
           isLoading={recentScansQuery.isLoading}
           error={recentScansQuery.error}

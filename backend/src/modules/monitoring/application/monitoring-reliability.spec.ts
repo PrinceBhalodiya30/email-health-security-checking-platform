@@ -10,6 +10,9 @@ import { ScanOrchestratorService } from '../../scanner/application/scan-orchestr
 import { MonitoringChangeDetectorService } from './monitoring-change-detector.service';
 import { MonitoringService } from './monitoring.service';
 
+/** Jest asymmetric matchers are typed `any`; keep nested ones `unknown`. */
+const asMatcher = (matcher: unknown): unknown => matcher;
+
 function buildService(
   overrides: {
     prisma?: unknown;
@@ -65,6 +68,34 @@ describe('monitoring reliability', () => {
         );
       },
     );
+
+    it('never selects domains whose workspace was deleted', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const service = buildService({
+        prisma: { monitoring_domains: { findMany } },
+        queue: { add: jest.fn() },
+      });
+
+      await service.enqueueDueMonitoringScans();
+
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: asMatcher(
+            expect.objectContaining({
+              domains_monitoring_domains_domain_idTodomains: asMatcher(
+                expect.objectContaining({
+                  deleted_at: null,
+                  OR: [
+                    { workspace_id: null },
+                    { workspaces: { deleted_at: null } },
+                  ],
+                }),
+              ),
+            }),
+          ),
+        }),
+      );
+    });
 
     it('does not remove a job that is still waiting or active', async () => {
       const remove = jest.fn();
@@ -328,7 +359,7 @@ describe('monitoring reliability', () => {
       expect(recovered).toBe(1);
       expect(updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ status: 'FAILED' }),
+          data: asMatcher(expect.objectContaining({ status: 'FAILED' })),
         }),
       );
       expect(del).toHaveBeenCalledWith('lock:monitoring:domain:mon-1');
