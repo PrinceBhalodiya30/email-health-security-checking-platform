@@ -10,6 +10,7 @@ import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
+import { Input, Select } from '@/components/ui/field';
 
 interface LogRow {
   id: string;
@@ -32,7 +33,7 @@ const STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'];
 const CHANNELS = ['EMAIL', 'SLACK', 'TEAMS'];
 
 const FIELD_CLASS =
-  'mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal';
+  'mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal';
 
 /** Date input (YYYY-MM-DD) to an inclusive ISO-8601 UTC bound, or null if invalid. */
 export function toRangeBound(value: string, end: boolean): string | null {
@@ -144,7 +145,7 @@ export function AdminNotificationsManagement() {
         <label className="relative min-w-[220px] flex-1 text-caption font-semibold text-on-surface-muted">
           Search subject or recipient email
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
-          <input
+          <Input
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -155,7 +156,7 @@ export function AdminNotificationsManagement() {
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           Status
-          <select
+          <Select
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
@@ -167,11 +168,11 @@ export function AdminNotificationsManagement() {
             {STATUSES.map((s) => (
               <option key={s}>{s}</option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           Channel
-          <select
+          <Select
             value={channel}
             onChange={(e) => {
               setChannel(e.target.value);
@@ -183,11 +184,11 @@ export function AdminNotificationsManagement() {
             {CHANNELS.map((c) => (
               <option key={c}>{c}</option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           From
-          <input
+          <Input
             type="date"
             value={from}
             max={to || undefined}
@@ -200,7 +201,7 @@ export function AdminNotificationsManagement() {
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           To
-          <input
+          <Input
             type="date"
             value={to}
             min={from || undefined}

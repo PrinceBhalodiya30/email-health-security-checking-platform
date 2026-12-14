@@ -167,14 +167,9 @@ export function PublicScanReportView({
   const needsAttention = report.checks.filter((c) => c.status === 'FAIL' || c.status === 'WARN' || c.status === 'WARNING').length;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 px-4 py-10 sm:px-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-10 pb-24 sm:px-8 sm:pb-10">
       {claimError && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
-        >
-          {claimError}
-        </div>
+        <Alert variant="error">{claimError}</Alert>
       )}
 
       <div className="sm:sticky sm:top-2 sm:z-20" data-testid="report-account-banner">
@@ -223,6 +218,22 @@ export function PublicScanReportView({
           </>
         }
       />
+
+      {/* Phones: the in-page banner scrolls away, so keep one persistent action in reach. */}
+      <div
+        data-testid="report-sticky-cta"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-outline-subtle bg-surface/95 px-4 py-3 backdrop-blur sm:hidden"
+      >
+        <Button
+          className="w-full"
+          disabled={claimMutation.isPending}
+          onClick={handleSaveAndClaim}
+        >
+          {needsAttention > 0
+            ? `Save & fix ${needsAttention} issue${needsAttention === 1 ? '' : 's'}`
+            : 'Save with an account'}
+        </Button>
+      </div>
     </div>
   );
 }

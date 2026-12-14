@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import { Dialog } from '@/components/ui/dialog';
 import { useAuthSession } from '@/features/auth/use-auth';
@@ -115,7 +115,7 @@ function ScannerLink() {
 }
 
 /** Desktop sidebar (lg+) and a mobile top bar that opens the same navigation in an off-canvas drawer. */
-export function DashboardSidebar() {
+export function DashboardSidebar({ mobileActions }: Readonly<{ mobileActions?: ReactNode }> = {}) {
   const pathname = usePathname();
   const groups = useDashboardNavGroups();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -127,17 +127,23 @@ export function DashboardSidebar() {
   return (
     <>
       <CommandPalette groups={groups} />
-      <div className="flex h-14 items-center justify-between border-b border-outline-subtle bg-surface px-4 lg:hidden">
-        <Brand />
+      {/* Single mobile/tablet header: menu, brand and (when provided) workspace + account controls. */}
+      <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-outline-subtle bg-surface px-3 lg:hidden">
         <button
           type="button"
           aria-label="Open navigation menu"
           aria-haspopup="dialog"
           onClick={() => setDrawerOpen(true)}
-          className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border border-outline-subtle text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-outline-subtle text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <Menu className="h-5 w-5" aria-hidden="true" />
         </button>
+        <div className="hidden sm:block">
+          <Brand />
+        </div>
+        {mobileActions && (
+          <div className="ml-auto flex min-w-0 items-center gap-2">{mobileActions}</div>
+        )}
       </div>
 
       <Dialog open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Navigation" side="left" hideTitle>

@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   ChevronDown,
-  Loader2,
   RefreshCw,
   Search,
   X,
@@ -18,6 +17,8 @@ import { DataTable, type DataTableColumn, type SortState } from '@/components/ui
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
+import { Input, Select } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
 
 type ScanStatus = 'QUEUED' | 'RUNNING' | 'COMPLETE' | 'PARTIAL' | 'FAILED';
 type ScanScope = 'all' | 'anonymous' | 'user';
@@ -159,10 +160,7 @@ function ScanDetailDrawer({
 
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
           {detailQuery.isLoading && (
-            <div className="flex items-center justify-center py-12 text-on-surface-muted">
-              <Loader2 className="mr-2 h-5 w-5 animate-spin text-primary" />
-              <span className="text-body-sm">Loading scan evidence...</span>
-            </div>
+            <SkeletonRows rows={4} label="Loading scan evidence" />
           )}
 
           {detailQuery.error && (
@@ -526,7 +524,7 @@ export function AdminScansManagement() {
             <label htmlFor="admin-scan-search" className="sr-only">
               Search by domain
             </label>
-            <input
+            <Input
               id="admin-scan-search"
               type="text"
               value={search}
@@ -574,14 +572,14 @@ export function AdminScansManagement() {
           <label htmlFor="admin-scan-status" className="sr-only">
             Filter by status
           </label>
-          <select
+          <Select
             id="admin-scan-status"
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value as 'ALL' | ScanStatus);
               setPage(1);
             }}
-            className="h-9 rounded-md border border-outline bg-surface px-3 text-body-sm text-on-surface focus:border-primary focus:outline-none"
+            className="w-auto h-9 rounded-md border border-outline bg-surface px-3 text-body-sm text-on-surface focus:border-primary focus:outline-none"
           >
             <option value="ALL">All Statuses</option>
             <option value="COMPLETE">Complete</option>
@@ -589,7 +587,7 @@ export function AdminScansManagement() {
             <option value="FAILED">Failed</option>
             <option value="RUNNING">Running</option>
             <option value="QUEUED">Queued</option>
-          </select>
+          </Select>
 
           {hasFilters && (
             <ClearFiltersButton

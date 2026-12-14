@@ -50,7 +50,7 @@ Frontend:
 - Next.js
 - TypeScript
 - Tailwind CSS
-- shadcn/ui
+- Custom accessible UI primitives in `frontend/src/components/ui/` (shadcn/ui-style patterns; no Radix/shadcn packages are installed — adding any requires approval)
 - TanStack Query
 
 Testing:

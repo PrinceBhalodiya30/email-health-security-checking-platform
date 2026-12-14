@@ -27,6 +27,7 @@ import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
+import { Input } from '@/components/ui/field';
 
 interface ManagedDomain {
   id: string;
@@ -534,7 +535,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             >
               Domain
             </label>
-            <input
+            <Input
               id="managed-domain-input"
               type="text"
               required
@@ -561,7 +562,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </div>
           <label className="min-w-0 flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
             <span>DNS Provider</span>
-            <input
+            <Input
               id="managed-domain-dns-provider"
               type="text"
               value={dnsProvider}
@@ -572,7 +573,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </label>
           <label className="min-w-0 flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
             <span>Mail Provider</span>
-            <input
+            <Input
               id="managed-domain-mail-provider"
               type="text"
               value={mailProvider}

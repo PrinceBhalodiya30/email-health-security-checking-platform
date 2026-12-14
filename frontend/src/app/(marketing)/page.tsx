@@ -43,7 +43,7 @@ export default function LandingPage() {
               Check your store&apos;s email security
             </h1>
 
-            <p className="max-w-2xl text-h3 leading-[24px] text-on-surface-subtle sm:text-h3 sm:leading-[26px]">
+            <p className="max-w-prose text-pretty text-h3 leading-[24px] text-on-surface-subtle sm:text-h3 sm:leading-[26px]">
               See how your domain is set up for store email, delivery, and
               security. No account required.
             </p>
@@ -80,7 +80,7 @@ export default function LandingPage() {
         >
           <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 lg:grid-cols-12">
             <div className="flex flex-col gap-5 lg:col-span-5">
-              <h2 className="text-[28px] font-bold leading-[36px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
+              <h2 className="text-balance text-[28px] font-bold leading-[36px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
                 Plain-English Answers, Not Raw DNS Jargon
               </h2>
 
@@ -148,11 +148,11 @@ export default function LandingPage() {
                 </span>
               </div>
 
-              <p className="text-body font-semibold text-on-surface">
+              <p className="text-pretty text-body font-semibold text-on-surface">
                 Example report: two items marked urgent
               </p>
 
-              <div className="divide-y divide-outline-subtle overflow-hidden rounded-lg border border-outline-subtle">
+              <div className="divide-y divide-outline-subtle border-y border-outline-subtle">
                 <div className="flex items-center justify-between gap-3 bg-surface px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="text-body-sm font-semibold text-on-surface">
@@ -226,10 +226,10 @@ export default function LandingPage() {
         >
           <div className="mx-auto flex max-w-6xl flex-col items-center gap-5 text-center">
             <div>
-              <h2 className="text-[18px] font-semibold text-on-surface">
+              <h2 className="text-balance text-[18px] font-semibold text-on-surface">
                 Scan domains used with common seller platforms
               </h2>
-              <p className="mt-1 text-body-sm text-on-surface-muted">
+              <p className="mt-1 text-pretty text-body-sm text-on-surface-muted">
                 Enter a domain to check its public records. No platform login
                 needed.
               </p>
@@ -262,7 +262,7 @@ export default function LandingPage() {
           className="bg-surface px-4 py-16 sm:px-8"
         >
           <div className="mx-auto flex max-w-6xl flex-col gap-10">
-            <h2 className="mx-auto max-w-2xl text-center text-[28px] font-bold leading-[36px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
+            <h2 className="text-balance mx-auto max-w-2xl text-center text-[28px] font-bold leading-[36px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
               Protect order emails and keep your domain healthy
             </h2>
 
@@ -276,7 +276,7 @@ export default function LandingPage() {
                     Reduce payment-change impersonation
                   </h3>
                 </div>
-                <p className="text-body text-on-surface-subtle">
+                <p className="text-pretty text-body text-on-surface-subtle">
                   SPF, DKIM, and DMARC records give receiving email services
                   rules they can use when assessing messages that claim to come
                   from your domain.
@@ -292,7 +292,7 @@ export default function LandingPage() {
                     Find issues affecting order emails
                   </h3>
                 </div>
-                <p className="text-body text-on-surface-subtle">
+                <p className="text-pretty text-body text-on-surface-subtle">
                   Check sender-authentication and mail-routing records that
                   help reveal domain setup issues. The scan checks records; it
                   does not test inbox placement.
@@ -308,7 +308,7 @@ export default function LandingPage() {
                     Catch domain issues early
                   </h3>
                 </div>
-                <p className="text-body text-on-surface-subtle">
+                <p className="text-pretty text-body text-on-surface-subtle">
                   Review public signals such as registration expiry, mail
                   servers, and blocklists that can affect your domain&apos;s
                   email setup.
@@ -324,7 +324,7 @@ export default function LandingPage() {
           className="scroll-mt-[65px] border-y border-outline-subtle bg-surface-subtle px-4 py-16 sm:px-8"
         >
           <div className="mx-auto flex max-w-6xl flex-col gap-8">
-            <h2 className="text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
+            <h2 className="text-balance text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
               How It Works
             </h2>
 
@@ -337,7 +337,7 @@ export default function LandingPage() {
                   <h3 className="text-[18px] font-semibold text-on-surface">
                     1. SCAN
                   </h3>
-                  <p className="text-body text-on-surface-subtle">
+                  <p className="text-pretty text-body text-on-surface-subtle">
                     13 checks across email deliverability, domain security,
                     and HTTPS.
                   </p>
@@ -355,7 +355,7 @@ export default function LandingPage() {
                   <h3 className="text-[18px] font-semibold text-on-surface">
                     2. FIX
                   </h3>
-                  <p className="text-body text-on-surface-subtle">
+                  <p className="text-pretty text-body text-on-surface-subtle">
                     Plain-English steps and exact DNS records tailored to your
                     DNS host.
                   </p>
@@ -373,7 +373,7 @@ export default function LandingPage() {
                   <h3 className="text-[18px] font-semibold text-on-surface">
                     3. PROTECT
                   </h3>
-                  <p className="text-body text-on-surface-subtle">
+                  <p className="text-pretty text-body text-on-surface-subtle">
                     Save scan history, monitor changes, and verify fixes over
                     time.
                   </p>
@@ -393,10 +393,10 @@ export default function LandingPage() {
         >
           <div className="mx-auto flex max-w-6xl flex-col gap-8">
             <div className="max-w-2xl">
-              <h2 className="text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
+              <h2 className="text-balance text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
                 Everything We Check for Your Store&apos;s Email &amp; Domain Health
               </h2>
-              <p className="mt-2 text-body text-on-surface-subtle">
+              <p className="mt-2 text-pretty text-body text-on-surface-subtle">
                 Every check reports real observed records and distinguishes
                 failures from checks that could not be assessed.
               </p>
@@ -404,7 +404,7 @@ export default function LandingPage() {
 
             <ChecksCoverageGrid />
 
-            <p className="text-body-sm text-on-surface-muted">
+            <p className="text-pretty text-body-sm text-on-surface-muted">
               Every report also includes{' '}
               <strong className="font-medium text-on-surface-subtle">
                 Domain Basics
@@ -423,7 +423,7 @@ export default function LandingPage() {
           className="scroll-mt-[65px] border-t border-outline-subtle bg-surface-subtle px-4 py-16 sm:px-8"
         >
           <div className="mx-auto flex max-w-3xl flex-col gap-8">
-            <h2 className="text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
+            <h2 className="text-balance text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
               Frequently Asked Questions
             </h2>
             <LandingFaq />
@@ -437,10 +437,10 @@ export default function LandingPage() {
         >
           <div className="mx-auto flex max-w-3xl flex-col items-center gap-5 text-center">
             <div>
-              <h2 className="text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
+              <h2 className="text-balance text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
                 Ready to check your store domain?
               </h2>
-              <p className="mt-2 text-body text-on-surface-subtle">
+              <p className="mt-2 text-pretty text-body text-on-surface-subtle">
                 Enter your domain to see the public email and security records.
               </p>
             </div>

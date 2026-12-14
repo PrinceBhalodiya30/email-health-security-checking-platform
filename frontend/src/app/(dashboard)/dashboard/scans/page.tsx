@@ -29,6 +29,7 @@ import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
 import { useToast } from '@/components/ui/toast';
 import { ScanComparisonDrawer } from '@/features/scanner/components/scan-comparison-drawer';
 import { apiRequest } from '@/lib/api/client';
+import { Input, Select } from '@/components/ui/field';
 
 interface ScanHistoryItem {
   scanId: string;
@@ -96,7 +97,7 @@ function ScanHistoryFilters({
           className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-on-surface-muted"
           aria-hidden="true"
         />
-        <input
+        <Input
           id="scan-filter-domain"
           type="text"
           value={domainFilter}
@@ -108,11 +109,11 @@ function ScanHistoryFilters({
       <label htmlFor="scan-filter-status" className="sr-only">
         Filter scans by status
       </label>
-      <select
+      <Select
         id="scan-filter-status"
         value={statusFilter}
         onChange={(event) => onStatusFilterChange(event.target.value)}
-        className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-body-sm text-on-surface"
+        className="w-auto rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-body-sm text-on-surface"
       >
         <option value="">All Statuses</option>
         <option value="QUEUED">QUEUED</option>
@@ -120,15 +121,15 @@ function ScanHistoryFilters({
         <option value="COMPLETE">COMPLETE</option>
         <option value="PARTIAL">PARTIAL</option>
         <option value="FAILED">FAILED</option>
-      </select>
+      </Select>
       <label htmlFor="scan-filter-grade" className="sr-only">
         Filter scans by grade
       </label>
-      <select
+      <Select
         id="scan-filter-grade"
         value={gradeFilter}
         onChange={(event) => onGradeFilterChange(event.target.value)}
-        className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-body-sm text-on-surface"
+        className="w-auto rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-body-sm text-on-surface"
       >
         <option value="">All Grades</option>
         {['A', 'B', 'C', 'D', 'E', 'F'].map((grade) => (
@@ -136,7 +137,7 @@ function ScanHistoryFilters({
             Grade {grade}
           </option>
         ))}
-      </select>
+      </Select>
       {hasFilters && <ClearFiltersButton onClick={onClearFilters} />}
     </div>
   );

@@ -1,10 +1,11 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Lock, X } from 'lucide-react';
+import { Lock, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useRef, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
@@ -190,11 +191,20 @@ export function DashboardShell({
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
       <a href="#main-content" className="skip-link">Skip to main content</a>
-      {isAuthenticated && <DashboardSidebar />}
+      {isAuthenticated && (
+        <DashboardSidebar
+          mobileActions={
+            <>
+              <WorkspaceSwitcher />
+              <UserMenu showAdminLink />
+            </>
+          }
+        />
+      )}
 
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none lg:h-full lg:overflow-y-auto">
         {isAuthenticated && (
-          <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-outline bg-surface px-4 py-2.5 sm:px-8">
+          <header className="sticky top-0 z-20 hidden items-center justify-between gap-3 border-b border-outline bg-surface px-4 py-2.5 sm:px-8 lg:flex">
             <WorkspaceSwitcher />
             <UserMenu showAdminLink />
           </header>
@@ -203,36 +213,38 @@ export function DashboardShell({
           className={`mx-auto ${isWideDataPage(pathname) ? 'max-w-7xl' : 'max-w-6xl'} space-y-6 px-4 py-6 sm:px-8 sm:py-8`}
         >
           {postAuthError && (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
+            <Alert
+              variant="error"
+              action={
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={() => setPostAuthError(null)}
+                  className="rounded p-1 hover:bg-error/10"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              }
             >
-              <span>{postAuthError}</span>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={() => setPostAuthError(null)}
-                className="rounded p-1 hover:bg-error/10"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+              {postAuthError}
+            </Alert>
           )}
           {postAuthNotice && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm font-medium text-on-pass-container">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{postAuthNotice}</span>
-              </div>
-              <button
-                type="button"
-                aria-label="Dismiss notice"
-                onClick={() => setPostAuthNotice(null)}
-                className="rounded p-1 hover:bg-pass/10"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+            <Alert
+              variant="success"
+              action={
+                <button
+                  type="button"
+                  aria-label="Dismiss notice"
+                  onClick={() => setPostAuthNotice(null)}
+                  className="rounded p-1 hover:bg-pass/10"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              }
+            >
+              {postAuthNotice}
+            </Alert>
           )}
 
           {mainContent}

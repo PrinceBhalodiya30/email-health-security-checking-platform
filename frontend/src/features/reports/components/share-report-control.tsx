@@ -5,6 +5,7 @@ import { Check, Copy, Link2, Loader2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';
+import { Input } from '@/components/ui/field';
 
 interface CreatedShareLink {
   token: string;
@@ -63,7 +64,7 @@ export function ShareReportControl({ scanId }: Readonly<{ scanId: string }>) {
             Read-only link, expires {new Date(link.expiresAt).toLocaleDateString('en-GB')}
           </label>
           <div className="flex gap-2">
-            <input
+            <Input
               id="share-link-url"
               readOnly
               value={url}

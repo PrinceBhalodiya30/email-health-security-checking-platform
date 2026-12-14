@@ -10,6 +10,7 @@ import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
+import { Input } from '@/components/ui/field';
 
 interface MonitoringResponse {
   summary: {
@@ -214,7 +215,7 @@ function AdminMonitoringContent() {
             className="pointer-events-none absolute left-3 h-4 w-4 text-on-surface-muted"
             aria-hidden="true"
           />
-          <input
+          <Input
             type="text"
             aria-label="Search monitored domains"
             value={search}

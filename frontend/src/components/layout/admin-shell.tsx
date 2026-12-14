@@ -133,19 +133,6 @@ export function AdminShell({
     <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
       <a href="#main-content" className="skip-link">Skip to main content</a>
 
-      <div className="flex h-14 items-center justify-between border-b border-outline-subtle bg-surface px-4 lg:hidden">
-        <AdminBrand />
-        <button
-          type="button"
-          aria-label="Open navigation menu"
-          aria-haspopup="dialog"
-          onClick={() => setMobileOpen(true)}
-          className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border border-outline-subtle text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <Menu className="h-5 w-5" aria-hidden="true" />
-        </button>
-      </div>
-
       <CommandPalette groups={ADMIN_NAV_GROUPS} />
 
       <Dialog open={mobileOpen} onClose={() => setMobileOpen(false)} title="Admin navigation" side="left" hideTitle>
@@ -164,15 +151,21 @@ export function AdminShell({
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
-        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-outline-subtle bg-surface/95 px-4 backdrop-blur sm:px-8">
-          <h1 className="min-w-0 truncate font-display text-h3 font-semibold text-on-surface sm:text-[18px]">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-outline-subtle bg-surface/95 px-3 backdrop-blur sm:px-8 lg:h-16 lg:gap-4">
+          <button
+            type="button"
+            aria-label="Open navigation menu"
+            aria-haspopup="dialog"
+            onClick={() => setMobileOpen(true)}
+            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-outline-subtle text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:hidden"
+          >
+            <Menu className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <h1 className="min-w-0 flex-1 truncate font-display lg:flex-none text-h3 font-semibold text-on-surface sm:text-[18px]">
             {title}
           </h1>
           <div className="flex shrink-0 items-center gap-2 sm:gap-4">
             <ThemeSelector />
-            <Link href="/dashboard" className="hidden text-body-sm font-medium text-primary hover:underline sm:inline">
-              My dashboard
-            </Link>
             <span className="hidden font-mono text-caption text-on-surface-subtle md:inline">
               {user.email}
             </span>

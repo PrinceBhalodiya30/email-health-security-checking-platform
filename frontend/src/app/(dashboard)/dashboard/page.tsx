@@ -41,6 +41,7 @@ import { PaginatedResponse } from '@/components/ui/pagination';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
+import { Input } from '@/components/ui/field';
 
 interface ScanHistoryItem {
   scanId: string;
@@ -364,7 +365,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 <label htmlFor="workspace-quick-scan-domain" className="sr-only">
                   Scan domain in workspace
                 </label>
-                <input
+                <Input
                   id="workspace-quick-scan-domain"
                   type="text"
                   required

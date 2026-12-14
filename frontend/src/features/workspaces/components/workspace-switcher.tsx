@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Eye } from 'lucide-react';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
+import { Select } from '@/components/ui/field';
 
 /**
  * Top-bar client switcher. Activating a workspace invalidates every query so
@@ -33,7 +34,7 @@ export function WorkspaceSwitcher() {
       >
         Client
       </label>
-      <select
+      <Select
         id="workspace-switcher"
         aria-label="Switch client workspace"
         value={data.activeWorkspaceId ?? ''}
@@ -48,7 +49,7 @@ export function WorkspaceSwitcher() {
               : workspace.name}
           </option>
         ))}
-      </select>
+      </Select>
       {isViewer && (
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-caption font-semibold text-on-surface-muted">
           <Eye className="h-3 w-3" aria-hidden="true" />

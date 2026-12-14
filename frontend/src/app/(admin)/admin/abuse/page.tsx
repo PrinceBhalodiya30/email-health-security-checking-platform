@@ -3,8 +3,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { apiRequest } from '@/lib/api/client';
 
 interface AbuseOverviewResponse {
@@ -48,6 +50,7 @@ function AdminAbuseContent() {
               <button
                 key={h}
                 type="button"
+                aria-pressed={windowHours === h}
                 onClick={() => setWindowHours(h)}
                 className={`cursor-pointer rounded-full px-3 py-1 text-caption font-semibold ${
                   windowHours === h
@@ -72,20 +75,15 @@ function AdminAbuseContent() {
       </div>
 
       {abuseQuery.isLoading && (
-        <p role="status" className="text-body-sm text-on-surface-muted">
-          Loading abuse overview...
-        </p>
+        <SkeletonRows rows={3} label="Loading abuse overview" />
       )}
 
       {abuseQuery.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
-        >
+        <Alert variant="error">
           {abuseQuery.error instanceof Error
             ? abuseQuery.error.message
             : 'Unable to load abuse overview.'}
-        </div>
+        </Alert>
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

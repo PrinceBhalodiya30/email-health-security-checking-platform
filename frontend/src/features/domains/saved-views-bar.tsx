@@ -12,6 +12,7 @@ import {
   saveView,
   type SavedDomainView,
 } from './saved-views';
+import { Input } from '@/components/ui/field';
 
 const REASON_TEXT = {
   'empty-name': 'Enter a name for this view.',
@@ -78,13 +79,13 @@ export function SavedViewsBar({
             submit();
           }}
         >
-          <input
+          <Input
             autoFocus
             aria-label="Saved view name"
             value={name}
             maxLength={MAX_VIEW_NAME}
             onChange={(e) => setName(e.target.value)}
-            className="h-8 rounded-lg border border-outline bg-surface px-2 text-caption text-on-surface"
+            className="w-auto h-8 rounded-lg border border-outline bg-surface px-2 text-caption text-on-surface"
           />
           <Button size="sm" type="submit">Save</Button>
           <Button size="sm" variant="ghost" type="button" onClick={() => { setSaving(false); setMessage(null); }}>

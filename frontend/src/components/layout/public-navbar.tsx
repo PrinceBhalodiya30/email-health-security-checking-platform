@@ -29,7 +29,7 @@ export function PublicNavbar() {
       }
     };
     const handleResize = () => {
-      if (window.innerWidth >= 768) {
+      if (window.innerWidth >= 1024) {
         setMobileOpen(false);
       }
     };
@@ -59,7 +59,7 @@ export function PublicNavbar() {
 
         <nav
           aria-label="Primary"
-          className="hidden items-center gap-5 text-body font-medium text-on-surface-subtle md:flex"
+          className="hidden items-center gap-5 text-body font-medium text-on-surface-subtle lg:flex"
         >
           <Link
             href="/#how-it-works"
@@ -116,7 +116,7 @@ export function PublicNavbar() {
             aria-expanded={mobileOpen}
             aria-controls="mobile-public-nav"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="flex h-11 w-11 items-center justify-center rounded-lg border border-outline-subtle text-on-surface md:hidden"
+            className="flex h-11 w-11 items-center justify-center rounded-lg border border-outline-subtle text-on-surface lg:hidden"
           >
             {mobileOpen ? (
               <X className="h-5 w-5" aria-hidden="true" />
@@ -131,7 +131,7 @@ export function PublicNavbar() {
         <nav
           id="mobile-public-nav"
           aria-label="Mobile"
-          className="space-y-2 border-t border-outline-subtle bg-surface px-4 py-3 text-body font-medium md:hidden"
+          className="space-y-2 border-t border-outline-subtle bg-surface px-4 py-3 text-body font-medium lg:hidden"
         >
           <Link
             href="/#how-it-works"

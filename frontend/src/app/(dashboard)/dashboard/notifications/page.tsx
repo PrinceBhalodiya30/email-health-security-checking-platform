@@ -17,6 +17,8 @@ import { ClearFiltersButton } from "@/components/ui/clear-filters-button";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
+import { Select } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
 
 interface AlertItem {
   id: string;
@@ -61,7 +63,7 @@ function AlertDetailsBox({
 }>) {
   if (isLoading) {
     return (
-      <span className="text-on-surface-muted">Loading alert details...</span>
+      <SkeletonRows rows={1} label="Loading alert details" />
     );
   }
   if (error) {
@@ -361,37 +363,37 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <Select
                 aria-label="Filter alerts by status"
                 value={alertStatus}
                 onChange={(e) => {
                   setAlertStatus(e.target.value);
                   setAlertPage(1);
                 }}
-                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
+                className="w-auto rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
               >
                 <option value="">All Alert Statuses</option>
                 <option value="OPEN">UNREAD (open)</option>
                 <option value="ACKNOWLEDGED">READ (acknowledged)</option>
                 <option value="RESOLVED">RESOLVED</option>
                 <option value="DISMISSED">DISMISSED</option>
-              </select>
+              </Select>
 
-              <select
+              <Select
                 aria-label="Filter alerts by severity"
                 value={alertSeverity}
                 onChange={(e) => {
                   setAlertSeverity(e.target.value);
                   setAlertPage(1);
                 }}
-                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
+                className="w-auto rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
               >
                 <option value="">All Severities</option>
                 <option value="CRITICAL">CRITICAL</option>
                 <option value="HIGH">HIGH</option>
                 <option value="MEDIUM">MEDIUM</option>
                 <option value="LOW">LOW</option>
-              </select>
+              </Select>
 
               {(alertStatus || alertSeverity) && (
                 <ClearFiltersButton

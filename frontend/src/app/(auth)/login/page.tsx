@@ -25,6 +25,7 @@ import {
   getPendingInvite,
   savePendingClaimScan,
 } from '@/lib/auth/scan-token-store';
+import { Input } from '@/components/ui/field';
 
 const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address'),
@@ -376,7 +377,7 @@ function LoginContent() {
                 className="pointer-events-none absolute left-3.5 h-4 w-4 text-on-surface-muted"
                 aria-hidden="true"
               />
-              <input
+              <Input
                 type="email"
                 placeholder="founder@yourstore.com"
                 {...register('email')}
@@ -418,7 +419,7 @@ function LoginContent() {
             <span className="text-body-sm font-semibold text-on-surface">
               6-Digit Verification Code
             </span>
-            <input
+            <Input
               ref={otpInputRef}
               type="text"
               inputMode="numeric"

@@ -18,6 +18,7 @@ import {
   DomainScanFormValues,
   domainScanSchema,
 } from '@/lib/validations/scan';
+import { Input } from '@/components/ui/field';
 
 export function DomainScanForm({
   inputId = 'store-domain-input',
@@ -95,7 +96,7 @@ export function DomainScanForm({
               className="pointer-events-none absolute left-3.5 h-5 w-5 text-on-surface-muted"
               aria-hidden="true"
             />
-            <input
+            <Input
               id={inputId}
               type="text"
               placeholder="yourdomain.com"

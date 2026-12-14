@@ -12,9 +12,10 @@ import {
   type FixProposal,
 } from '@/features/pro/api/pro.api';
 import { ChangeList } from '@/features/pro/components/fix-proposals';
+import { Input, Select } from '@/components/ui/field';
 
 const field =
-  'rounded-md border border-outline bg-surface px-2 py-1.5 text-body-sm';
+  'w-auto rounded-md border border-outline bg-surface px-2 py-1.5 text-body-sm';
 
 function Row({ p }: Readonly<{ p: FixProposal }>) {
   const qc = useQueryClient();
@@ -49,22 +50,22 @@ function Row({ p }: Readonly<{ p: FixProposal }>) {
       {p.resultNote && <p className="mt-1 text-on-surface-muted">{p.resultNote}</p>}
       {open && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <select aria-label="Fix action" className={field} value={action} onChange={(e) => setAction(e.target.value as CloudflareAction)}>
+          <Select aria-label="Fix action" className={field} value={action} onChange={(e) => setAction(e.target.value as CloudflareAction)}>
             <option value="SPF_USE_HOSTED">Use hosted SPF</option>
             <option value="DMARC_USE_HOSTED">Use hosted DMARC</option>
             <option value="SPF_ADD_SERVICE">Add sending service to SPF</option>
-          </select>
+          </Select>
           {action === 'SPF_ADD_SERVICE' && (
-            <select aria-label="Sending service" className={field} value={service} onChange={(e) => setService(e.target.value)}>
+            <Select aria-label="Sending service" className={field} value={service} onChange={(e) => setService(e.target.value)}>
               {['google', 'microsoft365', 'sendgrid', 'mailchimp', 'amazonses', 'mailgun', 'postmark', 'zoho', 'shopify'].map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
-            </select>
+            </Select>
           )}
           <Button size="sm" disabled={propose.isPending} onClick={() => propose.mutate()}>
             {p.status === 'PROPOSED' ? 'Revise proposal' : 'Propose fix'}
           </Button>
-          <input aria-label="Closing note" className={`${field} min-w-[12rem]`} placeholder="Note (optional)" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+          <Input aria-label="Closing note" className={`${field} min-w-[12rem]`} placeholder="Note (optional)" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           <Button size="sm" variant="secondary" disabled={close.isPending} onClick={() => close.mutate()}>
             Close (handled manually)
           </Button>

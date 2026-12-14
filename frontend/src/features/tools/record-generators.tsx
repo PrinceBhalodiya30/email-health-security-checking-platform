@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Alert } from '@/components/ui/alert';
-import { Input, Select, Textarea } from '@/components/ui/field';
+import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { ApiError, apiRequest } from '@/lib/api/client';
 
 type Tab = 'spf' | 'dmarc' | 'mta-sts' | 'tls-rpt';
@@ -47,20 +47,6 @@ export function splitList(raw: string): string[] {
 function errorMessages(error: unknown): string[] {
   if (error instanceof ApiError) return [error.message];
   return [error instanceof Error ? error.message : 'Something went wrong.'];
-}
-
-function Field({
-  label,
-  hint,
-  children,
-}: Readonly<{ label: string; hint?: string; children: React.ReactNode }>) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-body-sm font-medium text-on-surface">{label}</span>
-      {children}
-      {hint && <span className="text-caption text-on-surface-muted">{hint}</span>}
-    </label>
-  );
 }
 
 function CopyButton({ text, label }: Readonly<{ text: string; label: string }>) {
@@ -252,17 +238,19 @@ function SpfTab() {
             <Input value={ip6} onChange={(e) => setIp6(e.target.value)} placeholder="2001:db8::/32" />
           </Field>
         </div>
-        <div className="flex flex-wrap items-center gap-5 text-body-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={useMx} onChange={(e) => setUseMx(e.target.checked)} /> Allow my MX servers (mx)</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={useA} onChange={(e) => setUseA(e.target.checked)} /> Allow my web server (a)</label>
-          <label className="flex items-center gap-2">
-            Everything else:
-            <Select className="w-auto" value={policy} onChange={(e) => setPolicy(e.target.value as typeof policy)}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <fieldset className="flex flex-col gap-2 text-body-sm text-on-surface">
+            <legend className="mb-1.5 text-body-sm font-semibold text-on-surface">Also allow</legend>
+            <label className="flex min-h-[44px] items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-primary" checked={useMx} onChange={(e) => setUseMx(e.target.checked)} /> Allow my MX servers (mx)</label>
+            <label className="flex min-h-[44px] items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-primary" checked={useA} onChange={(e) => setUseA(e.target.checked)} /> Allow my web server (a)</label>
+          </fieldset>
+          <Field label="Everything else">
+            <Select value={policy} onChange={(e) => setPolicy(e.target.value as typeof policy)}>
               <option value="softfail">Soft fail (~all) - recommended</option>
               <option value="fail">Fail (-all)</option>
               <option value="neutral">Neutral (?all)</option>
             </Select>
-          </label>
+          </Field>
         </div>
         <div>
           <Button type="submit" disabled={generate.isPending}>

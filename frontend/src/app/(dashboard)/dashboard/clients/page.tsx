@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { apiRequest } from '@/lib/api/client';
+import { SkeletonRows } from '@/components/ui/skeleton';
 
 interface WorkspaceItem {
   id: string;
@@ -156,7 +157,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
         </Card>
 
       {workspacesQuery.isLoading ? (
-        <Card><p className="text-body-sm text-on-surface-muted">Loading clients...</p></Card>
+        <Card><SkeletonRows rows={3} label="Loading clients" /></Card>
       ) : workspacesQuery.isError ? (
         <Card><p role="alert" className="text-body-sm text-error">Could not load clients.</p></Card>
       ) : clients.length === 0 ? (
@@ -178,7 +179,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                   )}
                 </div>
                 {isLoading ? (
-                  <p className="mt-4 text-body-sm text-on-surface-muted">Loading metrics...</p>
+                  <div className="mt-4"><SkeletonRows rows={2} label="Loading metrics" /></div>
                 ) : (
                   <dl className="mt-4 grid grid-cols-2 gap-3 text-caption">
                     <div><dt className="text-on-surface-muted">Domains</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.domainCount ?? '—'}</dd></div>

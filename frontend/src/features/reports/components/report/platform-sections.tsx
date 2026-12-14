@@ -6,6 +6,7 @@ CustomDkimSelectorResult,
 DetectedPlatformAssessment,
 SenderRuleChecklistItem
 } from '@/types/public-scan';
+import { Input } from '@/components/ui/field';
 
 export function DetectedPlatformsSection({
   platforms,
@@ -154,7 +155,7 @@ export function CustomDkimSelectorBox({
       >
         <label className="flex flex-1 flex-col gap-1 text-caption font-semibold text-on-surface-subtle">
           <span>Check a custom DKIM selector</span>
-          <input
+          <Input
             type="text"
             value={selector}
             onChange={(e) => onSelectorChange(e.target.value)}

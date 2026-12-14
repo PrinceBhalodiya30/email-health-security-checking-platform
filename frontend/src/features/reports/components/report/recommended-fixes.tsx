@@ -15,6 +15,7 @@ ShieldCheck
 } from 'lucide-react';
 import { formatScoreDeltaLabel,getRecheckDisplayMeta } from './check-row';
 import { AccordionChevron,CopyTextButton,RecommendationSeverityBadge,ReportFixItem } from './report-shared';
+import { Select } from '@/components/ui/field';
 
 export function RecommendedFixesSection({
   recommendations,
@@ -68,10 +69,10 @@ export function RecommendedFixesSection({
         <div className="flex flex-wrap items-center gap-3 print:hidden">
           <label className="flex items-center gap-2 text-caption font-medium text-on-surface-subtle">
             <span>DNS host:</span>
-            <select
+            <Select
               value={selectedProvider}
               onChange={(e) => onProviderChange(e.target.value)}
-              className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-caption font-semibold text-on-surface"
+              className="w-auto rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-caption font-semibold text-on-surface"
             >
               {providerOptions.map((provider) => (
                 <option key={provider} value={provider}>
@@ -79,7 +80,7 @@ export function RecommendedFixesSection({
                   {detectedProvider === provider ? ' (Detected)' : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {recommendations.length > 1 && (
             <button

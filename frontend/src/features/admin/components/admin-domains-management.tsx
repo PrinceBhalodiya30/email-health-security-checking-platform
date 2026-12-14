@@ -11,6 +11,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { TypedConfirmDialog } from './typed-confirm-dialog';
+import { Input, Select } from '@/components/ui/field';
 
 interface AdminDomainRow {
   id: string;
@@ -221,7 +222,7 @@ export function AdminDomainsManagement() {
         <label className="relative min-w-[200px] flex-1 basis-full text-caption sm:basis-auto font-semibold text-on-surface-muted">
           Search domain or owner email
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
-          <input
+          <Input
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -232,33 +233,33 @@ export function AdminDomainsManagement() {
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           Verified
-          <select
+          <Select
             value={verified}
             onChange={(e) => {
               setVerified(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
+            className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           >
             <option value="">All</option>
             <option value="true">Verified</option>
             <option value="false">Unverified</option>
-          </select>
+          </Select>
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           Monitoring
-          <select
+          <Select
             value={monitoring}
             onChange={(e) => {
               setMonitoring(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
+            className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           >
             <option value="">All</option>
             <option value="true">Active</option>
             <option value="false">Not active</option>
-          </select>
+          </Select>
         </label>
         <label className="flex items-center gap-2 pb-2 text-caption font-semibold text-on-surface-muted">
           <input

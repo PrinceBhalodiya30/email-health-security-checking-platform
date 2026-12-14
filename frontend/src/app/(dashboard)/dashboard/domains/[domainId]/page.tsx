@@ -43,6 +43,9 @@ import { DomainHealthTimelineCard,FindingsCard,RelatedScansCard } from "@/featur
 import { LookalikeWatchCard,MonitorAction,MonitoringControlCard,MonitoringHistoryCard,MonitorNotice } from "@/features/domains/detail/monitoring-panels";
 import { ChallengeResponse,DomainAlertItem,DomainDetail,MonitoringHistoryItem,MonitoringStatus,RelatedScanItem,VerifyResponse } from "@/features/domains/detail/types";
 import { VerificationCard } from "@/features/domains/detail/verification-panels";
+import { Input } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { Alert } from "@/components/ui/alert";
 
 type DomainDetailTab = "overview" | "dmarc" | "history" | "alerts";
 
@@ -556,21 +559,10 @@ function DomainDetailContent({
       )}
 
       {actionErr && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
-        >
-          {actionErr}
-        </div>
+        <Alert variant="error">{actionErr}</Alert>
       )}
       {actionMsg && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm text-on-pass-container"
-        >
-          {actionMsg}
-        </div>
+        <Alert variant="success">{actionMsg}</Alert>
       )}
 
       <Tabs
@@ -601,7 +593,7 @@ function DomainDetailContent({
             >
               <label className="flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
                 <span>DNS Provider</span>
-                <input
+                <Input
                   id="domain-detail-dns-provider"
                   type="text"
                   value={dnsProvider}
@@ -613,7 +605,7 @@ function DomainDetailContent({
               </label>
               <label className="flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
                 <span>Mail Provider</span>
-                <input
+                <Input
                   id="domain-detail-mail-provider"
                   type="text"
                   value={mailProvider}
@@ -754,9 +746,7 @@ function DomainDetailContent({
             if (domainAlertsQuery.isLoading) {
               return (
                 <Card>
-                  <p className="text-body-sm text-on-surface-muted">
-                    Loading domain alerts...
-                  </p>
+                  <SkeletonRows rows={2} label="Loading domain alerts" />
                 </Card>
               );
             }

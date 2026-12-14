@@ -4,6 +4,7 @@ import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { useQuery } from '@tanstack/react-query';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
+import { SkeletonRows } from '@/components/ui/skeleton';
 
 interface SystemHealth {
   status: 'OK' | 'WARNING' | 'DEGRADED';
@@ -91,7 +92,7 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
   if (!h) {
     return (
       <Card>
-        <p className="text-body-sm text-on-surface-muted">Loading system health...</p>
+        <SkeletonRows rows={3} label="Loading system health" />
       </Card>
     );
   }

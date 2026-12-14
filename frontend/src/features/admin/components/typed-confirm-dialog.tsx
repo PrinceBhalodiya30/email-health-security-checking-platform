@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/field';
 
 /**
  * Destructive-action dialog: requires a written reason (audited server-side)
@@ -88,7 +89,7 @@ export function TypedConfirmDialog({
           <label className="block text-caption font-semibold text-on-surface">
             {expectedLabel ?? 'Type to confirm'}:{' '}
             <span className="font-mono">{expectedText}</span>
-            <input
+            <Input
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               autoComplete="off"

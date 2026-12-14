@@ -16,6 +16,7 @@ import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { apiRequest } from '@/lib/api/client';
 import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
+import { SkeletonRows } from '@/components/ui/skeleton';
 
 interface FailedJob {
   id?: string;
@@ -186,9 +187,7 @@ function AdminSystemContent() {
   if (healthQuery.isLoading) {
     healthSection = (
       <Card>
-        <p className="text-body-sm text-on-surface-muted">
-          Loading queue health...
-        </p>
+        <SkeletonRows rows={3} label="Loading queue health" />
       </Card>
     );
   } else if (healthQuery.error) {

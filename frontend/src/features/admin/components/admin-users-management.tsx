@@ -13,6 +13,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { AuthUser } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import { TypedConfirmDialog } from './typed-confirm-dialog';
+import { Input, Select } from '@/components/ui/field';
 
 /** Table column id -> API sort key (whitelisted server-side). */
 const USER_SORT_KEYS: Record<string, string> = {
@@ -596,7 +597,7 @@ export function AdminUsersManagement({
                     <div className="mt-3 space-y-3 border-t border-error/30 pt-3">
                       <label className="block text-caption text-on-surface">
                         Reason (required, recorded in audit log)
-                        <input
+                        <Input
                           type="text"
                           value={roleReason}
                           onChange={(e) => setRoleReason(e.target.value)}
@@ -606,7 +607,7 @@ export function AdminUsersManagement({
                       </label>
                       <label className="block text-caption text-on-surface">
                         Type <strong>{target.email}</strong> to confirm
-                        <input
+                        <Input
                           type="text"
                           value={confirmEmail}
                           onChange={(e) => setConfirmEmail(e.target.value)}
@@ -664,7 +665,7 @@ export function AdminUsersManagement({
               className="pointer-events-none absolute left-3 h-4 w-4 text-on-surface-muted"
               aria-hidden="true"
             />
-            <input
+            <Input
               type="text"
               aria-label="Search users by email or name"
               value={search}
@@ -676,19 +677,19 @@ export function AdminUsersManagement({
               className="w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-4 text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none"
             />
           </div>
-          <select
+          <Select
             aria-label="Filter by platform role"
             value={roleFilter}
             onChange={(e) => {
               setRoleFilter(e.target.value as 'ALL' | 'ADMIN' | 'USER');
               setPage(1);
             }}
-            className="rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface"
+            className="w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface"
           >
             <option value="ALL">All Roles</option>
             <option value="ADMIN">ADMIN</option>
             <option value="USER">USER</option>
-          </select>
+          </Select>
           {(search || roleFilter !== 'ALL') && (
             <ClearFiltersButton
               onClick={() => {

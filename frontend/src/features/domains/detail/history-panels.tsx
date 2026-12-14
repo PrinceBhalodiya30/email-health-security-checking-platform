@@ -334,17 +334,17 @@ export function ScoreHistoryChart({
     {
       label: "Overall",
       key: "score" as const,
-      color: "#6750a4",
+      color: "var(--color-on-surface)",
     },
     {
       label: "Delivery",
       key: "deliveryScore" as const,
-      color: "#2563eb",
+      color: "var(--color-primary)",
     },
     {
       label: "Security",
       key: "securityScore" as const,
-      color: "#16a34a",
+      color: "var(--color-pass)",
     },
   ];
   const makePolyline = (key: "score" | "deliveryScore" | "securityScore") => {

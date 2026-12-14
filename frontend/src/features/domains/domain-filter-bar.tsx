@@ -9,6 +9,7 @@ import {
   type GradeFilter,
   type VerifiedFilter,
 } from './domain-list-utils';
+import { Input, Select } from '@/components/ui/field';
 
 const FIELD =
   'h-10 w-full rounded-lg border border-outline bg-surface px-3 text-body-sm text-on-surface focus:border-primary focus:outline-none';
@@ -40,7 +41,7 @@ export function DomainFilterBar({
           <label htmlFor={`${idPrefix}-search`} className={LABEL}>
             Search domains
           </label>
-          <input
+          <Input
             id={`${idPrefix}-search`}
             type="search"
             value={filters.q}
@@ -54,7 +55,7 @@ export function DomainFilterBar({
           <label htmlFor={`${idPrefix}-sort`} className={LABEL}>
             Sort by
           </label>
-          <select
+          <Select
             id={`${idPrefix}-sort`}
             value={filters.sort}
             onChange={(e) =>
@@ -67,13 +68,13 @@ export function DomainFilterBar({
             <option value="score-asc">Score (low to high)</option>
             <option value="scanned">Last scanned</option>
             <option value="status">Status (unverified first)</option>
-          </select>
+          </Select>
         </div>
         <div>
           <label htmlFor={`${idPrefix}-grade`} className={LABEL}>
             Grade
           </label>
-          <select
+          <Select
             id={`${idPrefix}-grade`}
             value={filters.grade}
             onChange={(e) =>
@@ -88,13 +89,13 @@ export function DomainFilterBar({
               </option>
             ))}
             <option value="UNSCORED">Not scored yet</option>
-          </select>
+          </Select>
         </div>
         <div>
           <label htmlFor={`${idPrefix}-verified`} className={LABEL}>
             Verification
           </label>
-          <select
+          <Select
             id={`${idPrefix}-verified`}
             value={filters.verified}
             onChange={(e) =>
@@ -105,7 +106,7 @@ export function DomainFilterBar({
             <option value="">All domains</option>
             <option value="verified">Verified (monitoring available)</option>
             <option value="unverified">Not verified</option>
-          </select>
+          </Select>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">

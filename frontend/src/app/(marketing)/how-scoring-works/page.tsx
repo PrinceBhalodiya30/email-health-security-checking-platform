@@ -150,10 +150,12 @@ export default function HowScoringWorksPage() {
                 </span>
               </div>
               <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-4 font-mono text-body font-medium leading-[20px] text-on-surface">
-                Score = points earned ÷ points available from the checks we
-                could score × 100. The points available change from scan to
-                scan.
+                Score = points earned ÷ points available × 100
               </div>
+              <p className="text-pretty text-body-sm text-on-surface-subtle">
+                Only checks we could score count. The points available change
+                from scan to scan.
+              </p>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-body-sm text-on-surface-muted">
                   Example, not your result:
@@ -283,7 +285,7 @@ export default function HowScoringWorksPage() {
                       </th>
                       <th
                         scope="col"
-                        className="px-6 py-3 text-body-sm font-semibold text-on-surface-muted"
+                        className="whitespace-nowrap px-6 py-3 text-body-sm font-semibold text-on-surface-muted"
                       >
                         Counts Toward
                       </th>

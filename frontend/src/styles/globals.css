@@ -23,6 +23,7 @@
   --color-on-pass-container: #065F46;
 
   --color-warn: #D97706;
+  /* Intentional: amber (#D97706) is a light fill, so text on it is dark ink (white would fail contrast). */
   --color-on-warn: #2A2A2A;
   --color-warn-container: #FFFBEB;
   --color-on-warn-container: #92400E;
@@ -146,25 +147,29 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Keep short colour/opacity state feedback; drop movement and looping decoration. */
   *,
   *::before,
   *::after {
-    transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-duration: 100ms !important;
+    transition-property: color, background-color, border-color, opacity, box-shadow !important;
+    scroll-behavior: auto !important;
   }
 
+  /* Spinners are replaced by a static, still-visible indicator rather than animating. */
   .animate-spin {
     animation: none !important;
   }
 }
 
 /*
- * Stacked tables on phones and small laptops. Add class "responsive-table" to a <table>: below 1200px each row
+ * Stacked tables on phones and small laptops. Add class "responsive-table" to a <table>: below 1024px each row
  * becomes a small card and every cell shows its column header (copied into data-label by
- * <TableLabeler />). From 1200px up it is a normal table.
+ * <TableLabeler />). From 1024px up it is a normal table.
  */
-@media (max-width: 1199px) {
+@media (max-width: 1023px) {
   table.responsive-table,
   table.responsive-table tbody,
   table.responsive-table tr,
@@ -202,7 +207,7 @@
     content: attr(data-label);
     flex-shrink: 0;
     text-align: left;
-    font-size: 11px;
+    font-size: var(--text-caption);
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -263,7 +268,7 @@ table.fit-table output {
   }
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1024px) {
   table.responsive-table td:last-child,
   table.responsive-table th:last-child {
     white-space: nowrap;

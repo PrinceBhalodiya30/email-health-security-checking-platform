@@ -12,6 +12,7 @@ import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { toRangeBound } from './admin-notifications-management';
 import { TypedConfirmDialog } from './typed-confirm-dialog';
+import { Input, Select } from '@/components/ui/field';
 
 interface DmarcStats {
   failedImports: number;
@@ -259,7 +260,7 @@ export function AdminDmarcManagement() {
         <label className="relative min-w-[220px] flex-1 text-caption font-semibold text-on-surface-muted">
           Search file name or domain
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
-          <input
+          <Input
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -270,19 +271,19 @@ export function AdminDmarcManagement() {
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           Error code
-          <input
+          <Input
             value={errorCode}
             placeholder="INVALID_REPORT"
             onChange={(e) => {
               setErrorCode(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-body-sm font-normal"
+            className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-body-sm font-normal"
           />
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           From
-          <input
+          <Input
             type="date"
             value={from}
             max={to || undefined}
@@ -290,12 +291,12 @@ export function AdminDmarcManagement() {
               setFrom(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
+            className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           />
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           To
-          <input
+          <Input
             type="date"
             value={to}
             min={from || undefined}
@@ -303,24 +304,24 @@ export function AdminDmarcManagement() {
               setTo(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
+            className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           />
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           Import status
-          <select
+          <Select
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
+            className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           >
             <option value="">All</option>
             {STATUSES.map((s) => (
               <option key={s}>{s}</option>
             ))}
-          </select>
+          </Select>
         </label>
         {hasFilters && <ClearFiltersButton onClick={clearFilters} />}
       </Card>

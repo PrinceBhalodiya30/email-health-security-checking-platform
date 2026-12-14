@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
+import { Input, Select } from '@/components/ui/field';
 
 interface AdminAuditItem {
   id: string;
@@ -154,7 +155,7 @@ function AuditLogsContent() {
             className="pointer-events-none absolute left-3 h-4 w-4 text-on-surface-muted"
             aria-hidden="true"
           />
-          <input
+          <Input
             type="text"
             aria-label="Search actor email"
             value={actorSearch}
@@ -167,7 +168,7 @@ function AuditLogsContent() {
           />
         </div>
 
-        <select
+        <Select
           aria-label="Filter by action"
           value={actionFilter}
           onChange={(e) => {
@@ -182,9 +183,9 @@ function AuditLogsContent() {
               {act}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label="Filter by entity type"
           value={entityFilter}
           onChange={(e) => {
@@ -199,7 +200,7 @@ function AuditLogsContent() {
               {ent}
             </option>
           ))}
-        </select>
+        </Select>
 
         {(actorSearch || actionFilter !== 'ALL' || entityFilter !== 'ALL') && (
           <div className="sm:col-span-3 flex justify-end">

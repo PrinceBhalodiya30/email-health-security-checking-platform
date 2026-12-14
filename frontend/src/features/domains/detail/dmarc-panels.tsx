@@ -64,9 +64,9 @@ export function DmarcReadinessBody({
 }>) {
   if (isLoading) {
     return (
-      <p className="mt-3 text-body-sm text-on-surface-muted">
-        Calculating readiness...
-      </p>
+      <div className="mt-3">
+        <SkeletonRows rows={2} label="Calculating readiness" />
+      </div>
     );
   }
   if (isError) {

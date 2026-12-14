@@ -16,6 +16,7 @@ import { FixWizardOutcome, FixWizardProgress } from '@/features/reports/componen
 import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
+import { Select } from '@/components/ui/field';
 
 interface FixPlanStep {
   id: string;
@@ -456,7 +457,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
               >
                 Where is your DNS managed?
               </label>
-              <select
+              <Select
                 id="dns-provider"
                 value={providerOverride ?? plan.dnsProvider.selected}
                 onChange={(e) =>
@@ -472,7 +473,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                     {o.id === plan.dnsProvider?.detected && o.id !== 'generic' ? ' (detected)' : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
               <p className="mt-1.5 text-caption text-on-surface-muted">
                 {plan.dnsProvider.overridden
                   ? `You chose ${plan.dnsProvider.selectedLabel}. We detected ${plan.dnsProvider.detectedLabel}.`
