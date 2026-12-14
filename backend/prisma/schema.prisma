@@ -142,6 +142,8 @@ model domains {
   report_share_links                                            report_share_links[]
   hosted_dns_records                                            hosted_dns_records[]
   dns_fix_proposals                                             dns_fix_proposals[]
+  cloudflare_zone                                               cloudflare_domain_zones?
+  cloudflare_dns_changes                                        cloudflare_dns_changes[]
   monitoring_domains_monitoring_domains_domain_idTodomains      monitoring_domains[]        @relation("monitoring_domains_domain_idTodomains")
   monitoring_domains_monitoring_domains_domain_id_nameTodomains monitoring_domains[]        @relation("monitoring_domains_domain_id_nameTodomains")
   orders                                                        orders[]
@@ -1164,6 +1166,8 @@ model users {
   hosted_records_created                               hosted_dns_records[]        @relation("hosted_record_creator")
   cloudflare_connections_created                       cloudflare_connections[]    @relation("cloudflare_connection_creator")
   dns_fix_requested                                    dns_fix_proposals[]         @relation("dns_fix_requester")
+  cloudflare_zones_selected                            cloudflare_domain_zones[]   @relation("cloudflare_zone_selector")
+  cloudflare_changes_applied                           cloudflare_dns_changes[]    @relation("cloudflare_change_applier")
   dns_fix_proposed                                     dns_fix_proposals[]         @relation("dns_fix_proposer")
   dns_fix_decided                                      dns_fix_proposals[]         @relation("dns_fix_decider")
 
@@ -1172,26 +1176,28 @@ model users {
 }
 
 model workspaces {
-  id                    String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
-  name                  String
-  workspace_type        workspace_type          @default(CLIENT)
-  created_by_user_id    String
-  created_at            DateTime                @default(now()) @db.Timestamptz(6)
-  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
-  deleted_at            DateTime?
-  brand_company_name    String?
-  brand_logo_url        String?
-  brand_color           String?                 @db.VarChar(7)
-  brand_report_footer   String?
-  report_share_links    report_share_links[]
-  hosted_dns_records    hosted_dns_records[]
-  dns_fix_proposals     dns_fix_proposals[]
-  cloudflare_connection cloudflare_connections?
-  created_by            users                   @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  active_users          users[]                 @relation("users_active_workspace")
-  members               workspace_memberships[]
-  invitations           workspace_invitations[]
-  domains               domains[]
+  id                     String                    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  name                   String
+  workspace_type         workspace_type            @default(CLIENT)
+  created_by_user_id     String
+  created_at             DateTime                  @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                  @default(now()) @db.Timestamptz(6)
+  deleted_at             DateTime?
+  brand_company_name     String?
+  brand_logo_url         String?
+  brand_color            String?                   @db.VarChar(7)
+  brand_report_footer    String?
+  report_share_links     report_share_links[]
+  hosted_dns_records     hosted_dns_records[]
+  dns_fix_proposals      dns_fix_proposals[]
+  cloudflare_zones       cloudflare_domain_zones[]
+  cloudflare_dns_changes cloudflare_dns_changes[]
+  cloudflare_connection  cloudflare_connections?
+  created_by             users                     @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  active_users           users[]                   @relation("users_active_workspace")
+  members                workspace_memberships[]
+  invitations            workspace_invitations[]
+  domains                domains[]
 
   @@index([created_by_user_id], map: "workspaces_created_by_idx")
   @@index([deleted_at], map: "workspaces_deleted_idx")
@@ -1651,18 +1657,77 @@ model hosted_connection_checks {
 }
 
 model cloudflare_connections {
-  id                 String     @id @default(dbgenerated("(gen_random_uuid())::text"))
-  workspace_id       String     @unique
-  token_ciphertext   String
-  token_iv           String
-  token_tag          String
-  token_last4        String     @db.VarChar(4)
-  created_by_user_id String
-  last_verified_at   DateTime?  @db.Timestamptz(6)
-  revoked_at         DateTime?  @db.Timestamptz(6)
-  created_at         DateTime   @default(now()) @db.Timestamptz(6)
-  workspace          workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  created_by         users      @relation("cloudflare_connection_creator", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  id                     String                       @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id           String                       @unique
+  token_ciphertext       String?
+  token_iv               String?
+  token_tag              String?
+  token_last4            String?                      @db.VarChar(4)
+  created_by_user_id     String
+  last_verified_at       DateTime?                    @db.Timestamptz(6)
+  revoked_at             DateTime?                    @db.Timestamptz(6)
+  created_at             DateTime                     @default(now()) @db.Timestamptz(6)
+  status                 cloudflare_connection_status @default(ACTIVE)
+  permissions_checked_at DateTime?                    @db.Timestamptz(6)
+  workspace              workspaces                   @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  created_by             users                        @relation("cloudflare_connection_creator", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  zones                  cloudflare_domain_zones[]
+}
+
+enum cloudflare_connection_status {
+  ACTIVE
+  REVOKED
+}
+
+enum cloudflare_change_status {
+  PENDING
+  VERIFIED
+  VERIFICATION_PENDING
+  FAILED
+}
+
+model cloudflare_domain_zones {
+  id                  String                 @id @default(dbgenerated("(gen_random_uuid())::text"))
+  domain_id           String                 @unique
+  connection_id       String
+  workspace_id        String
+  zone_id             String
+  zone_name           String
+  selected_by_user_id String
+  verified_at         DateTime               @default(now()) @db.Timestamptz(6)
+  created_at          DateTime               @default(now()) @db.Timestamptz(6)
+  domain              domains                @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  connection          cloudflare_connections @relation(fields: [connection_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  workspace           workspaces             @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  selected_by         users                  @relation("cloudflare_zone_selector", fields: [selected_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([connection_id], map: "cloudflare_domain_zones_connection_idx")
+}
+
+model cloudflare_dns_changes {
+  id                 String                   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id       String
+  domain_id          String
+  applied_by_user_id String
+  proposal_id        String?
+  zone_id            String
+  zone_name          String
+  action             String
+  service            String?
+  changes            Json
+  status             cloudflare_change_status @default(PENDING)
+  error              String?
+  verification       Json?
+  verified_at        DateTime?                @db.Timestamptz(6)
+  created_at         DateTime                 @default(now()) @db.Timestamptz(6)
+  completed_at       DateTime?                @db.Timestamptz(6)
+  workspace          workspaces               @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domain             domains                  @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  applied_by         users                    @relation("cloudflare_change_applier", fields: [applied_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  proposal           dns_fix_proposals?       @relation(fields: [proposal_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([domain_id, created_at(sort: Desc)], map: "cloudflare_dns_changes_domain_idx")
+  @@index([workspace_id, created_at(sort: Desc)], map: "cloudflare_dns_changes_workspace_idx")
 }
 
 enum hosted_record_kind {
@@ -1678,10 +1743,10 @@ enum hosted_connection_status {
 }
 
 model dns_fix_proposals {
-  id                   String         @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                   String                   @id @default(dbgenerated("(gen_random_uuid())::text"))
   workspace_id         String
   domain_id            String
-  status               dns_fix_status @default(REQUESTED)
+  status               dns_fix_status           @default(REQUESTED)
   request_note         String?
   requested_by_user_id String
   action               String?
@@ -1690,16 +1755,17 @@ model dns_fix_proposals {
   proposed_by_user_id  String?
   decided_by_user_id   String?
   result_note          String?
-  expires_at           DateTime?      @db.Timestamptz(6)
-  decided_at           DateTime?      @db.Timestamptz(6)
-  applied_at           DateTime?      @db.Timestamptz(6)
-  created_at           DateTime       @default(now()) @db.Timestamptz(6)
-  updated_at           DateTime       @default(now()) @db.Timestamptz(6)
-  workspace            workspaces     @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  domain               domains        @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  requested_by         users          @relation("dns_fix_requester", fields: [requested_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  proposed_by          users?         @relation("dns_fix_proposer", fields: [proposed_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  decided_by           users?         @relation("dns_fix_decider", fields: [decided_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  expires_at           DateTime?                @db.Timestamptz(6)
+  decided_at           DateTime?                @db.Timestamptz(6)
+  applied_at           DateTime?                @db.Timestamptz(6)
+  created_at           DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime                 @default(now()) @db.Timestamptz(6)
+  workspace            workspaces               @relation(fields: [workspace_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  domain               domains                  @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  requested_by         users                    @relation("dns_fix_requester", fields: [requested_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  proposed_by          users?                   @relation("dns_fix_proposer", fields: [proposed_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  decided_by           users?                   @relation("dns_fix_decider", fields: [decided_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  cloudflare_changes   cloudflare_dns_changes[]
 
   @@index([workspace_id, status, created_at(sort: Desc)], map: "dns_fix_proposals_workspace_idx")
   @@index([status, created_at(sort: Desc)], map: "dns_fix_proposals_status_idx")

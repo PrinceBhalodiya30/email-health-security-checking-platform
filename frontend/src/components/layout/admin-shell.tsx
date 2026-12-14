@@ -14,7 +14,6 @@ import {
   X,
   Radar,
   ShieldAlert,
-  ShieldCheck,
   ShieldEllipsis,
   Users,
 } from 'lucide-react';
@@ -23,6 +22,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ThemeSelector } from '@/components/theme/theme-provider';
+import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import { CurrentUserContext } from '@/features/auth/current-user';
 import {
   useAuthSession,
@@ -204,10 +204,10 @@ export function AdminShell({
                 className="inline-flex items-center gap-2.5 text-on-surface hover:opacity-90"
               >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  <SendoraLogoMark className="h-4 w-4" />
                 </span>
                 <span className="font-display text-[18px] font-bold tracking-tight">
-                  DomainPulse
+                  Sendora
                 </span>
               </Link>
               <div className="flex items-center gap-2">

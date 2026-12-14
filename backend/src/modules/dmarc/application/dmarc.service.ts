@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -21,6 +22,8 @@ import {
 import { isIP } from 'node:net';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
 import { validateDmarcRecordStrict } from '../domain/dmarc-record-validation';
+
+type SqlCount = bigint | number | null;
 import {
   recommendSenderAction,
   resolveSenderIdentity,
@@ -180,12 +183,12 @@ export class DmarcService {
     // Shared providers (e.g. Postmark) give one mailbox hash for the whole
     // server; per-domain routing is then done with a "+token" sub-address.
     const prefix = this.getInboundAddressPrefix();
+    const prefixPart = prefix ? `${prefix}+` : '';
     const buildAddress = (token: string) =>
-      `${prefix ? `${prefix}+` : ''}${token}@${inboundDomain}`;
+      `${prefixPart}${token}@${inboundDomain}`;
     if (
       requireWrite &&
-      (!address ||
-        address.reporting_address !== buildAddress(address.local_part))
+      address?.reporting_address !== buildAddress(address?.local_part ?? '')
     ) {
       const localPart =
         address?.local_part ?? `dmarc-${randomBytes(9).toString('hex')}`;
@@ -648,55 +651,67 @@ export class DmarcService {
         processing_started_at: true,
       },
     });
-    let requeued = 0;
-    let expired = 0;
-    let failedToEnqueue = 0;
-    for (const item of stuck) {
-      const pendingSince =
-        item.status === 'PROCESSING'
-          ? (item.processing_started_at ?? item.received_at)
-          : item.received_at;
-      if (pendingSince < maxCutoff) {
-        await this.prisma.dmarc_report_imports.update({
-          where: { id: item.id },
-          data: {
-            status: 'FAILED',
-            error_code: 'STUCK_TIMEOUT',
-            error_detail:
-              'The report was not processed in time. Upload it again to retry.',
-            processed_at: new Date(),
-          },
-        });
-        expired += 1;
-        continue;
-      }
-      try {
-        const outcome = await this.enqueueImport(
-          { importId: item.id, domainId: item.domain_id, userId: item.user_id },
-          { replaceFinished: true },
-        );
-        if (outcome === 'ENQUEUED') {
-          requeued += 1;
-          if (item.status !== 'QUEUED') {
-            await this.prisma.dmarc_report_imports.update({
-              where: { id: item.id },
-              data: { status: 'QUEUED', processing_started_at: null },
-            });
-          }
-        }
-      } catch (error) {
-        failedToEnqueue += 1;
-        this.logger.warn(
-          `DMARC recovery could not enqueue importId=${item.id} (${error instanceof Error ? error.message : 'unknown error'})`,
-        );
-      }
-    }
+    const outcomes = await Promise.all(
+      stuck.map((item) => this.recoverSingleStuckImport(item, maxCutoff)),
+    );
+    const requeued = outcomes.filter((o) => o === 'requeued').length;
+    const expired = outcomes.filter((o) => o === 'expired').length;
+    const failedToEnqueue = outcomes.filter((o) => o === 'failed').length;
     if (requeued + expired + failedToEnqueue > 0) {
       this.logger.log(
         `DMARC recovery sweep requeued=${requeued} expired=${expired} failedToEnqueue=${failedToEnqueue}`,
       );
     }
     return { requeued, expired, failedToEnqueue };
+  }
+
+  private async recoverSingleStuckImport(
+    item: {
+      id: string;
+      domain_id: string;
+      user_id: string;
+      status: string;
+      received_at: Date;
+      processing_started_at: Date | null;
+    },
+    maxCutoff: Date,
+  ): Promise<'expired' | 'requeued' | 'failed' | 'noop'> {
+    const pendingSince =
+      item.status === 'PROCESSING'
+        ? (item.processing_started_at ?? item.received_at)
+        : item.received_at;
+    if (pendingSince < maxCutoff) {
+      await this.prisma.dmarc_report_imports.update({
+        where: { id: item.id },
+        data: {
+          status: 'FAILED',
+          error_code: 'STUCK_TIMEOUT',
+          error_detail:
+            'The report was not processed in time. Upload it again to retry.',
+          processed_at: new Date(),
+        },
+      });
+      return 'expired';
+    }
+    try {
+      const outcome = await this.enqueueImport(
+        { importId: item.id, domainId: item.domain_id, userId: item.user_id },
+        { replaceFinished: true },
+      );
+      if (outcome !== 'ENQUEUED') return 'noop';
+      if (item.status !== 'QUEUED') {
+        await this.prisma.dmarc_report_imports.update({
+          where: { id: item.id },
+          data: { status: 'QUEUED', processing_started_at: null },
+        });
+      }
+      return 'requeued';
+    } catch (error) {
+      this.logger.warn(
+        `DMARC recovery could not enqueue importId=${item.id} (${error instanceof Error ? error.message : 'unknown error'})`,
+      );
+      return 'failed';
+    }
   }
 
   async listImports(domainId: string, userId: string) {
@@ -1000,13 +1015,13 @@ export class DmarcService {
     const since = new Date(Date.now() - windowDays * 86_400_000);
     const rows = await this.prisma.$queryRaw<
       Array<{
-        total: bigint | number | null;
-        passing: bigint | number | null;
-        spf_pass: bigint | number | null;
-        dkim_pass: bigint | number | null;
-        quarantined: bigint | number | null;
-        rejected: bigint | number | null;
-        reports: bigint | number | null;
+        total: SqlCount;
+        passing: SqlCount;
+        spf_pass: SqlCount;
+        dkim_pass: SqlCount;
+        quarantined: SqlCount;
+        rejected: SqlCount;
+        reports: SqlCount;
       }>
     >(Prisma.sql`
       SELECT
@@ -1052,8 +1067,8 @@ export class DmarcService {
     const rows = await this.prisma.$queryRaw<
       Array<{
         day: Date;
-        total: bigint | number | null;
-        passing: bigint | number | null;
+        total: SqlCount;
+        passing: SqlCount;
       }>
     >(Prisma.sql`
       SELECT
@@ -1114,7 +1129,7 @@ export class DmarcService {
         dkim_result: string;
         dmarc_pass: boolean;
         disposition: string;
-        messages: bigint | number | null;
+        messages: SqlCount;
       }>
     >(Prisma.sql`
       SELECT
@@ -1183,51 +1198,7 @@ export class DmarcService {
     }
 
     for (const row of rows) {
-      const messages = Number(row.messages ?? 0);
-      const identity = resolveSenderIdentity(row);
-      const status = statusByKey.get(identity.key) ?? 'UNREVIEWED';
-      const bucket = sources.get(identity.key) ?? {
-        name: identity.name,
-        confidence: identity.confidence,
-        status,
-        ips: new Set<string>(),
-        hostnames: new Set<string>(),
-        messages: 0,
-        failing: 0,
-        dispositions: { NONE: 0, QUARANTINE: 0, REJECT: 0 },
-      };
-      bucket.messages += messages;
-      if (!row.dmarc_pass) bucket.failing += messages;
-      if (bucket.ips.size < 5) bucket.ips.add(row.source_ip);
-      if (row.reverse_dns && bucket.hostnames.size < 3) {
-        bucket.hostnames.add(row.reverse_dns);
-      }
-      if (
-        row.disposition === 'NONE' ||
-        row.disposition === 'QUARANTINE' ||
-        row.disposition === 'REJECT'
-      ) {
-        bucket.dispositions[row.disposition] += messages;
-      }
-      sources.set(identity.key, bucket);
-
-      const dayKey = new Date(row.day).toISOString().slice(0, 10);
-      const day = dayMap.get(dayKey);
-      if (!day) continue;
-      day.total += messages;
-      if (row.dmarc_pass) day.pass += messages;
-      else {
-        day.fail += messages;
-        const label =
-          identity.confidence === 'UNKNOWN'
-            ? `${identity.name} (${row.source_ip})`
-            : identity.name;
-        day.failing.set(label, (day.failing.get(label) ?? 0) + messages);
-      }
-      if (status === 'BLOCKED') day.blocked += messages;
-      else if (identity.confidence === 'UNKNOWN' && status !== 'APPROVED') {
-        day.unknown += messages;
-      }
+      this.accumulateAnalyticsRow(row, statusByKey, sources, dayMap);
     }
 
     const toSource = (bucket: Bucket) => ({
@@ -1287,7 +1258,16 @@ export class DmarcService {
 
   async getSetupHelper(domainId: string, userId: string) {
     const domain = await this.assertDomain(domainId, userId);
-    const address = await this.getReportingAddress(domainId, userId, true);
+    // A GET must not write for read-only roles: only operators may generate
+    // or refresh the reporting address; a VIEWER just sees the current state.
+    const canWrite = await this.assertDomain(domainId, userId, true).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof ForbiddenException) return false;
+        throw error;
+      },
+    );
+    const address = await this.getReportingAddress(domainId, userId, canWrite);
     const currentRecord = await this.fetchCurrentDmarcRecord(domain.name);
     const targetRua = address.reportingAddress
       ? `mailto:${address.reportingAddress}`
@@ -1325,7 +1305,7 @@ export class DmarcService {
       reportingAddressIncluded: targetRua !== null && validation.valid,
       externalReportAuthorization: authorization,
       instructions: address.inboundConfigured
-        ? 'Publish the replacement TXT record with your DNS provider. DomainPulse does not publish DNS changes automatically.'
+        ? 'Publish the replacement TXT record with your DNS provider. Sendora does not publish DNS changes automatically.'
         : 'Automatic inbound DMARC receiving is not configured. Preserve or publish a valid DMARC record below and upload aggregate reports manually.',
     };
   }
@@ -1445,17 +1425,101 @@ export class DmarcService {
       }
     }
     const requestedBefore = new Date().toISOString();
-    let enqueued = 0;
-    let alreadyQueued = 0;
-    for (const group of groups) {
-      if (inFlight.has(group.domain_id)) {
-        alreadyQueued += 1;
-        continue;
-      }
-      await this.enqueueReprocess(group.domain_id, requestedBefore, 0);
-      enqueued += 1;
-    }
+    const toEnqueue = groups.filter((g) => !inFlight.has(g.domain_id));
+    const alreadyQueued = groups.length - toEnqueue.length;
+    await Promise.all(
+      toEnqueue.map((g) =>
+        this.enqueueReprocess(g.domain_id, requestedBefore, 0),
+      ),
+    );
+    const enqueued = toEnqueue.length;
     return { domains: groups.length, enqueued, alreadyQueued };
+  }
+
+  private accumulateAnalyticsRow(
+    row: {
+      day: Date;
+      source_ip: string;
+      provider_hint: string | null;
+      reverse_dns: string | null;
+      spf_result: string;
+      dkim_result: string;
+      dmarc_pass: boolean;
+      disposition: string;
+      messages: SqlCount;
+    },
+    statusByKey: Map<string, string>,
+    sources: Map<
+      string,
+      {
+        name: string;
+        confidence: SenderConfidence;
+        status: string;
+        ips: Set<string>;
+        hostnames: Set<string>;
+        messages: number;
+        failing: number;
+        dispositions: { NONE: number; QUARANTINE: number; REJECT: number };
+      }
+    >,
+    dayMap: Map<
+      string,
+      {
+        total: number;
+        pass: number;
+        fail: number;
+        unknown: number;
+        blocked: number;
+        failing: Map<string, number>;
+      }
+    >,
+  ) {
+    const messages = Number(row.messages ?? 0);
+    const identity = resolveSenderIdentity(row);
+    const status = statusByKey.get(identity.key) ?? 'UNREVIEWED';
+    const bucket = sources.get(identity.key) ?? {
+      name: identity.name,
+      confidence: identity.confidence,
+      status,
+      ips: new Set<string>(),
+      hostnames: new Set<string>(),
+      messages: 0,
+      failing: 0,
+      dispositions: { NONE: 0, QUARANTINE: 0, REJECT: 0 },
+    };
+    bucket.messages += messages;
+    if (!row.dmarc_pass) bucket.failing += messages;
+    if (bucket.ips.size < 5) bucket.ips.add(row.source_ip);
+    if (row.reverse_dns && bucket.hostnames.size < 3) {
+      bucket.hostnames.add(row.reverse_dns);
+    }
+    if (
+      row.disposition === 'NONE' ||
+      row.disposition === 'QUARANTINE' ||
+      row.disposition === 'REJECT'
+    ) {
+      bucket.dispositions[row.disposition] += messages;
+    }
+    sources.set(identity.key, bucket);
+
+    const dayKey = new Date(row.day).toISOString().slice(0, 10);
+    const day = dayMap.get(dayKey);
+    if (!day) return;
+    day.total += messages;
+    if (row.dmarc_pass) {
+      day.pass += messages;
+    } else {
+      day.fail += messages;
+      const label =
+        identity.confidence === 'UNKNOWN'
+          ? `${identity.name} (${row.source_ip})`
+          : identity.name;
+      day.failing.set(label, (day.failing.get(label) ?? 0) + messages);
+    }
+    if (status === 'BLOCKED') day.blocked += messages;
+    else if (identity.confidence === 'UNKNOWN' && status !== 'APPROVED') {
+      day.unknown += messages;
+    }
   }
 
   private async enqueueReprocess(
@@ -1545,41 +1609,20 @@ export class DmarcService {
     const decisionsBefore = await this.prisma.dmarc_sender_decisions.count({
       where: { domain_id: domain.id },
     });
-    let reprocessed = 0;
-    let failedKept = 0;
-    let transientErrors = 0;
-    for (const item of imports) {
-      try {
-        const parsed = await this.loadParsedReport(item, domain.name);
-        const ptrMap = await this.lookupReverseDnsForRecords(
-          parsed.records.map((r) => r.sourceIp),
-        );
-        const replaced = await this.persistParsedReport(
-          item.id,
-          domain.id,
-          parsed,
-          ptrMap,
-          { replaceExisting: true },
-        );
-        if (replaced) reprocessed += 1;
-        else failedKept += 1;
-      } catch (error) {
-        if (error instanceof UnsafeDmarcReportError) {
-          // Permanent: keep the data parsed earlier.
-          failedKept += 1;
-        } else {
-          transientErrors += 1;
-          this.logger.warn(
-            `DMARC reprocess skipped importId=${item.id} (transient error)`,
-          );
-          continue; // left untouched; picked up by a later run
-        }
-      }
-      await this.prisma.dmarc_report_imports.update({
-        where: { id: item.id },
-        data: { processed_at: new Date() },
-      });
-    }
+    const reprocessOutcomes = await Promise.all(
+      imports.map((item) =>
+        this.reprocessSingleImport(item, domain.name, domain.id),
+      ),
+    );
+    const reprocessed = reprocessOutcomes.filter(
+      (o) => o === 'reprocessed',
+    ).length;
+    const failedKept = reprocessOutcomes.filter(
+      (o) => o === 'failedKept',
+    ).length;
+    const transientErrors = reprocessOutcomes.filter(
+      (o) => o === 'transient',
+    ).length;
 
     let droppedDecisions = 0;
     if (reprocessed > 0) {
@@ -1631,10 +1674,44 @@ export class DmarcService {
     // Sender aggregates are derived from report records. Cascade-deleted
     // records must not leave stale per-sender totals (or whole senders) behind.
     const affectedDomains = [...new Set(expired.map((item) => item.domain_id))];
-    for (const domainId of affectedDomains) {
-      await this.aggregateSenders(domainId);
-    }
+    await Promise.all(
+      affectedDomains.map((domainId) => this.aggregateSenders(domainId)),
+    );
     return { deletedCount: expired.length };
+  }
+
+  private async reprocessSingleImport(
+    item: { id: string; original_name: string; storage_key: string },
+    domainName: string,
+    domainId: string,
+  ): Promise<'reprocessed' | 'failedKept' | 'transient'> {
+    let outcome: 'reprocessed' | 'failedKept' = 'failedKept';
+    try {
+      const parsed = await this.loadParsedReport(item, domainName);
+      const ptrMap = await this.lookupReverseDnsForRecords(
+        parsed.records.map((r) => r.sourceIp),
+      );
+      const replaced = await this.persistParsedReport(
+        item.id,
+        domainId,
+        parsed,
+        ptrMap,
+        { replaceExisting: true },
+      );
+      if (replaced) outcome = 'reprocessed';
+    } catch (error) {
+      if (!(error instanceof UnsafeDmarcReportError)) {
+        this.logger.warn(
+          `DMARC reprocess skipped importId=${item.id} (transient error)`,
+        );
+        return 'transient'; // left untouched; picked up by a later run
+      }
+    }
+    await this.prisma.dmarc_report_imports.update({
+      where: { id: item.id },
+      data: { processed_at: new Date() },
+    });
+    return outcome;
   }
 
   private classificationFor(
@@ -1766,40 +1843,74 @@ export class DmarcService {
         dispositions: { NONE: 0, QUARANTINE: 0, REJECT: 0 },
         lastSeen: null as Date | null,
       };
-      current.ips.add(record.source_ip);
-      if (record.reverse_dns) current.hostnames.add(record.reverse_dns);
-      current.total += record.message_count;
-      if (record.dmarc_pass) {
-        current.passing += record.message_count;
-        current.dmarc += record.message_count;
-      } else {
-        current.failing += record.message_count;
-      }
-      if (record.spf_result === 'PASS') current.spf += record.message_count;
-      if (record.dkim_result === 'PASS') current.dkim += record.message_count;
-      if (record.spf_aligned) current.spfAligned += record.message_count;
-      if (record.dkim_aligned) current.dkimAligned += record.message_count;
-      if (
-        record.disposition === 'NONE' ||
-        record.disposition === 'QUARANTINE' ||
-        record.disposition === 'REJECT'
-      ) {
-        current.dispositions[record.disposition] += record.message_count;
-      }
-      const seen = record.dmarc_reports?.end_date ?? null;
-      if (seen && (!current.lastSeen || seen > current.lastSeen)) {
-        current.lastSeen = seen;
-      }
-      if (record.spf_domain) current.evidence.add(`SPF: ${record.spf_domain}`);
-      const dkimDomains = Array.isArray(record.dkim_domains)
-        ? (record.dkim_domains as string[])
-        : [];
-      for (const d of dkimDomains) {
-        current.evidence.add(`DKIM: ${d}`);
-      }
+      this.applyRecordToSenderGroup(current, record);
       grouped.set(identity.key, current);
     }
     return grouped;
+  }
+
+  private applyRecordToSenderGroup(
+    current: {
+      ips: Set<string>;
+      hostnames: Set<string>;
+      evidence: Set<string>;
+      total: number;
+      passing: number;
+      failing: number;
+      spf: number;
+      dkim: number;
+      dmarc: number;
+      spfAligned: number;
+      dkimAligned: number;
+      dispositions: { NONE: number; QUARANTINE: number; REJECT: number };
+      lastSeen: Date | null;
+    },
+    record: {
+      source_ip: string;
+      message_count: number;
+      dmarc_pass: boolean;
+      spf_result: string;
+      dkim_result: string;
+      spf_domain: string | null;
+      dkim_domains: unknown;
+      reverse_dns?: string | null;
+      spf_aligned?: boolean;
+      dkim_aligned?: boolean;
+      disposition?: string;
+      dmarc_reports?: { end_date: Date } | null;
+    },
+  ) {
+    current.ips.add(record.source_ip);
+    if (record.reverse_dns) current.hostnames.add(record.reverse_dns);
+    current.total += record.message_count;
+    if (record.dmarc_pass) {
+      current.passing += record.message_count;
+      current.dmarc += record.message_count;
+    } else {
+      current.failing += record.message_count;
+    }
+    if (record.spf_result === 'PASS') current.spf += record.message_count;
+    if (record.dkim_result === 'PASS') current.dkim += record.message_count;
+    if (record.spf_aligned) current.spfAligned += record.message_count;
+    if (record.dkim_aligned) current.dkimAligned += record.message_count;
+    if (
+      record.disposition === 'NONE' ||
+      record.disposition === 'QUARANTINE' ||
+      record.disposition === 'REJECT'
+    ) {
+      current.dispositions[record.disposition] += record.message_count;
+    }
+    const seen = record.dmarc_reports?.end_date ?? null;
+    if (seen && (!current.lastSeen || seen > current.lastSeen)) {
+      current.lastSeen = seen;
+    }
+    if (record.spf_domain) current.evidence.add(`SPF: ${record.spf_domain}`);
+    const dkimDomains = Array.isArray(record.dkim_domains)
+      ? (record.dkim_domains as string[])
+      : [];
+    for (const d of dkimDomains) {
+      current.evidence.add(`DKIM: ${d}`);
+    }
   }
 
   private async recalculateReadiness(

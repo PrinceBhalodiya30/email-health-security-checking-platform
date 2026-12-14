@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import { LegalPage, LegalSection } from '@/components/layout/legal-page';
 
 export const metadata: Metadata = {
-  title: 'Cookie Policy — DomainPulse',
-  description: 'The cookies and browser storage DomainPulse uses.',
+  title: 'Cookie Policy — Sendora',
+  description: 'The cookies and browser storage Sendora uses.',
 };
 
 const COOKIES = [
@@ -33,12 +33,12 @@ export default function CookiesPage() {
   return (
     <LegalPage
       title="Cookie Policy"
-      intro="DomainPulse uses only the cookies required to sign you in and keep your account secure. We do not use advertising or analytics cookies."
+      intro="Sendora uses only the cookies required to sign you in and keep your account secure. We do not use advertising or analytics cookies."
     >
       <LegalSection title="Cookies we set">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[32rem] border-collapse text-left text-[14px]">
-            <caption className="sr-only">Cookies set by DomainPulse</caption>
+            <caption className="sr-only">Cookies set by Sendora</caption>
             <thead>
               <tr className="border-b border-outline-subtle text-on-surface">
                 <th scope="col" className="py-2 pr-4 font-semibold">

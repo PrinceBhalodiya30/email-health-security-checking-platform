@@ -187,7 +187,7 @@ describe('ScanReportPdfService', () => {
     expect(slug).toMatch(/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/);
     expect(slug).not.toContain('..');
     expect(service.buildFileName('Example.COM', now)).toBe(
-      'domainpulse-example.com-2026-12-12.pdf',
+      'sendora-example.com-2026-12-12.pdf',
     );
     expect(sanitiseFileNamePart('///')).toBe('report');
   });

@@ -3,10 +3,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Card } from '@/components/ui/card';
-import {
-  fetchHostedRecords,
-  type HostedRecord,
-} from '@/features/pro/api/pro.api';
 import { CloudflareCard } from '@/features/pro/components/domain-pro-panels';
 import {
   FixProposalsCard,
@@ -35,13 +31,6 @@ export default function CloudflarePage() {
   const verified = (domains.data?.items ?? []).filter((d) => d.isVerified);
   const domainId = selected || verified[0]?.id || '';
 
-  const hosted = useQuery({
-    queryKey: ['hosted-dns', domainId],
-    enabled: Boolean(domainId),
-    queryFn: () => fetchHostedRecords(domainId),
-  });
-  const has = (kind: HostedRecord['kind']) =>
-    Boolean(hosted.data?.some((r) => r.kind === kind && r.active));
 
   return (
     <div className="mx-auto max-w-3xl space-y-4" data-testid="cloudflare-page">
@@ -120,8 +109,6 @@ export default function CloudflarePage() {
               workspaceId={activeWorkspace.id}
               domainId={domainId}
               canManage={canManageWorkspace}
-              hostedDmarc={has('DMARC')}
-              hostedSpf={has('SPF')}
             />
           )}
 

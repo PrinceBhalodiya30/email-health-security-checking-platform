@@ -20,7 +20,10 @@ import {
 import { PublicScanReportResponseDto } from '../../public-scans/presentation/dto/public-scan-response.dto';
 import { BasicRecommendationEngine } from '../../remediation/application/basic-recommendation.engine';
 import { ListScanHistoryQueryDto } from '../presentation/dto/scans.dto';
-import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import {
+  WorkspaceAccessService,
+  WorkspaceRole,
+} from '../../workspaces/application/workspace-access.service';
 
 type ReportRow = Prisma.scansGetPayload<{
   include: {
@@ -288,13 +291,32 @@ export class ScanClaimService {
     }
   }
 
+  private roleMayDeleteScan(
+    role: WorkspaceRole | null,
+    scan: { domain_id: string | null; user_id: string | null },
+    userId: string,
+  ): boolean {
+    // Unlinked scans are private to their owner; no workspace role applies.
+    if (!scan.domain_id || !role) return true;
+    const canOperate = role !== 'VIEWER';
+    const canAdmin = role === 'OWNER' || role === 'ADMIN';
+    return scan.user_id === userId ? canOperate : canAdmin;
+  }
+
   async listUserScans(userId: string, query: ListScanHistoryQueryDto) {
     let workspaceId: string | null = null;
+    let isPersonal = true;
+    let role: WorkspaceRole | null = null;
     if (this.workspaceAccess) {
       workspaceId =
         (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
         (await this.workspaceAccess.ensurePersonalWorkspace(userId));
-      await this.workspaceAccess.assertMembership(userId, workspaceId);
+      const membership = await this.workspaceAccess.assertMembership(
+        userId,
+        workspaceId,
+      );
+      isPersonal = membership.workspace?.workspace_type === 'PERSONAL';
+      role = membership.role;
     }
     if (workspaceId) {
       await this.backfillUnlinkedScans(userId, workspaceId);
@@ -309,9 +331,10 @@ export class ScanClaimService {
                   deleted_at: null,
                 },
               },
-              // Own claimed scans not yet linked to a managed domain, so they
-              // stay visible and can be linked from scan history.
-              { domain_id: null, user_id: userId },
+              // Own claimed scans not yet linked to a managed domain stay
+              // visible (to be linked from history) in the PERSONAL workspace
+              // only, so a client workspace shows nothing but its own domains.
+              ...(isPersonal ? [{ domain_id: null, user_id: userId }] : []),
             ],
           }
         : { user_id: userId }),
@@ -343,6 +366,7 @@ export class ScanClaimService {
         take: query.limit,
         select: {
           id: true,
+          user_id: true,
           normalized_domain: true,
           domain_id: true,
           source: true,
@@ -372,10 +396,14 @@ export class ScanClaimService {
         domain: s.normalized_domain,
         domainId: s.domain_id,
         source: s.source,
+        // Mirrors deleteUserScan: not while monitoring references the scan, and
+        // for a workspace-linked scan the caller's current role decides
+        // (creator needs operate rights, a teammate's scan needs admin).
         canDelete:
           s.source !== 'MONITOR' &&
           s.monitoring_domains.length === 0 &&
-          s.monitoring_history.length === 0,
+          s.monitoring_history.length === 0 &&
+          this.roleMayDeleteScan(role, s, userId),
         status: s.status,
         scoreTotal: s.score_total,
         scoreDelivery: s.score_delivery,
@@ -562,12 +590,18 @@ export class ScanClaimService {
         throw new NotFoundException('Scan not found.');
       }
 
-      if (scan.user_id !== userId) {
-        // Teammates may delete workspace scans only with admin rights.
-        if (!this.workspaceAccess || !scan.domain_id) {
-          throw new NotFoundException('Scan not found.');
-        }
-        await this.workspaceAccess.assertScanAccess(scan, userId, 'admin');
+      if (scan.domain_id && this.workspaceAccess) {
+        // A scan linked to a workspace domain is governed by the caller's
+        // CURRENT role in that workspace, even for the scan's own creator: a
+        // member later demoted to VIEWER (or removed) must not delete it.
+        // The creator needs operate rights; teammates' scans need admin.
+        await this.workspaceAccess.assertScanAccess(
+          scan,
+          userId,
+          scan.user_id === userId ? 'operate' : 'admin',
+        );
+      } else if (scan.user_id !== userId) {
+        throw new NotFoundException('Scan not found.');
       }
 
       if (

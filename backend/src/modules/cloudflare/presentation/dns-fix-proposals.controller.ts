@@ -67,7 +67,7 @@ export class DnsFixCustomerController {
   constructor(private readonly svc: DnsFixProposalsService) {}
 
   @Post('domains/:domainId/fix-requests')
-  @ApiOperation({ summary: 'Ask the DomainPulse team to help fix this domain' })
+  @ApiOperation({ summary: 'Ask the Sendora team to help fix this domain' })
   request(
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @CurrentUser() ctx: AuthenticatedContext,

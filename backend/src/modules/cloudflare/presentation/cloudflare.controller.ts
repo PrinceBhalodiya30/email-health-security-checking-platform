@@ -45,6 +45,13 @@ export class ConnectCloudflareDto {
   token!: string;
 }
 
+export class SelectZoneDto {
+  @ApiProperty({ description: 'Cloudflare zone id from the zone list' })
+  @IsString()
+  @Matches(/^[A-Za-z0-9]{16,64}$/)
+  zoneId!: string;
+}
+
 export class CloudflareFixDto {
   @ApiProperty({ enum: CLOUDFLARE_ACTIONS })
   @IsIn([...CLOUDFLARE_ACTIONS])
@@ -107,6 +114,59 @@ export class CloudflareConnectionController {
 @UseGuards(AuthGuard, CsrfGuard)
 export class CloudflareFixController {
   constructor(private readonly cf: CloudflareService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'Cloudflare connection and bound zone for a domain (no token)',
+  })
+  state(
+    @Param('domainId', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.cf.domainState(ctx.userId, id);
+  }
+
+  @Get('zones')
+  @ApiOperation({
+    summary: 'Zones the connected token can see that could hold this domain',
+  })
+  zones(
+    @Param('domainId', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.cf.zonesFor(ctx.userId, id);
+  }
+
+  @Put('zone')
+  @ApiOperation({
+    summary:
+      'Bind a Cloudflare zone to this domain after checking ownership and permissions',
+  })
+  selectZone(
+    @Param('domainId', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: SelectZoneDto,
+  ) {
+    return this.cf.selectZone(ctx.userId, id, dto.zoneId);
+  }
+
+  @Get('fixes')
+  @ApiOperation({ summary: 'Supported one-click DNS fixes for this domain' })
+  fixes(
+    @Param('domainId', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.cf.fixes(ctx.userId, id);
+  }
+
+  @Get('history')
+  @ApiOperation({ summary: 'DNS changes applied through Cloudflare' })
+  history(
+    @Param('domainId', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.cf.history(ctx.userId, id);
+  }
 
   @Post('plan')
   @HttpCode(200)

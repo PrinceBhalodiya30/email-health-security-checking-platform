@@ -18,6 +18,7 @@ import {
   getScanToken,
   removeScanToken,
 } from '@/lib/auth/scan-token-store';
+import { WorkspaceSwitcher } from '@/features/workspaces/components/workspace-switcher';
 import { DashboardSidebar } from './dashboard-sidebar';
 
 export function DashboardShell({
@@ -170,8 +171,13 @@ export function DashboardShell({
     <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
       {isAuthenticated && <DashboardSidebar />}
 
-      <main className="flex-1 px-4 py-8 sm:px-8 lg:h-full lg:overflow-y-auto">
-        <div className="mx-auto max-w-6xl space-y-4">
+      <main className="flex-1 lg:h-full lg:overflow-y-auto">
+        {isAuthenticated && (
+          <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-outline bg-surface px-4 py-2.5 sm:px-8">
+            <WorkspaceSwitcher />
+          </header>
+        )}
+        <div className="mx-auto max-w-6xl space-y-4 px-4 py-8 sm:px-8">
           {postAuthError && (
             <div
               role="alert"

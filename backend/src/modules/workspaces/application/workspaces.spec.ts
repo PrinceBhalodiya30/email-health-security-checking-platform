@@ -185,7 +185,7 @@ describe('Workspace P1 authorization', () => {
     );
   });
 
-  it('returns alreadyMember=true idempotently when re-opening an accepted invite as a member', async () => {
+  it('refuses a second use of an already-accepted invitation link', async () => {
     const now = new Date();
     const invitation = {
       id: 'invite-1',
@@ -199,21 +199,16 @@ describe('Workspace P1 authorization', () => {
     const tx = {
       workspace_invitations: {
         findUnique: jest.fn().mockResolvedValue(invitation),
+        updateMany: jest.fn(),
       },
       users: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'user-1',
           email: 'invited@example.com',
         }),
-        update: jest.fn().mockResolvedValue({}),
+        update: jest.fn(),
       },
-      workspace_memberships: {
-        findUnique: jest.fn().mockResolvedValue({
-          workspace_id: 'ws-1',
-          user_id: 'user-1',
-          role: 'VIEWER',
-        }),
-      },
+      workspace_memberships: { create: jest.fn(), update: jest.fn() },
     };
     const prisma = {
       $transaction: jest.fn(
@@ -229,11 +224,154 @@ describe('Workspace P1 authorization', () => {
 
     await expect(
       service.acceptInvitation('user-1', 'secure-token'),
-    ).resolves.toEqual({
-      workspaceId: 'ws-1',
-      workspaceName: 'Client One',
-      role: 'VIEWER',
-      alreadyMember: true,
+    ).rejects.toThrow('already been used');
+    expect(tx.workspace_invitations.updateMany).not.toHaveBeenCalled();
+    expect(tx.workspace_memberships.create).not.toHaveBeenCalled();
+    expect(tx.users.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a concurrent second accept that loses the PENDING -> ACCEPTED race', async () => {
+    const now = new Date();
+    const tx = {
+      workspace_invitations: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'invite-1',
+          workspace_id: 'ws-1',
+          invited_email: 'invited@example.com',
+          role: 'MEMBER',
+          status: 'PENDING',
+          expires_at: new Date(now.getTime() + 60_000),
+          workspace: { id: 'ws-1', name: 'Client One' },
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      users: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'user-1',
+          email: 'invited@example.com',
+        }),
+      },
+      workspace_memberships: { create: jest.fn() },
+    };
+    const prisma = {
+      $transaction: jest.fn((cb: (c: typeof tx) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+    const service = new WorkspacesService(
+      prisma,
+      makeAccess(prisma),
+      { get: jest.fn((_k: string, f: unknown) => f) } as never,
+      { add: jest.fn() } as never,
+    );
+
+    await expect(
+      service.acceptInvitation('user-1', 'secure-token'),
+    ).rejects.toThrow(ConflictException);
+    expect(tx.workspace_memberships.create).not.toHaveBeenCalled();
+  });
+
+  describe('createInvitation', () => {
+    function build(opts: { member?: boolean; pending?: boolean }) {
+      const create = jest
+        .fn()
+        .mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+          Promise.resolve({
+            id: 'inv-1',
+            invited_email: data.invited_email,
+            role: data.role,
+            status: 'PENDING',
+            expires_at: data.expires_at,
+            created_at: new Date(),
+          }),
+        );
+      const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+      const add = jest.fn().mockResolvedValue({});
+      const prisma = {
+        workspace_memberships: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(opts.member ? { id: 'm-x' } : null),
+        },
+        workspace_invitations: {
+          updateMany,
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(opts.pending ? { id: 'inv-old' } : null),
+          create,
+        },
+      } as unknown as PrismaService;
+      const access = {
+        assertMembership: jest.fn().mockResolvedValue({ role: 'OWNER' }),
+        assertRoles: jest.fn(),
+      } as unknown as WorkspaceAccessService;
+      const service = new WorkspacesService(
+        prisma,
+        access,
+        { get: jest.fn((_k: string, f: unknown) => f) } as never,
+        { add } as never,
+      );
+      return { service, create, updateMany, add };
+    }
+
+    it('creates a single-use invitation that expires in 7 days and stores only a token hash', async () => {
+      const { service, create, add } = build({});
+      const before = Date.now();
+
+      const res = await service.createInvitation(
+        'user-1',
+        'ws-1',
+        ' New@Example.com ',
+        'VIEWER',
+      );
+
+      const data = (
+        create.mock.calls[0] as [{ data: Record<string, unknown> }]
+      )[0].data;
+      expect(data.invited_email).toBe('new@example.com');
+      expect(data.token_hash).toMatch(/^[0-9a-f]{64}$/);
+      const ttl = (data.expires_at as Date).getTime() - before;
+      expect(ttl).toBeGreaterThan(7 * 86_400_000 - 5_000);
+      expect(ttl).toBeLessThan(7 * 86_400_000 + 5_000);
+      const payload = (add.mock.calls[0] as unknown[])[1] as {
+        inviteUrl: string;
+      };
+      const rawToken = new URL(payload.inviteUrl).searchParams.get('token');
+      expect(rawToken).toBeTruthy();
+      expect(JSON.stringify(res)).not.toContain(rawToken as string);
+      expect(data.token_hash).not.toBe(rawToken);
+    });
+
+    it('refuses to invite someone who is already a member', async () => {
+      const { service, create } = build({ member: true });
+      await expect(
+        service.createInvitation('user-1', 'ws-1', 'a@b.com', 'MEMBER'),
+      ).rejects.toThrow('already a member');
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('expires stale pending invitations first so they do not block a re-invite', async () => {
+      const { service, updateMany, create } = build({});
+      await service.createInvitation('user-1', 'ws-1', 'a@b.com', 'MEMBER');
+      expect(updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: asMatcher(
+            expect.objectContaining({
+              status: 'PENDING',
+              expires_at: asMatcher(
+                expect.objectContaining({ lte: asMatcher(expect.any(Date)) }),
+              ),
+            }),
+          ),
+          data: asMatcher(expect.objectContaining({ status: 'EXPIRED' })),
+        }),
+      );
+      expect(create).toHaveBeenCalled();
+    });
+
+    it('still refuses a duplicate live pending invitation', async () => {
+      const { service } = build({ pending: true });
+      await expect(
+        service.createInvitation('user-1', 'ws-1', 'a@b.com', 'MEMBER'),
+      ).rejects.toThrow('active invitation already exists');
     });
   });
 

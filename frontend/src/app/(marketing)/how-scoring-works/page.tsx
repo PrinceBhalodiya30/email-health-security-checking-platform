@@ -12,9 +12,9 @@ import { PublicNavbar } from '@/components/layout/public-navbar';
 import { DomainScanForm } from '@/features/scanner/components/domain-scan-form';
 
 export const metadata: Metadata = {
-  title: 'How Domain Scoring Works — DomainPulse',
+  title: 'How Domain Scoring Works — Sendora',
   description:
-    'Learn how DomainPulse separates check severity from points earned, handles unassessed checks, and weights email delivery and domain security.',
+    'Learn how Sendora separates check severity from points earned, handles unassessed checks, and weights email delivery and domain security.',
 };
 
 interface WeightRow {
@@ -405,8 +405,7 @@ export default function HowScoringWorksPage() {
                 (<span className="font-mono">p=none</span>) are capped at{' '}
                 <span className="font-mono">79</span> (Grade{' '}
                 <span className="font-mono">C</span>). An enforcing policy that
-                applies to only part of your mail (
-                <span className="font-mono">pct</span> below 100) is capped at{' '}
+                applies to only part of your mail (<span className="font-mono">pct</span> below 100) is capped at{' '}
                 <span className="font-mono">89</span> (Grade{' '}
                 <span className="font-mono">B</span>).
               </p>

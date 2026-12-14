@@ -55,7 +55,7 @@ export function sanitisePdfText(
 }
 
 /** Maps stored check statuses to the five distinct labels shown to users. */
-export function toDisplayStatus(raw: string): DisplayStatus | string {
+export function toDisplayStatus(raw: string): string {
   switch (raw) {
     case 'PASS':
       return 'PASS';
@@ -76,19 +76,22 @@ export function toDisplayStatus(raw: string): DisplayStatus | string {
 
 /** Filename-safe slug of the domain. */
 export function sanitiseFileNamePart(value: string): string {
-  const slug = value
+  let slug = value
     .toLowerCase()
     .replace(/[^a-z0-9.-]+/g, '-')
-    .replace(/\.{2,}/g, '.')
-    .replace(/^[-.]+|[-.]+$/g, '')
-    .slice(0, 80);
+    .replace(/\.{2,}/g, '.');
+  let start = 0;
+  let end = slug.length;
+  while (start < end && (slug[start] === '-' || slug[start] === '.')) start++;
+  while (end > start && (slug[end - 1] === '-' || slug[end - 1] === '.')) end--;
+  slug = slug.slice(start, end).slice(0, 80);
   return slug || 'report';
 }
 
 @Injectable()
 export class ScanReportPdfService {
   buildFileName(domain: string, date: Date = new Date()): string {
-    return `domainpulse-${sanitiseFileNamePart(domain)}-${date
+    return `sendora-${sanitiseFileNamePart(domain)}-${date
       .toISOString()
       .slice(0, 10)}.pdf`;
   }
@@ -109,9 +112,9 @@ export class ScanReportPdfService {
       bufferPages: true,
       compress: options.compress ?? true,
       info: {
-        Title: `DomainPulse email health report - ${sanitisePdfText(report.domain, 100)}`,
-        Producer: 'DomainPulse',
-        Creator: 'DomainPulse',
+        Title: `Sendora email health report - ${sanitisePdfText(report.domain, 100)}`,
+        Producer: 'Sendora',
+        Creator: 'Sendora',
       },
     });
 
@@ -252,7 +255,10 @@ export class ScanReportPdfService {
       paragraph('No findings were recorded for this scan.');
     }
     for (const f of report.findings.slice(0, MAX_FINDINGS)) {
-      const title = `[${sanitisePdfText(f.severity, 12).toUpperCase()}] ${sanitisePdfText(f.title, 200)}${f.checkType ? ` (${sanitisePdfText(f.checkType, 30)})` : ''}`;
+      const checkSuffix = f.checkType
+        ? ` (${sanitisePdfText(f.checkType, 30)})`
+        : '';
+      const title = `[${sanitisePdfText(f.severity, 12).toUpperCase()}] ${sanitisePdfText(f.title, 200)}${checkSuffix}`;
       paragraph(title, { bold: true });
       if (f.detail) paragraph(sanitisePdfText(f.detail, MAX_TEXT_CHARS));
       doc.moveDown(0.3);
@@ -319,6 +325,26 @@ export class ScanReportPdfService {
     }
   }
 
+  private formatCheckDetails(check: PublicScanCheckView): string {
+    const scoreReasonSuffix = check.scoreReason
+      ? `: ${sanitisePdfText(check.scoreReason, 200)}`
+      : '';
+    return [
+      sanitisePdfText(check.summary, MAX_TEXT_CHARS),
+      check.observedValue
+        ? `Observed: ${sanitisePdfText(check.observedValue, MAX_OBSERVED_CHARS)}`
+        : '',
+      check.errorReason
+        ? `Reason: ${sanitisePdfText(check.errorReason, 200)}`
+        : '',
+      check.includedInScore === false
+        ? `Not included in score${scoreReasonSuffix}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
   private drawChecks(
     doc: PDFKit.PDFDocument,
     checks: PublicScanCheckView[],
@@ -342,20 +368,7 @@ export class ScanReportPdfService {
 
     for (const check of checks.slice(0, MAX_CHECKS)) {
       const status = toDisplayStatus(check.status);
-      const details = [
-        sanitisePdfText(check.summary, MAX_TEXT_CHARS),
-        check.observedValue
-          ? `Observed: ${sanitisePdfText(check.observedValue, MAX_OBSERVED_CHARS)}`
-          : '',
-        check.errorReason
-          ? `Reason: ${sanitisePdfText(check.errorReason, 200)}`
-          : '',
-        check.includedInScore === false
-          ? `Not included in score${check.scoreReason ? `: ${sanitisePdfText(check.scoreReason, 200)}` : ''}`
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const details = this.formatCheckDetails(check);
       const score =
         check.score === null || check.maxScore === null
           ? '-'

@@ -152,8 +152,8 @@ export class WebhookChannelService {
         : JSON.stringify({
             '@type': 'MessageCard',
             '@context': 'https://schema.org/extensions',
-            summary: 'DomainPulse security alert',
-            title: 'DomainPulse security alert',
+            summary: 'Sendora security alert',
+            title: 'Sendora security alert',
             text,
           });
 
@@ -321,10 +321,10 @@ export class WebhookChannelService {
       normalized.startsWith('fc') ||
       normalized.startsWith('fd') ||
       /^(10|127)\./.test(normalized) ||
-      /^169\.254\./.test(normalized) ||
+      normalized.startsWith('169.254.') ||
       /^172\.(1[6-9]|2\d|3[0-1])\./.test(normalized) ||
-      /^192\.168\./.test(normalized) ||
-      /^0\./.test(normalized)
+      normalized.startsWith('192.168.') ||
+      normalized.startsWith('0.')
     );
   }
 }

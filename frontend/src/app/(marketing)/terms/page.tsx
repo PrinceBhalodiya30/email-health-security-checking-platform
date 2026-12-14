@@ -2,19 +2,19 @@ import type { Metadata } from 'next';
 import { LegalPage, LegalSection } from '@/components/layout/legal-page';
 
 export const metadata: Metadata = {
-  title: 'Terms of Use — DomainPulse',
-  description: 'The terms for using the DomainPulse email health service.',
+  title: 'Terms of Use — Sendora',
+  description: 'The terms for using the Sendora email health service.',
 };
 
 export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Use"
-      intro="These terms cover your use of DomainPulse. By using the service you agree to them."
+      intro="These terms cover your use of Sendora. By using the service you agree to them."
     >
       <LegalSection title="The service">
         <p>
-          DomainPulse reads public DNS and registration records to assess the
+          Sendora reads public DNS and registration records to assess the
           email health and security of a domain, explains what to fix, and can
           monitor a domain you have verified. Results are diagnostic guidance,
           not a guarantee of deliverability or security.

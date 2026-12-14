@@ -72,23 +72,32 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     });
   });
 
-  it('getUnreadCount is workspace-scoped like the list when workspace access exists', async () => {
+  function scopedService(workspaceType: 'PERSONAL' | 'CLIENT') {
     const count = jest.fn().mockResolvedValue(2);
-    const prisma = { alerts: { count } } as unknown as PrismaService;
-    const queue = {
-      add: jest.fn(),
-    } as unknown as Queue<SendAlertEmailPayload>;
+    const logsFindMany = jest.fn().mockResolvedValue([]);
+    const logsCount = jest.fn().mockResolvedValue(0);
+    const prisma = {
+      alerts: { count },
+      notification_logs: { findMany: logsFindMany, count: logsCount },
+    } as unknown as PrismaService;
     const workspaceAccess = {
       getActiveWorkspaceId: jest.fn().mockResolvedValue('ws-1'),
-      assertMembership: jest.fn().mockResolvedValue({}),
+      assertMembership: jest
+        .fn()
+        .mockResolvedValue({ workspace: { workspace_type: workspaceType } }),
       assertCanOperate: jest.fn(),
     };
     const service = new NotificationsService(
       prisma,
-      queue,
+      { add: jest.fn() } as unknown as Queue<SendAlertEmailPayload>,
       undefined,
       workspaceAccess as never,
     );
+    return { service, count, logsFindMany, workspaceAccess };
+  }
+
+  it("getUnreadCount in the PERSONAL workspace includes the user's own domainless alerts", async () => {
+    const { service, count, workspaceAccess } = scopedService('PERSONAL');
 
     await service.getUnreadCount('user-1');
     expect(workspaceAccess.assertMembership).toHaveBeenCalledWith(
@@ -104,6 +113,44 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
         lifecycle_status: 'OPEN',
       }),
     });
+  });
+
+  it("a CLIENT workspace shows only that client's domain alerts", async () => {
+    const { service, count } = scopedService('CLIENT');
+
+    await service.getUnreadCount('user-1');
+    expect(count).toHaveBeenCalledWith({
+      where: asMatcher({
+        OR: [{ domains: { workspace_id: 'ws-1', deleted_at: null } }],
+        lifecycle_status: 'OPEN',
+      }),
+    });
+  });
+
+  it('delivery logs are scoped to the active workspace; alert-less logs are PERSONAL only', async () => {
+    const client = scopedService('CLIENT');
+    await client.service.listDeliveryLogs('user-1');
+    expect(client.logsFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: asMatcher({
+          user_id: 'user-1',
+          OR: [
+            {
+              alerts: {
+                OR: [{ domains: { workspace_id: 'ws-1', deleted_at: null } }],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+
+    const personal = scopedService('PERSONAL');
+    await personal.service.listDeliveryLogs('user-1');
+    const where = (
+      personal.logsFindMany.mock.calls[0] as [{ where: { OR: unknown[] } }]
+    )[0].where;
+    expect(where.OR).toContainEqual({ alert_id: null });
   });
 
   it('enforces tenant isolation, respects preferences, and prevents duplicate notifications', async () => {

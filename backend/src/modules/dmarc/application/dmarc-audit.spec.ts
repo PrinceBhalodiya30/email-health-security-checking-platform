@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import {
@@ -7,6 +7,7 @@ import {
 } from '../../../infrastructure/dns/dns-resolver.interface';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
 import { DmarcService } from './dmarc.service';
 
@@ -310,5 +311,65 @@ describe('DMARC domain matching (3.2)', () => {
     expect(matches('other.example', 'seller.example')).toBe(false);
     expect(matches('co.uk', 'shop.co.uk')).toBe(false);
     expect(matches('com', 'seller.com')).toBe(false);
+  });
+});
+
+describe('DMARC setup helper for a read-only role', () => {
+  function viewerSetup(role: 'VIEWER' | 'MEMBER') {
+    const upsert = jest.fn();
+    const update = jest.fn();
+    const create = jest.fn();
+    const prisma = {
+      domains: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'dom-1',
+          name: 'seller.example',
+          workspace_id: 'ws-1',
+        }),
+      },
+      dmarc_reporting_addresses: {
+        // No address exists yet: a writer would generate one, a viewer must not.
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert,
+        update,
+        create,
+      },
+    } as unknown as PrismaService;
+    const access = {
+      getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
+      assertMembership: jest.fn().mockResolvedValue({ role }),
+      assertCanOperate: jest.fn(() => {
+        if (role === 'VIEWER') throw new ForbiddenException('viewer');
+      }),
+    } as unknown as WorkspaceAccessService;
+    const dns = {
+      resolveTxt: jest
+        .fn()
+        .mockRejectedValue(new DnsLookupError('NXDOMAIN', 'missing')),
+    } as unknown as DnsResolver;
+    const config = {
+      get: jest.fn((key: string, fb: unknown) =>
+        key === 'DMARC_INBOUND_DOMAIN' ? 'reports.example.net' : fb,
+      ),
+    } as unknown as ConfigService;
+    const service = new DmarcService(
+      prisma,
+      new DmarcReportParserService(),
+      { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
+      {} as StoragePort,
+      dns,
+      config,
+      access,
+    );
+    return { service, upsert, update, create };
+  }
+
+  it('returns the helper to a VIEWER without creating a reporting address', async () => {
+    const { service, upsert, update, create } = viewerSetup('VIEWER');
+    const res = await service.getSetupHelper('dom-1', 'viewer-1');
+    expect(res).toBeDefined();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 });

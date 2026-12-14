@@ -47,7 +47,7 @@ const sourceCodePro = Source_Code_Pro({
 });
 
 export const metadata: Metadata = {
-  title: 'DomainPulse — Email Health & Security Platform for Online Sellers',
+  title: 'Sendora — Email Health & Security Platform for Online Sellers',
   description:
     'Read-only DNS and email security diagnostics across MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, and domain health.',
 };

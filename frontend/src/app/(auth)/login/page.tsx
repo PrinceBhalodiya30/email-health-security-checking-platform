@@ -2,7 +2,8 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CheckCircle2, Info, Loader2, Mail, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Info, Loader2, Mail } from 'lucide-react';
+import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -277,7 +278,7 @@ function LoginContent() {
     <Card variant="elevated" className="w-full max-w-md">
       <div className="text-center">
         <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary-container text-primary">
-          <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+          <SendoraLogoMark className="h-6 w-6" />
         </span>
         <h1 className="mt-4 text-[24px] font-bold text-on-surface">
           Sign in to your Email Security Workspace
@@ -305,9 +306,7 @@ function LoginContent() {
               <>
                 You&apos;ve been invited to{' '}
                 <strong>{invitePreview.workspaceName}</strong> as{' '}
-                <strong>{invitePreview.role}</strong> (
-                <span className="font-mono">{invitePreview.invitedEmailHint}</span>
-                ). Sign in with that email address (via Google or Email) to
+                <strong>{invitePreview.role}</strong> (<span className="font-mono">{invitePreview.invitedEmailHint}</span>). Sign in with that email address (via Google or Email) to
                 accept.
               </>
             ) : (

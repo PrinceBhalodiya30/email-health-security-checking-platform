@@ -239,6 +239,10 @@ export class MonitoringService {
       },
     });
 
+    if (active) {
+      await this.enqueueIfOverdue(updated, new Date());
+    }
+
     return this.mapMonitoringRecord(updated);
   }
 
@@ -295,6 +299,10 @@ export class MonitoringService {
         after: { intervalHours, active: existing.active },
       },
     });
+
+    // planNextRun() sets next_scan_at = now for an overdue monitor; run it now
+    // rather than leaving it for the next 15-minute tick.
+    await this.enqueueIfOverdue(updated, new Date());
 
     return this.mapMonitoringRecord(updated);
   }
@@ -550,44 +558,81 @@ export class MonitoringService {
       orderBy: { next_scan_at: 'asc' },
     });
 
-    const hourBucket = now.toISOString().slice(0, 13);
     const results = await Promise.all(
-      due.map(async (item) => {
-        // One job per scheduled occurrence: next_scan_at changes after every
-        // run/resume, so duplicates are still prevented but a resume or
-        // schedule change inside the same hour is not swallowed by a stale job.
-        const occurrence = item.next_scan_at?.getTime() ?? hourBucket;
-        const idempotencyKey = `monitor-${item.id}-${occurrence}`;
-        try {
-          // BullMQ silently ignores add() for a jobId that still exists, and
-          // finished jobs are retained (failed: 7 days). Without this, a run
-          // that exhausted its retries - or was skipped by the lock - would
-          // block every later tick for the same occurrence.
-          await this.clearFinishedJob(idempotencyKey);
-          await this.monitoringQueue.add(
-            MONITORING_JOBS.RUN_DOMAIN_CHECK,
-            {
-              monitoringDomainId: item.id,
-              domainId: item.domain_id,
-              userId: item.user_id,
-              domain: item.name,
-              correlationId: randomUUID(),
-              idempotencyKey,
-              requestedAt: now.toISOString(),
-            },
-            { jobId: idempotencyKey },
-          );
-          return true;
-        } catch (error) {
-          this.logger.warn(
-            `Failed to enqueue monitoring check for domain=${item.name}: ${error instanceof Error ? error.message : 'unknown'}`,
-          );
-          return false;
-        }
-      }),
+      due.map((item) => this.enqueueDueMonitor(item, now)),
     );
 
     return results.filter(Boolean).length;
+  }
+
+  /**
+   * Enqueues one scheduled occurrence of a monitor. The job id is derived from
+   * next_scan_at, so the tick and an immediate enqueue (schedule change,
+   * resume, stale recovery) for the same occurrence never create duplicates.
+   */
+  private async enqueueDueMonitor(
+    item: {
+      id: string;
+      domain_id: string;
+      user_id: string;
+      name: string;
+      next_scan_at: Date | null;
+    },
+    now: Date,
+  ): Promise<boolean> {
+    const occurrence =
+      item.next_scan_at?.getTime() ?? now.toISOString().slice(0, 13);
+    const idempotencyKey = `monitor-${item.id}-${occurrence}`;
+    try {
+      // BullMQ silently ignores add() for a jobId that still exists, and
+      // finished jobs are retained (failed: 7 days). Without this, a run
+      // that exhausted its retries - or was skipped by the lock - would
+      // block every later tick for the same occurrence.
+      await this.clearFinishedJob(idempotencyKey);
+      await this.monitoringQueue.add(
+        MONITORING_JOBS.RUN_DOMAIN_CHECK,
+        {
+          monitoringDomainId: item.id,
+          domainId: item.domain_id,
+          userId: item.user_id,
+          domain: item.name,
+          correlationId: randomUUID(),
+          idempotencyKey,
+          requestedAt: now.toISOString(),
+        },
+        { jobId: idempotencyKey },
+      );
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to enqueue monitoring check for domain=${item.name}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      return false;
+    }
+  }
+
+  /** Best-effort: runs an overdue active monitor now instead of waiting for the 15-minute tick. */
+  private async enqueueIfOverdue(
+    monitor: {
+      id: string;
+      domain_id: string;
+      user_id: string;
+      name: string;
+      active: boolean;
+      status: string;
+      next_scan_at: Date | null;
+    },
+    now: Date,
+  ): Promise<void> {
+    if (
+      !monitor.active ||
+      !['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'].includes(monitor.status) ||
+      (monitor.next_scan_at && monitor.next_scan_at > now) ||
+      typeof this.monitoringQueue?.add !== 'function'
+    ) {
+      return;
+    }
+    await this.enqueueDueMonitor(monitor, now);
   }
 
   async executeMonitoringRun(
@@ -909,19 +954,69 @@ export class MonitoringService {
 
   async recoverStaleMonitoringRuns(maxAgeMinutes = 30): Promise<number> {
     const cutoff = new Date(Date.now() - maxAgeMinutes * 60 * 1000);
+    const where = {
+      source: 'MONITOR' as const,
+      status: 'RUNNING' as const,
+      started_at: { lt: cutoff },
+    };
+    const stale = await this.prisma.scans.findMany({
+      where,
+      select: { id: true, domain_id: true },
+    });
+    if (stale.length === 0) {
+      return 0;
+    }
     const result = await this.prisma.scans.updateMany({
-      where: {
-        source: 'MONITOR',
-        status: 'RUNNING',
-        started_at: { lt: cutoff },
-      },
+      where: { id: { in: stale.map((s) => s.id) }, status: 'RUNNING' },
       data: {
         status: 'FAILED',
         failure_reason: 'Recovered stale monitoring scan after worker timeout',
         completed_at: new Date(),
       },
     });
+
+    // The crashed run may still hold the Redis domain lock, and the monitor's
+    // next_scan_at is left in the past. Release the lock and re-enqueue so the
+    // monitor does not wait for lock expiry plus the next tick.
+    const domainIds = [
+      ...new Set(
+        stale.map((s) => s.domain_id).filter((id): id is string => !!id),
+      ),
+    ];
+    if (domainIds.length > 0) {
+      try {
+        const monitors = await this.prisma.monitoring_domains.findMany({
+          where: { domain_id: { in: domainIds }, active: true },
+        });
+        const now = new Date();
+        await Promise.all(
+          monitors.map(async (monitor) => {
+            await this.forceReleaseDomainLock(monitor.id);
+            await this.enqueueIfOverdue(monitor, now);
+          }),
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Stale-run follow-up failed: ${error instanceof Error ? error.message : 'unknown'}`,
+        );
+      }
+    }
     return result.count;
+  }
+
+  private async forceReleaseDomainLock(
+    monitoringDomainId: string,
+  ): Promise<void> {
+    if (!this.redisService) {
+      return;
+    }
+    try {
+      await this.redisService
+        .getClient()
+        .del(`lock:monitoring:domain:${monitoringDomainId}`);
+    } catch {
+      // Best-effort: the lock TTL still bounds the delay.
+    }
   }
 
   private async persistMonitoringFindings(

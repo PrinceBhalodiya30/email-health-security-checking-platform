@@ -152,7 +152,7 @@ export const fetchCloudflareStatus = (workspaceId: string) =>
   apiRequest<CloudflareStatus>(`/workspaces/${workspaceId}/cloudflare`);
 
 export const connectCloudflare = (workspaceId: string, token: string) =>
-  apiRequest<CloudflareStatus>(`/workspaces/${workspaceId}/cloudflare`, {
+  apiRequest<CloudflareStatus & { accessibleZones: number }>(`/workspaces/${workspaceId}/cloudflare`, {
     method: 'PUT',
     body: { token },
   });
@@ -171,14 +171,103 @@ export const planCloudflareFix = (
     body,
   });
 
+export type CloudflareChangeStatus =
+  | 'PENDING'
+  | 'VERIFIED'
+  | 'VERIFICATION_PENDING'
+  | 'FAILED';
+
+export interface CloudflareApplyResult {
+  id: string | null;
+  /** UNCHANGED: the record already had the intended value; nothing was written. */
+  status: 'VERIFIED' | 'VERIFICATION_PENDING' | 'UNCHANGED';
+  applied: number;
+  changes: CloudflarePlan['changes'];
+  verification: {
+    verified: boolean;
+    unrelatedUnchanged: boolean;
+    problems: string[];
+    /** Informational: does public DNS already serve the new value? */
+    publicDns?: 'MATCHES' | 'NOT_YET' | 'UNKNOWN';
+  } | null;
+  note?: string | null;
+}
+
 export const applyCloudflareFix = (
   domainId: string,
   body: { action: CloudflareAction; service?: string },
 ) =>
-  apiRequest<{ applied: number; changes: CloudflarePlan['changes'] }>(
-    `/domains/${domainId}/cloudflare/apply`,
-    { method: 'POST', body: { ...body, confirm: true } },
-  );
+  apiRequest<CloudflareApplyResult>(`/domains/${domainId}/cloudflare/apply`, {
+    method: 'POST',
+    body: { ...body, confirm: true },
+  });
+
+export interface CloudflareDomainState {
+  configured: boolean;
+  connected: boolean;
+  tokenLast4: string | null;
+  lastVerifiedAt: string | null;
+  domainName: string;
+  domainVerified: boolean;
+  zone: { zoneId: string; zoneName: string; verifiedAt: string } | null;
+}
+
+export interface CloudflareZoneList {
+  accessibleZones: number;
+  selectedZoneId: string | null;
+  zones: Array<{ id: string; name: string; status: string | null }>;
+}
+
+export interface CloudflareFixOption {
+  action: CloudflareAction;
+  title: string;
+  description: string;
+  needsService: boolean;
+  recommended: boolean;
+  available: boolean;
+  unavailableReason: string | null;
+}
+
+export interface CloudflareFixList {
+  services: Array<{ key: string; label: string }>;
+  fixes: CloudflareFixOption[];
+}
+
+export interface CloudflareHistoryItem {
+  id: string;
+  action: CloudflareAction;
+  service: string | null;
+  zoneName: string;
+  status: CloudflareChangeStatus;
+  error: string | null;
+  changes: CloudflarePlan['changes'];
+  appliedBy: string;
+  viaProposal: boolean;
+  createdAt: string;
+  completedAt: string | null;
+  verifiedAt: string | null;
+}
+
+export const fetchCloudflareDomainState = (domainId: string) =>
+  apiRequest<CloudflareDomainState>(`/domains/${domainId}/cloudflare`);
+
+export const fetchCloudflareZones = (domainId: string) =>
+  apiRequest<CloudflareZoneList>(`/domains/${domainId}/cloudflare/zones`);
+
+export const selectCloudflareZone = (domainId: string, zoneId: string) =>
+  apiRequest<{
+    zone: { zoneId: string; zoneName: string };
+    permissions: { dnsRead: boolean; dnsEdit: boolean | null };
+  }>(`/domains/${domainId}/cloudflare/zone`, {
+    method: 'PUT',
+    body: { zoneId },
+  });
+
+export const fetchCloudflareFixes = (domainId: string) =>
+  apiRequest<CloudflareFixList>(`/domains/${domainId}/cloudflare/fixes`);
+
+export const fetchCloudflareHistory = (domainId: string) =>
+  apiRequest<CloudflareHistoryItem[]>(`/domains/${domainId}/cloudflare/history`);
 
 export type FixProposalStatus =
   | 'REQUESTED'

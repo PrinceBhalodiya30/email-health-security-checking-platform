@@ -39,43 +39,9 @@ export class HostedConnectionService {
     const expected = this.hosted.hostFor(record.hosted_label, record.kind);
     const name = record.domain.name;
     try {
-      if (record.kind === 'DMARC') {
-        try {
-          const cnames = await this.resolver.resolveCname(`_dmarc.${name}`);
-          if (cnames.some((c) => norm(c) === norm(expected))) {
-            return { status: 'CONNECTED', observed: expected };
-          }
-          return { status: 'MISPOINTED', observed: norm(cnames[0] ?? '') };
-        } catch (e) {
-          if (
-            !(e instanceof DnsLookupError) ||
-            !['NXDOMAIN', 'NODATA'].includes(e.code)
-          )
-            throw e;
-          // No CNAME. A plain TXT DMARC record means they bypassed hosting.
-          const txt = await this.resolver
-            .resolveTxt(`_dmarc.${name}`)
-            .catch(() => [] as string[][]);
-          const direct = txt
-            .map((t) => t.join(''))
-            .find((t) => /^v=DMARC1/i.test(t));
-          return direct
-            ? { status: 'MISPOINTED', observed: 'direct TXT record' }
-            : { status: 'MISSING', observed: null };
-        }
-      }
-      const txt = await this.resolver.resolveTxt(name);
-      const spf = txt
-        .map((t) => t.join(''))
-        .filter((t) => /^v=spf1(\s|$)/i.test(t));
-      if (
-        spf.some((t) => t.toLowerCase().includes(`redirect=${norm(expected)}`))
-      ) {
-        return { status: 'CONNECTED', observed: expected };
-      }
-      return spf.length
-        ? { status: 'MISPOINTED', observed: spf[0].slice(0, 200) }
-        : { status: 'MISSING', observed: null };
+      return record.kind === 'DMARC'
+        ? await this.probeDmarc(name, expected)
+        : await this.probeSpf(name, expected);
     } catch (e) {
       if (
         e instanceof DnsLookupError &&
@@ -86,6 +52,52 @@ export class HostedConnectionService {
       // Timeouts/SERVFAIL are inconclusive: never raise an outage on them.
       return { status: 'ERROR', observed: null };
     }
+  }
+
+  private async probeDmarc(
+    name: string,
+    expected: string,
+  ): Promise<{ status: ConnectionStatus; observed: string | null }> {
+    try {
+      const cnames = await this.resolver.resolveCname(`_dmarc.${name}`);
+      if (cnames.some((c) => norm(c) === norm(expected))) {
+        return { status: 'CONNECTED', observed: expected };
+      }
+      return { status: 'MISPOINTED', observed: norm(cnames[0] ?? '') };
+    } catch (e) {
+      if (
+        !(e instanceof DnsLookupError) ||
+        !['NXDOMAIN', 'NODATA'].includes(e.code)
+      ) {
+        throw e;
+      }
+      // No CNAME. A plain TXT DMARC record means they bypassed hosting.
+      const txt = await this.resolver
+        .resolveTxt(`_dmarc.${name}`)
+        .catch(() => [] as string[][]);
+      const hasDirect = txt.some((t) => /^v=DMARC1/i.test(t.join('')));
+      return hasDirect
+        ? { status: 'MISPOINTED', observed: 'direct TXT record' }
+        : { status: 'MISSING', observed: null };
+    }
+  }
+
+  private async probeSpf(
+    name: string,
+    expected: string,
+  ): Promise<{ status: ConnectionStatus; observed: string | null }> {
+    const txt = await this.resolver.resolveTxt(name);
+    const spf = txt
+      .map((t) => t.join(''))
+      .filter((t) => /^v=spf1(\s|$)/i.test(t));
+    if (
+      spf.some((t) => t.toLowerCase().includes(`redirect=${norm(expected)}`))
+    ) {
+      return { status: 'CONNECTED', observed: expected };
+    }
+    return spf.length
+      ? { status: 'MISPOINTED', observed: spf[0].slice(0, 200) }
+      : { status: 'MISSING', observed: null };
   }
 
   async checkRecord(record: RecordWithDomain, now: Date = new Date()) {
@@ -130,8 +142,8 @@ export class HostedConnectionService {
           title: `${record.domain.name}: hosted ${what} is no longer connected`,
           body:
             status === 'MISSING'
-              ? `The DNS record that points ${record.domain.name} to your DomainPulse hosted ${what} record has been removed.`
-              : `The DNS record for ${record.domain.name} no longer points to your DomainPulse hosted ${what} record.`,
+              ? `The DNS record that points ${record.domain.name} to your Sendora hosted ${what} record has been removed.`
+              : `The DNS record for ${record.domain.name} no longer points to your Sendora hosted ${what} record.`,
           recommended_action: `Re-add the ${what === 'DMARC' ? 'CNAME' : 'SPF redirect'} record shown on the hosted DNS page, otherwise your ${what} policy is not being applied.`,
           payload: { hostedRecordId: record.id, kind: record.kind, status },
           dedupe_key: sha(`hosted-lost:${record.id}:${lastConnectedCheckId}`),
@@ -157,17 +169,20 @@ export class HostedConnectionService {
       where: { disabled_at: null, domain: { deleted_at: null } },
       include: { domain: { select: { name: true } } },
     });
-    let lost = 0;
-    for (const record of records) {
-      try {
-        const r = await this.checkRecord(record);
-        if (r.status === 'MISSING' || r.status === 'MISPOINTED') lost += 1;
-      } catch (e) {
-        this.logger.warn(
-          `Hosted connection check failed record=${record.id}: ${e instanceof Error ? e.message : 'unknown'}`,
-        );
-      }
-    }
+    const results = await Promise.all(
+      records.map(async (record) => {
+        try {
+          const r = await this.checkRecord(record);
+          return r.status === 'MISSING' || r.status === 'MISPOINTED' ? 1 : 0;
+        } catch (e) {
+          this.logger.warn(
+            `Hosted connection check failed record=${record.id}: ${e instanceof Error ? e.message : 'unknown'}`,
+          );
+          return 0;
+        }
+      }),
+    );
+    const lost = results.reduce<number>((sum, n) => sum + n, 0);
     return { checked: records.length, lost };
   }
 }

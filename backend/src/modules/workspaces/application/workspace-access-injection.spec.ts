@@ -5,7 +5,6 @@ import { DomainsService } from '../../domains/application/domains.service';
 import { MonitoringService } from '../../monitoring/application/monitoring.service';
 import { NotificationsService } from '../../notifications/application/notifications.service';
 import { ScanClaimService } from '../../scans/application/scan-claim.service';
-import { ShareLinkService } from '../../scans/application/share-link.service';
 import { WorkspaceAccessService } from './workspace-access.service';
 
 /**
@@ -22,7 +21,8 @@ describe('WorkspaceAccessService is a required dependency', () => {
     ['MonitoringService', MonitoringService],
     ['NotificationsService', NotificationsService],
     ['ScanClaimService', ScanClaimService],
-    ['ShareLinkService', ShareLinkService],
+    // ShareLinkService has no workspace check of its own: it delegates to
+    // ScanClaimService.getAuthenticatedScanReport(..., 'operate'), covered above.
   ];
 
   it.each(services)('%s injects it without @Optional()', (_name, target) => {

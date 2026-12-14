@@ -1,4 +1,5 @@
-import { Lock, ShieldCheck } from 'lucide-react';
+import { Lock } from 'lucide-react';
+import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import Link from 'next/link';
 
 export function PublicFooter() {
@@ -12,9 +13,9 @@ export function PublicFooter() {
               className="inline-flex items-center gap-2 text-[15px] font-bold text-on-surface"
             >
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-on-primary">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                <SendoraLogoMark className="h-4 w-4" />
               </span>
-              <span>DomainPulse</span>
+              <span>Sendora</span>
             </Link>
             <p className="max-w-md text-[13px] leading-[20px] text-on-surface-muted">
               Email health and DNS security diagnostics for online sellers.
@@ -102,7 +103,7 @@ export function PublicFooter() {
         </div>
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-outline-subtle pt-6 text-[12px] text-on-surface-muted">
-          <span>DomainPulse — Email Health &amp; Security Platform</span>
+          <span>Sendora — Email Health &amp; Security Platform</span>
           <nav aria-label="Legal" className="flex flex-wrap gap-x-4 gap-y-1">
             <Link href="/privacy" className="hover:text-primary hover:underline">
               Privacy

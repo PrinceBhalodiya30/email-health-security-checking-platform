@@ -4,7 +4,7 @@ import { PublicNavbar } from '@/components/layout/public-navbar';
 import { RecordGenerators } from '@/features/tools/record-generators';
 
 export const metadata: Metadata = {
-  title: 'DNS Record Generators (SPF, DMARC, MTA-STS, TLS-RPT) — DomainPulse',
+  title: 'DNS Record Generators (SPF, DMARC, MTA-STS, TLS-RPT) — Sendora',
   description:
     'Free generators for SPF, DMARC, MTA-STS and TLS-RPT DNS records, with an SPF lookup counter that follows nested includes against the 10-lookup limit.',
 };

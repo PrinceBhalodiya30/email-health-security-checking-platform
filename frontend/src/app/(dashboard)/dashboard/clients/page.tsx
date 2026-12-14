@@ -16,7 +16,16 @@ interface WorkspaceItem {
   isActive: boolean;
 }
 
+interface OverviewDomain {
+  id: string;
+  name: string;
+  healthScore: number | null;
+  grade: string | null;
+  isVerified: boolean;
+}
+
 interface WorkspaceOverview {
+  domains: OverviewDomain[];
   domainCount: number;
   averageHealthScore: number | null;
   urgentFixes: number;
@@ -60,6 +69,19 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
     },
     onError: (createError) =>
       setError(createError instanceof Error ? createError.message : 'Could not create client workspace.'),
+  });
+
+  const switchMutation = useMutation({
+    mutationFn: (workspaceId: string) =>
+      apiRequest<{ activeWorkspaceId: string }>(
+        `/workspaces/${workspaceId}/activate`,
+        { method: 'POST' },
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+    onError: (switchError) =>
+      setError(switchError instanceof Error ? switchError.message : 'Could not switch client.'),
   });
 
   const workspaces = workspacesQuery.data?.workspaces ?? [];
@@ -138,14 +160,47 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                     <div><dt className="text-on-surface-muted">Unread alerts</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.unreadAlerts ?? '—'}</dd></div>
                   </dl>
                 )}
-                {(client.role === 'OWNER' || client.role === 'ADMIN') && (
-                  <Link
-                    href={`/dashboard/workspaces/${client.id}/team`}
-                    className="mt-4 inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-[13px] font-semibold text-on-surface hover:bg-surface-muted"
-                  >
-                    Manage team
-                  </Link>
+                {overview && overview.domains.length > 0 && (
+                  <ul aria-label={`${client.name} domains`} className="mt-4 space-y-1.5">
+                    {overview.domains.slice(0, 8).map((domain) => (
+                      <li key={domain.id} className="flex items-center justify-between gap-2 text-[13px]">
+                        <span className="min-w-0 truncate text-on-surface">{domain.name}</span>
+                        <span className="shrink-0 text-[12px] font-semibold text-on-surface-muted">
+                          {domain.healthScore === null
+                            ? 'Not scanned'
+                            : `${domain.healthScore}${domain.grade ? ` (${domain.grade})` : ''}`}
+                        </span>
+                      </li>
+                    ))}
+                    {overview.domains.length > 8 && (
+                      <li className="text-[12px] text-on-surface-muted">
+                        +{overview.domains.length - 8} more
+                      </li>
+                    )}
+                  </ul>
                 )}
+                {overview && overview.domains.length === 0 && (
+                  <p className="mt-4 text-[13px] text-on-surface-muted">No domains yet.</p>
+                )}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {!client.isActive && (
+                    <Button
+                      variant="secondary"
+                      disabled={switchMutation.isPending}
+                      onClick={() => switchMutation.mutate(client.id)}
+                    >
+                      Switch to this client
+                    </Button>
+                  )}
+                  {(client.role === 'OWNER' || client.role === 'ADMIN') && (
+                    <Link
+                      href={`/dashboard/workspaces/${client.id}/team`}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-[13px] font-semibold text-on-surface hover:bg-surface-muted"
+                    >
+                      Manage team
+                    </Link>
+                  )}
+                </div>
               </Card>
             );
           })}

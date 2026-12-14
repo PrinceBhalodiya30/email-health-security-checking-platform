@@ -51,6 +51,7 @@ import {
   updateLookalikeStatus,
 } from "@/features/protection/api/protection.api";
 import { ApiError, apiRequest } from "@/lib/api/client";
+import { formatNextScan } from "@/lib/monitoring/format-next-scan";
 
 interface DomainDetail {
   id: string;
@@ -829,7 +830,7 @@ function MonitoringControlCard({
               Next Scheduled
             </p>
             <p className="mt-1 text-[13px] text-on-surface">
-              {mon.nextScanAt ? new Date(mon.nextScanAt).toLocaleString() : "—"}
+              {formatNextScan(mon.nextScanAt)}
             </p>
           </div>
         </div>
@@ -847,19 +848,23 @@ function MonitoringControlCard({
         </p>
       )}
 
-      {notice && (
-        <div
-          role={notice.kind === "error" ? "alert" : "status"}
-          aria-live="polite"
-          className={
-            notice.kind === "error"
-              ? "mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-              : "mt-4 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
-          }
-        >
-          {notice.text}
-        </div>
-      )}
+      {notice &&
+        (notice.kind === "error" ? (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+          >
+            {notice.text}
+          </div>
+        ) : (
+          <output
+            aria-live="polite"
+            className="mt-4 block rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+          >
+            {notice.text}
+          </output>
+        ))}
 
       {preflightResult && (
         <pre className="mt-4 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-3 font-mono text-[12px] text-on-surface">
@@ -1507,6 +1512,420 @@ function LookalikeWatchCard({
   );
 }
 
+function DmarcImportsList({
+  isLoading,
+  imports,
+}: Readonly<{ isLoading: boolean; imports: DmarcImport[] }>) {
+  if (isLoading) {
+    return (
+      <p className="mt-4 text-[13px] text-on-surface-muted">
+        Loading import status...
+      </p>
+    );
+  }
+  if (imports.length === 0) {
+    return (
+      <p className="mt-4 text-[13px] text-on-surface-muted">
+        No DMARC reports have been received.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-4 divide-y divide-outline-subtle">
+      {imports.slice(0, 8).map((item) => (
+        <div
+          key={item.id}
+          className="flex flex-wrap items-center justify-between gap-3 py-3"
+        >
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-medium text-on-surface">
+              {item.originalName}
+            </p>
+            <p className="text-[12px] text-on-surface-muted">
+              {new Date(item.receivedAt).toLocaleString()}
+            </p>
+          </div>
+          <span className="text-[12px] font-semibold text-on-surface">
+            {item.status}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DmarcReadinessBody({
+  isLoading,
+  isError,
+  readiness,
+}: Readonly<{
+  isLoading: boolean;
+  isError: boolean;
+  readiness: DmarcReadiness | undefined;
+}>) {
+  if (isLoading) {
+    return (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        Calculating readiness...
+      </p>
+    );
+  }
+  if (isError) {
+    return (
+      <p className="mt-3 text-[13px] text-error">
+        Could not calculate readiness.
+      </p>
+    );
+  }
+  if (!readiness) return null;
+  return (
+    <div className="mt-4 grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
+      <div>
+        <p className="text-[13px] font-semibold text-on-surface">
+          {readiness.status.replaceAll("_", " ").toLowerCase()}
+        </p>
+        <p className="mt-1 text-[12px] text-on-surface-muted">
+          {readiness.coverageDays} days of data · Current policy: p=
+          {readiness.currentPolicy}
+        </p>
+        {readiness.requirements && (
+          <ul className="mt-3 space-y-1 text-[12px]">
+            {readiness.requirements.map((req) => (
+              <li key={req.key} className="flex gap-2">
+                <span aria-hidden className={req.met ? "text-pass" : "text-error"}>
+                  {req.met ? "✓" : "✗"}
+                </span>
+                <span className="text-on-surface-subtle">
+                  <span className="sr-only">
+                    {req.met ? "Met: " : "Not met: "}
+                  </span>
+                  {req.label}
+                  {req.detail ? ` — ${req.detail}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {readiness.fixSendersFirst > 0 && (
+          <p className="mt-2 text-[13px] font-semibold text-error">
+            Fix {readiness.fixSendersFirst} sender
+            {readiness.fixSendersFirst === 1 ? "" : "s"} first
+          </p>
+        )}
+        {readiness.actionableSenders && readiness.actionableSenders.length > 0 && (
+          <ul className="mt-2 space-y-1 text-[12px] text-on-surface-subtle">
+            {readiness.actionableSenders.map((item) => (
+              <li key={item.id}>
+                <span className="font-semibold text-on-surface">
+                  {item.providerName}:
+                </span>{" "}
+                {item.reason}
+                {item.recommendation && (
+                  <span className="block text-on-surface-muted">
+                    {item.recommendation}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {readiness.nextSteps && readiness.nextSteps.length > 0 && (
+          <div className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-[12px] text-on-surface-subtle">
+            <p className="font-semibold text-on-surface">
+              {readiness.recommendedNextPolicy
+                ? `Next policy: p=${readiness.recommendedNextPolicy}`
+                : "Next steps"}
+            </p>
+            <ul className="mt-1 list-disc pl-4">
+              {readiness.nextSteps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[12px] text-on-surface-muted">
+        <span>Identified</span>
+        <strong className="text-right text-on-surface">
+          {readiness.identifiedSenders}
+        </strong>
+        <span>Passing</span>
+        <strong className="text-right text-on-surface">
+          {readiness.passingSenders}
+        </strong>
+        <span>Failing</span>
+        <strong className="text-right text-error">
+          {readiness.failingSenders}
+        </strong>
+        <span>Unknown</span>
+        <strong className="text-right text-on-surface">
+          {readiness.unknownSenders}
+        </strong>
+      </div>
+    </div>
+  );
+}
+
+function formatSenderStatusLabel(status: DmarcSender["status"]): string {
+  if (status === "BLOCKED") return "BLOCKED (spoofing)";
+  if (status === "APPROVED") return "APPROVED (mine)";
+  return status;
+}
+
+function DmarcSendersList({
+  isLoading,
+  senders,
+  canEdit,
+  isPending,
+  onDecision,
+}: Readonly<{
+  isLoading: boolean;
+  senders: DmarcSender[];
+  canEdit: boolean;
+  isPending: boolean;
+  onDecision: (senderId: string, status: DmarcSender["status"]) => void;
+}>) {
+  if (isLoading) {
+    return (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        Loading senders...
+      </p>
+    );
+  }
+  if (senders.length === 0) {
+    return (
+      <p className="mt-3 text-[13px] text-on-surface-muted">
+        No senders have been identified from processed reports.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-4 divide-y divide-outline-subtle">
+      {senders.map((sender) => (
+        <div key={sender.id} className="py-4 first:pt-0">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[14px] font-semibold text-on-surface">
+                {sender.providerName}
+              </p>
+              <p className="mt-1 text-[12px] text-on-surface-muted">
+                {sender.sourceIps.join(", ")}
+              </p>
+            </div>
+            <span
+              className={`text-[12px] font-semibold ${sender.status === "BLOCKED" ? "text-error" : "text-on-surface"}`}
+            >
+              {formatSenderStatusLabel(sender.status)}
+            </span>
+          </div>
+          {sender.reverseDns.length > 0 && (
+            <p className="mt-1 break-all text-[12px] text-on-surface-muted">
+              Reverse DNS: {sender.reverseDns.join(", ")}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2 text-[12px] text-on-surface-muted">
+            <span>{sender.messageCount} messages</span>
+            <span>{sender.passingMessages} passing</span>
+            <span>{sender.failingMessages} failing</span>
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-on-surface-muted">
+            <span>
+              SPF: {sender.spfPassCount} pass · {sender.spfAlignedCount} aligned
+            </span>
+            <span>
+              DKIM: {sender.dkimPassCount} pass · {sender.dkimAlignedCount} aligned
+            </span>
+            <span>
+              Receiver: {sender.receiverDecisions.NONE} delivered ·{" "}
+              {sender.receiverDecisions.QUARANTINE} quarantined ·{" "}
+              {sender.receiverDecisions.REJECT} rejected
+            </span>
+          </div>
+          <p className="mt-2 text-[12px] text-on-surface-subtle">
+            {sender.recommendation}
+          </p>
+          {canEdit && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isPending || sender.status === "APPROVED"}
+                onClick={() => onDecision(sender.id, "APPROVED")}
+              >
+                This is mine
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={isPending || sender.status === "BLOCKED"}
+                onClick={() => onDecision(sender.id, "BLOCKED")}
+              >
+                Not mine (spoofing)
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isPending || sender.status === "IGNORED"}
+                onClick={() => onDecision(sender.id, "IGNORED")}
+              >
+                Ignore
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={isPending || sender.status === "UNREVIEWED"}
+                onClick={() => onDecision(sender.id, "UNREVIEWED")}
+              >
+                Reset
+              </Button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DmarcSetupHelperCard({
+  isLoading,
+  isError,
+  error,
+  setup,
+  copied,
+  onCopy,
+}: Readonly<{
+  isLoading: boolean;
+  isError: boolean;
+  error: unknown;
+  setup: DmarcSetup | undefined;
+  copied: string | null;
+  onCopy: (value: string) => void;
+}>) {
+  if (isLoading) {
+    return (
+      <Card>
+        <p className="text-[13px] text-on-surface-muted">
+          Loading DMARC setup record...
+        </p>
+      </Card>
+    );
+  }
+  if (isError) {
+    const isForbidden = error instanceof ApiError && error.statusCode === 403;
+    return (
+      <Card>
+        <p className="text-[13px] text-on-surface-subtle">
+          {isForbidden
+            ? "The DMARC setup helper is available to workspace members who can edit domains. Ask an owner, admin or member to set it up."
+            : "Could not generate the DMARC setup record."}
+        </p>
+      </Card>
+    );
+  }
+  if (!setup) return null;
+  return (
+    <Card>
+      <h2 className="text-[17px] font-semibold text-on-surface">
+        DMARC setup helper
+      </h2>
+      <p className="mt-2 text-[13px] text-on-surface-subtle">
+        {setup.instructions}
+      </p>
+      <div className="mt-4 space-y-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+            Record type
+          </p>
+          <p className="mt-1 text-[13px] text-on-surface">{setup.recordType}</p>
+        </div>
+        <div>
+          <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+            Host / name
+          </p>
+          <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-[12px] text-on-surface">
+            {setup.host}
+          </code>
+        </div>
+        <div>
+          <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+            Current record
+          </p>
+          <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-[12px] text-on-surface">
+            {setup.currentRecord ?? "No DMARC record found"}
+          </code>
+        </div>
+        {setup.warning && (
+          <p
+            role="alert"
+            className="rounded-lg border border-warn/30 bg-warn-container px-3 py-2 text-[12px] text-on-warn-container"
+          >
+            {setup.warning}
+          </p>
+        )}
+        {setup.newRecord && (
+          <div>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+                New record
+              </p>
+              <button
+                type="button"
+                disabled={setup.copyAllowed === false}
+                title={
+                  setup.copyAllowed === false
+                    ? "Fix the validation errors before copying"
+                    : undefined
+                }
+                onClick={() => onCopy(setup.newRecord!)}
+                className="text-on-surface-muted hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Copy updated DMARC record"
+              >
+                {copied === "setup" ? (
+                  <Check className="h-4 w-4 text-pass" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+            <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-3 font-mono text-[12px] text-on-surface">
+              {setup.newRecord}
+            </code>
+            {setup.validation?.valid && (
+              <p className="mt-2 text-[12px] text-pass">
+                Record validated — safe to publish.
+              </p>
+            )}
+            {setup.validation && setup.validation.errors.length > 0 && (
+              <ul role="alert" className="mt-2 list-disc pl-4 text-[12px] text-error">
+                {setup.validation.errors.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            )}
+            {setup.validation && setup.validation.warnings.length > 0 && (
+              <ul className="mt-2 list-disc pl-4 text-[12px] text-on-warn-container">
+                {setup.validation.warnings.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            )}
+            {setup.externalReportAuthorization?.required &&
+              setup.externalReportAuthorization.verified !== true && (
+                <p className="mt-2 text-[12px] text-on-surface-muted">
+                  Some mailbox providers only send reports to an outside address
+                  once the report-authorization record exists on our side.{" "}
+                  {setup.externalReportAuthorization.verified === false
+                    ? "It was not found yet; reports may be delayed until Sendora publishes it."
+                    : "We could not check it right now."}
+                </p>
+              )}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function DmarcReportsPanel({
   domainId,
   canEdit,
@@ -1666,85 +2085,19 @@ function DmarcReportsPanel({
         )}
         {uploadMutation.isPending && <p className="mt-3 text-[13px] text-on-surface-muted">Uploading and queuing report...</p>}
         {uploadError && <p role="alert" className="mt-3 text-[13px] text-error">{uploadError}</p>}
-        {importsQuery.isLoading ? (
-          <p className="mt-4 text-[13px] text-on-surface-muted">Loading import status...</p>
-        ) : imports.length === 0 ? (
-          <p className="mt-4 text-[13px] text-on-surface-muted">No DMARC reports have been received.</p>
-        ) : (
-          <div className="mt-4 divide-y divide-outline-subtle">
-            {imports.slice(0, 8).map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-medium text-on-surface">{item.originalName}</p>
-                  <p className="text-[12px] text-on-surface-muted">{new Date(item.receivedAt).toLocaleString()}</p>
-                </div>
-                <span className="text-[12px] font-semibold text-on-surface">{item.status}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        <DmarcImportsList
+          isLoading={importsQuery.isLoading}
+          imports={imports}
+        />
       </Card>
 
       <Card>
         <h2 className="text-[17px] font-semibold text-on-surface">Ready to enforce</h2>
-        {readinessQuery.isLoading ? (
-          <p className="mt-3 text-[13px] text-on-surface-muted">Calculating readiness...</p>
-        ) : readinessQuery.isError ? (
-          <p className="mt-3 text-[13px] text-error">Could not calculate readiness.</p>
-        ) : readiness ? (
-          <div className="mt-4 grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
-            <div>
-              <p className="text-[13px] font-semibold text-on-surface">{readiness.status.replaceAll("_", " ").toLowerCase()}</p>
-              <p className="mt-1 text-[12px] text-on-surface-muted">
-                {readiness.coverageDays} days of data · Current policy: p={readiness.currentPolicy}
-              </p>
-              {readiness.requirements && (
-                <ul className="mt-3 space-y-1 text-[12px]">
-                  {readiness.requirements.map((req) => (
-                    <li key={req.key} className="flex gap-2">
-                      <span aria-hidden className={req.met ? "text-pass" : "text-error"}>{req.met ? "✓" : "✗"}</span>
-                      <span className="text-on-surface-subtle">
-                        <span className="sr-only">{req.met ? "Met: " : "Not met: "}</span>
-                        {req.label}{req.detail ? ` — ${req.detail}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {readiness.fixSendersFirst > 0 && (
-                <p className="mt-2 text-[13px] font-semibold text-error">Fix {readiness.fixSendersFirst} sender{readiness.fixSendersFirst === 1 ? "" : "s"} first</p>
-              )}
-              {readiness.actionableSenders && readiness.actionableSenders.length > 0 && (
-                <ul className="mt-2 space-y-1 text-[12px] text-on-surface-subtle">
-                  {readiness.actionableSenders.map((item) => (
-                    <li key={item.id}>
-                      <span className="font-semibold text-on-surface">{item.providerName}:</span> {item.reason}
-                      {item.recommendation && <span className="block text-on-surface-muted">{item.recommendation}</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {readiness.nextSteps && readiness.nextSteps.length > 0 && (
-                <div className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-[12px] text-on-surface-subtle">
-                  <p className="font-semibold text-on-surface">
-                    {readiness.recommendedNextPolicy
-                      ? `Next policy: p=${readiness.recommendedNextPolicy}`
-                      : "Next steps"}
-                  </p>
-                  <ul className="mt-1 list-disc pl-4">
-                    {readiness.nextSteps.map((step) => <li key={step}>{step}</li>)}
-                  </ul>
-                </div>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[12px] text-on-surface-muted">
-              <span>Identified</span><strong className="text-right text-on-surface">{readiness.identifiedSenders}</strong>
-              <span>Passing</span><strong className="text-right text-on-surface">{readiness.passingSenders}</strong>
-              <span>Failing</span><strong className="text-right text-error">{readiness.failingSenders}</strong>
-              <span>Unknown</span><strong className="text-right text-on-surface">{readiness.unknownSenders}</strong>
-            </div>
-          </div>
-        ) : null}
+        <DmarcReadinessBody
+          isLoading={readinessQuery.isLoading}
+          isError={readinessQuery.isError}
+          readiness={readiness}
+        />
       </Card>
 
       <DmarcAnalyticsCard domainId={domainId} />
@@ -1754,122 +2107,25 @@ function DmarcReportsPanel({
         {decisionError && (
           <p role="alert" className="mt-2 text-[12px] text-error">{decisionError}</p>
         )}
-        {sendersQuery.isLoading ? (
-          <p className="mt-3 text-[13px] text-on-surface-muted">Loading senders...</p>
-        ) : senders.length === 0 ? (
-          <p className="mt-3 text-[13px] text-on-surface-muted">No senders have been identified from processed reports.</p>
-        ) : (
-          <div className="mt-4 divide-y divide-outline-subtle">
-            {senders.map((sender) => (
-              <div key={sender.id} className="py-4 first:pt-0">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[14px] font-semibold text-on-surface">{sender.providerName}</p>
-                    <p className="mt-1 text-[12px] text-on-surface-muted">{sender.sourceIps.join(", ")}</p>
-                  </div>
-                  <span className={`text-[12px] font-semibold ${sender.status === "BLOCKED" ? "text-error" : "text-on-surface"}`}>
-                    {sender.status === "BLOCKED" ? "BLOCKED (spoofing)" : sender.status === "APPROVED" ? "APPROVED (mine)" : sender.status}
-                  </span>
-                </div>
-                {sender.reverseDns.length > 0 && (
-                  <p className="mt-1 break-all text-[12px] text-on-surface-muted">Reverse DNS: {sender.reverseDns.join(", ")}</p>
-                )}
-                <div className="mt-3 flex flex-wrap gap-2 text-[12px] text-on-surface-muted">
-                  <span>{sender.messageCount} messages</span>
-                  <span>{sender.passingMessages} passing</span>
-                  <span>{sender.failingMessages} failing</span>
-                </div>
-                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-on-surface-muted">
-                  <span>SPF: {sender.spfPassCount} pass · {sender.spfAlignedCount} aligned</span>
-                  <span>DKIM: {sender.dkimPassCount} pass · {sender.dkimAlignedCount} aligned</span>
-                  <span>
-                    Receiver: {sender.receiverDecisions.NONE} delivered · {sender.receiverDecisions.QUARANTINE} quarantined · {sender.receiverDecisions.REJECT} rejected
-                  </span>
-                </div>
-                <p className="mt-2 text-[12px] text-on-surface-subtle">{sender.recommendation}</p>
-                {canEdit && <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "APPROVED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "APPROVED" })}>This is mine</Button>
-                  <Button size="sm" variant="danger" disabled={decisionMutation.isPending || sender.status === "BLOCKED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "BLOCKED" })}>Not mine (spoofing)</Button>
-                  <Button size="sm" variant="secondary" disabled={decisionMutation.isPending || sender.status === "IGNORED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "IGNORED" })}>Ignore</Button>
-                  <Button size="sm" variant="ghost" disabled={decisionMutation.isPending || sender.status === "UNREVIEWED"} onClick={() => decisionMutation.mutate({ senderId: sender.id, status: "UNREVIEWED" })}>Reset</Button>
-                </div>}
-              </div>
-            ))}
-          </div>
-        )}
+        <DmarcSendersList
+          isLoading={sendersQuery.isLoading}
+          senders={senders}
+          canEdit={canEdit}
+          isPending={decisionMutation.isPending}
+          onDecision={(senderId, status) =>
+            decisionMutation.mutate({ senderId, status })
+          }
+        />
       </Card>
 
-      {setupQuery.isLoading ? (
-        <Card><p className="text-[13px] text-on-surface-muted">Loading DMARC setup record...</p></Card>
-      ) : setupQuery.isError ? (
-        <Card>
-          <p className="text-[13px] text-on-surface-subtle">
-            {setupQuery.error instanceof ApiError && setupQuery.error.statusCode === 403
-              ? "The DMARC setup helper is available to workspace members who can edit domains. Ask an owner, admin or member to set it up."
-              : "Could not generate the DMARC setup record."}
-          </p>
-        </Card>
-      ) : setup ? (
-        <Card>
-          <h2 className="text-[17px] font-semibold text-on-surface">DMARC setup helper</h2>
-          <p className="mt-2 text-[13px] text-on-surface-subtle">{setup.instructions}</p>
-          <div className="mt-4 space-y-3">
-            <div>
-              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Record type</p>
-              <p className="mt-1 text-[13px] text-on-surface">{setup.recordType}</p>
-            </div>
-            <div>
-              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Host / name</p>
-              <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-[12px] text-on-surface">{setup.host}</code>
-            </div>
-            <div>
-              <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Current record</p>
-              <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-[12px] text-on-surface">{setup.currentRecord ?? "No DMARC record found"}</code>
-            </div>
-            {setup.warning && (
-              <p role="alert" className="rounded-lg border border-warn/30 bg-warn-container px-3 py-2 text-[12px] text-on-warn-container">
-                {setup.warning}
-              </p>
-            )}
-            {setup.newRecord && (
-              <div>
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-[11px] font-semibold uppercase text-on-surface-muted">New record</p>
-                  <button
-                    type="button"
-                    disabled={setup.copyAllowed === false}
-                    title={setup.copyAllowed === false ? "Fix the validation errors before copying" : undefined}
-                    onClick={() => void copyValue("setup", setup.newRecord!)}
-                    className="text-on-surface-muted hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-40"
-                    aria-label="Copy updated DMARC record"
-                  >
-                    {copied === "setup" ? <Check className="h-4 w-4 text-pass" /> : <Copy className="h-4 w-4" />}
-                  </button>
-                </div>
-                <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-3 font-mono text-[12px] text-on-surface">{setup.newRecord}</code>
-                {setup.validation?.valid && (
-                  <p className="mt-2 text-[12px] text-pass">Record validated — safe to publish.</p>
-                )}
-                {setup.validation && setup.validation.errors.length > 0 && (
-                  <ul role="alert" className="mt-2 list-disc pl-4 text-[12px] text-error">
-                    {setup.validation.errors.map((message) => <li key={message}>{message}</li>)}
-                  </ul>
-                )}
-                {setup.validation && setup.validation.warnings.length > 0 && (
-                  <ul className="mt-2 list-disc pl-4 text-[12px] text-on-warn-container">
-                    {setup.validation.warnings.map((message) => <li key={message}>{message}</li>)}
-                  </ul>
-                )}
-                {setup.externalReportAuthorization?.required && setup.externalReportAuthorization.verified !== true && (
-                  <p className="mt-2 text-[12px] text-on-surface-muted">
-                    Some mailbox providers only send reports to an outside address once the report-authorization record exists on our side. {setup.externalReportAuthorization.verified === false ? "It was not found yet; reports may be delayed until DomainPulse publishes it." : "We could not check it right now."}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </Card>
-      ) : null}
+      <DmarcSetupHelperCard
+        isLoading={setupQuery.isLoading}
+        isError={setupQuery.isError}
+        error={setupQuery.error}
+        setup={setup}
+        copied={copied}
+        onCopy={(value) => void copyValue("setup", value)}
+      />
     </div>
   );
 }
@@ -2191,9 +2447,7 @@ function DomainDetailContent({
       setActionErr(null);
       const next = (data as { nextScanAt?: string | null } | undefined)
         ?.nextScanAt;
-      const nextText = next
-        ? ` Next check: ${new Date(next).toLocaleString()}.`
-        : "";
+      const nextText = next ? ` Next check: ${formatNextScan(next)}.` : "";
       const messages: Record<MonitorAction, string> = {
         enable: "Monitoring enabled.",
         resume: "Monitoring resumed.",
@@ -2306,7 +2560,7 @@ function DomainDetailContent({
     event: React.KeyboardEvent<HTMLButtonElement>,
     index: number,
   ) => {
-    let nextIndex = index;
+    let nextIndex: number;
     if (event.key === "ArrowRight") {
       nextIndex = (index + 1) % detailTabs.length;
     } else if (event.key === "ArrowLeft") {
@@ -2614,20 +2868,27 @@ function DomainDetailContent({
           aria-labelledby="domain-tab-alerts"
           className="space-y-3"
         >
-          {domainAlertsQuery.isLoading ? (
-            <Card>
-              <p className="text-[13px] text-on-surface-muted">
-                Loading domain alerts...
-              </p>
-            </Card>
-          ) : (domainAlertsQuery.data?.items ?? []).length === 0 ? (
-            <Card>
-              <p className="text-[13px] text-on-surface-muted">
-                No alerts are associated with this domain.
-              </p>
-            </Card>
-          ) : (
-            domainAlertsQuery.data?.items.map((alert) => (
+          {(() => {
+            if (domainAlertsQuery.isLoading) {
+              return (
+                <Card>
+                  <p className="text-[13px] text-on-surface-muted">
+                    Loading domain alerts...
+                  </p>
+                </Card>
+              );
+            }
+            const alertItems = domainAlertsQuery.data?.items ?? [];
+            if (alertItems.length === 0) {
+              return (
+                <Card>
+                  <p className="text-[13px] text-on-surface-muted">
+                    No alerts are associated with this domain.
+                  </p>
+                </Card>
+              );
+            }
+            return alertItems.map((alert) => (
               <Card key={alert.id}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -2660,8 +2921,8 @@ function DomainDetailContent({
                   )}
                 </div>
               </Card>
-            ))
-          )}
+            ));
+          })()}
           <Pagination
             page={alertsPage}
             limit={20}

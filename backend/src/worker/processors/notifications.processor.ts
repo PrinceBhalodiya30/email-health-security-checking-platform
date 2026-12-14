@@ -65,52 +65,70 @@ export class NotificationsProcessor extends WorkerHost {
     }
 
     if (job.name === NOTIFICATION_JOBS.SEND_WORKSPACE_INVITATION) {
-      const payload = job.data as SendWorkspaceInvitationPayload;
-      if (!payload.invitationId || !payload.email || !payload.inviteUrl) {
-        throw new UnrecoverableError('Invalid workspace invitation payload');
-      }
-      const invitation = await this.prisma.workspace_invitations.findUnique({
-        where: { id: payload.invitationId },
-      });
-      if (!invitation || invitation.status !== 'PENDING') {
-        return { outcome: 'skipped_invitation_not_pending' };
-      }
-      const delivery = await this.emailProvider.sendEmail({
-        to: payload.email,
-        subject: 'You have been invited to a DomainPulse workspace',
-        textBody: [
-          'You have been invited to join a DomainPulse workspace.',
-          '',
-          `Role: ${payload.role}`,
-          `Accept invitation: ${payload.inviteUrl}`,
-          '',
-          'This invitation expires in 7 days and can only be used once.',
-        ].join('\n'),
-        correlationId: payload.correlationId,
-      });
-      if (!delivery.accepted || delivery.status === 'NOT_CONFIGURED') {
-        this.logger.warn(
-          `Workspace invitation ${payload.invitationId} email delivery failed`,
-        );
-        throw new Error('Workspace invitation email delivery failed');
-      }
-      return { outcome: 'workspace_invitation_sent' };
+      return this.sendWorkspaceInvitation(
+        job.data as SendWorkspaceInvitationPayload,
+      );
     }
     if (job.name === NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY) {
-      const payload = job.data as SendWeeklySummaryPayload;
-      if (!payload.batchSize) {
-        throw new UnrecoverableError('Invalid weekly summary payload');
-      }
-      if (!this.weeklySummary) {
-        throw new UnrecoverableError('Weekly summary service unavailable');
-      }
-      const sent = await this.weeklySummary.sendAll(payload.batchSize);
-      return { outcome: 'weekly_summary_complete', sent };
+      return this.sendWeeklySummary(job.data as SendWeeklySummaryPayload);
     }
     if (job.name !== NOTIFICATION_JOBS.SEND_ALERT_EMAIL) {
       throw new UnrecoverableError(`Unknown notification job: ${job.name}`);
     }
 
+    return this.sendAlertEmail(job as Job<SendAlertEmailPayload>);
+  }
+
+  private async sendWorkspaceInvitation(
+    payload: SendWorkspaceInvitationPayload,
+  ): Promise<{ outcome: string }> {
+    if (!payload.invitationId || !payload.email || !payload.inviteUrl) {
+      throw new UnrecoverableError('Invalid workspace invitation payload');
+    }
+    const invitation = await this.prisma.workspace_invitations.findUnique({
+      where: { id: payload.invitationId },
+    });
+    if (invitation?.status !== 'PENDING') {
+      return { outcome: 'skipped_invitation_not_pending' };
+    }
+    const delivery = await this.emailProvider.sendEmail({
+      to: payload.email,
+      subject: 'You have been invited to a Sendora workspace',
+      textBody: [
+        'You have been invited to join a Sendora workspace.',
+        '',
+        `Role: ${payload.role}`,
+        `Accept invitation: ${payload.inviteUrl}`,
+        '',
+        'This invitation expires in 7 days and can only be used once.',
+      ].join('\n'),
+      correlationId: payload.correlationId,
+    });
+    if (!delivery.accepted || delivery.status === 'NOT_CONFIGURED') {
+      this.logger.warn(
+        `Workspace invitation ${payload.invitationId} email delivery failed`,
+      );
+      throw new Error('Workspace invitation email delivery failed');
+    }
+    return { outcome: 'workspace_invitation_sent' };
+  }
+
+  private async sendWeeklySummary(
+    payload: SendWeeklySummaryPayload,
+  ): Promise<{ outcome: string; sent: number }> {
+    if (!payload.batchSize) {
+      throw new UnrecoverableError('Invalid weekly summary payload');
+    }
+    if (!this.weeklySummary) {
+      throw new UnrecoverableError('Weekly summary service unavailable');
+    }
+    const sent = await this.weeklySummary.sendAll(payload.batchSize);
+    return { outcome: 'weekly_summary_complete', sent };
+  }
+
+  private async sendAlertEmail(
+    job: Job<SendAlertEmailPayload>,
+  ): Promise<{ outcome: string }> {
     const {
       notificationLogId,
       alertId,
@@ -118,7 +136,7 @@ export class NotificationsProcessor extends WorkerHost {
       subject,
       textBody,
       correlationId,
-    } = job.data as SendAlertEmailPayload;
+    } = job.data;
 
     if (!notificationLogId || !email || !subject) {
       throw new UnrecoverableError('Invalid notification job payload');
@@ -222,27 +240,7 @@ export class NotificationsProcessor extends WorkerHost {
     try {
       await this.webhookChannels.send(channel, encryptedUrl, text);
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Webhook delivery failed';
-      // A revoked/mistyped webhook or a disallowed destination will never
-      // succeed, so fail it now instead of burning the retry budget.
-      const permanent =
-        error instanceof WebhookDeliveryError
-          ? error.permanent
-          : error instanceof BadRequestException;
-      const hasAttemptsRemaining =
-        !permanent && (job.opts.attempts ?? 1) > job.attemptsMade + 1;
-      await this.prisma.notification_logs.update({
-        where: { id: notificationLogId },
-        data: {
-          status: hasAttemptsRemaining ? 'QUEUED' : 'FAILED',
-          error: message,
-        },
-      });
-      this.logger.warn(
-        `Webhook notification log=${notificationLogId} ${hasAttemptsRemaining ? 'will retry' : 'failed'}${permanent ? ' (permanent)' : ''}: ${message}`,
-      );
-      throw permanent ? new UnrecoverableError(message) : error;
+      await this.handleWebhookFailure(job, notificationLogId, error);
     }
 
     await this.prisma.notification_logs.update({
@@ -250,5 +248,33 @@ export class NotificationsProcessor extends WorkerHost {
       data: { status: 'SENT', sent_at: new Date(), error: null },
     });
     return { outcome: 'sent' };
+  }
+
+  private async handleWebhookFailure(
+    job: Job<SendAlertWebhookPayload>,
+    notificationLogId: string,
+    error: unknown,
+  ): Promise<never> {
+    const message =
+      error instanceof Error ? error.message : 'Webhook delivery failed';
+    // A revoked/mistyped webhook or a disallowed destination will never
+    // succeed, so fail it now instead of burning the retry budget.
+    const permanent =
+      error instanceof WebhookDeliveryError
+        ? error.permanent
+        : error instanceof BadRequestException;
+    const hasAttemptsRemaining =
+      !permanent && (job.opts.attempts ?? 1) > job.attemptsMade + 1;
+    await this.prisma.notification_logs.update({
+      where: { id: notificationLogId },
+      data: {
+        status: hasAttemptsRemaining ? 'QUEUED' : 'FAILED',
+        error: message,
+      },
+    });
+    this.logger.warn(
+      `Webhook notification log=${notificationLogId} ${hasAttemptsRemaining ? 'will retry' : 'failed'}${permanent ? ' (permanent)' : ''}: ${message}`,
+    );
+    throw permanent ? new UnrecoverableError(message) : error;
   }
 }

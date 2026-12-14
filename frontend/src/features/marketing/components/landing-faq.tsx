@@ -78,7 +78,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   },
   {
     id: 'faq-12',
-    question: 'Can DomainPulse check one-click unsubscribe and spam complaint rate?',
+    question: 'Can Sendora check one-click unsubscribe and spam complaint rate?',
     answer:
       'No, and we say so in the report. Both live in your email platform rather than in public DNS, so they are marked "Check in your email platform". Confirm that your marketing emails include one-click unsubscribe headers, and watch your complaint rate in Google Postmaster Tools and Yahoo Sender Hub (keep it under 0.3%, ideally under 0.1%).',
   },

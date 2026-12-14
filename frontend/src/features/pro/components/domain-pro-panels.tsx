@@ -4,19 +4,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { CloudflareCard } from '@/features/pro/components/cloudflare-card';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
 import {
-  applyCloudflareFix,
-  connectCloudflare,
   createReportLink,
   disableHosted,
-  disconnectCloudflare,
-  fetchCloudflareStatus,
   fetchHostedRecords,
   fetchHostedServices,
   fetchReportLinks,
-  planCloudflareFix,
   revokeReportLink,
   saveHostedDmarc,
   saveHostedSpf,
@@ -25,11 +21,7 @@ import {
   FixProposalsCard,
   RequestHelpCard,
 } from '@/features/pro/components/fix-proposals';
-import type {
-  CloudflareAction,
-  CloudflarePlan,
-  HostedRecord,
-} from '@/features/pro/api/pro.api';
+import type { HostedRecord } from '@/features/pro/api/pro.api';
 
 const errText = (e: unknown, fallback: string) =>
   e instanceof Error ? e.message : fallback;
@@ -258,148 +250,13 @@ export function HostedDnsCard({
   );
 }
 
-export function CloudflareCard({
-  workspaceId,
-  domainId,
-  canManage,
-  hostedDmarc,
-  hostedSpf,
-}: Readonly<{
-  workspaceId: string;
-  domainId: string;
-  canManage: boolean;
-  hostedDmarc: boolean;
-  hostedSpf: boolean;
-}>) {
-  const qc = useQueryClient();
-  const key = ['cloudflare', workspaceId];
-  const status = useQuery({ queryKey: key, queryFn: () => fetchCloudflareStatus(workspaceId) });
-  const [token, setToken] = useState('');
-  const [service, setService] = useState('google');
-  const [plan, setPlan] = useState<{ action: CloudflareAction; plan: CloudflarePlan } | null>(null);
-  const [applied, setApplied] = useState<string | null>(null);
-  const connect = useMutation({
-    mutationFn: () => connectCloudflare(workspaceId, token.trim()),
-    onSuccess: async () => {
-      setToken('');
-      await qc.invalidateQueries({ queryKey: key });
-    },
-  });
-  const disconnect = useMutation({
-    mutationFn: () => disconnectCloudflare(workspaceId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
-  });
-  const preview = useMutation({
-    mutationFn: (action: CloudflareAction) =>
-      planCloudflareFix(domainId, { action, service: action === 'SPF_ADD_SERVICE' ? service : undefined }).then((p) => ({ action, plan: p })),
-    onSuccess: (p) => { setApplied(null); setPlan(p); },
-  });
-  const apply = useMutation({
-    mutationFn: (action: CloudflareAction) =>
-      applyCloudflareFix(domainId, { action, service: action === 'SPF_ADD_SERVICE' ? service : undefined }),
-    onSuccess: (r) => { setApplied(`Applied ${r.applied} change(s).`); setPlan(null); },
-  });
-  if (!canManage) return null;
-  return (
-    <Card data-testid="cloudflare-card">
-      <h2 className="text-[16px] font-semibold">Cloudflare one-click fixes</h2>
-      {status.data && !status.data.configured && (
-        <p className="mt-2 text-[13px] text-on-surface-muted">
-          Not available: the server has no Cloudflare encryption key configured.
-        </p>
-      )}
-      {status.data?.configured && !status.data.connected && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <input
-            type="password"
-            autoComplete="off"
-            className={`${field} min-w-[16rem] flex-1`}
-            placeholder="Cloudflare API token (Zone → DNS → Edit)"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-          <Button size="sm" disabled={connect.isPending || token.length < 20} onClick={() => connect.mutate()}>
-            Connect
-          </Button>
-        </div>
-      )}
-      {connect.error && <p role="alert" className="mt-2 text-[13px] text-error">{errText(connect.error, 'Could not connect.')}</p>}
-      {status.data?.connected && (
-        <div className="mt-3 space-y-3 text-[13px]">
-          <p>
-            Connected (token ending {status.data.tokenLast4}).{' '}
-            <button className="text-primary underline" onClick={() => disconnect.mutate()}>
-              Disconnect
-            </button>
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="Sending service" className={field} value={service} onChange={(e) => setService(e.target.value)}>
-              <option value="google">Google Workspace</option>
-              <option value="microsoft365">Microsoft 365</option>
-              <option value="sendgrid">SendGrid</option>
-              <option value="mailchimp">Mailchimp</option>
-              <option value="amazonses">Amazon SES</option>
-              <option value="mailgun">Mailgun</option>
-              <option value="postmark">Postmark</option>
-              <option value="zoho">Zoho Mail</option>
-              <option value="shopify">Shopify</option>
-            </select>
-            <Button size="sm" variant="secondary" onClick={() => preview.mutate('SPF_ADD_SERVICE')}>
-              Preview: add to SPF
-            </Button>
-            {hostedSpf && (
-              <Button size="sm" variant="secondary" onClick={() => preview.mutate('SPF_USE_HOSTED')}>
-                Preview: use hosted SPF
-              </Button>
-            )}
-            {hostedDmarc && (
-              <Button size="sm" variant="secondary" onClick={() => preview.mutate('DMARC_USE_HOSTED')}>
-                Preview: use hosted DMARC
-              </Button>
-            )}
-          </div>
-          {preview.error && <p role="alert" className="text-error">{errText(preview.error, 'Could not preview.')}</p>}
-          {plan && (
-            <div className="rounded border border-outline-subtle p-3" data-testid="cloudflare-plan">
-              {plan.plan.blocked ? (
-                <p role="alert" className="text-error">{plan.plan.blocked}</p>
-              ) : (
-                <>
-                  <p className="font-semibold">Only these records in {plan.plan.zone} will change:</p>
-                  {plan.plan.changes.map((c) => (
-                    <div key={`${c.type}-${c.name}`} className="mt-2 font-mono text-[12px]">
-                      <p>{c.op.toUpperCase()} {c.type} {c.name}</p>
-                      {c.before && <p className="text-error">− {c.before}</p>}
-                      <p className="text-success">+ {c.after}</p>
-                      {c.reason && <p className="font-sans text-on-surface-muted">{c.reason}</p>}
-                    </div>
-                  ))}
-                  <Button size="sm" className="mt-3" disabled={apply.isPending || plan.plan.changes.every((c) => c.op === 'noop')} onClick={() => apply.mutate(plan.action)}>
-                    Apply change
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-          {apply.error && <p role="alert" className="text-error">{errText(apply.error, 'Could not apply.')}</p>}
-          {applied && <p role="status" className="text-success">{applied}</p>}
-        </div>
-      )}
-    </Card>
-  );
-}
+export { CloudflareCard };
 
 /** Agency tools for one domain. Role-aware: viewers see, never change. */
 export function AgencyToolsSection({
   domainId,
 }: Readonly<{ domainId: string }>) {
   const { activeWorkspace, canEdit, canManageWorkspace } = useActiveWorkspace();
-  const records = useQuery({
-    queryKey: ['hosted-dns', domainId],
-    queryFn: () => fetchHostedRecords(domainId),
-  });
-  const has = (kind: 'DMARC' | 'SPF') =>
-    Boolean(records.data?.some((r) => r.kind === kind && r.active));
   return (
     <section aria-label="Agency tools" className="mt-6 space-y-4">
       <h2 className="text-[18px] font-semibold text-on-surface">
@@ -412,8 +269,6 @@ export function AgencyToolsSection({
           workspaceId={activeWorkspace.id}
           domainId={domainId}
           canManage={canManageWorkspace}
-          hostedDmarc={has('DMARC')}
-          hostedSpf={has('SPF')}
         />
       )}
       {activeWorkspace && canEdit && (
@@ -452,14 +307,7 @@ export function WizardCloudflareSection({
   const match = domains.data?.items.find(
     (d) => d.name.toLowerCase() === domainName.toLowerCase() && d.isVerified,
   );
-  const records = useQuery({
-    queryKey: ['hosted-dns', match?.id],
-    enabled: Boolean(match),
-    queryFn: () => fetchHostedRecords(match?.id ?? ''),
-  });
   if (!activeWorkspace || !canManageWorkspace || !match) return null;
-  const has = (kind: 'DMARC' | 'SPF') =>
-    Boolean(records.data?.some((r) => r.kind === kind && r.active));
   return (
     <section aria-label="Apply with Cloudflare" className="space-y-3">
       <p className="text-[13px] text-on-surface-muted">
@@ -470,8 +318,6 @@ export function WizardCloudflareSection({
         workspaceId={activeWorkspace.id}
         domainId={match.id}
         canManage={canManageWorkspace}
-        hostedDmarc={has('DMARC')}
-        hostedSpf={has('SPF')}
       />
       <RequestHelpCard workspaceId={activeWorkspace.id} domainId={match.id} />
     </section>

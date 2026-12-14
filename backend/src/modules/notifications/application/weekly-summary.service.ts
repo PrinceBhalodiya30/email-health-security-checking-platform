@@ -9,7 +9,7 @@ const DAY_MS = 24 * 3_600_000;
 /** A summary is never re-sent inside this window (the cadence is 7 days). */
 const DEDUPE_WINDOW_MS = 6 * DAY_MS;
 const SUMMARY_TEMPLATE = 'notification.weekly-summary';
-const SUMMARY_SUBJECT = 'DomainPulse weekly security summary';
+const SUMMARY_SUBJECT = 'Sendora weekly security summary';
 
 export interface WeeklySummaryDomain {
   name: string;
@@ -22,6 +22,13 @@ export interface WeeklySummaryDomain {
   dmarc: { totalMessages: number; passRate: number } | null;
 }
 
+function formatScoreDelta(scoreDelta: number | null): string {
+  if (scoreDelta === null) return 'no earlier scan to compare';
+  if (scoreDelta === 0) return 'no change this week';
+  const sign = scoreDelta > 0 ? '+' : '';
+  return `${sign}${scoreDelta} this week`;
+}
+
 export function buildWeeklySummaryText(domains: WeeklySummaryDomain[]): string {
   const lines: string[] = [SUMMARY_SUBJECT, ''];
   if (domains.length === 0) {
@@ -31,23 +38,23 @@ export function buildWeeklySummaryText(domains: WeeklySummaryDomain[]): string {
   for (const domain of domains) {
     const score =
       domain.score === null ? 'not yet scored' : `${domain.score}/100`;
-    const delta =
-      domain.scoreDelta === null
-        ? 'no earlier scan to compare'
-        : domain.scoreDelta === 0
-          ? 'no change this week'
-          : `${domain.scoreDelta > 0 ? '+' : ''}${domain.scoreDelta} this week`;
+    const delta = formatScoreDelta(domain.scoreDelta);
     const dmarc = domain.dmarc
       ? `DMARC: ${domain.dmarc.totalMessages} messages, ${domain.dmarc.passRate}% pass`
       : 'DMARC: no aggregate report data for this period';
+    const alertSuffix = domain.unreadAlerts === 1 ? '' : 's';
     lines.push(
       `- ${domain.name}: score ${score} (grade ${domain.grade ?? 'n/a'}), ${delta}; ` +
-        `${domain.unreadAlerts} unread alert${domain.unreadAlerts === 1 ? '' : 's'}; ${dmarc}`,
+        `${domain.unreadAlerts} unread alert${alertSuffix}; ${dmarc}`,
     );
   }
   const unreadTotal = domains.reduce((sum, d) => sum + d.unreadAlerts, 0);
-  lines.push('', `Total unread alerts: ${unreadTotal}`);
-  lines.push('', 'You can turn this summary off in Notification settings.');
+  lines.push(
+    '',
+    `Total unread alerts: ${unreadTotal}`,
+    '',
+    'You can turn this summary off in Notification settings.',
+  );
   return lines.join('\n');
 }
 
@@ -85,7 +92,10 @@ export class WeeklySummaryService {
       if (page.length === 0) {
         break;
       }
-      cursor = page[page.length - 1].user_id;
+      const lastRow = page.at(-1);
+      if (lastRow) {
+        cursor = lastRow.user_id;
+      }
       sent += await this.sendPage(page.map((p) => p.users));
       if (page.length < pageSize) {
         break;
@@ -107,16 +117,11 @@ export class WeeklySummaryService {
       select: { user_id: true },
     });
     const done = new Set(recent.map((r) => r.user_id));
-    let sent = 0;
-    for (const user of users) {
-      if (done.has(user.id)) {
-        continue;
-      }
-      if (await this.sendToUser(user)) {
-        sent++;
-      }
-    }
-    return sent;
+    const pendingUsers = users.filter((u) => !done.has(u.id));
+    const results = await Promise.all(
+      pendingUsers.map((user) => this.sendToUser(user)),
+    );
+    return results.filter(Boolean).length;
   }
 
   async collectDomains(userId: string): Promise<WeeklySummaryDomain[]> {

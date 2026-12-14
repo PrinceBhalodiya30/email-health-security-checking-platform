@@ -50,7 +50,7 @@ export class UsersController {
     const data = await this.dataExportService.exportForUser(ctx.userId);
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="domainpulse-my-data-${data.exportedAt.slice(0, 10)}.json"`,
+      `attachment; filename="sendora-my-data-${data.exportedAt.slice(0, 10)}.json"`,
     );
     res.setHeader('Cache-Control', 'no-store');
     return data;

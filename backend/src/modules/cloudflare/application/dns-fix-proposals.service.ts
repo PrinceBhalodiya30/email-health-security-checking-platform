@@ -211,6 +211,10 @@ export class DnsFixProposalsService {
         data: {
           status: 'APPLIED',
           applied_at: new Date(),
+          result_note:
+            result.status === 'VERIFICATION_PENDING'
+              ? 'Applied in Cloudflare; confirmation is still pending. Check the DNS history.'
+              : null,
           updated_at: new Date(),
         },
         include,

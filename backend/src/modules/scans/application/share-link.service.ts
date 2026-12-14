@@ -1,14 +1,9 @@
 import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
-import {
-  GoneException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { GoneException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveIpHashSecret } from '../../../config/env.validation';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { PublicScanReportView } from '../../public-scans/domain/public-scan.entity';
-import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { ScanClaimService } from './scan-claim.service';
 
 export const SHARE_LINK_MAX_DAYS = 30;
@@ -49,23 +44,7 @@ export class ShareLinkService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly scanClaimService: ScanClaimService,
-    // Required for injection: a module that forgot WorkspacesModule must fail at
-    // boot, not silently run without workspace/role checks.
-    private readonly workspaceAccess?: WorkspaceAccessService,
   ) {}
-
-  /** Sharing sends data outside the workspace, so viewers may not do it. */
-  private async assertMayShare(userId: string): Promise<void> {
-    if (!this.workspaceAccess) return;
-    const workspaceId =
-      (await this.workspaceAccess.getActiveWorkspaceId(userId)) ??
-      (await this.workspaceAccess.ensurePersonalWorkspace(userId));
-    const membership = await this.workspaceAccess.assertMembership(
-      userId,
-      workspaceId,
-    );
-    this.workspaceAccess.assertCanOperate(membership);
-  }
 
   async createShareLink(
     scanId: string,
@@ -77,11 +56,13 @@ export class ShareLinkService {
       SHARE_LINK_MAX_DAYS,
       Math.max(1, Math.floor(expiresInDays)),
     );
-    // Throws 404/403 unless the caller may view this saved report.
-    await this.assertMayShare(userId);
+    // Sharing sends data outside the workspace, so it needs operate rights
+    // (not VIEWER) in the workspace that owns the scan - not merely in the
+    // caller's active workspace. Throws 404/403 otherwise.
     const report = await this.scanClaimService.getAuthenticatedScanReport(
       scanId,
       userId,
+      'operate',
     );
     if (report.status === 'QUEUED' || report.status === 'RUNNING') {
       throw new NotFoundException(
@@ -113,8 +94,11 @@ export class ShareLinkService {
   }
 
   async revokeShareLinks(scanId: string, userId: string): Promise<void> {
-    await this.assertMayShare(userId);
-    await this.scanClaimService.getAuthenticatedScanReport(scanId, userId);
+    await this.scanClaimService.getAuthenticatedScanReport(
+      scanId,
+      userId,
+      'operate',
+    );
     await this.prisma.audit_logs.create({
       data: {
         actor_user_id: userId,

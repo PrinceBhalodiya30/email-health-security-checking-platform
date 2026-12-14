@@ -56,6 +56,54 @@ const TIMING_LABEL: Record<string, string> = {
  * claims that anything has been changed. Replies are expected to go to the
  * sender through the Reply-To header.
  */
+function appendFixStep(
+  step: FixEmailInput['steps'][number],
+  text: string[],
+  html: string[],
+): void {
+  const timing = step.timing
+    ? (TIMING_LABEL[step.timing] ?? step.timing)
+    : null;
+  const timingText = timing ? ` [${timing}]` : '';
+  const timingHtml = timing ? ` <small>[${escapeHtml(timing)}]</small>` : '';
+  const newValue = step.copyValue ?? step.recommendedValue ?? step.recordText;
+  const hasDnsRecord = Boolean(step.recordType && step.host && newValue);
+
+  text.push(``, `${step.stepOrder}. ${step.title}${timingText}`);
+  html.push(
+    `<h3 style="font-size:14px;margin-bottom:4px">${step.stepOrder}. ${escapeHtml(step.title)}${timingHtml}</h3>`,
+  );
+  if (hasDnsRecord) {
+    const rows: Array<[string, string]> = [
+      ['Type', step.recordType ?? ''],
+      ['Host / Name', step.host ?? ''],
+      ['Current value', step.currentValue ?? '(none - no existing record)'],
+      ['New value', newValue ?? ''],
+      ['TTL', step.ttl ?? '3600'],
+    ];
+    for (const [label, value] of rows) text.push(`   ${label}: ${value}`);
+    html.push(
+      `<table style="border-collapse:collapse;font-size:13px">${rows
+        .map(
+          ([label, value]) =>
+            `<tr><td style="padding:2px 12px 2px 0;color:#555">${escapeHtml(label)}</td><td style="font-family:monospace;word-break:break-all">${escapeHtml(value)}</td></tr>`,
+        )
+        .join('')}</table>`,
+    );
+  } else if (newValue) {
+    text.push(`   Value: ${newValue}`);
+    html.push(
+      `<p style="font-family:monospace;word-break:break-all">${escapeHtml(newValue)}</p>`,
+    );
+  }
+  if (step.location) {
+    text.push(`   Where: ${step.location}`);
+    html.push(
+      `<p style="margin:4px 0">Where: ${escapeHtml(step.location)}</p>`,
+    );
+  }
+}
+
 export function renderFixEmail(input: FixEmailInput): RenderedFixEmail {
   const senderLabel = input.senderName
     ? `${sanitizeInline(input.senderName, 80)} (${input.senderEmail})`
@@ -97,61 +145,20 @@ export function renderFixEmail(input: FixEmailInput): RenderedFixEmail {
   html.push(`<h2 style="font-size:16px">Fixes (${input.steps.length})</h2>`);
 
   for (const step of input.steps) {
-    const timing = step.timing
-      ? (TIMING_LABEL[step.timing] ?? step.timing)
-      : null;
-    const newValue = step.copyValue ?? step.recommendedValue ?? step.recordText;
-    const hasDnsRecord = Boolean(step.recordType && step.host && newValue);
-
-    text.push(
-      ``,
-      `${step.stepOrder}. ${step.title}${timing ? ` [${timing}]` : ''}`,
-    );
-    html.push(
-      `<h3 style="font-size:14px;margin-bottom:4px">${step.stepOrder}. ${escapeHtml(step.title)}${timing ? ` <small>[${escapeHtml(timing)}]</small>` : ''}</h3>`,
-    );
-    if (hasDnsRecord) {
-      const rows: Array<[string, string]> = [
-        ['Type', step.recordType ?? ''],
-        ['Host / Name', step.host ?? ''],
-        ['Current value', step.currentValue ?? '(none - no existing record)'],
-        ['New value', newValue ?? ''],
-        ['TTL', step.ttl ?? '3600'],
-      ];
-      for (const [label, value] of rows) text.push(`   ${label}: ${value}`);
-      html.push(
-        `<table style="border-collapse:collapse;font-size:13px">${rows
-          .map(
-            ([label, value]) =>
-              `<tr><td style="padding:2px 12px 2px 0;color:#555">${escapeHtml(label)}</td><td style="font-family:monospace;word-break:break-all">${escapeHtml(value)}</td></tr>`,
-          )
-          .join('')}</table>`,
-      );
-    } else if (newValue) {
-      text.push(`   Value: ${newValue}`);
-      html.push(
-        `<p style="font-family:monospace;word-break:break-all">${escapeHtml(newValue)}</p>`,
-      );
-    }
-    if (step.location) {
-      text.push(`   Where: ${step.location}`);
-      html.push(
-        `<p style="margin:4px 0">Where: ${escapeHtml(step.location)}</p>`,
-      );
-    }
+    appendFixStep(step, text, html);
   }
 
   text.push(
     ``,
     `Replace, do not duplicate: a domain can have only one SPF record and one DMARC record. Keep any existing valid values listed above as "Current value".`,
-    `After publishing, the sender can re-run the check in DomainPulse to confirm each fix.`,
+    `After publishing, the sender can re-run the check in Sendora to confirm each fix.`,
     ``,
-    `Sent via DomainPulse on behalf of ${input.senderEmail}. You are receiving this because they entered your address.`,
+    `Sent via Sendora on behalf of ${input.senderEmail}. You are receiving this because they entered your address.`,
   );
   html.push(
     `<p>Replace, do not duplicate: a domain can have only one SPF record and one DMARC record. Keep any existing valid values listed above as &quot;Current value&quot;.</p>`,
-    `<p>After publishing, the sender can re-run the check in DomainPulse to confirm each fix.</p>`,
-    `<p style="color:#666;font-size:12px">Sent via DomainPulse on behalf of ${escapeHtml(input.senderEmail)}. You are receiving this because they entered your address.</p>`,
+    `<p>After publishing, the sender can re-run the check in Sendora to confirm each fix.</p>`,
+    `<p style="color:#666;font-size:12px">Sent via Sendora on behalf of ${escapeHtml(input.senderEmail)}. You are receiving this because they entered your address.</p>`,
   );
 
   return { subject, textBody: text.join('\n'), htmlBody: html.join('\n') };

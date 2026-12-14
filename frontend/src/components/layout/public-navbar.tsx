@@ -1,6 +1,7 @@
 'use client';
 
-import { Menu, ShieldCheck, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
+import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -48,10 +49,10 @@ export function PublicNavbar() {
           className="flex min-h-[44px] items-center gap-2.5 text-on-surface hover:opacity-90"
         >
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-on-primary">
-            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            <SendoraLogoMark className="h-5 w-5" />
           </span>
           <span className="font-display text-[18px] font-bold tracking-tight">
-            DomainPulse
+            Sendora
           </span>
         </Link>
 

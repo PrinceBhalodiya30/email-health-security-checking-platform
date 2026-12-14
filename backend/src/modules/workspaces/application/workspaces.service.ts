@@ -317,6 +317,30 @@ export class WorkspacesService {
       throw new ConflictException('ADMIN users cannot invite another ADMIN.');
     }
     const normalizedEmail = email.trim().toLowerCase();
+    const now = new Date();
+    const existingMember = await this.prisma.workspace_memberships.findFirst({
+      where: {
+        workspace_id: workspaceId,
+        users: { email: normalizedEmail },
+      },
+      select: { id: true },
+    });
+    if (existingMember) {
+      throw new ConflictException(
+        'This person is already a member of the workspace.',
+      );
+    }
+    // A pending invitation past its 7 days is dead; mark it so it does not
+    // block a fresh invite to the same address.
+    await this.prisma.workspace_invitations.updateMany({
+      where: {
+        workspace_id: workspaceId,
+        invited_email: normalizedEmail,
+        status: 'PENDING',
+        expires_at: { lte: now },
+      },
+      data: { status: 'EXPIRED', updated_at: now },
+    });
     const duplicate = await this.prisma.workspace_invitations.findFirst({
       where: {
         workspace_id: workspaceId,
@@ -487,30 +511,11 @@ export class WorkspacesService {
         );
       }
 
+      // Single use: once accepted the link is dead, even for the same user.
       if (invitation.status === 'ACCEPTED') {
-        const existingMembership = await tx.workspace_memberships.findUnique({
-          where: {
-            workspace_id_user_id: {
-              workspace_id: invitation.workspace_id,
-              user_id: user.id,
-            },
-          },
-        });
-        if (existingMembership) {
-          await tx.users.update({
-            where: { id: user.id },
-            data: { active_workspace_id: invitation.workspace_id },
-          });
-          return {
-            kind: 'accepted' as const,
-            value: {
-              workspaceId: invitation.workspace_id,
-              workspaceName: invitation.workspace.name,
-              role: existingMembership.role,
-              alreadyMember: true,
-            },
-          };
-        }
+        throw new ConflictException(
+          'This invitation link has already been used.',
+        );
       }
 
       if (invitation.status !== 'PENDING') {
@@ -579,7 +584,6 @@ export class WorkspacesService {
           workspaceId: invitation.workspace_id,
           workspaceName: invitation.workspace.name,
           role: invitation.role,
-          alreadyMember: false,
         },
       };
     });

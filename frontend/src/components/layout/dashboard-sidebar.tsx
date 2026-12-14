@@ -10,12 +10,10 @@ import {
   Radar,
   Settings,
   ShieldAlert,
-  ShieldCheck,
   X,
   Users,
   Cloud,
 } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -23,44 +21,36 @@ import {
   useAuthSession,
   useLogoutMutation,
 } from '@/features/auth/use-auth';
+import { canSeeNavItem, type NavAccess } from '@/features/workspaces/nav-access';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
 import { formatBadgeCount } from '@/features/live/polling';
 import { ThemeSelector } from '@/components/theme/theme-provider';
+import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import { cn } from '@/lib/utils/cn';
-import { apiRequest } from '@/lib/api/client';
 
-const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
-  { href: '/dashboard/scans', label: 'Scans', icon: History },
-  { href: '/dashboard/domains', label: 'Managed Domains', icon: Globe },
-  { href: '/dashboard/clients', label: 'Clients', icon: Users },
-  {
-    href: '/dashboard/notifications',
-    label: 'Alerts',
-    icon: Bell,
-  },
-  { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud },
-  { href: '/dashboard/settings', label: 'Settings', icon: Settings },
-  { href: '/', label: 'Public Scanner', icon: Radar },
+const NAV_ITEMS: ReadonlyArray<{
+  href: string;
+  label: string;
+  icon: typeof Bell;
+  access: NavAccess;
+}> = [
+  { href: '/dashboard', label: 'Overview', icon: LayoutDashboard, access: 'any' },
+  { href: '/dashboard/scans', label: 'Scans', icon: History, access: 'any' },
+  { href: '/dashboard/domains', label: 'Managed Domains', icon: Globe, access: 'any' },
+  { href: '/dashboard/clients', label: 'Clients', icon: Users, access: 'any' },
+  { href: '/dashboard/notifications', label: 'Alerts', icon: Bell, access: 'any' },
+  // Connecting Cloudflare and applying DNS changes need OWNER/ADMIN.
+  { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud, access: 'admin' },
+  { href: '/dashboard/settings', label: 'Settings', icon: Settings, access: 'any' },
+  { href: '/', label: 'Public Scanner', icon: Radar, access: 'any' },
 ];
 
 export function DashboardSidebar() {
   const pathname = usePathname();
   const { data: user } = useAuthSession();
   const logout = useLogoutMutation();
-  const queryClient = useQueryClient();
-  const workspacesQuery = useActiveWorkspace();
-  const activateWorkspace = useMutation({
-    mutationFn: (workspaceId: string) =>
-      apiRequest<{ activeWorkspaceId: string }>(
-        `/workspaces/${workspaceId}/activate`,
-        { method: 'POST' },
-      ),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-    },
-  });
+  const { role } = useActiveWorkspace();
   const unreadQuery = useUnreadAlertCount(user?.id);
   const unreadAlerts = unreadQuery.data?.unreadCount ?? 0;
   const alertBadge = formatBadgeCount(unreadAlerts);
@@ -88,10 +78,10 @@ export function DashboardSidebar() {
       <div className="flex h-16 items-center justify-between border-b border-outline-subtle px-4 lg:px-5">
         <div className="flex items-center gap-2.5">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-on-primary">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            <SendoraLogoMark className="h-4 w-4" />
           </span>
           <span className="font-display text-[17px] font-bold">
-            DomainPulse
+            Sendora
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -122,36 +112,8 @@ export function DashboardSidebar() {
         )}
       >
         <div className="p-4">
-          {workspacesQuery.data && (
-            <div className="mb-3">
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-on-surface-muted" htmlFor="workspace-switcher">
-                Workspace
-              </label>
-              <select
-                id="workspace-switcher"
-                value={workspacesQuery.data.activeWorkspaceId ?? ''}
-                disabled={activateWorkspace.isPending}
-                onChange={(event) => activateWorkspace.mutate(event.target.value)}
-                className="h-11 w-full rounded-lg border border-outline bg-surface px-3 text-[13px] font-medium text-on-surface"
-              >
-                {workspacesQuery.data.workspaces.map((workspace) => (
-                  <option key={workspace.id} value={workspace.id}>
-                    {workspace.workspaceType === 'PERSONAL' &&
-                    workspacesQuery.data.workspaces.length > 1
-                      ? `${workspace.name} (Personal)`
-                      : workspace.name}
-                  </option>
-                ))}
-              </select>
-              {workspacesQuery.isViewer && (
-                <p className="mt-1.5 inline-flex items-center rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-on-surface-muted">
-                  View-only access (Viewer)
-                </p>
-              )}
-            </div>
-          )}
           <nav aria-label="Dashboard navigation" className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.filter((item) => canSeeNavItem(item.access, role)).map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === '/dashboard'
@@ -172,13 +134,12 @@ export function DashboardSidebar() {
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{item.label}</span>
                   {item.href === '/dashboard/notifications' && alertBadge && (
-                    <span
-                      role="status"
+                    <output
                       aria-label={`${unreadAlerts} unread alert${unreadAlerts === 1 ? '' : 's'}`}
                       className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-error px-1.5 text-[11px] font-bold leading-5 text-on-error"
                     >
                       <span aria-hidden="true">{alertBadge}</span>
-                    </span>
+                    </output>
                   )}
                 </Link>
               );

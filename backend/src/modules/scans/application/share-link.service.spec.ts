@@ -5,7 +5,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { ScanClaimService } from './scan-claim.service';
 import { SHARE_LINK_MAX_DAYS, ShareLinkService } from './share-link.service';
 
@@ -52,35 +51,26 @@ function make(
     },
   } as unknown as PrismaService;
   const claim = {
-    getAuthenticatedScanReport: jest.fn(() =>
-      opts.owner === false
-        ? Promise.reject(new ForbiddenException('nope'))
-        : Promise.resolve({
-            scanId: 'scan-1',
-            status: opts.status ?? 'COMPLETE',
-          }),
+    getAuthenticatedScanReport: jest.fn(
+      (_scan: string, _user: string, level?: string) =>
+        opts.owner === false || (opts.viewer && level === 'operate')
+          ? Promise.reject(new ForbiddenException('nope'))
+          : Promise.resolve({
+              scanId: 'scan-1',
+              status: opts.status ?? 'COMPLETE',
+            }),
     ),
     getReportForSharedScan: jest.fn((id: string) =>
       Promise.resolve({ scanId: id, status: 'COMPLETE' }),
     ),
   } as unknown as ScanClaimService;
-  const workspace = {
-    getActiveWorkspaceId: jest.fn().mockResolvedValue('w1'),
-    ensurePersonalWorkspace: jest.fn().mockResolvedValue('w1'),
-    assertMembership: jest
-      .fn()
-      .mockResolvedValue({ role: opts.viewer ? 'VIEWER' : 'MEMBER' }),
-    assertCanOperate: jest.fn(() => {
-      if (opts.viewer) throw new ForbiddenException('viewer');
-    }),
-  } as unknown as WorkspaceAccessService;
   const config = new ConfigService({
     NODE_ENV: 'development',
     IP_HASH_SECRET:
       opts.secret ?? 'a-test-secret-of-sufficient-length-1234567890',
   });
   return {
-    service: new ShareLinkService(prisma, config, claim, workspace),
+    service: new ShareLinkService(prisma, config, claim),
     audit,
     claim,
   };
@@ -192,6 +182,11 @@ describe('ShareLinkService', () => {
     await expect(
       viewer.service.createShareLink('scan-1', 'v'),
     ).rejects.toBeInstanceOf(ForbiddenException);
+    // Role is enforced in the scan's OWN workspace via the 'operate' level, not
+    // the caller's active workspace.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const reportMock = viewer.claim.getAuthenticatedScanReport as jest.Mock;
+    expect(reportMock).toHaveBeenCalledWith('scan-1', 'v', 'operate');
     expect(viewer.audit).toHaveLength(0);
   });
 

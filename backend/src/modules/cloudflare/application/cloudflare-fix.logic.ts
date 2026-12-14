@@ -224,3 +224,112 @@ export function planDmarcHosted(
     changes: [{ op: 'create', type: 'CNAME', name, after: hostedHost }],
   };
 }
+
+export interface VerificationResult {
+  /** Every applied change is present exactly as intended. */
+  verified: boolean;
+  /** No record we did not mean to touch changed, appeared or vanished. */
+  unrelatedUnchanged: boolean;
+  problems: string[];
+  /**
+   * Informational only: whether public DNS already serves the new value.
+   * Caches can lag Cloudflare's own API, so this never changes `verified`.
+   */
+  publicDns?: PublicDnsState;
+}
+
+export type PublicDnsState = 'MATCHES' | 'NOT_YET' | 'UNKNOWN';
+
+/** Pure comparison of what public DNS returned with what we wrote. */
+export function comparePublicDns(
+  changes: PlanOp[],
+  served: Map<string, string[]>,
+): PublicDnsState {
+  let state: PublicDnsState = 'MATCHES';
+  for (const c of changes) {
+    if (c.op === 'noop') continue;
+    const values = served.get(`${c.type} ${c.name}`);
+    if (!values) return 'UNKNOWN';
+    const want = norm(c.type, c.after);
+    if (!values.some((v) => norm(c.type, v) === want)) state = 'NOT_YET';
+  }
+  return state;
+}
+
+const norm = (type: string, v: string) => {
+  const s = stripQuotes(v).trim().toLowerCase();
+  return type === 'CNAME' ? s.replace(/\.$/, '') : s;
+};
+
+/**
+ * Compares the zone's records before and after an apply. `before` and `after`
+ * must be the same set of queries (same type+name pairs). Pure: no network.
+ */
+export function verifyApplied(
+  changes: PlanOp[],
+  before: CfRecord[],
+  after: CfRecord[],
+): VerificationResult {
+  const problems: string[] = [];
+  const touched = new Set<string>();
+  let verified = true;
+  for (const c of changes) {
+    if (c.op === 'noop') continue;
+    const here = after.filter(
+      (r) => r.type === c.type && r.name.toLowerCase() === c.name,
+    );
+    const want = norm(c.type, c.after);
+    if (c.op === 'update') {
+      touched.add(c.recordId);
+      const rec = here.find((r) => r.id === c.recordId);
+      if (!rec) {
+        verified = false;
+        problems.push(`${c.type} ${c.name}: the updated record was not found.`);
+      } else if (norm(c.type, rec.content) !== want) {
+        verified = false;
+        problems.push(
+          `${c.type} ${c.name}: Cloudflare still shows the old value.`,
+        );
+      }
+    } else {
+      const match = here.filter((r) => norm(c.type, r.content) === want);
+      if (match.length !== 1) {
+        verified = false;
+        problems.push(
+          match.length === 0
+            ? `${c.type} ${c.name}: the new record was not found.`
+            : `${c.type} ${c.name}: the record exists more than once.`,
+        );
+      } else {
+        touched.add(match[0].id);
+      }
+    }
+    if (c.type === 'TXT' && isSpf(c.after)) {
+      const spf = here.filter((r) => isSpf(r.content));
+      if (spf.length !== 1) {
+        verified = false;
+        problems.push(
+          `${c.name} has ${spf.length} SPF records after the change; expected exactly one.`,
+        );
+      }
+    }
+  }
+  let unrelatedUnchanged = true;
+  const afterById = new Map(after.map((r) => [r.id, r]));
+  for (const r of before) {
+    if (touched.has(r.id)) continue;
+    const now = afterById.get(r.id);
+    if (!now || norm(r.type, now.content) !== norm(r.type, r.content)) {
+      unrelatedUnchanged = false;
+      problems.push(`An unrelated ${r.type} record at ${r.name} changed.`);
+    }
+  }
+  const beforeIds = new Set(before.map((r) => r.id));
+  for (const r of after) {
+    if (!beforeIds.has(r.id) && !touched.has(r.id)) {
+      unrelatedUnchanged = false;
+      problems.push(`An unexpected ${r.type} record appeared at ${r.name}.`);
+    }
+  }
+  return { verified, unrelatedUnchanged, problems };
+}

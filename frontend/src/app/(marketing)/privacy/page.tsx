@@ -2,16 +2,16 @@ import type { Metadata } from 'next';
 import { LegalPage, LegalSection } from '@/components/layout/legal-page';
 
 export const metadata: Metadata = {
-  title: 'Privacy Policy — DomainPulse',
+  title: 'Privacy Policy — Sendora',
   description:
-    'What personal data DomainPulse collects, why, how long it is kept, and how you can delete it.',
+    'What personal data Sendora collects, why, how long it is kept, and how you can delete it.',
 };
 
 export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      intro="DomainPulse checks the public email and DNS configuration of domains. This page explains what personal data the service handles and the choices you have."
+      intro="Sendora checks the public email and DNS configuration of domains. This page explains what personal data the service handles and the choices you have."
     >
       <LegalSection title="What we collect">
         <ul className="list-disc pl-5">
