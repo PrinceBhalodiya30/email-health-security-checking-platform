@@ -1,0 +1,11 @@
+[Unit]
+Description=DomainPulse PostgreSQL backup
+
+[Service]
+Type=oneshot
+User=domainpulse
+WorkingDirectory=/opt/domainpulse/backend
+EnvironmentFile=/etc/domainpulse/backend.env
+Environment=BACKUP_DIR=/var/backups/domainpulse
+Environment=BACKUP_RETENTION_DAYS=14
+ExecStart=/bin/bash scripts/db-backup.sh

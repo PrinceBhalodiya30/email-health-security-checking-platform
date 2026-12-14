@@ -197,7 +197,9 @@ describe('SystemHealthPanel', () => {
     expect(await screen.findByText('DEGRADED')).toBeInTheDocument();
     expect(screen.getByText('No live worker heartbeat.')).toBeInTheDocument();
     expect(screen.getByText('STALE')).toBeInTheDocument();
-    expect(screen.getByText(/monitoring \/ tick/)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Next run' })).toBeInTheDocument();
+    expect(screen.getByText('tick')).toBeInTheDocument();
+    expect(screen.getByText('Every 1 min')).toBeInTheDocument();
     expect(screen.getByText(/NOT configured/)).toBeInTheDocument();
   });
 });

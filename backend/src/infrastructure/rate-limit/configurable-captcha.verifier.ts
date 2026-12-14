@@ -1,12 +1,27 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   CaptchaVerificationResult,
   CaptchaVerifier,
 } from './captcha-verifier.interface';
 
+// Turnstile tokens are at most 2048 characters; reject anything larger before calling out.
+const MAX_TOKEN_LENGTH = 2048;
+
+function reasonFromErrorCodes(codes: string[]): string {
+  if (codes.includes('timeout-or-duplicate')) {
+    return 'CAPTCHA challenge expired or was already used. Please try again.';
+  }
+  if (codes.includes('missing-input-response')) {
+    return 'CAPTCHA challenge token is required';
+  }
+  return 'CAPTCHA verification failed';
+}
+
 @Injectable()
 export class ConfigurableCaptchaVerifier implements CaptchaVerifier {
+  private readonly logger = new Logger(ConfigurableCaptchaVerifier.name);
+
   constructor(private readonly configService: ConfigService) {}
 
   async verify(
@@ -25,17 +40,28 @@ export class ConfigurableCaptchaVerifier implements CaptchaVerifier {
       };
     }
 
-    const provider =
-      this.configService.get<string>('CAPTCHA_PROVIDER', '').trim().toLowerCase();
-    const secret =
-      this.configService.get<string>('CAPTCHA_SECRET_KEY', '').trim();
+    if (token.length > MAX_TOKEN_LENGTH) {
+      return { passed: false, reason: 'CAPTCHA verification failed' };
+    }
+
+    const provider = this.configService
+      .get<string>('CAPTCHA_PROVIDER', '')
+      .trim()
+      .toLowerCase();
+    const secret = this.configService
+      .get<string>('CAPTCHA_SECRET_KEY', '')
+      .trim();
     const endpoint =
       provider === 'turnstile'
         ? 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
         : 'https://api.hcaptcha.com/siteverify';
 
     if (!secret) {
-      return { passed: false, reason: 'CAPTCHA verification provider is not configured' };
+      this.logger.error('CAPTCHA is enabled but CAPTCHA_SECRET_KEY is empty');
+      return {
+        passed: false,
+        reason: 'CAPTCHA verification provider is not configured',
+      };
     }
 
     const controller = new AbortController();
@@ -53,14 +79,28 @@ export class ConfigurableCaptchaVerifier implements CaptchaVerifier {
         signal: controller.signal,
       });
       if (!response.ok) {
+        this.logger.warn(`CAPTCHA provider returned HTTP ${response.status}`);
         return { passed: false, reason: 'CAPTCHA verification request failed' };
       }
-      const payload = (await response.json()) as { success?: boolean };
-      return payload.success
-        ? { passed: true }
-        : { passed: false, reason: 'CAPTCHA verification failed' };
+      const payload = (await response.json()) as {
+        success?: boolean;
+        'error-codes'?: string[];
+      };
+      if (payload.success === true) {
+        return { passed: true };
+      }
+      const codes = Array.isArray(payload['error-codes'])
+        ? payload['error-codes']
+        : [];
+      // Never log the token or secret; provider error codes are safe.
+      this.logger.warn(`CAPTCHA rejected (codes=${codes.join(',') || 'none'})`);
+      return { passed: false, reason: reasonFromErrorCodes(codes) };
     } catch {
-      return { passed: false, reason: 'CAPTCHA verification service unavailable' };
+      this.logger.warn('CAPTCHA verification service unavailable');
+      return {
+        passed: false,
+        reason: 'CAPTCHA verification service unavailable',
+      };
     } finally {
       clearTimeout(timer);
     }

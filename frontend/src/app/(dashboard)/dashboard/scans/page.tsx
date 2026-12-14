@@ -145,17 +145,7 @@ function ScanHistoryFilters({
   );
 }
 
-function ScanHistoryRow({
-  scan,
-  matchedDomain,
-  isSelected,
-  selectionDisabled,
-  isLinking,
-  isDeleting,
-  onToggleSelect,
-  onLinkDomain,
-  onDeleteScan,
-}: Readonly<{
+interface ScanRowProps {
   scan: ScanHistoryItem;
   matchedDomain: ManagedDomainSummary | undefined;
   isSelected: boolean;
@@ -165,91 +155,197 @@ function ScanHistoryRow({
   onToggleSelect: (scan: ScanHistoryItem) => void;
   onLinkDomain: (scanId: string, domainId: string) => void;
   onDeleteScan: (scanId: string, domain: string) => void;
-}>) {
+}
+
+function ScanDomainCell({ scan }: Readonly<{ scan: ScanHistoryItem }>) {
   return (
-    <tr className="hover:bg-surface-subtle/60">
-      <td className="px-4 py-3.5">
-        <input
-          type="checkbox"
-          checked={isSelected}
-          disabled={selectionDisabled}
-          aria-label={`Select scan for ${scan.domain} to compare`}
-          onChange={() => onToggleSelect(scan)}
-          className="h-4 w-4 rounded border-outline accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="break-all font-mono font-semibold text-on-surface">
+        {scan.domain}
+      </span>
+      {scan.source === 'MONITOR' && (
+        <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-sans text-[10px] font-semibold uppercase tracking-wide text-on-surface-muted">
+          Monitor
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ScanScore({ scan }: Readonly<{ scan: ScanHistoryItem }>) {
+  if (scan.scoreTotal === null) {
+    return <span className="text-on-surface-muted">—</span>;
+  }
+  return (
+    <span className="whitespace-nowrap font-mono font-semibold text-on-surface">
+      {scan.scoreTotal}/100{' '}
+      <span className="text-on-surface-muted">({scan.grade ?? '—'})</span>
+    </span>
+  );
+}
+
+function ScanDate({ value }: Readonly<{ value: string }>) {
+  const date = new Date(value);
+  return (
+    <time dateTime={value} className="block text-on-surface-muted">
+      <span className="block whitespace-nowrap">
+        {date.toLocaleDateString()}
+      </span>
+      <span className="block whitespace-nowrap text-[12px]">
+        {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+      </span>
+    </time>
+  );
+}
+
+function ScanActions({
+  scan,
+  matchedDomain,
+  isLinking,
+  isDeleting,
+  onLinkDomain,
+  onDeleteScan,
+}: Readonly<
+  Pick<
+    ScanRowProps,
+    | 'scan'
+    | 'matchedDomain'
+    | 'isLinking'
+    | 'isDeleting'
+    | 'onLinkDomain'
+    | 'onDeleteScan'
+  >
+>) {
+  return (
+    <>
+      {matchedDomain && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={isLinking}
+          onClick={() => onLinkDomain(scan.scanId, matchedDomain.id)}
+        >
+          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Link Domain</span>
+        </Button>
+      )}
+      <Link
+        href={`/dashboard/scans/${scan.scanId}`}
+        className={getButtonClassName('secondary', 'sm')}
+      >
+        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>View Report</span>
+      </Link>
+      <Link
+        href={`/dashboard/fix-wizard/${scan.scanId}`}
+        className={getButtonClassName('secondary', 'sm')}
+      >
+        <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Fix Wizard</span>
+      </Link>
+      {scan.canDelete !== false && scan.source !== 'MONITOR' && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={isDeleting}
+          aria-label={`Delete scan for ${scan.domain}`}
+          onClick={() => onDeleteScan(scan.scanId, scan.domain)}
+          className="text-error hover:bg-error-container hover:text-on-error-container"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Delete</span>
+        </Button>
+      )}
+    </>
+  );
+}
+
+function ScanSelectBox({
+  scan,
+  isSelected,
+  selectionDisabled,
+  onToggleSelect,
+}: Readonly<
+  Pick<
+    ScanRowProps,
+    'scan' | 'isSelected' | 'selectionDisabled' | 'onToggleSelect'
+  >
+>) {
+  return (
+    <input
+      type="checkbox"
+      checked={isSelected}
+      disabled={selectionDisabled}
+      aria-label={`Select scan for ${scan.domain} to compare`}
+      onChange={() => onToggleSelect(scan)}
+      className="h-4 w-4 shrink-0 cursor-pointer rounded border-outline accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+    />
+  );
+}
+
+/** Desktop (xl+) table row. */
+function ScanHistoryRow(props: Readonly<ScanRowProps>) {
+  const { scan } = props;
+  return (
+    <tr className="align-middle hover:bg-surface-subtle/60">
+      <td className="px-4 py-4">
+        <ScanSelectBox {...props} />
+      </td>
+      <td className="px-3 py-4">
+        <ScanDomainCell scan={scan} />
+      </td>
+      <td className="px-3 py-4">
+        <ScanScore scan={scan} />
+      </td>
+      <td className="px-3 py-4">
+        <StatusBadge
+          status={getScanStatusBadge(scan.status)}
+          className="whitespace-normal leading-snug sm:whitespace-normal"
         />
       </td>
-      <td className="px-3 py-3.5 sm:px-5 font-mono font-semibold text-on-surface">
-        <div className="flex items-center gap-2">
-          <span>{scan.domain}</span>
-          {scan.source === 'MONITOR' && (
-            <span className="rounded-full bg-surface-muted px-2 py-0.5 font-sans text-[10px] font-semibold uppercase tracking-wide text-on-surface-muted">
-              Monitor
-            </span>
-          )}
-        </div>
+      <td className="px-3 py-4">
+        <ScanDate value={scan.createdAt} />
       </td>
-      <td className="px-3 py-3.5 sm:px-5">
-        {scan.scoreTotal !== null ? (
-          <span className="font-mono font-semibold">
-            {scan.scoreTotal}/100 ({scan.grade ?? '—'})
-          </span>
-        ) : (
-          <span className="text-on-surface-muted">—</span>
-        )}
-      </td>
-      <td className="px-3 py-3.5 sm:px-5">
-        <StatusBadge status={getScanStatusBadge(scan.status)} />
-      </td>
-      <td className="px-3 py-3.5 sm:px-5 text-on-surface-muted">
-        {new Date(scan.createdAt).toLocaleString()}
-      </td>
-      <td className="px-3 py-3.5 sm:px-5 text-right">
-        <div className="inline-flex flex-wrap items-center justify-end gap-2">
-          {matchedDomain && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={isLinking}
-              onClick={() => onLinkDomain(scan.scanId, matchedDomain.id)}
-            >
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Link Domain</span>
-            </Button>
-          )}
-          <Link
-            href={`/dashboard/scans/${scan.scanId}`}
-            className={getButtonClassName('secondary', 'sm')}
-          >
-            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>View Report</span>
-          </Link>
-          <Link
-            href={`/dashboard/fix-wizard/${scan.scanId}`}
-            className={getButtonClassName('secondary', 'sm')}
-          >
-            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Fix Wizard</span>
-          </Link>
-          {scan.canDelete !== false && scan.source !== 'MONITOR' && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={isDeleting}
-              aria-label={`Delete scan for ${scan.domain}`}
-              onClick={() => onDeleteScan(scan.scanId, scan.domain)}
-              className="text-error hover:bg-error-container hover:text-on-error-container"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Delete</span>
-            </Button>
-          )}
+      <td className="px-4 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <ScanActions {...props} />
         </div>
       </td>
     </tr>
   );
 }
 
+/** Mobile / tablet (<xl) card. */
+function ScanHistoryCard(props: Readonly<ScanRowProps>) {
+  const { scan } = props;
+  return (
+    <li className="space-y-3 px-4 py-4">
+      <div className="flex items-start gap-3">
+        <div className="pt-1">
+          <ScanSelectBox {...props} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <ScanDomainCell scan={scan} />
+          <div className="mt-1 text-[12px] text-on-surface-muted">
+            {new Date(scan.createdAt).toLocaleString()}
+          </div>
+        </div>
+        <div className="shrink-0 text-right text-[13px]">
+          <ScanScore scan={scan} />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 pl-7">
+        <StatusBadge status={getScanStatusBadge(scan.status)} />
+      </div>
+      <div className="grid grid-cols-2 gap-2 pl-7 sm:flex sm:flex-wrap">
+        <ScanActions {...props} />
+      </div>
+    </li>
+  );
+}
+
 function ScanHistoryRows({
+  layout,
   scans,
   domains,
   selectedScans,
@@ -262,6 +358,7 @@ function ScanHistoryRows({
   onLinkDomain,
   onDeleteScan,
 }: Readonly<{
+  layout: 'table' | 'cards';
   scans: ScanHistoryItem[];
   domains: ManagedDomainSummary[];
   selectedScans: ScanHistoryItem[];
@@ -274,40 +371,46 @@ function ScanHistoryRows({
   onLinkDomain: (scanId: string, domainId: string) => void;
   onDeleteScan: (scanId: string, domain: string) => void;
 }>) {
-  if (isLoading) {
-    return (
-      <tr>
-        <td colSpan={6} className="px-3 py-10 sm:px-5 text-center text-on-surface-muted">
-          Loading scan history...
+  const stateRow = (content: React.ReactNode, key: string) =>
+    layout === 'table' ? (
+      <tr key={key}>
+        <td colSpan={6} className="px-5 py-10 text-center">
+          {content}
         </td>
       </tr>
+    ) : (
+      <li key={key} className="px-4 py-10 text-center">
+        {content}
+      </li>
+    );
+
+  if (isLoading) {
+    return stateRow(
+      <span className="text-on-surface-muted">Loading scan history...</span>,
+      'loading',
     );
   }
   if (error) {
-    return (
-      <tr>
-        <td colSpan={6} className="px-3 py-8 sm:px-5 text-center">
-          <div className="flex flex-col items-center gap-3 text-[13px] text-error">
-            <span>
-              {error instanceof Error
-                ? error.message
-                : 'Unable to load scan history.'}
-            </span>
-            <Button size="sm" variant="secondary" onClick={onRetry}>
-              Retry
-            </Button>
-          </div>
-        </td>
-      </tr>
+    return stateRow(
+      <div className="flex flex-col items-center gap-3 text-[13px] text-error">
+        <span>
+          {error instanceof Error
+            ? error.message
+            : 'Unable to load scan history.'}
+        </span>
+        <Button size="sm" variant="secondary" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>,
+      'error',
     );
   }
   if (scans.length === 0) {
-    return (
-      <tr>
-        <td colSpan={6} className="px-3 py-10 sm:px-5 text-center text-on-surface-muted">
-          No scans match your current filters.
-        </td>
-      </tr>
+    return stateRow(
+      <span className="text-on-surface-muted">
+        No scans match your current filters.
+      </span>,
+      'empty',
     );
   }
 
@@ -319,8 +422,9 @@ function ScanHistoryRows({
       activeDomain !== null && scan.domain.toLowerCase() !== activeDomain;
     const limitReached = selectedScans.length >= 2 && !isSelected;
 
+    const Row = layout === 'table' ? ScanHistoryRow : ScanHistoryCard;
     return (
-      <ScanHistoryRow
+      <Row
         key={scan.scanId}
         scan={scan}
         matchedDomain={getMatchingManagedDomain(scan, domains)}
@@ -574,22 +678,32 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
           </div>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="responsive-table w-full text-left text-[13px]">
+        {/* Desktop (xl and up): real table */}
+        <div className="hidden xl:block">
+          <table className="w-full table-fixed text-left text-[13px]">
+            <colgroup>
+              <col className="w-12" />
+              <col />
+              <col className="w-[120px]" />
+              <col className="w-[210px]" />
+              <col className="w-[120px]" />
+              <col className="w-[300px]" />
+            </colgroup>
             <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
               <tr>
-                <th className="w-10 px-4 py-3">
+                <th className="px-4 py-3">
                   <span className="sr-only">Select</span>
                 </th>
-                <th className="px-3 py-3 sm:px-5">Domain</th>
-                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
-                <th className="px-3 py-3 sm:px-5">Status</th>
-                <th className="px-3 py-3 sm:px-5">Date</th>
-                <th className="px-3 py-3 sm:px-5 text-right">Actions</th>
+                <th className="px-3 py-3">Domain</th>
+                <th className="px-3 py-3">Score / Grade</th>
+                <th className="px-3 py-3">Status</th>
+                <th className="px-3 py-3">Date</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-subtle">
               <ScanHistoryRows
+                layout="table"
                 scans={scans}
                 domains={domains}
                 selectedScans={selectedScans}
@@ -609,6 +723,28 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
             </tbody>
           </table>
         </div>
+
+        {/* Mobile / tablet (below xl): card list */}
+        <ul className="divide-y divide-outline-subtle xl:hidden">
+          <ScanHistoryRows
+            layout="cards"
+            scans={scans}
+            domains={domains}
+            selectedScans={selectedScans}
+            isLoading={scansQuery.isLoading}
+            error={scansQuery.error}
+            isLinking={linkDomainMutation.isPending}
+            isDeleting={deleteScanMutation.isPending}
+            onToggleSelect={handleToggleSelectScan}
+            onRetry={() => void scansQuery.refetch()}
+            onLinkDomain={(scanId, domainId) =>
+              linkDomainMutation.mutate({ scanId, domainId })
+            }
+            onDeleteScan={(scanId, domain) =>
+              setPendingDeleteScan({ scanId, domain })
+            }
+          />
+        </ul>
 
         <Pagination
           page={page}

@@ -3,3 +3,8 @@ dist/
 coverage/
 .env
 *.log
+
+# Local database backups
+backups/
+backups-local/
+*.dump

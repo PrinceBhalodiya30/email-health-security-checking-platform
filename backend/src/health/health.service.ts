@@ -2,6 +2,11 @@ import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiProperty } from '@nestjs/swagger';
 import { PrismaService } from '../infrastructure/database/prisma.service';
+import { QueueHealthService } from '../infrastructure/queue/queue-health.service';
+import {
+  WORKER_HEARTBEAT_KEY_PREFIX,
+  WORKER_HEARTBEAT_TTL_SECONDS,
+} from '../infrastructure/queue/queue.constants';
 import { RedisService } from '../infrastructure/redis/redis.service';
 
 export type DependencyState = 'up' | 'down';
@@ -68,6 +73,7 @@ export class HealthService {
     private readonly configService: ConfigService,
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly queues?: QueueHealthService,
   ) {}
 
   getHealth(): HealthStatusDto {
@@ -98,4 +104,92 @@ export class HealthService {
       checks: { database, redis },
     };
   }
+
+  /**
+   * Deep check for external uptime monitors: database, Redis, at least one live worker
+   * heartbeat, and BullMQ failed-job counts. Everything is measured, nothing assumed:
+   * an unreachable dependency is reported as "down", never as "ok".
+   */
+  async getDeepHealth(): Promise<DeepHealthDto> {
+    const base = await this.getReadiness();
+    const workers = await this.countLiveWorkers();
+    const failedJobs: Record<string, number> = {};
+    if (this.queues && base.checks.redis === 'up') {
+      try {
+        const snap = await this.queues.getAllQueuesHealth(0);
+        for (const q of snap.queues)
+          failedJobs[q.queueName] = q.counts.failed ?? 0;
+      } catch {
+        // queue stats are informational; readiness already covers Redis
+      }
+    }
+    const workerState: DependencyState = workers > 0 ? 'up' : 'down';
+    return {
+      status:
+        base.status === 'ok' && workerState === 'up' ? 'ok' : 'unavailable',
+      checks: { ...base.checks, worker: workerState },
+      liveWorkers: workers,
+      failedJobs,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private async countLiveWorkers(): Promise<number> {
+    if (!this.redis) return 0;
+    try {
+      const client = this.redis.getClient();
+      const keys: string[] = [];
+      let cursor = '0';
+      let guard = 0;
+      do {
+        const [next, batch] = await client.scan(
+          cursor,
+          'MATCH',
+          `${WORKER_HEARTBEAT_KEY_PREFIX}*`,
+          'COUNT',
+          100,
+        );
+        cursor = next;
+        keys.push(...batch);
+        guard += 1;
+      } while (cursor !== '0' && guard < 20);
+      if (keys.length === 0) return 0;
+      const values = await client.mget(keys);
+      const now = Date.now();
+      return values.filter((raw) => {
+        if (!raw) return false;
+        try {
+          const at = Date.parse(
+            (JSON.parse(raw) as { lastHeartbeatAt?: string }).lastHeartbeatAt ??
+              '',
+          );
+          return (
+            Number.isFinite(at) &&
+            (now - at) / 1000 <= WORKER_HEARTBEAT_TTL_SECONDS
+          );
+        } catch {
+          return false;
+        }
+      }).length;
+    } catch {
+      return 0;
+    }
+  }
+}
+
+export class DeepHealthDto {
+  @ApiProperty({ enum: ['ok', 'unavailable'] })
+  status!: 'ok' | 'unavailable';
+
+  @ApiProperty()
+  checks!: ReadinessChecksDto & { worker: DependencyState };
+
+  @ApiProperty()
+  liveWorkers!: number;
+
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' } })
+  failedJobs!: Record<string, number>;
+
+  @ApiProperty()
+  timestamp!: string;
 }

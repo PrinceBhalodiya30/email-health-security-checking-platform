@@ -4,6 +4,7 @@ import { validateEnv } from '../config/env.validation';
 import { DatabaseModule } from '../infrastructure/database/database.module';
 import { DnsModule } from '../infrastructure/dns/dns.module';
 import { EmailModule } from '../infrastructure/email/email.module';
+import { OperationalAlertModule } from '../infrastructure/monitoring/monitoring-infra.module';
 import { QueueModule } from '../infrastructure/queue/queue.module';
 import { RedisModule } from '../infrastructure/redis/redis.module';
 import { SecurityModule } from '../infrastructure/security/security.module';
@@ -24,6 +25,8 @@ import { DmarcReportProcessor } from './processors/dmarc-report.processor';
 import { HostedDnsModule } from '../modules/hosted-dns/hosted-dns.module';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
 import { RetentionModule } from '../modules/retention/retention.module';
+import { WorkerHeartbeatService } from './worker-heartbeat.service';
+import { OpsWatchdogService } from './ops-watchdog.service';
 import { RetentionProcessor } from './processors/retention.processor';
 
 /**
@@ -38,6 +41,7 @@ import { RetentionProcessor } from './processors/retention.processor';
     }),
     DatabaseModule,
     RedisModule,
+    OperationalAlertModule,
     QueueModule,
     EmailModule,
     DnsModule,
@@ -64,6 +68,8 @@ import { RetentionProcessor } from './processors/retention.processor';
     RecurringJobsScheduler,
     DmarcReportProcessor,
     RetentionProcessor,
+    OpsWatchdogService,
+    WorkerHeartbeatService,
   ],
 })
 export class WorkerModule {}

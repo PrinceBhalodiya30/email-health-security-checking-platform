@@ -5,9 +5,11 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Request, Response } from 'express';
+import { OperationalAlertService } from '../../infrastructure/monitoring/operational-alert.service';
 
 export interface ErrorResponseBody {
   statusCode: number;
@@ -57,6 +59,8 @@ function mapPrismaError(
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
+
+  constructor(@Optional() private readonly alerts?: OperationalAlertService) {}
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
@@ -122,6 +126,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
         `HTTP ${statusCode} on ${request.method} ${request.url}: ${exception.message}`,
         exception.stack,
       );
+    }
+
+    if (Number(statusCode) >= 500 && this.alerts) {
+      const name = exception instanceof Error ? exception.name : 'NonError';
+      // Route + error class only: no query string, body or user data in the alert.
+      const route = request.url.split('?')[0];
+      void this.alerts.send({
+        severity: 'critical',
+        title: 'API 5xx error',
+        detail: `${statusCode} ${request.method} ${route} (${name})`,
+        dedupKey: `${request.method} ${route} ${name}`,
+      });
     }
 
     const body: ErrorResponseBody = {

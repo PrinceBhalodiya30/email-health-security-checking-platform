@@ -112,6 +112,29 @@ export class EnvironmentVariables {
   @IsOptional()
   CAPTCHA_ENABLED: boolean = false;
 
+  /** Slack/Teams/Discord-compatible incoming webhook for critical operational alerts. */
+  @IsString()
+  @IsOptional()
+  ALERT_WEBHOOK_URL: string = '';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  ALERT_COOLDOWN_SECONDS: number = 900;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  /** Alert when this many jobs failed within the last hour (one queue). */
+  ALERT_FAILED_JOBS_THRESHOLD: number = 5;
+
+  /** Shared secret the uptime monitor sends as `x-health-token` to read /api/health/deep. */
+  @IsString()
+  @IsOptional()
+  HEALTH_CHECK_TOKEN: string = '';
+
   @IsString()
   @IsOptional()
   CAPTCHA_PROVIDER: string = '';

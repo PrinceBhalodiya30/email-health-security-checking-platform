@@ -54,6 +54,15 @@ function formatUptime(seconds: number | null): string {
 }
 
 /** Worker heartbeat, schedulers, Redis and email provider status. */
+function formatEvery(ms: number | null): string {
+  if (!ms) return '—';
+  const sec = Math.round(ms / 1000);
+  if (sec % 86400 === 0) return `Every ${sec / 86400} d`;
+  if (sec % 3600 === 0) return `Every ${sec / 3600} h`;
+  if (sec % 60 === 0) return `Every ${sec / 60} min`;
+  return `Every ${sec} s`;
+}
+
 export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boolean }>) {
   const healthQuery = useQuery({
     queryKey: ['admin-system-health'],
@@ -164,21 +173,32 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
         {h.schedulers.length === 0 ? (
           <p className="text-[13px] text-on-surface-muted">No recurring schedulers registered.</p>
         ) : (
-          <ul className="divide-y divide-outline-subtle text-[12px]">
-            {h.schedulers.map((s) => (
-              <li key={`${s.queueName}-${s.id}`} className="flex flex-wrap justify-between gap-2 py-2">
-                <span className="font-mono text-on-surface">
-                  {s.queueName} / {s.name}
-                </span>
-                <span className="text-on-surface-muted">
-                  {s.pattern ?? (s.everyMs ? `every ${Math.round(s.everyMs / 1000)}s` : '—')}
-                </span>
-                <span className="text-on-surface-muted">
-                  next {s.nextRunAt ? new Date(s.nextRunAt).toLocaleString() : 'unknown'}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <div className="overflow-x-auto">
+            <table className="responsive-table w-full table-fixed text-left text-[13px]">
+              <thead className="border-b border-outline-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
+                <tr>
+                  <th className="w-[18%] px-3 py-2">Queue</th>
+                  <th className="w-[36%] px-3 py-2">Job</th>
+                  <th className="w-[16%] px-3 py-2">Runs</th>
+                  <th className="w-[30%] px-3 py-2">Next run</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-subtle">
+                {h.schedulers.map((s) => (
+                  <tr key={`${s.queueName}-${s.id}`} className="hover:bg-surface-subtle/60">
+                    <td className="px-3 py-2.5 font-medium text-on-surface">{s.queueName}</td>
+                    <td className="px-3 py-2.5 font-mono text-[12px] text-on-surface">{s.name}</td>
+                    <td className="px-3 py-2.5 text-on-surface-muted" data-short>
+                      {s.pattern ?? formatEvery(s.everyMs)}
+                    </td>
+                    <td className="px-3 py-2.5 text-on-surface-muted">
+                      {s.nextRunAt ? new Date(s.nextRunAt).toLocaleString() : 'unknown'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
     </div>

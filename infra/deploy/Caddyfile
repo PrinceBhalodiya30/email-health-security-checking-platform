@@ -1,0 +1,23 @@
+# Caddy obtains and RENEWS Let's Encrypt certificates automatically (ACME HTTP-01/TLS-ALPN-01),
+# redirects HTTP -> HTTPS and sets HSTS. Requirements: DNS A/AAAA records for both hostnames
+# point at this server, and ports 80 and 443 are reachable from the internet.
+# Replace the example hostnames before use (APP_HOST serves the Next.js app and /api).
+{
+	email {$ACME_EMAIL}
+}
+
+{$APP_HOST} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=15552000"
+		-Server
+	}
+	# Backend API (NestJS, API_PORT). Keep the /api prefix: the app serves routes under /api.
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	# Frontend (Next.js, `next start -p 3001`).
+	handle {
+		reverse_proxy 127.0.0.1:3001
+	}
+}

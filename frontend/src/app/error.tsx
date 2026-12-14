@@ -2,14 +2,21 @@
 
 import { AlertTriangle } from 'lucide-react';
 import Link from 'next/link';
+import { useEffect } from 'react';
+import { reportClientError } from '@/lib/monitoring/report-client-error';
 import { Button, getButtonClassName } from '@/components/ui/button';
 
 export default function GlobalError({
+  error,
   reset,
 }: Readonly<{
   error: Error & { digest?: string };
   reset: () => void;
 }>) {
+  useEffect(() => {
+    reportClientError(error, 'render');
+  }, [error]);
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface-subtle px-4 py-16 text-on-surface sm:px-8">
       <div className="mx-auto max-w-lg rounded-xl border border-outline-subtle bg-surface p-8 text-center shadow-sm">

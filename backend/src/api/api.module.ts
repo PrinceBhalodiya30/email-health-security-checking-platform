@@ -7,6 +7,7 @@ import { HealthModule } from '../health/health.module';
 import { DatabaseModule } from '../infrastructure/database/database.module';
 import { DnsModule } from '../infrastructure/dns/dns.module';
 import { EmailModule } from '../infrastructure/email/email.module';
+import { OperationalAlertModule } from '../infrastructure/monitoring/monitoring-infra.module';
 import { QueueModule } from '../infrastructure/queue/queue.module';
 import { RateLimitModule } from '../infrastructure/rate-limit/rate-limit.module';
 import { RedisModule } from '../infrastructure/redis/redis.module';
@@ -36,6 +37,7 @@ import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
     }),
     DatabaseModule,
     RedisModule,
+    OperationalAlertModule,
     QueueModule,
     EmailModule,
     DnsModule,

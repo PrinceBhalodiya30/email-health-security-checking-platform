@@ -42,7 +42,9 @@ describe('AllExceptionsFilter', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('maps P2002 on domains to a domain-specific 409 without leaking constraints', () => {
-    const { status, body } = run(prismaError('P2002', { modelName: 'domains' }));
+    const { status, body } = run(
+      prismaError('P2002', { modelName: 'domains' }),
+    );
     expect(status).toBe(409);
     expect(body.message).toMatch(/domain is already registered/i);
     expect(JSON.stringify(body)).not.toMatch(/domains_verified_name_key|name`/);

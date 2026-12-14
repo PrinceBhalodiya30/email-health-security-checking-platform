@@ -30,6 +30,8 @@ export interface FailedJobSummary {
   failedReason: string;
   attemptsMade: number;
   timestamp: number;
+  /** Epoch ms when the job finally failed (BullMQ finishedOn); null when unknown. */
+  failedAt?: number | null;
 }
 
 export interface JobSchedulerSummary {
@@ -141,6 +143,7 @@ export class QueueHealthService {
               failedReason: job.failedReason || 'Unknown error',
               attemptsMade: job.attemptsMade,
               timestamp: job.timestamp,
+              failedAt: job.finishedOn ?? null,
             })),
           };
         }),

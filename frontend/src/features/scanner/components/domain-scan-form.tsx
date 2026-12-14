@@ -5,6 +5,10 @@ import { AlertCircle, Globe, Loader2, Radar, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import {
+  getTurnstileSiteKey,
+  TurnstileWidget,
+} from '@/components/security/turnstile-widget';
 import { Button } from '@/components/ui/button';
 import { DomainChip } from '@/components/ui/chip';
 import { useCreatePublicScanMutation } from '@/features/scanner/hooks/use-public-scan';
@@ -25,6 +29,10 @@ export function DomainScanForm({
   const router = useRouter();
   const mutation = useCreatePublicScanMutation();
   const [isNavigating, setIsNavigating] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
+  // The API only demands a challenge after repeated requests from one IP.
+  const [captchaNeeded, setCaptchaNeeded] = useState(false);
 
   const {
     register,
@@ -38,11 +46,23 @@ export function DomainScanForm({
 
   const onSubmit = async (values: DomainScanFormValues) => {
     try {
-      const result = await mutation.mutateAsync({ domain: values.domain });
+      const result = await mutation.mutateAsync({
+        domain: values.domain,
+        ...(captchaToken ? { captchaToken } : {}),
+      });
       setIsNavigating(true);
       router.push(`/scans/${result.scanId}`);
-    } catch {
+    } catch (error) {
       setIsNavigating(false);
+      if (
+        error instanceof ApiError &&
+        /captcha/i.test(error.message) &&
+        getTurnstileSiteKey()
+      ) {
+        setCaptchaNeeded(true);
+      }
+      // Tokens are single-use; get a fresh one for any retry.
+      setCaptchaReset((n) => n + 1);
       // Error surfaced via mutation.error
     }
   };
@@ -89,7 +109,7 @@ export function DomainScanForm({
           <Button
             type="submit"
             size="lg"
-            disabled={isSubmitting}
+            disabled={isSubmitting || (captchaNeeded && !captchaToken)}
             className="w-full sm:w-auto"
           >
             {isSubmitting ? (
@@ -100,6 +120,15 @@ export function DomainScanForm({
             <span>{isSubmitting ? 'Starting scan...' : 'Scan Domain'}</span>
           </Button>
         </div>
+
+        {captchaNeeded && (
+          <div className="mt-3 flex justify-center">
+            <TurnstileWidget
+              onToken={setCaptchaToken}
+              resetSignal={captchaReset}
+            />
+          </div>
+        )}
 
         {errors.domain && (
           <p

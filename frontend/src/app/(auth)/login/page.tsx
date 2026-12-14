@@ -5,6 +5,10 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle2, Info, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  getTurnstileSiteKey,
+  TurnstileWidget,
+} from '@/components/security/turnstile-widget';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -50,6 +54,9 @@ function LoginContent() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
+  const captchaRequired = getTurnstileSiteKey().length > 0;
   const otpInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -191,7 +198,10 @@ function LoginContent() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: values.email }),
+        body: JSON.stringify({
+          email: values.email,
+          ...(captchaToken ? { captchaToken } : {}),
+        }),
       });
 
       const body = (await res.json().catch(() => ({}))) as {
@@ -212,6 +222,8 @@ function LoginContent() {
       );
     } finally {
       setIsSubmitting(false);
+      // Turnstile tokens are single-use; always request a fresh one.
+      setCaptchaReset((n) => n + 1);
     }
   };
 
@@ -379,7 +391,18 @@ function LoginContent() {
             )}
           </label>
 
-          <Button type="submit" disabled={isSubmitting} className="w-full">
+          {captchaRequired && (
+            <TurnstileWidget
+              onToken={setCaptchaToken}
+              resetSignal={captchaReset}
+            />
+          )}
+
+          <Button
+            type="submit"
+            disabled={isSubmitting || (captchaRequired && !captchaToken)}
+            className="w-full"
+          >
             {isSubmitting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

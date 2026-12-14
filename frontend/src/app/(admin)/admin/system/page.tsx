@@ -168,7 +168,15 @@ function AdminSystemContent() {
             </p>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-outline-subtle">
-              <table className="responsive-table w-full border-collapse text-left text-[12px]">
+              <table className="responsive-table w-full table-fixed border-collapse text-left text-[12px]">
+                <colgroup>
+                  <col className="w-[12%]" />
+                  <col className="w-[18%]" />
+                  <col className="w-[8%]" />
+                  <col />
+                  <col className="w-[130px]" />
+                  <col className="w-[90px]" />
+                </colgroup>
                 <thead>
                   <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
                     <th scope="col" className="px-4 py-2.5">
@@ -194,22 +202,38 @@ function AdminSystemContent() {
                 <tbody className="divide-y divide-outline-subtle">
                   {allFailedJobs.map((job, idx) => (
                     <tr key={job.id ?? `${job.name}-${idx}`}>
-                      <td className="px-4 py-2.5 font-mono text-on-surface-muted">
+                      <td className="px-4 py-3 align-top font-mono text-on-surface-muted">
                         {job.queueName ?? '—'}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-on-surface">
+                      <td className="px-4 py-3 align-top font-mono text-on-surface">
                         {job.name}
                       </td>
-                      <td className="px-4 py-2.5 font-mono tabular-nums text-on-surface">
+                      <td className="px-4 py-3 align-top font-mono tabular-nums text-on-surface">
                         {job.attemptsMade}
                       </td>
-                      <td className="px-4 py-2.5 text-error">
-                        {job.failedReason}
+                      <td className="px-4 py-3 align-top text-error">
+                        {/* Errors can be long multi-line stack text: collapse and clamp, full text on hover. */}
+                        <span
+                          className="line-clamp-3 break-words"
+                          title={job.failedReason}
+                        >
+                          {job.failedReason.replace(/\s+/g, ' ').trim()}
+                        </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-on-surface-muted">
-                        {new Date(job.timestamp).toLocaleString()}
+                      <td className="px-4 py-3 text-right align-top tabular-nums text-on-surface-muted">
+                        <time dateTime={new Date(job.timestamp).toISOString()}>
+                          <span className="block whitespace-nowrap">
+                            {new Date(job.timestamp).toLocaleDateString()}
+                          </span>
+                          <span className="block whitespace-nowrap">
+                            {new Date(job.timestamp).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </time>
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-4 py-3 text-right align-top">
                         {job.id && job.queueName && (
                           <Button
                             size="sm"
