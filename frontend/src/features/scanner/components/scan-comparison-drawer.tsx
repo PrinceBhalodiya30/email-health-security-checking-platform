@@ -344,33 +344,30 @@ export function ScanComparisonDrawer({
                   <button
                     type="button"
                     onClick={() => setActiveTab('resolved')}
-                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
-                      activeTab === 'resolved'
-                        ? 'bg-pass-container text-on-pass-container'
-                        : 'text-on-surface-muted hover:bg-surface-subtle'
-                    }`}
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${activeTab === 'resolved'
+                      ? 'bg-pass-container text-on-pass-container'
+                      : 'text-on-surface-muted hover:bg-surface-subtle'
+                      }`}
                   >
                     Resolved ({resolvedCount})
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab('added')}
-                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
-                      activeTab === 'added'
-                        ? 'bg-error-container text-on-error-container'
-                        : 'text-on-surface-muted hover:bg-surface-subtle'
-                    }`}
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${activeTab === 'added'
+                      ? 'bg-error-container text-on-error-container'
+                      : 'text-on-surface-muted hover:bg-surface-subtle'
+                      }`}
                   >
                     New Issues ({addedCount})
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab('unchanged')}
-                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
-                      activeTab === 'unchanged'
-                        ? 'bg-surface-muted text-on-surface'
-                        : 'text-on-surface-muted hover:bg-surface-subtle'
-                    }`}
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${activeTab === 'unchanged'
+                      ? 'bg-surface-muted text-on-surface'
+                      : 'text-on-surface-muted hover:bg-surface-subtle'
+                      }`}
                   >
                     Unchanged ({unchangedCount})
                   </button>
@@ -405,20 +402,19 @@ export function ScanComparisonDrawer({
                   Check-by-Check Matrix
                 </h3>
                 <div className="overflow-x-auto rounded-xl border border-outline-subtle">
-                  <table className="w-full min-w-[26rem] text-left text-caption">
-                    <caption className="sr-only">Check-by-check status in the baseline and target scans</caption>
-                    <thead className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <table className="w-full text-left text-caption">
+                    <thead className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase text-on-surface-muted">
                       <tr>
-                        <th scope="col" className="px-4 py-2.5">Check</th>
-                        <th scope="col" className="px-4 py-2.5">Baseline</th>
-                        <th scope="col" className="px-4 py-2.5">Target</th>
-                        <th scope="col" className="px-4 py-2.5 text-right">Change</th>
+                        <th className="px-4 py-2.5">Check</th>
+                        <th className="px-4 py-2.5">Baseline</th>
+                        <th className="px-4 py-2.5">Target</th>
+                        <th className="px-4 py-2.5 text-right">Change</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-subtle">
                       {data.checkMatrix.map((row) => (
                         <tr key={row.checkType}>
-                          <td className="break-words px-4 py-2.5 font-mono font-semibold text-on-surface">
+                          <td className="px-4 py-2.5 font-mono font-semibold text-on-surface">
                             {row.checkType}
                           </td>
                           <td className="px-4 py-2.5">

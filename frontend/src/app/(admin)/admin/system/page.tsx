@@ -13,7 +13,6 @@ import {
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { ClampText, DateCell } from '@/components/ui/table-cells';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { apiRequest } from '@/lib/api/client';
 import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
@@ -113,48 +112,58 @@ function AdminSystemContent() {
 
   const failedJobColumns: DataTableColumn<FailedJob>[] = [
     {
-      id: 'job',
-      header: 'Job',
-      primary: true,
-      className: 'break-all font-mono text-caption font-semibold text-on-surface',
-      cell: (job) => job.name,
-    },
-    {
       id: 'queue',
       header: 'Queue',
-      className: 'font-mono text-caption text-on-surface-muted',
-      cell: (job) => job.queueName,
+      className: 'align-top font-mono text-caption text-on-surface-muted',
+      cell: (job) => job.queueName ?? '—',
+    },
+    {
+      id: 'job',
+      header: 'Job',
+      className: 'align-top font-mono text-caption text-on-surface',
+      cell: (job) => job.name,
     },
     {
       id: 'attempts',
       header: 'Attempts',
-      align: 'right',
-      className: 'font-mono text-caption tabular-nums text-on-surface',
+      className: 'align-top font-mono text-caption tabular-nums text-on-surface',
       cell: (job) => job.attemptsMade,
     },
     {
       id: 'reason',
       header: 'Reason',
-      block: true,
-      className: 'min-w-[12rem] text-caption text-error',
+      className: 'align-top text-caption text-error',
       cell: (job) => (
         // Errors can be long multi-line stack text: collapse and clamp, full text on hover.
-        <ClampText lines={3} title={job.failedReason}>
+        <span className="line-clamp-3 break-words" title={job.failedReason}>
           {job.failedReason.replace(/\s+/g, ' ').trim()}
-        </ClampText>
+        </span>
       ),
     },
     {
       id: 'time',
       header: 'Time',
       align: 'right',
-      cell: (job) => <DateCell value={new Date(job.timestamp)} />,
+      className: 'align-top text-caption tabular-nums text-on-surface-muted',
+      cell: (job) => (
+        <time dateTime={new Date(job.timestamp).toISOString()}>
+          <span className="block whitespace-nowrap">
+            {new Date(job.timestamp).toLocaleDateString()}
+          </span>
+          <span className="block whitespace-nowrap">
+            {new Date(job.timestamp).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+        </time>
+      ),
     },
     {
       id: 'action',
       header: 'Action',
       align: 'right',
-      emptyText: null,
+      className: 'align-top',
       cell: (job) =>
         job.id && job.queueName ? (
           <Button
@@ -283,11 +292,10 @@ function AdminSystemContent() {
         <div className="flex flex-wrap items-center gap-2.5">
           {healthQuery.data && (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-semibold ${
-                healthQuery.data.redisConnected
-                  ? 'bg-pass-container text-on-pass-container'
-                  : 'bg-error-container text-on-error-container'
-              }`}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-semibold ${healthQuery.data.redisConnected
+                ? 'bg-pass-container text-on-pass-container'
+                : 'bg-error-container text-on-error-container'
+                }`}
             >
               {healthQuery.data.redisConnected ? (
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />

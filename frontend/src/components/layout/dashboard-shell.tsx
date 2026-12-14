@@ -177,7 +177,7 @@ export function DashboardShell({
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-screen flex-col bg-surface-subtle lg:flex-row">
       <a href="#main-content" className="skip-link">Skip to main content</a>
       {isAuthenticated && (
         <DashboardSidebar
@@ -190,7 +190,7 @@ export function DashboardShell({
         />
       )}
 
-      <main id="main-content" tabIndex={-1} className="flex-1 outline-none lg:h-full lg:overflow-y-auto">
+      <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
         {isAuthenticated && (
           <header className="sticky top-0 z-20 hidden items-center justify-between gap-3 border-b border-outline bg-surface px-4 py-2.5 sm:px-8 lg:flex">
             <WorkspaceSwitcher />

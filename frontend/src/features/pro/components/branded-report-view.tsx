@@ -126,7 +126,7 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
             <section className="mt-6">
               <h2 className="text-h3 font-semibold">Score history</h2>
               <div className="mt-2 overflow-x-auto rounded-lg border border-outline-subtle">
-                <table className="w-full min-w-[18rem] border-collapse text-left text-body-sm">
+                <table className="w-full border-collapse text-left text-body-sm">
                   <caption className="sr-only">Domain score history</caption>
                   <thead>
                     <tr className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
@@ -134,20 +134,9 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
                       <th scope="col" className="px-4 py-2.5 text-right">Score</th>
                       <th scope="col" className="px-4 py-2.5 text-right">Grade</th>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-subtle">
-                    {[...history].reverse().map((h) => (
-                      <tr key={`${h.scannedAt}-${h.score}`}>
-                        <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">
-                          {h.scannedAt ? new Date(h.scannedAt).toLocaleDateString() : '—'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.score ?? '—'}</td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold">{h.grade ?? '—'}</td>
-                      </tr>
-                    ))}
+                  ))}
                   </tbody>
                 </table>
-              </div>
             </section>
           )}
         </>

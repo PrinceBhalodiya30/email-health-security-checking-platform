@@ -130,7 +130,7 @@ export function AdminShell({
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-subtle lg:h-screen lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-screen flex-col bg-surface-subtle lg:flex-row">
       <a href="#main-content" className="skip-link">Skip to main content</a>
 
       <CommandPalette groups={ADMIN_NAV_GROUPS} />
@@ -139,7 +139,7 @@ export function AdminShell({
         <NavList groups={ADMIN_NAV_GROUPS} ariaLabel="Platform admin navigation (mobile)" onNavigate={() => setMobileOpen(false)} />
       </Dialog>
 
-      <aside className="hidden w-64 shrink-0 flex-col gap-5 border-r border-outline-subtle bg-surface p-5 lg:flex lg:h-full lg:overflow-y-auto">
+      <aside className="hidden w-64 shrink-0 flex-col gap-5 border-r border-outline-subtle bg-surface p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
         <div className="flex flex-col gap-2 px-1">
           <AdminBrand />
           <span className="inline-flex self-start rounded bg-on-surface px-2.5 py-0.5 text-caption font-semibold uppercase tracking-wide text-surface">
@@ -150,7 +150,7 @@ export function AdminShell({
       </aside>
 
       {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-outline-subtle bg-surface/95 px-3 backdrop-blur sm:px-8 lg:h-16 lg:gap-4">
           <button
             type="button"
@@ -182,7 +182,7 @@ export function AdminShell({
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="flex-1 p-4 outline-none sm:p-8 lg:overflow-y-auto">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 outline-none sm:p-8">
           <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
             <CurrentUserContext.Provider value={user}>
               {children}
