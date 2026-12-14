@@ -25,6 +25,16 @@ export interface DataTableColumn<Row> {
   /** Value for client-side sorting. Omit when sorting happens on the server (use `onSortChange`). */
   sortValue?: (row: Row) => string | number | null;
   className?: string;
+  /** Card layout (small screens): this column becomes the card title, shown without a label. */
+  primary?: boolean;
+  /** Card layout: long text goes under its label, left-aligned, instead of beside it. */
+  block?: boolean;
+  /** Text shown when the cell renders nothing. `null` leaves it blank and hides it in card layout (use for action columns). Default "—". */
+  emptyText?: string | null;
+}
+
+function isEmptyContent(value: ReactNode): boolean {
+  return value === null || value === undefined || value === false || value === '';
 }
 
 function compare(a: string | number | null, b: string | number | null): number {
@@ -38,7 +48,7 @@ function compare(a: string | number | null, b: string | number | null): number {
 /**
  * Shared table: consistent header, `aria-sort`, sortable headings, loading / error / empty rows,
  * optional expandable detail row, and the stacked-card layout on small screens
- * (the `responsive-table` class is picked up by TableLabeler).
+ * (the `responsive-table` class and each cell's `data-label` drive the card CSS in globals.css).
  *
  * Sorting is controlled when `onSortChange` is given (server-side sorting: pass already-sorted
  * rows). Otherwise rows are sorted in the browser using each column's `sortValue`. Pagination,
@@ -113,7 +123,7 @@ export function DataTable<Row>({
   const colSpan = columns.length;
   const messageRow = (content: ReactNode) => (
     <tr>
-      <td colSpan={colSpan} className="px-6 py-6">
+      <td colSpan={colSpan} className="px-4 py-6 sm:px-6">
         {content}
       </td>
     </tr>
@@ -145,24 +155,33 @@ export function DataTable<Row>({
       return (
         <Fragment key={key}>
           <tr className={cn('hover:bg-surface-subtle', rowClassName?.(row))}>
-            {columns.map((column, index) => (
-              <td
-                key={column.id}
-                className={cn(
-                  'px-4 py-3.5 align-middle',
-                  index === 0 && 'px-6',
-                  index === columns.length - 1 && 'xl:px-6',
-                  column.align === 'right' && 'text-right',
-                  column.className,
-                )}
-              >
-                {column.cell(row)}
-              </td>
-            ))}
+            {columns.map((column) => {
+              const content = column.cell(row);
+              const empty = isEmptyContent(content);
+              const emptyText = column.emptyText === undefined ? '—' : column.emptyText;
+              return (
+                <td
+                  key={column.id}
+                  data-label={column.header}
+                  data-primary={column.primary ? '' : undefined}
+                  data-block={column.block ? '' : undefined}
+                  data-empty={empty && emptyText === null ? '' : undefined}
+                  className={cn(
+                    'px-4 py-3.5 align-middle first:pl-6 last:pr-6',
+                    column.align === 'right' && 'text-right',
+                    column.className,
+                  )}
+                >
+                  <div className="dt-cell">
+                    {empty ? <span className="text-on-surface-muted">{emptyText}</span> : content}
+                  </div>
+                </td>
+              );
+            })}
           </tr>
           {renderExpanded && expandedRowId === key && (
             <tr id={`${key}-detail`} className="bg-surface-subtle">
-              <td colSpan={colSpan} className="px-6 py-3">
+              <td colSpan={colSpan} className="px-4 py-3 sm:px-6">
                 {renderExpanded(row)}
               </td>
             </tr>
@@ -178,7 +197,7 @@ export function DataTable<Row>({
         <caption className="sr-only">{caption}</caption>
         <thead className={cn(stickyHeader && 'sticky top-0 z-10')}>
           <tr className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
-            {columns.map((column, index) => {
+            {columns.map((column) => {
               const isSorted = activeSort?.id === column.id;
               const ariaSort = column.sortable
                 ? isSorted
@@ -193,7 +212,7 @@ export function DataTable<Row>({
                   key={column.id}
                   scope="col"
                   aria-sort={ariaSort}
-                  className={cn('px-4 py-3', index === 0 && 'px-6', column.align === 'right' && 'text-right', stickyHeader && 'bg-surface-subtle')}
+                  className={cn('px-4 py-3 first:pl-6 last:pr-6', column.align === 'right' && 'text-right', stickyHeader && 'bg-surface-subtle')}
                 >
                   {column.sortable ? (
                     <button

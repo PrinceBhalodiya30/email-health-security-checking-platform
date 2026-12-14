@@ -10,6 +10,7 @@ import { DataTable, type DataTableColumn, type SortState } from '@/components/ui
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { DateCell } from '@/components/ui/table-cells';
 import { AuthUser } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import { TypedConfirmDialog } from './typed-confirm-dialog';
@@ -226,9 +227,10 @@ export function AdminUsersManagement({
       id: 'email',
       header: 'Email',
       sortable: true,
+      primary: true,
       className: 'font-mono text-caption text-on-surface',
       cell: (u) => (
-        <>
+        <div>
           <div className="break-all">{u.email}</div>
           <span
             className={`mt-1 inline-flex rounded-full px-2 py-0.5 font-sans text-caption font-semibold uppercase ${
@@ -239,21 +241,21 @@ export function AdminUsersManagement({
           >
             {u.emailVerifiedAt ? 'Verified' : 'Unverified'}
           </span>
-        </>
+        </div>
       ),
     },
     {
       id: 'name',
       header: 'Name',
-      className: 'text-on-surface',
-      cell: (u) => u.name || '—',
+      className: 'break-words text-on-surface',
+      cell: (u) => u.name,
     },
     {
       id: 'role',
       header: 'Platform Role',
       sortable: true,
       cell: (u) => (
-        <>
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-caption font-semibold uppercase ${
               u.role === 'ADMIN'
@@ -264,11 +266,11 @@ export function AdminUsersManagement({
             {u.role}
           </span>
           {u.status === 'SUSPENDED' && (
-            <span className="ml-2 inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-caption font-semibold uppercase text-on-error-container">
+            <span className="inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-caption font-semibold uppercase text-on-error-container">
               Suspended
             </span>
           )}
-        </>
+        </div>
       ),
     },
     {
@@ -283,8 +285,7 @@ export function AdminUsersManagement({
       header: 'Last Login',
       sortable: true,
       align: 'right',
-      className: 'tabular-nums text-on-surface-muted',
-      cell: (u) => (u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'),
+      cell: (u) => <DateCell value={u.lastLoginAt} fallback="Never" />,
     },
     {
       id: 'detail',
@@ -703,7 +704,7 @@ export function AdminUsersManagement({
       </Card>
 
       {/* Users Table */}
-      <Card id="users-table" className="overflow-hidden p-0">
+      <Card id="users-table" className="overflow-hidden" padding="none">
         <DataTable
           caption="Platform users"
           columns={userColumns}

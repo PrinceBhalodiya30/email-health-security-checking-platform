@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { DateCell, ScoreCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
 
 type OverviewWindow = '24h' | '7d' | '30d' | 'all';
@@ -43,36 +44,11 @@ interface RecentAuditRow {
   createdAt: string;
 }
 
-function formatScanTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-}
-
-function ScanScore({ scan }: Readonly<{ scan: RecentScanRow }>) {
-  if (scan.scoreTotal === null) {
-    return <span className="text-on-surface-muted">—</span>;
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-body-sm font-semibold tabular-nums text-on-surface">
-      {scan.scoreTotal}
-      <span className="font-normal text-on-surface-muted">/100</span>
-      {scan.grade && (
-        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-caption font-bold">
-          {scan.grade}
-        </span>
-      )}
-    </span>
-  );
-}
-
 const recentScanColumns: DataTableColumn<RecentScanRow>[] = [
   {
     id: 'domain',
     header: 'Domain',
+    primary: true,
     className: 'break-all font-mono font-semibold text-on-surface',
     cell: (scan) => <span title={scan.domain}>{scan.domain}</span>,
   },
@@ -87,14 +63,13 @@ const recentScanColumns: DataTableColumn<RecentScanRow>[] = [
   {
     id: 'scanned',
     header: 'Scanned',
-    className: 'whitespace-nowrap tabular-nums text-on-surface-muted',
-    cell: (scan) => <time dateTime={scan.createdAt}>{formatScanTime(scan.createdAt)}</time>,
+    cell: (scan) => <DateCell value={scan.createdAt} />,
   },
   {
     id: 'score',
     header: 'Score',
     align: 'right',
-    cell: (scan) => <ScanScore scan={scan} />,
+    cell: (scan) => <ScoreCell score={scan.scoreTotal} grade={scan.grade} />,
   },
   {
     id: 'status',
@@ -108,21 +83,27 @@ const recentAuditColumns: DataTableColumn<RecentAuditRow>[] = [
   {
     id: 'action',
     header: 'Action',
+    primary: true,
     className: 'break-all font-mono text-caption font-semibold text-on-surface',
     cell: (event) => event.action,
   },
   {
     id: 'actor',
     header: 'Actor',
-    className: 'text-caption text-on-surface-muted',
-    cell: (event) => `${event.actorEmail ?? 'System'} · ${event.entityType}`,
+    className: 'break-all text-caption text-on-surface-subtle',
+    cell: (event) => event.actorEmail ?? 'System',
+  },
+  {
+    id: 'entity',
+    header: 'Entity',
+    className: 'font-mono text-caption text-on-surface-muted',
+    cell: (event) => event.entityType,
   },
   {
     id: 'time',
     header: 'Timestamp',
     align: 'right',
-    className: 'text-caption tabular-nums text-on-surface-muted',
-    cell: (event) => new Date(event.createdAt).toLocaleString(),
+    cell: (event) => <DateCell value={event.createdAt} />,
   },
 ];
 
@@ -141,7 +122,7 @@ function RecentScansCard({
   scans: RecentScanRow[];
 }>) {
   return (
-    <Card className="overflow-hidden p-0">
+    <Card className="overflow-hidden" padding="none">
       <div className="flex items-center justify-between gap-3 border-b border-outline-subtle px-4 py-3.5 sm:px-5">
         <h2 className="text-body font-semibold text-on-surface">
           Latest Domain Scans
@@ -177,7 +158,7 @@ function RecentAuditCard({
   events: RecentAuditRow[];
 }>) {
   return (
-    <Card className="p-0 overflow-hidden">
+    <Card className="overflow-hidden" padding="none">
       <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
         <h2 className="text-body font-semibold text-on-surface">
           Latest Audit Events

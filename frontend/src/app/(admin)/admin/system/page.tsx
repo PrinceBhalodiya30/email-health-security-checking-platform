@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ClampText, DateCell } from '@/components/ui/table-cells';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { apiRequest } from '@/lib/api/client';
 import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
@@ -112,58 +113,48 @@ function AdminSystemContent() {
 
   const failedJobColumns: DataTableColumn<FailedJob>[] = [
     {
-      id: 'queue',
-      header: 'Queue',
-      className: 'align-top font-mono text-caption text-on-surface-muted',
-      cell: (job) => job.queueName ?? '—',
-    },
-    {
       id: 'job',
       header: 'Job',
-      className: 'align-top font-mono text-caption text-on-surface',
+      primary: true,
+      className: 'break-all font-mono text-caption font-semibold text-on-surface',
       cell: (job) => job.name,
+    },
+    {
+      id: 'queue',
+      header: 'Queue',
+      className: 'font-mono text-caption text-on-surface-muted',
+      cell: (job) => job.queueName,
     },
     {
       id: 'attempts',
       header: 'Attempts',
-      className: 'align-top font-mono text-caption tabular-nums text-on-surface',
+      align: 'right',
+      className: 'font-mono text-caption tabular-nums text-on-surface',
       cell: (job) => job.attemptsMade,
     },
     {
       id: 'reason',
       header: 'Reason',
-      className: 'align-top text-caption text-error',
+      block: true,
+      className: 'min-w-[12rem] text-caption text-error',
       cell: (job) => (
         // Errors can be long multi-line stack text: collapse and clamp, full text on hover.
-        <span className="line-clamp-3 break-words" title={job.failedReason}>
+        <ClampText lines={3} title={job.failedReason}>
           {job.failedReason.replace(/\s+/g, ' ').trim()}
-        </span>
+        </ClampText>
       ),
     },
     {
       id: 'time',
       header: 'Time',
       align: 'right',
-      className: 'align-top text-caption tabular-nums text-on-surface-muted',
-      cell: (job) => (
-        <time dateTime={new Date(job.timestamp).toISOString()}>
-          <span className="block whitespace-nowrap">
-            {new Date(job.timestamp).toLocaleDateString()}
-          </span>
-          <span className="block whitespace-nowrap">
-            {new Date(job.timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          </span>
-        </time>
-      ),
+      cell: (job) => <DateCell value={new Date(job.timestamp)} />,
     },
     {
       id: 'action',
       header: 'Action',
       align: 'right',
-      className: 'align-top',
+      emptyText: null,
       cell: (job) =>
         job.id && job.queueName ? (
           <Button

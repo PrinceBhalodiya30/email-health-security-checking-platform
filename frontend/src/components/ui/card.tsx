@@ -5,18 +5,28 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   variant?: 'outlined' | 'elevated';
   /** Adds a hover border. Only use on cards that are clickable as a whole. */
   interactive?: boolean;
+  /**
+   * `none` removes all padding (for cards that hold a full-bleed table or list). Use this instead of
+   * a `p-0` class: tailwind-merge does not let `p-0` override the responsive `sm:p-6`.
+   */
+  padding?: 'default' | 'none';
 }
+
+/** A caller-supplied `p-*` class means "use my padding"; otherwise the responsive default would silently win at `sm`. */
+const HAS_OWN_PADDING = /(^|\s)p-\d/;
 
 export function Card({
   className,
   variant = 'outlined',
   interactive = false,
+  padding = 'default',
   ...props
 }: Readonly<CardProps>) {
   return (
     <div
       className={cn(
-        'rounded-xl border border-outline-subtle bg-surface p-4 sm:p-6',
+        'rounded-xl border border-outline-subtle bg-surface',
+        padding === 'default' && !HAS_OWN_PADDING.test(className ?? '') && 'p-4 sm:p-6',
         variant === 'elevated' && 'shadow-sm',
         interactive && 'transition-colors duration-150 hover:border-outline',
         className,

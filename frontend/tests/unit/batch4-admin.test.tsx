@@ -78,7 +78,8 @@ describe('AdminDomainsManagement', () => {
     expect(await table.findByText('shop.example.com')).toBeInTheDocument();
     expect(table.getByText(/2 failures/)).toBeInTheDocument();
 
-    fireEvent.click(table.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(table.getByRole('button', { name: 'Actions for shop.example.com' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove domain' }));
     fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'abuse report' } });
     fireEvent.change(screen.getByLabelText(/type the domain/i), {
       target: { value: 'shop.example.com' },

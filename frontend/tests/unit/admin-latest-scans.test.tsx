@@ -72,7 +72,7 @@ describe('Admin overview: Latest Domain Scans', () => {
     expect(rows).toHaveLength(3); // header + 2 scans
     expect(within(rows[1]).getByText('a-very-long-subdomain.example-shop-name.co.uk')).toBeTruthy();
     expect(within(rows[1]).getByText('84')).toBeTruthy();
-    expect(within(rows[1]).getByText('B')).toBeTruthy();
+    expect(within(rows[1]).getByText('(B)')).toBeTruthy();
   });
 
   it('gives long values a title so truncated text stays readable', async () => {

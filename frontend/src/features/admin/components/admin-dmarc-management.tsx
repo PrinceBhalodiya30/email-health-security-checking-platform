@@ -8,6 +8,8 @@ import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { ClampText, DateCell } from '@/components/ui/table-cells';
+import { StatusBadge } from '@/components/ui/badge';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { toRangeBound } from './admin-notifications-management';
@@ -165,23 +167,28 @@ export function AdminDmarcManagement() {
     {
       id: 'received',
       header: 'Received',
-      className: 'tabular-nums text-on-surface-muted',
-      cell: (row) => new Date(row.receivedAt).toLocaleString(),
+      cell: (row) => <DateCell value={row.receivedAt} />,
     },
-    { id: 'domain', header: 'Domain', className: 'font-mono', cell: (row) => row.domain.name },
-    { id: 'file', header: 'File', className: 'max-w-[200px] truncate', cell: (row) => row.fileName },
-    { id: 'size', header: 'Size', className: 'tabular-nums', cell: (row) => formatBytes(row.sizeBytes) },
-    { id: 'status', header: 'Status', className: 'font-semibold', cell: (row) => row.status },
+    { id: 'domain', header: 'Domain', primary: true, className: 'break-all font-mono font-semibold', cell: (row) => row.domain.name },
+    { id: 'file', header: 'File', className: 'min-w-[9rem] text-body-sm', cell: (row) => <ClampText>{row.fileName}</ClampText> },
+    { id: 'size', header: 'Size', align: 'right', className: 'whitespace-nowrap tabular-nums', cell: (row) => formatBytes(row.sizeBytes) },
+    { id: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
     {
       id: 'failure',
       header: 'Failure',
-      className: 'max-w-[190px] truncate text-error',
-      cell: (row) => `${row.errorCode ?? ''}${row.errorDetail ? ` — ${row.errorDetail}` : ''}`,
+      block: true,
+      emptyText: null,
+      className: 'min-w-[10rem] text-caption text-error',
+      cell: (row) => {
+        const text = `${row.errorCode ?? ''}${row.errorCode && row.errorDetail ? ' — ' : ''}${row.errorDetail ?? ''}`;
+        return text ? <ClampText>{text}</ClampText> : null;
+      },
     },
     {
       id: 'action',
       header: 'Action',
       align: 'right',
+      emptyText: null,
       cell: (row) =>
         row.retryable && (
           <Button
@@ -332,7 +339,7 @@ export function AdminDmarcManagement() {
         </p>
       )}
 
-      <Card className="p-0">
+      <Card className="overflow-hidden" padding="none">
         <DataTable
           caption="DMARC report imports"
           columns={importColumns}

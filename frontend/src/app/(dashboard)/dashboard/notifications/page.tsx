@@ -1,6 +1,7 @@
 "use client";
 
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { DateCell } from '@/components/ui/table-cells';
 import { Tabs } from '@/components/ui/tabs';
 import { EmptyState } from '@/components/ui/empty-state';
 import { BellOff } from 'lucide-react';
@@ -288,21 +289,24 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     {
       id: 'subject',
       header: 'Subject',
+      primary: true,
       className: 'text-on-surface',
       cell: (l) => (
-        <>
-          {l.subject}
-          {l.channel && <span className="ml-2 font-mono text-caption text-on-surface-muted">{l.channel}</span>}
-          {l.error && <p className="text-caption text-error">{l.error}</p>}
-        </>
+        <div>
+          <p className="break-words font-medium">
+            {l.subject}
+            {l.channel && <span className="ml-2 font-mono text-caption font-normal text-on-surface-muted">{l.channel}</span>}
+          </p>
+          {l.error && <p className="break-words text-caption font-normal text-error">{l.error}</p>}
+        </div>
       ),
     },
-    { id: 'status', header: 'Status', className: 'font-mono', cell: (l) => l.status },
+    { id: 'status', header: 'Status', cell: (l) => <StatusBadge status={l.status} /> },
     {
       id: 'time',
       header: 'Timestamp',
-      className: 'text-on-surface-muted',
-      cell: (l) => new Date(l.sentAt ?? l.createdAt).toLocaleString(),
+      align: 'right',
+      cell: (l) => <DateCell value={l.sentAt ?? l.createdAt} />,
     },
   ];
 
@@ -634,7 +638,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
           role="tabpanel"
           aria-labelledby="notifications-tab-logs"
         >
-          <Card className="p-0 overflow-hidden">
+          <Card className="overflow-hidden" padding="none">
             <DataTable
               caption="Email delivery history"
               columns={logColumns}

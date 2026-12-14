@@ -154,12 +154,14 @@ export function LookupReport({ analysis }: Readonly<{ analysis: LookupAnalysis }
         <p className="mt-1">{analysis.voidLookupCount} includes returned nothing (limit is 2 void lookups).</p>
       )}
       {analysis.breakdown.length > 0 && (
-        <table className="mt-3 w-full text-left text-caption">
+        <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[20rem] text-left text-caption">
+          <caption className="sr-only">SPF include breakdown</caption>
           <thead>
-            <tr className="text-on-surface-muted">
-              <th className="py-1 pr-3">Record</th>
-              <th className="py-1 pr-3">Depth</th>
-              <th className="py-1">Lookups it adds</th>
+            <tr className="border-b border-outline-subtle text-on-surface-muted">
+              <th scope="col" className="py-1.5 pr-3 font-semibold">Record</th>
+              <th scope="col" className="py-1.5 pr-3 font-semibold">Depth</th>
+              <th scope="col" className="py-1.5 font-semibold">Lookups it adds</th>
             </tr>
           </thead>
           <tbody>
@@ -174,6 +176,7 @@ export function LookupReport({ analysis }: Readonly<{ analysis: LookupAnalysis }
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

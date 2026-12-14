@@ -26,6 +26,7 @@ import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination, PaginatedResponse } from '@/components/ui/pagination';
+import { DateCell, RowMenu, ScoreCell, type RowMenuItem } from '@/components/ui/table-cells';
 import { useToast } from '@/components/ui/toast';
 import { ScanComparisonDrawer } from '@/features/scanner/components/scan-comparison-drawer';
 import { apiRequest } from '@/lib/api/client';
@@ -170,32 +171,6 @@ function ScanDomainCell({ scan }: Readonly<{ scan: ScanHistoryItem }>) {
   );
 }
 
-function ScanScore({ scan }: Readonly<{ scan: ScanHistoryItem }>) {
-  if (scan.scoreTotal === null) {
-    return <span className="text-on-surface-muted">—</span>;
-  }
-  return (
-    <span className="whitespace-nowrap font-mono font-semibold text-on-surface">
-      {scan.scoreTotal}/100{' '}
-      <span className="text-on-surface-muted">({scan.grade ?? '—'})</span>
-    </span>
-  );
-}
-
-function ScanDate({ value }: Readonly<{ value: string }>) {
-  const date = new Date(value);
-  return (
-    <time dateTime={value} className="block text-on-surface-muted">
-      <span className="block whitespace-nowrap">
-        {date.toLocaleDateString()}
-      </span>
-      <span className="block whitespace-nowrap text-caption">
-        {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-      </span>
-    </time>
-  );
-}
-
 function ScanActions({
   scan,
   matchedDomain,
@@ -214,19 +189,28 @@ function ScanActions({
     | 'onDeleteScan'
   >
 >) {
+  const canDelete = scan.canDelete !== false && scan.source !== 'MONITOR';
+  const menuItems: RowMenuItem[] = [
+    ...(matchedDomain
+      ? [{
+          label: 'Link to domain',
+          icon: <Link2 className="h-3.5 w-3.5" aria-hidden="true" />,
+          disabled: isLinking,
+          onSelect: () => onLinkDomain(scan.scanId, matchedDomain.id),
+        }]
+      : []),
+    ...(canDelete
+      ? [{
+          label: 'Delete scan',
+          icon: <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />,
+          danger: true,
+          disabled: isDeleting,
+          onSelect: () => onDeleteScan(scan.scanId, scan.domain),
+        }]
+      : []),
+  ];
   return (
     <>
-      {matchedDomain && (
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={isLinking}
-          onClick={() => onLinkDomain(scan.scanId, matchedDomain.id)}
-        >
-          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Link Domain</span>
-        </Button>
-      )}
       <Link
         href={`/dashboard/scans/${scan.scanId}`}
         className={getButtonClassName('secondary', 'sm')}
@@ -241,19 +225,7 @@ function ScanActions({
         <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
         <span>Fix Wizard</span>
       </Link>
-      {scan.canDelete !== false && scan.source !== 'MONITOR' && (
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={isDeleting}
-          aria-label={`Delete scan for ${scan.domain}`}
-          onClick={() => onDeleteScan(scan.scanId, scan.domain)}
-          className="text-error hover:bg-error-container hover:text-on-error-container"
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Delete</span>
-        </Button>
-      )}
+      <RowMenu label={`More actions for ${scan.domain}`} items={menuItems} />
     </>
   );
 }
@@ -276,7 +248,7 @@ function ScanSelectBox({
       disabled={selectionDisabled}
       aria-label={`Select scan for ${scan.domain} to compare`}
       onChange={() => onToggleSelect(scan)}
-      className="h-4 w-4 shrink-0 cursor-pointer rounded border-outline accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+      className="h-5 w-5 shrink-0 cursor-pointer rounded border-outline accent-primary disabled:cursor-not-allowed disabled:opacity-40"
     />
   );
 }
@@ -448,20 +420,15 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
         );
       },
     },
-    { id: 'domain', header: 'Domain', cell: (scan) => <ScanDomainCell scan={scan} /> },
-    { id: 'score', header: 'Score / Grade', cell: (scan) => <ScanScore scan={scan} /> },
-    {
-      id: 'status',
-      header: 'Status',
-      cell: (scan) => (
-        <StatusBadge status={scan.status} className="whitespace-normal leading-snug sm:whitespace-normal" />
-      ),
-    },
-    { id: 'date', header: 'Date', cell: (scan) => <ScanDate value={scan.createdAt} /> },
+    { id: 'domain', header: 'Domain', primary: true, className: 'min-w-[10rem]', cell: (scan) => <ScanDomainCell scan={scan} /> },
+    { id: 'score', header: 'Score / Grade', cell: (scan) => <ScoreCell score={scan.scoreTotal} grade={scan.grade} /> },
+    { id: 'status', header: 'Status', cell: (scan) => <StatusBadge status={scan.status} /> },
+    { id: 'date', header: 'Date', align: 'right', cell: (scan) => <DateCell value={scan.createdAt} /> },
     {
       id: 'actions',
       header: 'Actions',
       align: 'right',
+      emptyText: null,
       cell: (scan) => (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <ScanActions
@@ -505,7 +472,7 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
         </output>
       )}
 
-      <Card className="p-0 overflow-hidden">
+      <Card className="overflow-hidden" padding="none">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle px-5 py-4">
           <h2 className="text-h3 font-semibold text-on-surface">
             Saved Scan History

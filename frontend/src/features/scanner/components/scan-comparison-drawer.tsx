@@ -405,19 +405,20 @@ export function ScanComparisonDrawer({
                   Check-by-Check Matrix
                 </h3>
                 <div className="overflow-x-auto rounded-xl border border-outline-subtle">
-                  <table className="w-full text-left text-caption">
-                    <thead className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase text-on-surface-muted">
+                  <table className="w-full min-w-[26rem] text-left text-caption">
+                    <caption className="sr-only">Check-by-check status in the baseline and target scans</caption>
+                    <thead className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                       <tr>
-                        <th className="px-4 py-2.5">Check</th>
-                        <th className="px-4 py-2.5">Baseline</th>
-                        <th className="px-4 py-2.5">Target</th>
-                        <th className="px-4 py-2.5 text-right">Change</th>
+                        <th scope="col" className="px-4 py-2.5">Check</th>
+                        <th scope="col" className="px-4 py-2.5">Baseline</th>
+                        <th scope="col" className="px-4 py-2.5">Target</th>
+                        <th scope="col" className="px-4 py-2.5 text-right">Change</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-subtle">
                       {data.checkMatrix.map((row) => (
                         <tr key={row.checkType}>
-                          <td className="px-4 py-2.5 font-mono font-semibold text-on-surface">
+                          <td className="break-words px-4 py-2.5 font-mono font-semibold text-on-surface">
                             {row.checkType}
                           </td>
                           <td className="px-4 py-2.5">

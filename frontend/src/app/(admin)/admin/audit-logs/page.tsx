@@ -8,6 +8,7 @@ import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { DateCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
 import { Input, Select } from '@/components/ui/field';
 
@@ -78,6 +79,7 @@ function AuditLogsContent() {
     {
       id: 'action',
       header: 'Action',
+      primary: true,
       cell: (a) => (
         <span
           title={a.action}
@@ -92,29 +94,29 @@ function AuditLogsContent() {
       header: 'Entity',
       className: 'font-mono text-caption text-on-surface-subtle',
       cell: (a) => (
-        <>
-          <span>{a.entityType}</span>
+        <span title={a.entityId ? `${a.entityType} ${a.entityId}` : a.entityType}>
+          {a.entityType}
           {a.entityId && <span className="ml-1.5 text-on-surface-muted">({a.entityId.slice(0, 8)})</span>}
-        </>
+        </span>
       ),
     },
     {
       id: 'actor',
       header: 'Actor Email',
-      className: 'font-mono text-caption text-on-surface',
+      className: 'break-all text-caption text-on-surface',
       cell: (a) => a.actorEmail ?? 'System',
     },
     {
       id: 'time',
       header: 'Timestamp',
       align: 'right',
-      className: 'tabular-nums text-on-surface-muted',
-      cell: (a) => new Date(a.createdAt).toLocaleString(),
+      cell: (a) => <DateCell value={a.createdAt} />,
     },
     {
       id: 'diff',
       header: 'Diff',
       align: 'right',
+      emptyText: null,
       cell: (a) => {
         const hasDiff = a.before !== null || a.after !== null;
         if (!hasDiff) return <span className="text-caption text-on-surface-muted">—</span>;
@@ -217,7 +219,7 @@ function AuditLogsContent() {
       </Card>
 
       {/* Security Audit Table */}
-      <Card className="overflow-hidden p-0">
+      <Card className="overflow-hidden" padding="none">
         <DataTable
           caption="Platform audit events"
           columns={auditColumns}

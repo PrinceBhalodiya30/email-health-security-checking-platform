@@ -8,6 +8,8 @@ import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { ClampText, DateCell } from '@/components/ui/table-cells';
+import { StatusBadge } from '@/components/ui/badge';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { Input, Select } from '@/components/ui/field';
@@ -108,18 +110,31 @@ export function AdminNotificationsManagement() {
     {
       id: 'created',
       header: 'Created',
-      className: 'tabular-nums text-on-surface-muted',
-      cell: (row) => new Date(row.createdAt).toLocaleString(),
+      cell: (row) => <DateCell value={row.createdAt} />,
     },
-    { id: 'channel', header: 'Channel', className: 'font-mono', cell: (row) => row.channel },
-    { id: 'subject', header: 'Subject', className: 'max-w-[190px] truncate text-on-surface', cell: (row) => row.subject },
-    { id: 'recipient', header: 'Recipient', className: 'text-on-surface-subtle', cell: (row) => row.recipient ?? '—' },
-    { id: 'status', header: 'Status', className: 'font-semibold', cell: (row) => row.status },
-    { id: 'error', header: 'Error', className: 'max-w-[150px] truncate text-error', cell: (row) => row.error ?? '' },
+    { id: 'channel', header: 'Channel', className: 'font-mono text-caption', cell: (row) => row.channel },
+    {
+      id: 'subject',
+      header: 'Subject',
+      primary: true,
+      className: 'min-w-[10rem] text-on-surface',
+      cell: (row) => <ClampText>{row.subject}</ClampText>,
+    },
+    { id: 'recipient', header: 'Recipient', className: 'break-all text-on-surface-subtle', cell: (row) => row.recipient },
+    { id: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+    {
+      id: 'error',
+      header: 'Error',
+      block: true,
+      emptyText: null,
+      className: 'min-w-[9rem] text-caption text-error',
+      cell: (row) => (row.error ? <ClampText>{row.error}</ClampText> : null),
+    },
     {
       id: 'action',
       header: 'Action',
       align: 'right',
+      emptyText: null,
       cell: (row) =>
         row.retryable && (
           <Button
@@ -234,7 +249,7 @@ export function AdminNotificationsManagement() {
           {message.text}
         </p>
       )}
-      <Card className="p-0">
+      <Card className="overflow-hidden" padding="none">
         <DataTable
           caption="Notification deliveries"
           columns={logColumns}

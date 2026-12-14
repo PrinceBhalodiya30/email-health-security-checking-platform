@@ -6,7 +6,6 @@ import { ReactNode, useEffect, useState } from 'react';
 import { ToastProvider } from '@/components/ui/toast';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { ClientErrorReporter } from '@/components/monitoring/client-error-reporter';
-import { TableLabeler } from '@/components/ui/table-labeler';
 
 function NavigationProgressBar() {
   const pathname = usePathname();
@@ -93,7 +92,6 @@ export function Providers({ children }: Readonly<{ children: ReactNode }>) {
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <NavigationProgressBar />
-          <TableLabeler />
           <ClientErrorReporter />
           {children}
         </ToastProvider>

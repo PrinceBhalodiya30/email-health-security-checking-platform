@@ -35,6 +35,7 @@ import { Button, getButtonClassName } from '@/components/ui/button';
 import { Alert } from '@/components/ui/alert';
 import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { DateCell, ScoreCell } from '@/components/ui/table-cells';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { PaginatedResponse } from '@/components/ui/pagination';
@@ -132,7 +133,7 @@ function DashboardKpiCards({
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getMetricValue(domainIsLoading, domainHasError, domainCount ?? null)}
         </p>
-        <p className="mt-1 text-caption text-on-surface-subtle">
+        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
           {domainHasError
             ? 'Unable to load domains'
             : `${verifiedDomainCount} DNS-verified`}
@@ -145,10 +146,10 @@ function DashboardKpiCards({
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getAverageScoreValue(domainIsLoading, averageScore)}
         </p>
-        <p className="mt-1 text-caption text-on-surface-subtle">
+        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
           {domainHasError
             ? 'Unable to load domain scores'
-            : `Across ${scoredScanCount} scored domain${scoredScanCount === 1 ? '' : 's'} (current scores)`}
+            : `Across ${scoredScanCount} scored domain${scoredScanCount === 1 ? '' : 's'}`}
         </p>
       </Card>
       <Card>
@@ -158,7 +159,7 @@ function DashboardKpiCards({
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getMetricValue(scansIsLoading, scansHaveError, scanCount ?? null)}
         </p>
-        <p className="mt-1 text-caption text-on-surface-subtle">
+        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
           {scansHaveError
             ? 'Unable to load scan count'
             : 'Saved to your account'}
@@ -171,7 +172,7 @@ function DashboardKpiCards({
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getMetricValue(alertsIsLoading, alertsHaveError, alertCount ?? null)}
         </p>
-        <p className="mt-1 text-caption text-on-surface-subtle">
+        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
           {alertsHaveError
             ? 'Unable to load alerts'
             : 'From continuous monitoring'}
@@ -244,29 +245,26 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     {
       id: 'domain',
       header: 'Domain',
-      className: 'font-mono font-semibold text-on-surface',
+      primary: true,
+      className: 'break-all font-mono font-semibold text-on-surface',
       cell: (dom) => dom.name,
     },
     {
       id: 'verification',
       header: 'Verification',
       cell: (dom) => (
-        <>
+        <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />
-          <span className="ml-2 text-caption text-on-surface-subtle">
+          <span className="text-caption text-on-surface-subtle">
             {dom.isVerified ? 'Verified' : 'Not verified'}
           </span>
-        </>
+        </div>
       ),
     },
     {
       id: 'score',
       header: 'Score / Grade',
-      className: 'font-mono text-caption tabular-nums',
-      cell: (dom) =>
-        dom.currentScore !== null
-          ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
-          : '—',
+      cell: (dom) => <ScoreCell score={dom.currentScore} grade={dom.currentGrade} />,
     },
     {
       id: 'trend',
@@ -295,34 +293,27 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     {
       id: 'domain',
       header: 'Domain',
-      className: 'font-mono font-semibold text-on-surface',
+      primary: true,
+      className: 'break-all font-mono font-semibold text-on-surface',
       cell: (scan) => scan.domain,
     },
     {
       id: 'score',
       header: 'Score / Grade',
-      cell: (scan) =>
-        scan.scoreTotal !== null ? (
-          <span className="font-mono font-semibold">
-            {scan.scoreTotal}/100 ({scan.grade ?? '—'})
-          </span>
-        ) : (
-          <span className="text-on-surface-muted">—</span>
-        ),
+      cell: (scan) => <ScoreCell score={scan.scoreTotal} grade={scan.grade} />,
     },
     { id: 'status', header: 'Status', cell: (scan) => <StatusBadge status={scan.status} /> },
     {
       id: 'date',
       header: 'Date',
-      className: 'text-on-surface-muted',
-      cell: (scan) => new Date(scan.createdAt).toLocaleString(),
+      cell: (scan) => <DateCell value={scan.createdAt} />,
     },
     {
       id: 'actions',
       header: 'Actions',
       align: 'right',
       cell: (scan) => (
-        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Link
             href={`/dashboard/scans/${scan.scanId}`}
             className={getButtonClassName('secondary', 'sm')}
@@ -344,7 +335,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
         <PageHeader
           title="Workspace overview"
           description="Your domains' email security posture, urgent fixes and recent scans."
@@ -375,7 +366,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                     if (quickScanErr) setQuickScanErr(null);
                   }}
                   placeholder="Scan a domain (e.g. mystore.com)"
-                  className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-body-sm text-on-surface focus:border-primary focus:outline-none sm:w-60"
+                  className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-body-sm text-on-surface focus:border-primary focus:outline-none sm:w-72 xl:w-80"
                 />
                 <Button
                   type="submit"
@@ -501,8 +492,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
             ) : aggregate.length >= 2 ? (
               <ScoreSparkline
                 scores={aggregate}
-                width={220}
-                height={64}
+                fluid
+                height={96}
                 label="Average score trend"
               />
             ) : (
@@ -515,7 +506,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       </div>
 
       {/* Domain list with search / sort / filter */}
-      <Card className="p-0 overflow-hidden">
+      <Card className="overflow-hidden" padding="none">
         <div className="space-y-3 border-b border-outline-subtle px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-h3 font-semibold text-on-surface">
@@ -578,7 +569,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       </Card>
 
       {/* Recent Scans Preview */}
-      <Card className="p-0 overflow-hidden">
+      <Card className="overflow-hidden" padding="none">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle px-5 py-4">
           <div>
             <h2 className="text-h3 font-semibold text-on-surface">

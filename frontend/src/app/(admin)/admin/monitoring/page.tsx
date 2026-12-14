@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { DateCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
 import { Input } from '@/components/ui/field';
 
@@ -52,17 +53,32 @@ interface MonitoringResponse {
 
 type MonitorRow = MonitoringResponse['items'][number];
 
+/** Monitoring on/off. This is a configuration state, not a security check result, so it must not use PASS/FAIL styling. */
+function MonitorActiveBadge({ active }: Readonly<{ active: boolean }>) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-caption font-semibold uppercase tracking-[0.3px] ${
+        active ? 'bg-primary-container text-on-primary-container' : 'bg-surface-muted text-on-surface-muted'
+      }`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-primary' : 'bg-on-surface-muted'}`} aria-hidden="true" />
+      {active ? 'Active' : 'Inactive'}
+    </span>
+  );
+}
+
 const monitorColumns: DataTableColumn<MonitorRow>[] = [
   {
     id: 'domain',
     header: 'Domain',
+    primary: true,
     cell: (m) => (
-      <>
+      <div>
         <p className="break-all font-mono font-semibold text-on-surface">{m.domain}</p>
-        <p className="text-caption text-on-surface-muted">
+        <p className="text-caption font-normal text-on-surface-muted">
           Every {m.intervalHours}h · Score: {m.currentScore ?? '—'} ({m.currentGrade ?? '—'})
         </p>
-      </>
+      </div>
     ),
   },
   {
@@ -75,10 +91,10 @@ const monitorColumns: DataTableColumn<MonitorRow>[] = [
     id: 'status',
     header: 'Status / State',
     cell: (m) => (
-      <>
-        <StatusBadge status={m.active ? 'PASS' : 'SKIPPED'} />
-        <span className="ml-2 font-mono text-caption text-on-surface-muted">{m.lastState}</span>
-      </>
+      <div className="flex flex-wrap items-center gap-2">
+        <MonitorActiveBadge active={m.active} />
+        <span className="font-mono text-caption text-on-surface-muted">{m.lastState}</span>
+      </div>
     ),
   },
   {
@@ -96,15 +112,13 @@ const monitorColumns: DataTableColumn<MonitorRow>[] = [
     id: 'lastRun',
     header: 'Last Run',
     align: 'right',
-    className: 'text-caption tabular-nums text-on-surface-muted',
-    cell: (m) => (m.lastScannedAt ? new Date(m.lastScannedAt).toLocaleString() : 'Never'),
+    cell: (m) => <DateCell value={m.lastScannedAt} fallback="Never" />,
   },
   {
     id: 'nextRun',
     header: 'Next Run',
     align: 'right',
-    className: 'text-caption tabular-nums text-on-surface-muted',
-    cell: (m) => (m.nextScanAt ? new Date(m.nextScanAt).toLocaleString() : '—'),
+    cell: (m) => <DateCell value={m.nextScanAt} />,
   },
 ];
 
@@ -253,7 +267,7 @@ function AdminMonitoringContent() {
       </Card>
 
       {/* Monitored Domains Table */}
-      <Card className="overflow-hidden p-0">
+      <Card className="overflow-hidden" padding="none">
         <DataTable
           caption="Monitored domains"
           columns={monitorColumns}

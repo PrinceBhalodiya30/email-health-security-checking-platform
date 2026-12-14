@@ -1,8 +1,8 @@
 "use client";
 
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
-import { EmptyState } from '@/components/ui/empty-state';
-import { SkeletonRows } from '@/components/ui/skeleton';
+import { RowMenu, ScoreCell } from '@/components/ui/table-cells';
+import { ScoreSparkline } from '@/features/domains/score-sparkline';
 import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Globe, Plus, Radar, Trash2 } from "lucide-react";
@@ -51,44 +51,6 @@ interface ManagedDomain {
   urgentFixes: number;
   unreadAlerts: number;
   createdAt: string;
-}
-
-function TrendSparkline({
-  values,
-}: Readonly<{ values: Array<{ score: number }> }>) {
-  if (values.length < 2) {
-    return <span className="text-caption text-on-surface-muted">—</span>;
-  }
-  const scores = values.map((item) => item.score);
-  const width = 92;
-  const height = 28;
-  const min = Math.min(...scores);
-  const max = Math.max(...scores);
-  const range = max - min || 1;
-  const points = scores
-    .map((score, index) => {
-      const x = (index / (scores.length - 1)) * width;
-      const y = height - ((score - min) / range) * (height - 4) - 2;
-      return `${x},${y}`;
-    })
-    .join(" ");
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={`Score trend from ${scores[0]} to ${scores.at(-1)}`}
-    >
-      <polyline
-        points={points}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        className="text-primary"
-      />
-    </svg>
-  );
 }
 
 function formatVerificationLabel(dom: ManagedDomain): {
@@ -250,44 +212,6 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     }
   };
 
-  const renderActions = (dom: (typeof domains)[number], className: string) => (
-    <div className={className}>
-      {canEdit && (
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={orgScanMutation.isPending}
-          onClick={() => void startScan(dom.name)}
-        >
-          <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Scan</span>
-        </Button>
-      )}
-      <Link
-        href={`/dashboard/domains/${dom.id}`}
-        className={getButtonClassName("secondary", "sm")}
-      >
-        <span>
-          {dom.isVerified ? "Monitoring & Details" : "Verify Ownership"}
-        </span>
-        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-      </Link>
-      {canManageWorkspace && (
-        <button
-          type="button"
-          disabled={removeMutation.isPending}
-          onClick={() =>
-            setPendingRemoveDomain({ id: dom.id, name: dom.name })
-          }
-          aria-label={`Remove ${dom.name}`}
-          className="rounded-lg border border-outline p-2 text-on-surface-muted hover:border-error hover:text-error cursor-pointer disabled:opacity-50"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      )}
-    </div>
-  );
-
   const clearFiltersButton = (
     <button
       type="button"
@@ -301,108 +225,26 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const addDomainHint =
     "Add your storefront domain above, verify ownership with a DNS TXT record, then turn on monitoring.";
 
-  // Loading / empty / no-match states for the mobile card list (the table shows its own).
-  let mobileList: React.ReactNode;
-  if (domainsQuery.isLoading) {
-    mobileList = (
-      <div className="px-4 py-6">
-        <SkeletonRows rows={3} label="Loading managed domains" />
-      </div>
-    );
-  } else if (noDomainsYet) {
-    mobileList = (
-      <EmptyState
-        icon={Globe}
-        title="No managed domains yet"
-        description={addDomainHint}
-      />
-    );
-  } else if (visibleDomains.length === 0) {
-    mobileList = (
-      <EmptyState
-        title="No domains match your filters."
-        action={clearFiltersButton}
-      />
-    );
-  } else {
-    mobileList = (
-      <ul className="divide-y divide-outline-subtle">
-        {visibleDomains.map((dom) => {
-          const verification = formatVerificationLabel(dom);
-          const providers =
-            [dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") ||
-            "—";
-          return (
-            <li key={dom.id} className="space-y-3 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2 font-mono font-semibold text-on-surface">
-                  <Globe
-                    className="h-4 w-4 shrink-0 text-on-surface-muted"
-                    aria-hidden="true"
-                  />
-                  <span className="break-all">{dom.name}</span>
-                </div>
-                <div className="shrink-0 font-mono text-body-sm font-semibold tabular-nums text-on-surface">
-                  {dom.currentScore !== null
-                    ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
-                    : "—"}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-caption text-on-surface-subtle">
-                <StatusBadge status={verification.badge} />
-                <span>{verification.text}</span>
-              </div>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-caption">
-                <div>
-                  <dt className="text-on-surface-muted">DMARC</dt>
-                  <dd className="font-mono capitalize text-on-surface">
-                    {dom.dmarcPolicy ?? "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-on-surface-muted">Trend</dt>
-                  <dd>
-                    <TrendSparkline values={dom.scoreTrend ?? []} />
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-on-surface-muted">Urgent fixes</dt>
-                  <dd className="tabular-nums text-on-surface">
-                    {dom.urgentFixes ?? 0}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-on-surface-muted">Unread alerts</dt>
-                  <dd className="tabular-nums text-on-surface">
-                    {dom.unreadAlerts ?? 0}
-                  </dd>
-                </div>
-                <div className="col-span-2">
-                  <dt className="text-on-surface-muted">Providers</dt>
-                  <dd className="break-words text-on-surface-subtle">
-                    {providers}
-                  </dd>
-                </div>
-              </dl>
-              {renderActions(dom, "flex flex-wrap items-center gap-2")}
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }
-
-
   const domainColumns: DataTableColumn<ManagedDomain>[] = [
     {
       id: 'domain',
       header: 'Domain',
-      cell: (dom) => (
-        <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
-          <Globe className="h-4 w-4 text-on-surface-muted" aria-hidden="true" />
-          <span>{dom.name}</span>
-        </div>
-      ),
+      primary: true,
+      className: 'min-w-[11rem]',
+      cell: (dom) => {
+        const providers = [dom.dnsProvider, dom.mailProvider].filter(Boolean).join(' · ');
+        return (
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
+              <Globe className="h-4 w-4 shrink-0 text-on-surface-muted" aria-hidden="true" />
+              <span className="break-all">{dom.name}</span>
+            </div>
+            {providers && (
+              <p className="mt-0.5 break-words pl-6 text-caption font-normal text-on-surface-muted">{providers}</p>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: 'ownership',
@@ -410,44 +252,74 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
       cell: (dom) => {
         const verification = formatVerificationLabel(dom);
         return (
-          <>
+          <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={verification.badge} />
-            <span className="ml-2 text-caption text-on-surface-subtle">
-              {verification.text}
-            </span>
-          </>
+            <span className="text-caption text-on-surface-subtle">{verification.text}</span>
+          </div>
         );
       },
     },
     {
       id: 'score',
       header: 'Score / Grade',
-      className: 'font-mono text-caption tabular-nums text-on-surface',
-      cell: (dom) =>
-        dom.currentScore !== null
-          ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
-          : "—",
+      cell: (dom) => <ScoreCell score={dom.currentScore} grade={dom.currentGrade} />,
     },
-    { id: 'trend', header: 'Trend', cell: (dom) => <TrendSparkline values={dom.scoreTrend ?? []} /> },
+    { id: 'trend', header: 'Trend', cell: (dom) => <ScoreSparkline scores={(dom.scoreTrend ?? []).map((p) => p.score)} /> },
     {
       id: 'dmarc',
       header: 'DMARC',
       className: 'font-mono text-caption capitalize text-on-surface',
-      cell: (dom) => dom.dmarcPolicy ?? "—",
+      cell: (dom) => dom.dmarcPolicy,
     },
-    { id: 'urgent', header: 'Urgent Fixes', className: 'tabular-nums text-on-surface', cell: (dom) => dom.urgentFixes ?? 0 },
-    { id: 'alerts', header: 'Unread Alerts', className: 'tabular-nums text-on-surface', cell: (dom) => dom.unreadAlerts ?? 0 },
     {
-      id: 'providers',
-      header: 'Providers',
-      className: 'text-on-surface-subtle',
-      cell: (dom) => [dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") || "—",
+      id: 'issues',
+      header: 'Open Issues',
+      cell: (dom) => (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption tabular-nums">
+          <span className={(dom.urgentFixes ?? 0) > 0 ? 'font-semibold text-error' : 'text-on-surface-muted'}>
+            {dom.urgentFixes ?? 0} urgent
+          </span>
+          <span className={(dom.unreadAlerts ?? 0) > 0 ? 'font-semibold text-on-surface' : 'text-on-surface-muted'}>
+            {dom.unreadAlerts ?? 0} unread
+          </span>
+        </div>
+      ),
     },
     {
       id: 'actions',
       header: 'Actions',
       align: 'right',
-      cell: (dom) => renderActions(dom, "flex flex-wrap items-center justify-end gap-2"),
+      emptyText: null,
+      cell: (dom) => (
+        <div className="flex items-center justify-end gap-2">
+          <Link href={`/dashboard/domains/${dom.id}`} className={getButtonClassName('secondary', 'sm')}>
+            <span>{dom.isVerified ? 'Details' : 'Verify Ownership'}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+          <RowMenu
+            label={`More actions for ${dom.name}`}
+            items={[
+              ...(canEdit
+                ? [{
+                    label: 'Run scan',
+                    icon: <Radar className="h-3.5 w-3.5" aria-hidden="true" />,
+                    disabled: orgScanMutation.isPending,
+                    onSelect: () => void startScan(dom.name),
+                  }]
+                : []),
+              ...(canManageWorkspace
+                ? [{
+                    label: 'Remove domain',
+                    icon: <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />,
+                    danger: true,
+                    disabled: removeMutation.isPending,
+                    onSelect: () => setPendingRemoveDomain({ id: dom.id, name: dom.name }),
+                  }]
+                : []),
+            ]}
+          />
+        </div>
+      ),
     },
   ];
 
@@ -582,7 +454,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface focus:border-primary focus:outline-none"
             />
           </label>
-          <Button type="submit" disabled={addMutation.isPending}>
+          <Button type="submit" disabled={addMutation.isPending} className="min-h-[44px]">
             {addMutation.isPending ? "Adding..." : "Add Domain"}
           </Button>
         </form>
@@ -598,7 +470,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
       </Card>
       )}
 
-      <Card className="p-0 overflow-hidden">
+      <Card className="overflow-hidden" padding="none">
         <div className="border-b border-outline-subtle p-4">
           <DomainFilterBar
             idPrefix="domains-list"
@@ -611,20 +483,17 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             <SavedViewsBar userId={userId} filters={filters} onApply={setFilters} />
           </div>
         </div>
-        <div className="min-[1100px]:hidden">{mobileList}</div>
-        <div className="hidden overflow-x-auto min-[1100px]:block">
-          <DataTable
-            caption="Managed domains"
-            columns={domainColumns}
-            rows={visibleDomains}
-            getRowKey={(dom) => dom.id}
-            isLoading={domainsQuery.isLoading}
-            loadingLabel="Loading managed domains"
-            emptyTitle={noDomainsYet ? "No managed domains yet" : "No domains match your filters."}
-            emptyDescription={noDomainsYet ? addDomainHint : undefined}
-            emptyAction={noDomainsYet ? undefined : clearFiltersButton}
-          />
-        </div>
+        <DataTable
+          caption="Managed domains"
+          columns={domainColumns}
+          rows={visibleDomains}
+          getRowKey={(dom) => dom.id}
+          isLoading={domainsQuery.isLoading}
+          loadingLabel="Loading managed domains"
+          emptyTitle={noDomainsYet ? "No managed domains yet" : "No domains match your filters."}
+          emptyDescription={noDomainsYet ? addDomainHint : undefined}
+          emptyAction={noDomainsYet ? undefined : clearFiltersButton}
+        />
         <Pagination
           page={page}
           limit={limit}

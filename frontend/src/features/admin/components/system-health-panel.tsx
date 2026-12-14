@@ -3,6 +3,7 @@
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { useQuery } from '@tanstack/react-query';
 import { Card } from '@/components/ui/card';
+import { DateCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
 import { SkeletonRows } from '@/components/ui/skeleton';
 
@@ -99,16 +100,16 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
   const perf = perfQuery.data?.scans24h;
 
   const schedulerColumns: DataTableColumn<(typeof h.schedulers)[number]>[] = [
-    { id: 'queue', header: 'Queue', sortable: true, sortValue: (r) => r.queueName, className: 'font-medium text-on-surface', cell: (r) => r.queueName },
-    { id: 'job', header: 'Job', sortable: true, sortValue: (r) => r.name, className: 'font-mono text-caption text-on-surface', cell: (r) => r.name },
+    { id: 'job', header: 'Job', primary: true, sortable: true, sortValue: (r) => r.name, className: 'break-all font-mono text-caption font-semibold text-on-surface', cell: (r) => r.name },
+    { id: 'queue', header: 'Queue', sortable: true, sortValue: (r) => r.queueName, className: 'text-on-surface', cell: (r) => r.queueName },
     { id: 'runs', header: 'Runs', className: 'text-on-surface-muted', cell: (r) => r.pattern ?? formatEvery(r.everyMs) },
     {
       id: 'next',
       header: 'Next run',
+      align: 'right',
       sortable: true,
       sortValue: (r) => (r.nextRunAt ? new Date(r.nextRunAt).getTime() : null),
-      className: 'text-on-surface-muted',
-      cell: (r) => (r.nextRunAt ? new Date(r.nextRunAt).toLocaleString() : 'unknown'),
+      cell: (r) => <DateCell value={r.nextRunAt} fallback="Unknown" />,
     },
   ];
 
@@ -189,12 +190,14 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
         {h.schedulers.length === 0 ? (
           <p className="text-body-sm text-on-surface-muted">No recurring schedulers registered.</p>
         ) : (
-          <DataTable
-            caption="Recurring job schedulers"
-            columns={schedulerColumns}
-            rows={h.schedulers}
-            getRowKey={(s) => `${s.queueName}-${s.id}`}
-          />
+          <div className="overflow-hidden rounded-lg border border-outline-subtle">
+            <DataTable
+              caption="Recurring job schedulers"
+              columns={schedulerColumns}
+              rows={h.schedulers}
+              getRowKey={(s) => `${s.queueName}-${s.id}`}
+            />
+          </div>
         )}
       </Card>
     </div>

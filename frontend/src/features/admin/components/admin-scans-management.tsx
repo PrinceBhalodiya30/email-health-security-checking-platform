@@ -16,6 +16,7 @@ import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn, type SortState } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { DateCell, ScoreCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
 import { Input, Select } from '@/components/ui/field';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -419,7 +420,8 @@ export function AdminScansManagement() {
       id: 'domain',
       header: 'Domain',
       sortable: true,
-      className: 'font-mono text-body-sm font-semibold text-on-surface',
+      primary: true,
+      className: 'break-all font-mono text-body-sm font-semibold text-on-surface',
       cell: (scan) => scan.domain,
     },
     {
@@ -440,9 +442,7 @@ export function AdminScansManagement() {
       id: 'score',
       header: 'Score & Grade',
       sortable: true,
-      className: 'font-mono text-caption tabular-nums text-on-surface',
-      cell: (scan) =>
-        scan.scoreTotal !== null ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})` : '—',
+      cell: (scan) => <ScoreCell score={scan.scoreTotal} grade={scan.grade} />,
     },
     {
       id: 'status',
@@ -463,21 +463,16 @@ export function AdminScansManagement() {
       id: 'createdAt',
       header: 'Scanned At',
       sortable: true,
-      className: 'font-mono text-caption tabular-nums text-on-surface-muted',
-      cell: (scan) => formatDateTime(scan.createdAt),
+      cell: (scan) => <DateCell value={scan.createdAt} />,
     },
     {
       id: 'action',
       header: 'Action',
       align: 'right',
       cell: (scan) => (
-        <button
-          type="button"
-          onClick={() => setSelectedScanId(scan.scanId)}
-          className="cursor-pointer text-body-sm font-semibold text-primary hover:underline"
-        >
+        <Button size="sm" variant="secondary" onClick={() => setSelectedScanId(scan.scanId)}>
           Inspect
-        </button>
+        </Button>
       ),
     },
   ];
@@ -602,7 +597,7 @@ export function AdminScansManagement() {
         </div>
       </Card>
 
-      <Card className="overflow-hidden p-0">
+      <Card className="overflow-hidden" padding="none">
         <DataTable
           caption="Domain scans"
           columns={scanColumns}

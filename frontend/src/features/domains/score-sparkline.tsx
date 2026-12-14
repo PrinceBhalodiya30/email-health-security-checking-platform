@@ -3,7 +3,15 @@ export function ScoreSparkline({
   width = 92,
   height = 28,
   label = 'Score trend',
-}: Readonly<{ scores: number[]; width?: number; height?: number; label?: string }>) {
+  fluid = false,
+}: Readonly<{
+  scores: number[];
+  width?: number;
+  height?: number;
+  label?: string;
+  /** Stretch to the width of the container instead of a fixed pixel width. */
+  fluid?: boolean;
+}>) {
   if (scores.length < 2) {
     return <span className="text-caption text-on-surface-muted">—</span>;
   }
@@ -19,9 +27,10 @@ export function ScoreSparkline({
     .join(' ');
   return (
     <svg
-      width={width}
+      width={fluid ? '100%' : width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio={fluid ? 'none' : undefined}
       role="img"
       aria-label={`${label} from ${scores[0]} to ${scores.at(-1)}`}
     >
@@ -30,6 +39,7 @@ export function ScoreSparkline({
         fill="none"
         stroke="currentColor"
         strokeWidth="2"
+        vectorEffect={fluid ? 'non-scaling-stroke' : undefined}
         className="text-primary"
       />
     </svg>

@@ -3,11 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn, type SortState } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
+import { RowMenu, ScoreCell } from '@/components/ui/table-cells';
+import { StatusBadge } from '@/components/ui/badge';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { TypedConfirmDialog } from './typed-confirm-dialog';
@@ -147,65 +148,52 @@ export function AdminDomainsManagement() {
       id: 'domain',
       header: 'Domain',
       sortable: true,
-      className: 'break-all font-mono text-caption text-on-surface',
+      primary: true,
+      className: 'break-all font-mono text-body-sm font-semibold text-on-surface',
       cell: (d) => d.name,
     },
     {
       id: 'owner',
       header: 'Owner',
-      className: 'break-all text-caption text-on-surface-subtle',
-      cell: (d) => d.owner?.email ?? '—',
+      className: 'break-all text-body-sm text-on-surface-subtle',
+      cell: (d) => d.owner?.email,
     },
     {
       id: 'verification',
       header: 'Verification',
-      className: 'text-caption',
-      cell: (d) => (d.verified ? 'Verified' : d.verificationStatus),
+      cell: (d) => <StatusBadge status={d.verified ? 'PASS' : d.verificationStatus} />,
     },
     {
       id: 'score',
       header: 'Score',
       sortable: true,
-      className: 'text-caption tabular-nums',
-      cell: (d) => `${d.score ?? '—'} ${d.grade ? `(${d.grade})` : ''}`,
+      cell: (d) => <ScoreCell score={d.score} grade={d.grade} />,
     },
     {
       id: 'monitoring',
       header: 'Monitoring',
-      className: 'text-caption',
+      className: 'text-body-sm text-on-surface-subtle',
       cell: (d) => monitoringLabel(d),
     },
     {
       id: 'actions',
       header: 'Actions',
       align: 'right',
+      emptyText: null,
       cell: (d) => (
-        <div className="flex flex-wrap justify-end gap-1.5">
-          {d.monitoring?.active && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setTarget({ action: 'suspend', domain: d })}
-            >
-              Suspend monitoring
-            </Button>
-          )}
-          {d.verified && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setTarget({ action: 'revoke', domain: d })}
-            >
-              Revoke verification
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => setTarget({ action: 'remove', domain: d })}
-          >
-            Remove
-          </Button>
+        <div className="flex items-center justify-end gap-2">
+          <RowMenu
+            label={`Actions for ${d.name}`}
+            items={[
+              ...(d.monitoring?.active
+                ? [{ label: 'Suspend monitoring', onSelect: () => setTarget({ action: 'suspend', domain: d }) }]
+                : []),
+              ...(d.verified
+                ? [{ label: 'Revoke verification', onSelect: () => setTarget({ action: 'revoke', domain: d }) }]
+                : []),
+              { label: 'Remove domain', danger: true, onSelect: () => setTarget({ action: 'remove', domain: d }) },
+            ]}
+          />
         </div>
       ),
     },
@@ -299,7 +287,7 @@ export function AdminDomainsManagement() {
         </p>
       )}
 
-      <Card className="p-0">
+      <Card className="overflow-hidden" padding="none">
         <DataTable
           caption="Platform domains"
           columns={domainColumns}

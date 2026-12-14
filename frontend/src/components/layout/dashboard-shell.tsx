@@ -24,18 +24,6 @@ import { WorkspaceSwitcher } from '@/features/workspaces/components/workspace-sw
 import { UserMenu } from './user-menu';
 import { DashboardSidebar } from './dashboard-sidebar';
 
-/** Data-heavy pages (wide tables, reports) get max-w-7xl; forms and overview stay at max-w-6xl. */
-const WIDE_ROUTE_PREFIXES = [
-  '/dashboard/domains',
-  '/dashboard/scans',
-  '/dashboard/notifications',
-  '/dashboard/fix-wizard',
-];
-
-export function isWideDataPage(pathname: string | null): boolean {
-  return Boolean(pathname && WIDE_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix)));
-}
-
 export function DashboardShell({
   children,
 }: Readonly<{
@@ -210,7 +198,7 @@ export function DashboardShell({
           </header>
         )}
         <div
-          className={`mx-auto ${isWideDataPage(pathname) ? 'max-w-7xl' : 'max-w-6xl'} space-y-6 px-4 py-6 sm:px-8 sm:py-8`}
+          className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-8 sm:py-8"
         >
           {postAuthError && (
             <Alert
