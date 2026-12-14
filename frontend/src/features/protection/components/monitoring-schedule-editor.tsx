@@ -53,7 +53,7 @@ export function MonitoringScheduleEditor({
       value={draft.intervalHours}
       onChange={(e) => onChange({ intervalHours: Number(e.target.value) })}
       disabled={disabled}
-      className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface"
+      className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-caption font-medium text-on-surface"
     >
       {INTERVAL_OPTIONS.map((o) => (
         <option key={o.value} value={o.value}>

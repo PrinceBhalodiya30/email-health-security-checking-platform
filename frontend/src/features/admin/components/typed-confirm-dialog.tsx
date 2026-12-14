@@ -67,12 +67,12 @@ export function TypedConfirmDialog({
         aria-labelledby={titleId}
         className="relative z-[61] w-full max-w-md space-y-4 rounded-xl border border-outline bg-surface p-6 shadow-xl"
       >
-        <h2 id={titleId} className="text-[16px] font-semibold text-on-surface">
+        <h2 id={titleId} className="text-h3 font-semibold text-on-surface">
           {title}
         </h2>
-        <p className="text-[13px] text-on-surface-subtle">{description}</p>
+        <p className="text-body-sm text-on-surface-subtle">{description}</p>
 
-        <label className="block text-[12px] font-semibold text-on-surface">
+        <label className="block text-caption font-semibold text-on-surface">
           Reason (recorded in the audit log)
           <textarea
             ref={firstRef}
@@ -80,25 +80,25 @@ export function TypedConfirmDialog({
             maxLength={240}
             onChange={(e) => setReason(e.target.value)}
             rows={2}
-            className="mt-1 block w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal"
+            className="mt-1 block w-full rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           />
         </label>
 
         {expectedText && (
-          <label className="block text-[12px] font-semibold text-on-surface">
+          <label className="block text-caption font-semibold text-on-surface">
             {expectedLabel ?? 'Type to confirm'}:{' '}
             <span className="font-mono">{expectedText}</span>
             <input
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               autoComplete="off"
-              className="mt-1 block w-full rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] font-normal"
+              className="mt-1 block w-full rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-body-sm font-normal"
             />
           </label>
         )}
 
         {error && (
-          <p role="alert" className="text-[12px] text-error">
+          <p role="alert" className="text-caption text-error">
             {error}
           </p>
         )}

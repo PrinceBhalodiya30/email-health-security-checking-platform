@@ -5,7 +5,7 @@ export function ScoreSparkline({
   label = 'Score trend',
 }: Readonly<{ scores: number[]; width?: number; height?: number; label?: string }>) {
   if (scores.length < 2) {
-    return <span className="text-[12px] text-on-surface-muted">—</span>;
+    return <span className="text-caption text-on-surface-muted">—</span>;
   }
   const min = Math.min(...scores);
   const max = Math.max(...scores);

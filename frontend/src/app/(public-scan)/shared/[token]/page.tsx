@@ -12,7 +12,7 @@ export default async function SharedReportPage({
   return (
     <div className="flex min-h-screen flex-col">
       <PublicNavbar />
-      <main className="flex-1 bg-surface-subtle">
+      <main id="main-content" tabIndex={-1} className="outline-none flex-1 bg-surface-subtle">
         <SharedReportView token={token} />
       </main>
       <PublicFooter />

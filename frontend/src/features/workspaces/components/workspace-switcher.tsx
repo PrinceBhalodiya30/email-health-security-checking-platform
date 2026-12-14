@@ -29,7 +29,7 @@ export function WorkspaceSwitcher() {
     <div className="flex min-w-0 items-center gap-3">
       <label
         htmlFor="workspace-switcher"
-        className="hidden text-[11px] font-semibold uppercase text-on-surface-muted sm:block"
+        className="hidden text-caption font-semibold uppercase text-on-surface-muted sm:block"
       >
         Client
       </label>
@@ -39,7 +39,7 @@ export function WorkspaceSwitcher() {
         value={data.activeWorkspaceId ?? ''}
         disabled={activate.isPending}
         onChange={(event) => activate.mutate(event.target.value)}
-        className="h-10 min-w-0 max-w-[16rem] flex-1 rounded-lg border border-outline bg-surface px-3 text-[13px] font-medium text-on-surface sm:flex-none"
+        className="h-10 min-w-0 max-w-[16rem] flex-1 rounded-lg border border-outline bg-surface px-3 text-body-sm font-medium text-on-surface sm:flex-none"
       >
         {data.workspaces.map((workspace) => (
           <option key={workspace.id} value={workspace.id}>
@@ -50,13 +50,13 @@ export function WorkspaceSwitcher() {
         ))}
       </select>
       {isViewer && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-on-surface-muted">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-caption font-semibold text-on-surface-muted">
           <Eye className="h-3 w-3" aria-hidden="true" />
           View-only
         </span>
       )}
       {activate.isError && (
-        <span role="alert" className="text-[12px] text-error">
+        <span role="alert" className="text-caption text-error">
           Could not switch.
         </span>
       )}

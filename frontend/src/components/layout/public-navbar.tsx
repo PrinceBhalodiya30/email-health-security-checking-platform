@@ -43,6 +43,7 @@ export function PublicNavbar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-outline-subtle bg-surface/95 backdrop-blur">
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-8">
         <Link
           href="/"
@@ -58,7 +59,7 @@ export function PublicNavbar() {
 
         <nav
           aria-label="Primary"
-          className="hidden items-center gap-5 text-[14px] font-medium text-on-surface-subtle md:flex"
+          className="hidden items-center gap-5 text-body font-medium text-on-surface-subtle md:flex"
         >
           <Link
             href="/#how-it-works"
@@ -101,9 +102,9 @@ export function PublicNavbar() {
             !isLoginPage && (
               <Link
                 href="/login"
-                className={getButtonClassName('secondary', 'sm', 'hidden sm:inline-flex')}
+                className={getButtonClassName('primary', 'sm', 'hidden sm:inline-flex')}
               >
-                Sign In
+                Sign in / Create account
               </Link>
             )
           )}
@@ -130,7 +131,7 @@ export function PublicNavbar() {
         <nav
           id="mobile-public-nav"
           aria-label="Mobile"
-          className="space-y-2 border-t border-outline-subtle bg-surface px-4 py-3 text-[14px] font-medium md:hidden"
+          className="space-y-2 border-t border-outline-subtle bg-surface px-4 py-3 text-body font-medium md:hidden"
         >
           <Link
             href="/#how-it-works"
@@ -175,7 +176,7 @@ export function PublicNavbar() {
                 onClick={() => setMobileOpen(false)}
                 className="flex min-h-[44px] items-center rounded-lg px-3 py-2 font-semibold text-primary hover:bg-surface-subtle"
               >
-                Sign In
+                Sign in / Create account
               </Link>
             )
           )}

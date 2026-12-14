@@ -1,7 +1,14 @@
-const STORAGE_PREFIX = 'domainpulse:scan-token:';
-const ENTERED_DOMAIN_PREFIX = 'domainpulse:scan-entered-domain:';
-const PENDING_CLAIM_KEY = 'domainpulse:pending-claim-scan';
-const PENDING_INVITE_KEY = 'domainpulse:pending-invite';
+// Keys were renamed from "domainpulse:" to "sendora:". Writes use the new keys; reads fall
+// back to the legacy keys so in-flight scan claims and invites survive the rename, and every
+// removal clears both. Legacy keys are dropped as they are touched.
+const STORAGE_PREFIX = 'sendora:scan-token:';
+const ENTERED_DOMAIN_PREFIX = 'sendora:scan-entered-domain:';
+const PENDING_CLAIM_KEY = 'sendora:pending-claim-scan';
+const PENDING_INVITE_KEY = 'sendora:pending-invite';
+const LEGACY_STORAGE_PREFIX = 'domainpulse:scan-token:';
+const LEGACY_ENTERED_DOMAIN_PREFIX = 'domainpulse:scan-entered-domain:';
+const LEGACY_PENDING_CLAIM_KEY = 'domainpulse:pending-claim-scan';
+const LEGACY_PENDING_INVITE_KEY = 'domainpulse:pending-invite';
 
 export function saveScanToken(scanId: string, token: string): void {
   if (typeof window === 'undefined') {
@@ -16,7 +23,9 @@ export function getScanToken(scanId: string): string | null {
   }
   return (
     window.localStorage.getItem(`${STORAGE_PREFIX}${scanId}`) ??
-    window.sessionStorage.getItem(`${STORAGE_PREFIX}${scanId}`)
+    window.sessionStorage.getItem(`${STORAGE_PREFIX}${scanId}`) ??
+    window.localStorage.getItem(`${LEGACY_STORAGE_PREFIX}${scanId}`) ??
+    window.sessionStorage.getItem(`${LEGACY_STORAGE_PREFIX}${scanId}`)
   );
 }
 
@@ -24,9 +33,13 @@ export function removeScanToken(scanId: string): void {
   if (typeof window === 'undefined') {
     return;
   }
-  window.localStorage.removeItem(`${STORAGE_PREFIX}${scanId}`);
-  window.sessionStorage.removeItem(`${STORAGE_PREFIX}${scanId}`);
-  window.sessionStorage.removeItem(`${ENTERED_DOMAIN_PREFIX}${scanId}`);
+  for (const prefix of [STORAGE_PREFIX, LEGACY_STORAGE_PREFIX]) {
+    window.localStorage.removeItem(`${prefix}${scanId}`);
+    window.sessionStorage.removeItem(`${prefix}${scanId}`);
+  }
+  for (const prefix of [ENTERED_DOMAIN_PREFIX, LEGACY_ENTERED_DOMAIN_PREFIX]) {
+    window.sessionStorage.removeItem(`${prefix}${scanId}`);
+  }
 }
 
 /**
@@ -49,26 +62,32 @@ export function getEnteredDomain(scanId: string): string | null {
   if (typeof window === 'undefined') {
     return null;
   }
-  return window.sessionStorage.getItem(`${ENTERED_DOMAIN_PREFIX}${scanId}`);
+  return (
+    window.sessionStorage.getItem(`${ENTERED_DOMAIN_PREFIX}${scanId}`) ??
+    window.sessionStorage.getItem(`${LEGACY_ENTERED_DOMAIN_PREFIX}${scanId}`)
+  );
 }
 
 export function listStoredScanTokens(): Array<{ scanId: string; token: string }> {
   if (typeof window === 'undefined') {
     return [];
   }
-  const items: Array<{ scanId: string; token: string }> = [];
-  for (let i = 0; i < window.localStorage.length; i += 1) {
-    const key = window.localStorage.key(i);
-    if (!key || !key.startsWith(STORAGE_PREFIX)) {
-      continue;
-    }
-    const scanId = key.slice(STORAGE_PREFIX.length);
-    const token = window.localStorage.getItem(key);
-    if (scanId && token) {
-      items.push({ scanId, token });
+  const items = new Map<string, string>();
+  // Legacy first so a new-prefix entry for the same scan wins.
+  for (const prefix of [LEGACY_STORAGE_PREFIX, STORAGE_PREFIX]) {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith(prefix)) {
+        continue;
+      }
+      const scanId = key.slice(prefix.length);
+      const token = window.localStorage.getItem(key);
+      if (scanId && token) {
+        items.set(scanId, token);
+      }
     }
   }
-  return items;
+  return [...items].map(([scanId, token]) => ({ scanId, token }));
 }
 
 /** Removes every stored anonymous-scan capability token (used on sign-out). */
@@ -82,7 +101,12 @@ export function clearAllScanTokens(): void {
       const key = storage.key(i);
       if (
         key &&
-        (key.startsWith(STORAGE_PREFIX) || key.startsWith(ENTERED_DOMAIN_PREFIX))
+        [
+          STORAGE_PREFIX,
+          ENTERED_DOMAIN_PREFIX,
+          LEGACY_STORAGE_PREFIX,
+          LEGACY_ENTERED_DOMAIN_PREFIX,
+        ].some((prefix) => key.startsWith(prefix))
       ) {
         keys.push(key);
       }
@@ -102,7 +126,10 @@ export function getPendingClaimScan(): string | null {
   if (typeof window === 'undefined') {
     return null;
   }
-  return window.localStorage.getItem(PENDING_CLAIM_KEY);
+  return (
+    window.localStorage.getItem(PENDING_CLAIM_KEY) ??
+    window.localStorage.getItem(LEGACY_PENDING_CLAIM_KEY)
+  );
 }
 
 export function clearPendingClaimScan(): void {
@@ -110,6 +137,7 @@ export function clearPendingClaimScan(): void {
     return;
   }
   window.localStorage.removeItem(PENDING_CLAIM_KEY);
+  window.localStorage.removeItem(LEGACY_PENDING_CLAIM_KEY);
 }
 
 export function savePendingInvite(token: string): void {
@@ -123,7 +151,10 @@ export function getPendingInvite(): string | null {
   if (typeof window === 'undefined') {
     return null;
   }
-  return window.localStorage.getItem(PENDING_INVITE_KEY);
+  return (
+    window.localStorage.getItem(PENDING_INVITE_KEY) ??
+    window.localStorage.getItem(LEGACY_PENDING_INVITE_KEY)
+  );
 }
 
 export function clearPendingInvite(): void {
@@ -131,4 +162,5 @@ export function clearPendingInvite(): void {
     return;
   }
   window.localStorage.removeItem(PENDING_INVITE_KEY);
+  window.localStorage.removeItem(LEGACY_PENDING_INVITE_KEY);
 }

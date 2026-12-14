@@ -1,7 +1,8 @@
 'use client';
 
+import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
+import { PageHeader } from '@/components/ui/page-header';
 import { useQuery } from '@tanstack/react-query';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { BrandingCard } from '@/features/pro/components/branding-card';
 import { apiRequest } from '@/lib/api/client';
@@ -20,22 +21,22 @@ export default function WorkspaceBrandingPage() {
   });
   const role = workspace.data?.role;
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-[20px] font-semibold text-on-surface">
-          {workspace.data?.name ?? 'Workspace'} · Branding
-        </h1>
-        <Link
-          href={`/dashboard/workspaces/${workspaceId}/team`}
-          className="text-[13px] text-primary hover:underline"
-        >
-          Team
-        </Link>
-      </div>
+    <WorkspaceSettingsLayout>
+    <div className="space-y-4">
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Clients', href: '/dashboard/clients' },
+          { label: workspace.data?.name ?? 'Workspace', href: `/dashboard/workspaces/${workspaceId}/team` },
+          { label: 'Branding' },
+        ]}
+        title="Report branding"
+        description="How shared reports look to your clients."
+      />
       <BrandingCard
         workspaceId={workspaceId}
         canEdit={role === 'OWNER' || role === 'ADMIN'}
       />
     </div>
+    </WorkspaceSettingsLayout>
   );
 }

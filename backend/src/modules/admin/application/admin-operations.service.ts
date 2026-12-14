@@ -84,6 +84,18 @@ export interface WorkerStatus {
  * system health. Every write runs in a transaction with an audit row, and
  * every method is reachable only through the ADMIN-guarded controller.
  */
+/** Nulls last so unscored/never-scanned domains never lead a sort; id keeps paging stable. */
+function domainOrderBy(
+  sort:
+    'name' | 'current_score' | 'last_scanned_at' | 'created_at' = 'created_at',
+  order: 'asc' | 'desc' = 'desc',
+): Prisma.domainsOrderByWithRelationInput[] {
+  if (sort === 'current_score' || sort === 'last_scanned_at') {
+    return [{ [sort]: { sort: order, nulls: 'last' } }, { id: 'asc' }];
+  }
+  return [{ [sort]: order }, { id: 'asc' }];
+}
+
 @Injectable()
 export class AdminOperationsService {
   constructor(
@@ -142,7 +154,7 @@ export class AdminOperationsService {
       this.prisma.domains.count({ where }),
       this.prisma.domains.findMany({
         where,
-        orderBy: { created_at: 'desc' },
+        orderBy: domainOrderBy(query.sort, query.order),
         ...paginate(query.page, query.limit),
         select: {
           id: true,

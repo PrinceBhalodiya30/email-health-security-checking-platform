@@ -1,5 +1,12 @@
 'use client';
 
+import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
+import { Users } from 'lucide-react';
+import { Field, Input } from '@/components/ui/field';
+import { Alert } from '@/components/ui/alert';
+import { EmptyState } from '@/components/ui/empty-state';
+
+import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -36,7 +43,9 @@ interface WorkspaceOverview {
 export default function ClientsPage() {
   const user = useCurrentUser();
   return (
-    <ClientsContent userId={user.id} />
+    <WorkspaceSettingsLayout>
+      <ClientsContent userId={user.id} />
+    </WorkspaceSettingsLayout>
   );
 }
 
@@ -117,44 +126,41 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">Clients</h1>
-          <p className="mt-1 text-[14px] text-on-surface-subtle">
-            Manage separate workspaces and teams.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Clients"
+        description="Manage separate workspaces and teams."
+      />
 
       <Card>
-          <h2 className="text-[17px] font-semibold text-on-surface">Create client</h2>
+          <h2 className="text-h3 font-semibold text-on-surface">Create client</h2>
           <form
-            className="mt-4 flex flex-col gap-3 sm:flex-row"
+            className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
             onSubmit={(event) => {
               event.preventDefault();
               if (name.trim()) createMutation.mutate();
             }}
           >
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={100}
-              placeholder="Client name"
-              className="h-11 min-w-0 flex-1 rounded-lg border border-outline bg-surface px-3 text-[14px] text-on-surface"
-            />
+            <Field label="Client name" className="min-w-0 flex-1">
+              <Input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={100}
+                placeholder="e.g. Acme Ltd"
+              />
+            </Field>
             <Button type="submit" disabled={!name.trim() || createMutation.isPending}>
               {createMutation.isPending ? 'Creating...' : 'Create client'}
             </Button>
           </form>
-          {error && <p role="alert" className="mt-3 text-[13px] text-error">{error}</p>}
+          {error && <Alert variant="error" className="mt-3">{error}</Alert>}
         </Card>
 
       {workspacesQuery.isLoading ? (
-        <Card><p className="text-[13px] text-on-surface-muted">Loading clients...</p></Card>
+        <Card><p className="text-body-sm text-on-surface-muted">Loading clients...</p></Card>
       ) : workspacesQuery.isError ? (
-        <Card><p role="alert" className="text-[13px] text-error">Could not load clients.</p></Card>
+        <Card><p role="alert" className="text-body-sm text-error">Could not load clients.</p></Card>
       ) : clients.length === 0 ? (
-        <Card><p className="text-[13px] text-on-surface-muted">No client workspaces yet.</p></Card>
+        <Card><EmptyState icon={Users} title="No client workspaces yet" description="Create a client workspace above to manage a separate team, domains and alerts." /></Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {clients.map((client, index) => {
@@ -164,17 +170,17 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
               <Card key={client.id}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-[17px] font-semibold text-on-surface">{client.name}</h2>
-                    <p className="mt-1 text-[12px] text-on-surface-muted">{client.role}</p>
+                    <h2 className="text-h3 font-semibold text-on-surface">{client.name}</h2>
+                    <p className="mt-1 text-caption text-on-surface-muted">{client.role}</p>
                   </div>
                   {client.isActive && (
-                    <span className="rounded-full bg-pass-container px-2 py-1 text-[11px] font-semibold text-on-pass-container">Active</span>
+                    <span className="rounded-full bg-pass-container px-2 py-1 text-caption font-semibold text-on-pass-container">Active</span>
                   )}
                 </div>
                 {isLoading ? (
-                  <p className="mt-4 text-[13px] text-on-surface-muted">Loading metrics...</p>
+                  <p className="mt-4 text-body-sm text-on-surface-muted">Loading metrics...</p>
                 ) : (
-                  <dl className="mt-4 grid grid-cols-2 gap-3 text-[12px]">
+                  <dl className="mt-4 grid grid-cols-2 gap-3 text-caption">
                     <div><dt className="text-on-surface-muted">Domains</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.domainCount ?? '—'}</dd></div>
                     <div><dt className="text-on-surface-muted">Average score</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.averageHealthScore ?? '—'}</dd></div>
                     <div><dt className="text-on-surface-muted">Urgent fixes</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.urgentFixes ?? '—'}</dd></div>
@@ -184,9 +190,9 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                 {overview && overview.domains.length > 0 && (
                   <ul aria-label={`${client.name} domains`} className="mt-4 space-y-1.5">
                     {overview.domains.slice(0, 8).map((domain) => (
-                      <li key={domain.id} className="flex items-center justify-between gap-2 text-[13px]">
+                      <li key={domain.id} className="flex items-center justify-between gap-2 text-body-sm">
                         <span className="min-w-0 truncate text-on-surface">{domain.name}</span>
-                        <span className="shrink-0 text-[12px] font-semibold text-on-surface-muted">
+                        <span className="shrink-0 text-caption font-semibold text-on-surface-muted">
                           {domain.healthScore === null
                             ? 'Not scanned'
                             : `${domain.healthScore}${domain.grade ? ` (${domain.grade})` : ''}`}
@@ -194,14 +200,14 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                       </li>
                     ))}
                     {overview.domains.length > 8 && (
-                      <li className="text-[12px] text-on-surface-muted">
+                      <li className="text-caption text-on-surface-muted">
                         +{overview.domains.length - 8} more
                       </li>
                     )}
                   </ul>
                 )}
                 {overview && overview.domains.length === 0 && (
-                  <p className="mt-4 text-[13px] text-on-surface-muted">No domains yet.</p>
+                  <p className="mt-4 text-body-sm text-on-surface-muted">No domains yet.</p>
                 )}
                 <div className="mt-4 flex flex-wrap gap-2">
                   {!client.isActive && (
@@ -227,7 +233,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                   {(client.role === 'OWNER' || client.role === 'ADMIN') && (
                     <Link
                       href={`/dashboard/workspaces/${client.id}/team`}
-                      className="inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-[13px] font-semibold text-on-surface hover:bg-surface-muted"
+                      className="inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-muted"
                     >
                       Manage team
                     </Link>

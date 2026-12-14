@@ -881,12 +881,37 @@ export class AdminService {
     };
   }
 
+  /** Nulls last so unscored/incomplete scans never lead a sort; id keeps paging stable. */
+  private scanOrderBy(
+    sort:
+      | 'created_at'
+      | 'completed_at'
+      | 'score_total'
+      | 'normalized_domain'
+      | 'status' = 'created_at',
+    order: 'asc' | 'desc' = 'desc',
+  ): Prisma.scansOrderByWithRelationInput[] {
+    if (sort === 'completed_at' || sort === 'score_total') {
+      return [{ [sort]: { sort: order, nulls: 'last' } }, { id: 'asc' }];
+    }
+    return [{ [sort]: order }, { id: 'asc' }];
+  }
+
   async listScans(
     page = 1,
     limit = 20,
     search?: string,
     status?: 'QUEUED' | 'RUNNING' | 'COMPLETE' | 'PARTIAL' | 'FAILED',
     scope?: 'anonymous' | 'user',
+    options: {
+      sort?:
+        | 'created_at'
+        | 'completed_at'
+        | 'score_total'
+        | 'normalized_domain'
+        | 'status';
+      order?: 'asc' | 'desc';
+    } = {},
   ) {
     const skip = (page - 1) * limit;
     let scopeFilter: Prisma.scansWhereInput = {};
@@ -912,7 +937,7 @@ export class AdminService {
     const [rows, total] = await Promise.all([
       this.prisma.scans.findMany({
         where,
-        orderBy: { created_at: 'desc' },
+        orderBy: this.scanOrderBy(options.sort, options.order),
         skip,
         take: limit,
         select: {

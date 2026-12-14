@@ -14,7 +14,7 @@ import {
 import { ChangeList } from '@/features/pro/components/fix-proposals';
 
 const field =
-  'rounded-md border border-outline bg-surface px-2 py-1.5 text-[13px]';
+  'rounded-md border border-outline bg-surface px-2 py-1.5 text-body-sm';
 
 function Row({ p }: Readonly<{ p: FixProposal }>) {
   const qc = useQueryClient();
@@ -37,7 +37,7 @@ function Row({ p }: Readonly<{ p: FixProposal }>) {
   const open = p.status === 'REQUESTED' || p.status === 'PROPOSED';
   const err = propose.error ?? close.error;
   return (
-    <Card className="p-4 text-[13px]">
+    <Card className="p-4 text-body-sm">
       <p className="font-semibold">
         {p.domain} <span className="font-normal text-on-surface-muted">({p.workspaceName} · {p.requestedBy})</span>
       </p>
@@ -86,13 +86,13 @@ export default function AdminDnsFixesPage() {
   });
   return (
     <div className="space-y-3">
-      <p className="text-[13px] text-on-surface-muted">
+      <p className="text-body-sm text-on-surface-muted">
         Customer help requests. A proposal never changes DNS: the customer’s
         owner or admin must approve it. Staff cannot see Cloudflare tokens.
       </p>
-      {q.isLoading && <p role="status" className="text-[13px]">Loading…</p>}
-      {q.error && <p role="alert" className="text-[13px] text-error">Unable to load requests.</p>}
-      {q.data?.length === 0 && <p className="text-[13px] text-on-surface-muted">No requests.</p>}
+      {q.isLoading && <p role="status" className="text-body-sm">Loading…</p>}
+      {q.error && <p role="alert" className="text-body-sm text-error">Unable to load requests.</p>}
+      {q.data?.length === 0 && <p className="text-body-sm text-on-surface-muted">No requests.</p>}
       {q.data?.map((p) => <Row key={p.id} p={p} />)}
     </div>
   );

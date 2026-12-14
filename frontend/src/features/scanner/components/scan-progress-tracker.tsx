@@ -204,7 +204,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16 text-center text-on-surface-muted">
         <Loader2 className="mx-auto h-7 w-7 animate-spin text-primary" />
-        <p className="mt-3 text-[15px]">Verifying scan capability...</p>
+        <p className="mt-3 text-body">Verifying scan capability...</p>
       </div>
     );
   }
@@ -217,7 +217,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
           <h1 className="mt-4 text-[24px] font-semibold">
             Scan Access Token Missing or Expired
           </h1>
-          <p className="mt-2 text-[15px] text-on-surface-subtle">
+          <p className="mt-2 text-body text-on-surface-subtle">
             Public scan reports require the private capability token created
             when you started the scan in this browser session.
           </p>
@@ -246,7 +246,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
               ? 'Access Denied or Token Expired'
               : 'Unable to Load Scan Status'}
           </h1>
-          <p className="mt-2 text-[15px] text-on-surface-subtle">
+          <p className="mt-2 text-body text-on-surface-subtle">
             {err instanceof Error ? err.message : 'Unexpected error occurred.'}
           </p>
           <div className="mt-6 flex justify-center">
@@ -285,7 +285,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
         <div className="flex min-w-0 flex-col gap-2">
           <div className="inline-flex items-center gap-1.5 text-on-surface-muted">
             <FileText className="h-4 w-4 text-primary" aria-hidden="true" />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.3px]">
+            <span className="text-caption font-semibold uppercase tracking-[0.3px]">
               Live Domain Diagnostics
             </span>
           </div>
@@ -297,7 +297,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
             {data && <StatusBadge status={data.status} />}
           </div>
 
-          <p className="text-[13px] tabular-nums text-on-surface-muted">
+          <p className="text-body-sm tabular-nums text-on-surface-muted">
             {statusMessage}
           </p>
         </div>
@@ -310,7 +310,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
       >
         <div className="flex flex-col gap-4 lg:col-span-5 lg:border-r lg:border-outline-subtle lg:pr-6">
           <div className="flex items-baseline justify-between gap-4">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
+            <span className="text-caption font-semibold uppercase tracking-[0.3px] text-on-surface-muted">
               Scan Progress
             </span>
             <span className="font-mono text-[32px] font-bold leading-none tabular-nums text-on-surface">
@@ -327,13 +327,13 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
             />
           </div>
 
-          <p className="border-t border-outline-subtle pt-2.5 text-[12px] tabular-nums text-on-surface-muted">
+          <p className="border-t border-outline-subtle pt-2.5 text-caption tabular-nums text-on-surface-muted">
             {completedSet.size} of {totalChecks} checks complete
           </p>
         </div>
 
         <div className="flex flex-col gap-4 lg:col-span-7">
-          <h2 className="text-[20px] font-semibold leading-[28px] tracking-[-0.15px] text-on-surface">
+          <h2 className="text-h2 font-semibold leading-[28px] tracking-[-0.15px] text-on-surface">
             {progressHeadline}
           </h2>
           <p className="sr-only" role="status" aria-live="polite">
@@ -341,30 +341,30 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-pass-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-pass-container">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-pass-container px-3 py-1 font-mono text-caption font-medium tabular-nums text-on-pass-container">
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Done: {doneCount}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-primary-container">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-container px-3 py-1 font-mono text-caption font-medium tabular-nums text-on-primary-container">
               <Loader2
                 className={`h-3.5 w-3.5 ${inProgressCount > 0 ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span>Checking: {inProgressCount}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-unassessed-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-unassessed-container">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-unassessed-container px-3 py-1 font-mono text-caption font-medium tabular-nums text-on-unassessed-container">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Waiting: {waitingCount}</span>
             </span>
             {unavailableCount > 0 && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-container px-3 py-1 font-mono text-[12px] font-medium tabular-nums text-on-warn-container">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-container px-3 py-1 font-mono text-caption font-medium tabular-nums text-on-warn-container">
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Not completed: {unavailableCount}</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-start gap-2.5 rounded-lg border border-outline-subtle bg-surface-subtle px-3.5 py-2.5 text-[13px] text-on-surface-subtle">
+          <div className="flex items-start gap-2.5 rounded-lg border border-outline-subtle bg-surface-subtle px-3.5 py-2.5 text-body-sm text-on-surface-subtle">
             <Lock
               className="mt-0.5 h-4 w-4 shrink-0 text-primary"
               aria-hidden="true"
@@ -380,9 +380,9 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
       {isFailed && (
         <div
           role="alert"
-          className="rounded-xl border border-error/30 bg-error-container p-5 text-[14px] text-on-error-container"
+          className="rounded-xl border border-error/30 bg-error-container p-5 text-body text-on-error-container"
         >
-          <p className="text-[16px] font-semibold">{progressHeadline}</p>
+          <p className="text-h3 font-semibold">{progressHeadline}</p>
           <p className="mt-1">
             {data?.failureReason ??
               'The background scanner encountered an error.'}
@@ -446,16 +446,16 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
                 <div className="flex min-w-0 items-center gap-3.5">
                   {renderCheckStepIcon(stepState)}
                   <div className="min-w-0">
-                    <div className="text-[15px] font-semibold text-on-surface">
+                    <div className="text-body font-semibold text-on-surface">
                       {check.label}
                     </div>
-                    <p className="font-mono text-[12px] text-on-surface-muted">
+                    <p className="font-mono text-caption text-on-surface-muted">
                       {check.recordHint}
                     </p>
                   </div>
                 </div>
                 <span
-                  className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-[0.3px] ${pillClassName}`}
+                  className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 font-mono text-caption font-semibold uppercase tracking-[0.3px] ${pillClassName}`}
                 >
                   {getCheckStepLabel(stepState)}
                 </span>
@@ -465,7 +465,7 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
         </div>
       </section>
 
-      <p className="text-center text-[12px] text-on-surface-muted">
+      <p className="text-center text-caption text-on-surface-muted">
         Your report will also include Domain Basics (web IPv4/IPv6 and
         nameserver hosting details) for quick context.
       </p>

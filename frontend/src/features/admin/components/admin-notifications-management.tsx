@@ -5,6 +5,7 @@ import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
@@ -31,12 +32,17 @@ const STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'];
 const CHANNELS = ['EMAIL', 'SLACK', 'TEAMS'];
 
 const FIELD_CLASS =
-  'mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal';
+  'mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal';
 
 /** Date input (YYYY-MM-DD) to an inclusive ISO-8601 UTC bound, or null if invalid. */
 export function toRangeBound(value: string, end: boolean): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   return `${value}T${end ? '23:59:59.999' : '00:00:00.000'}Z`;
+}
+
+function queryErrorMessage(error: unknown, fallback: string): string | null {
+  if (!error) return null;
+  return error instanceof Error ? error.message : fallback;
 }
 
 export function AdminNotificationsManagement() {
@@ -97,15 +103,45 @@ export function AdminNotificationsManagement() {
 
   const data = logsQuery.data;
 
+  const logColumns: DataTableColumn<LogRow>[] = [
+    {
+      id: 'created',
+      header: 'Created',
+      className: 'tabular-nums text-on-surface-muted',
+      cell: (row) => new Date(row.createdAt).toLocaleString(),
+    },
+    { id: 'channel', header: 'Channel', className: 'font-mono', cell: (row) => row.channel },
+    { id: 'subject', header: 'Subject', className: 'max-w-[190px] truncate text-on-surface', cell: (row) => row.subject },
+    { id: 'recipient', header: 'Recipient', className: 'text-on-surface-subtle', cell: (row) => row.recipient ?? '—' },
+    { id: 'status', header: 'Status', className: 'font-semibold', cell: (row) => row.status },
+    { id: 'error', header: 'Error', className: 'max-w-[150px] truncate text-error', cell: (row) => row.error ?? '' },
+    {
+      id: 'action',
+      header: 'Action',
+      align: 'right',
+      cell: (row) =>
+        row.retryable && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={retry.isPending}
+            onClick={() => retry.mutate(row.id)}
+          >
+            Retry
+          </Button>
+        ),
+    },
+  ];
+
   return (
     <div className="space-y-4">
       {/* The page title lives in the admin shell header. */}
-      <p className="text-[13px] text-on-surface-muted">
+      <p className="text-body-sm text-on-surface-muted">
         Email, Slack and Teams deliveries. Only FAILED deliveries can be retried.
       </p>
 
       <Card className="flex flex-wrap items-end gap-3 p-4">
-        <label className="relative min-w-[220px] flex-1 text-[12px] font-semibold text-on-surface-muted">
+        <label className="relative min-w-[220px] flex-1 text-caption font-semibold text-on-surface-muted">
           Search subject or recipient email
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
           <input
@@ -114,10 +150,10 @@ export function AdminNotificationsManagement() {
               setSearch(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 text-[13px] font-normal text-on-surface"
+            className="mt-1 block w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 text-body-sm font-normal text-on-surface"
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           Status
           <select
             value={status}
@@ -133,7 +169,7 @@ export function AdminNotificationsManagement() {
             ))}
           </select>
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           Channel
           <select
             value={channel}
@@ -149,7 +185,7 @@ export function AdminNotificationsManagement() {
             ))}
           </select>
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           From
           <input
             type="date"
@@ -162,7 +198,7 @@ export function AdminNotificationsManagement() {
             className={FIELD_CLASS}
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           To
           <input
             type="date"
@@ -177,7 +213,7 @@ export function AdminNotificationsManagement() {
         </label>
         {hasFilters && <ClearFiltersButton onClick={clearFilters} />}
         {data && (
-          <p className="ml-auto text-[12px] text-on-surface-muted">
+          <p className="ml-auto text-caption text-on-surface-muted">
             {Object.entries(data.byStatus)
               .map(([k, v]) => `${k}: ${v}`)
               .join(' · ') || 'No deliveries'}
@@ -190,72 +226,25 @@ export function AdminNotificationsManagement() {
           role={message.kind === 'error' ? 'alert' : 'status'}
           className={
             message.kind === 'error'
-              ? 'text-[13px] text-error'
-              : 'rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container'
+              ? 'text-body-sm text-error'
+              : 'rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm text-on-pass-container'
           }
         >
           {message.text}
         </p>
       )}
-      {logsQuery.isError && (
-        <p role="alert" className="text-[13px] text-error">
-          {logsQuery.error instanceof Error ? logsQuery.error.message : 'Unable to load logs.'}
-        </p>
-      )}
-
       <Card className="p-0">
-        <div className="overflow-x-auto">
-          <table className="responsive-table w-full border-collapse text-left text-[12px]">
-            <thead>
-              <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                <th scope="col" className="px-4 py-2.5">Created</th>
-                <th scope="col" className="px-4 py-2.5">Channel</th>
-                <th scope="col" className="px-4 py-2.5">Subject</th>
-                <th scope="col" className="px-4 py-2.5">Recipient</th>
-                <th scope="col" className="px-4 py-2.5">Status</th>
-                <th scope="col" className="px-4 py-2.5">Error</th>
-                <th scope="col" className="px-4 py-2.5 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {data?.items.map((row) => (
-                <tr key={row.id}>
-                  <td className="px-4 py-2.5 tabular-nums text-on-surface-muted">
-                    {new Date(row.createdAt).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono">{row.channel}</td>
-                  <td className="max-w-[190px] truncate px-4 py-2.5 text-on-surface">
-                    {row.subject}
-                  </td>
-                  <td className="px-4 py-2.5 text-on-surface-subtle">{row.recipient ?? '—'}</td>
-                  <td className="px-4 py-2.5 font-semibold">{row.status}</td>
-                  <td className="max-w-[150px] truncate px-4 py-2.5 text-error">
-                    {row.error ?? ''}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    {row.retryable && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={retry.isPending}
-                        onClick={() => retry.mutate(row.id)}
-                      >
-                        Retry
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {data && data.items.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-on-surface-muted">
-                    No deliveries match these filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Notification deliveries"
+          columns={logColumns}
+          rows={data?.items ?? []}
+          getRowKey={(row) => row.id}
+          isLoading={logsQuery.isLoading}
+          error={queryErrorMessage(logsQuery.error, 'Unable to load logs.')}
+          onRetry={() => void logsQuery.refetch()}
+          loadingLabel="Loading notification deliveries"
+          emptyTitle="No deliveries match these filters."
+        />
         <Pagination
           page={page}
           limit={20}

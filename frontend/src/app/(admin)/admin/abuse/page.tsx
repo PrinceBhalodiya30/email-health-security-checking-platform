@@ -38,7 +38,7 @@ function AdminAbuseContent() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-on-surface-muted">
+        <p className="text-body-sm text-on-surface-muted">
           Anonymous scan volume, hashed IP activity (no raw IPs), and
           auth/policy security events.
         </p>
@@ -49,7 +49,7 @@ function AdminAbuseContent() {
                 key={h}
                 type="button"
                 onClick={() => setWindowHours(h)}
-                className={`cursor-pointer rounded-full px-3 py-1 text-[12px] font-semibold ${
+                className={`cursor-pointer rounded-full px-3 py-1 text-caption font-semibold ${
                   windowHours === h
                     ? 'bg-primary text-on-primary'
                     : 'text-on-surface-muted hover:text-on-surface'
@@ -72,7 +72,7 @@ function AdminAbuseContent() {
       </div>
 
       {abuseQuery.isLoading && (
-        <p role="status" className="text-[13px] text-on-surface-muted">
+        <p role="status" className="text-body-sm text-on-surface-muted">
           Loading abuse overview...
         </p>
       )}
@@ -80,7 +80,7 @@ function AdminAbuseContent() {
       {abuseQuery.error && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {abuseQuery.error instanceof Error
             ? abuseQuery.error.message
@@ -90,7 +90,7 @@ function AdminAbuseContent() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card className="p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
             Anonymous Scans ({windowHours === 24 ? '24h' : '7d'})
           </p>
           <p className="mt-1 font-display text-[28px] font-bold text-on-surface">
@@ -98,7 +98,7 @@ function AdminAbuseContent() {
           </p>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
             Failed Anonymous Scans
           </p>
           <p className="mt-1 font-display text-[28px] font-bold text-error">
@@ -106,7 +106,7 @@ function AdminAbuseContent() {
           </p>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
             Auth / Policy Events (latest 20)
           </p>
           <p className="mt-1 font-display text-[28px] font-bold text-on-warn-container">
@@ -117,11 +117,11 @@ function AdminAbuseContent() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="space-y-3">
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Top Requester IP Hashes (HMAC-SHA256)
           </h2>
           {(data?.topIpHashes ?? []).length === 0 ? (
-            <p className="text-[13px] text-on-surface-muted">
+            <p className="text-body-sm text-on-surface-muted">
               No anonymous scan IP hashes recorded in this window.
             </p>
           ) : (
@@ -129,9 +129,9 @@ function AdminAbuseContent() {
               {(data?.topIpHashes ?? []).map((row) => (
                 <div
                   key={row.ipHash}
-                  className="flex items-center justify-between px-4 py-2.5 text-[13px]"
+                  className="flex items-center justify-between px-4 py-2.5 text-body-sm"
                 >
-                  <code className="font-mono text-[12px] text-on-surface">
+                  <code className="font-mono text-caption text-on-surface">
                     {row.ipHash.slice(0, 16)}…
                   </code>
                   <span className="font-mono font-semibold text-on-surface">
@@ -144,11 +144,11 @@ function AdminAbuseContent() {
         </Card>
 
         <Card className="space-y-3">
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Most Scanned Public Domains
           </h2>
           {(data?.topDomains ?? []).length === 0 ? (
-            <p className="text-[13px] text-on-surface-muted">
+            <p className="text-body-sm text-on-surface-muted">
               No anonymous scans in this window.
             </p>
           ) : (
@@ -156,7 +156,7 @@ function AdminAbuseContent() {
               {(data?.topDomains ?? []).map((row) => (
                 <div
                   key={row.domain}
-                  className="flex items-center justify-between px-4 py-2.5 text-[13px]"
+                  className="flex items-center justify-between px-4 py-2.5 text-body-sm"
                 >
                   <span className="font-mono font-semibold text-on-surface">
                     {row.domain}
@@ -172,11 +172,11 @@ function AdminAbuseContent() {
       </div>
 
       <Card className="space-y-3">
-        <h2 className="text-[16px] font-semibold text-on-surface">
+        <h2 className="text-h3 font-semibold text-on-surface">
           Recent Security &amp; Policy Events
         </h2>
         {(data?.recentSecurityEvents ?? []).length === 0 ? (
-          <p className="text-[13px] text-on-surface-muted">
+          <p className="text-body-sm text-on-surface-muted">
             No blocked disposable sign-ins, delivery failures, or token-reuse
             events in this window.
           </p>
@@ -185,7 +185,7 @@ function AdminAbuseContent() {
             {(data?.recentSecurityEvents ?? []).map((ev) => (
               <div
                 key={ev.id}
-                className="flex flex-col justify-between gap-2 px-4 py-3 text-[12px] sm:flex-row sm:items-center"
+                className="flex flex-col justify-between gap-2 px-4 py-3 text-caption sm:flex-row sm:items-center"
               >
                 <div className="min-w-0">
                   <span className="font-mono font-semibold text-on-surface">

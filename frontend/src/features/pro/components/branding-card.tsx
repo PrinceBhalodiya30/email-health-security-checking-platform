@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { Field, Input, Textarea } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { fetchBranding, saveBranding } from '@/features/pro/api/pro.api';
 import type { Branding } from '@/features/pro/api/pro.api';
 
@@ -49,20 +52,20 @@ export function BrandingCard({
 
   const set = (key: keyof Branding, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
-  const input =
-    'mt-1 w-full rounded-md border border-outline bg-surface px-3 py-2 text-[13px] disabled:opacity-60';
 
   return (
     <Card data-testid="branding-card">
-      <h2 className="text-[16px] font-semibold text-on-surface">
+      <h2 className="text-h3 font-semibold text-on-surface">
         Report branding
       </h2>
-      <p className="mt-1 text-[13px] text-on-surface-muted">
+      <p className="mt-1 text-body-sm text-on-surface-muted">
         Shown on public client report links for this workspace.
         {!canEdit && ' Only owners and admins can change this.'}
       </p>
       {query.isLoading && (
-        <p className="mt-3 text-[13px] text-on-surface-muted">Loading…</p>
+        <div className="mt-3">
+          <SkeletonRows rows={2} label="Loading branding" />
+        </div>
       )}
       <form
         className="mt-4 grid gap-4 sm:grid-cols-2"
@@ -71,29 +74,29 @@ export function BrandingCard({
           mutation.mutate();
         }}
       >
-        <label className="text-[13px] font-medium">
-          Company name
-          <input
-            className={input}
+        <Field label="Company name">
+          <Input
             maxLength={80}
             disabled={!canEdit}
             value={form.companyName ?? ''}
             onChange={(e) => set('companyName', e.target.value)}
           />
-        </label>
-        <label className="text-[13px] font-medium">
-          Brand colour
-          <div className="mt-1 flex gap-2">
+        </Field>
+        <div className="space-y-1.5">
+          <label htmlFor="branding-colour-hex" className="block text-body-sm font-semibold text-on-surface">
+            Brand colour
+          </label>
+          <div className="flex gap-2">
             <input
               type="color"
               aria-label="Pick brand colour"
               disabled={!canEdit}
               value={form.brandColor ?? '#2563EB'}
               onChange={(e) => set('brandColor', e.target.value)}
-              className="h-9 w-12 rounded border border-outline"
+              className="h-11 w-12 rounded border border-outline"
             />
-            <input
-              className={input.replace('mt-1 ', '')}
+            <Input
+              id="branding-colour-hex"
               placeholder="#2563EB"
               maxLength={7}
               disabled={!canEdit}
@@ -101,45 +104,41 @@ export function BrandingCard({
               onChange={(e) => set('brandColor', e.target.value)}
             />
           </div>
-        </label>
-        <label className="text-[13px] font-medium sm:col-span-2">
-          Logo URL (https only)
-          <input
-            className={input}
+        </div>
+        <Field label="Logo URL (https only)" className="sm:col-span-2">
+          <Input
             maxLength={500}
             disabled={!canEdit}
             placeholder="https://example.com/logo.png"
             value={form.logoUrl ?? ''}
             onChange={(e) => set('logoUrl', e.target.value)}
           />
-        </label>
-        <label className="text-[13px] font-medium sm:col-span-2">
-          Report footer
-          <textarea
-            className={input}
+        </Field>
+        <Field label="Report footer" className="sm:col-span-2">
+          <Textarea
             rows={3}
             maxLength={500}
             disabled={!canEdit}
             value={form.reportFooter ?? ''}
             onChange={(e) => set('reportFooter', e.target.value)}
           />
-        </label>
+        </Field>
         {canEdit && (
           <div className="sm:col-span-2">
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending ? 'Saving…' : 'Save branding'}
             </Button>
             {notice && (
-              <span role="status" className="ml-3 text-[13px] text-success">
+              <span role="status" className="ml-3 text-body-sm text-success">
                 {notice}
               </span>
             )}
             {mutation.error && (
-              <span role="alert" className="ml-3 text-[13px] text-error">
+              <Alert variant="error" className="mt-3">
                 {mutation.error instanceof Error
                   ? mutation.error.message
                   : 'Could not save branding.'}
-              </span>
+              </Alert>
             )}
           </div>
         )}

@@ -33,6 +33,14 @@ import {
   AdminUpdateUserRoleDto,
 } from './dto/admin.dto';
 
+/** Returns the requested sort column only when it is whitelisted for the endpoint. */
+function pickSort<T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+): T | undefined {
+  return allowed.find((candidate) => candidate === value);
+}
+
 @ApiTags('admin')
 @Controller('admin')
 @UseGuards(AuthGuard, CsrfGuard, PlatformRoleGuard)
@@ -89,6 +97,15 @@ export class AdminController {
       query.limit,
       query.search,
       query.role,
+      {
+        sort: pickSort(query.sort, [
+          'created_at',
+          'last_login_at',
+          'email',
+          'role',
+        ]),
+        order: query.order,
+      },
     );
   }
 
@@ -138,6 +155,16 @@ export class AdminController {
       query.search,
       query.status,
       query.scope,
+      {
+        sort: pickSort(query.sort, [
+          'created_at',
+          'completed_at',
+          'score_total',
+          'normalized_domain',
+          'status',
+        ]),
+        order: query.order,
+      },
     );
   }
 

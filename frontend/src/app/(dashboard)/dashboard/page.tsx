@@ -29,8 +29,14 @@ import {
 import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
+import { PageHeader } from '@/components/ui/page-header';
+import { OnboardingChecklist } from '@/features/domains/onboarding-checklist';
 import { Button, getButtonClassName } from '@/components/ui/button';
+import { Alert } from '@/components/ui/alert';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { EmptyState } from '@/components/ui/empty-state';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { PaginatedResponse } from '@/components/ui/pagination';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
@@ -65,6 +71,11 @@ interface ManagedDomainSummary {
   urgentFindings?: UrgentFindingSummary[];
 }
 
+function queryErrorMessage(error: unknown, fallback: string): string | null {
+  if (!error) return null;
+  return error instanceof Error ? error.message : fallback;
+}
+
 function getMetricValue(
   isLoading: boolean,
   hasError: boolean,
@@ -82,11 +93,6 @@ function getAverageScoreValue(
   if (isLoading) return '...';
   if (averageScore === null) return '—';
   return `${averageScore}/100`;
-}
-
-// Scan job status is not a security verdict; show it as-is (the grade conveys security).
-function getScanStatusBadge(status: string): string {
-  return status;
 }
 
 function DashboardKpiCards({
@@ -119,52 +125,52 @@ function DashboardKpiCards({
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       <Card>
-        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+        <p className="text-caption font-semibold uppercase text-on-surface-muted">
           Managed Domains
         </p>
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getMetricValue(domainIsLoading, domainHasError, domainCount ?? null)}
         </p>
-        <p className="mt-1 text-[12px] text-on-surface-subtle">
+        <p className="mt-1 text-caption text-on-surface-subtle">
           {domainHasError
             ? 'Unable to load domains'
             : `${verifiedDomainCount} DNS-verified`}
         </p>
       </Card>
       <Card>
-        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+        <p className="text-caption font-semibold uppercase text-on-surface-muted">
           Avg Health Score
         </p>
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getAverageScoreValue(domainIsLoading, averageScore)}
         </p>
-        <p className="mt-1 text-[12px] text-on-surface-subtle">
+        <p className="mt-1 text-caption text-on-surface-subtle">
           {domainHasError
             ? 'Unable to load domain scores'
             : `Across ${scoredScanCount} scored domain${scoredScanCount === 1 ? '' : 's'} (current scores)`}
         </p>
       </Card>
       <Card>
-        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+        <p className="text-caption font-semibold uppercase text-on-surface-muted">
           Claimed Scans
         </p>
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getMetricValue(scansIsLoading, scansHaveError, scanCount ?? null)}
         </p>
-        <p className="mt-1 text-[12px] text-on-surface-subtle">
+        <p className="mt-1 text-caption text-on-surface-subtle">
           {scansHaveError
             ? 'Unable to load scan count'
             : 'Saved to your account'}
         </p>
       </Card>
       <Card>
-        <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+        <p className="text-caption font-semibold uppercase text-on-surface-muted">
           Pending Alerts
         </p>
         <p className="mt-2 text-[28px] font-bold text-on-surface">
           {getMetricValue(alertsIsLoading, alertsHaveError, alertCount ?? null)}
         </p>
-        <p className="mt-1 text-[12px] text-on-surface-subtle">
+        <p className="mt-1 text-caption text-on-surface-subtle">
           {alertsHaveError
             ? 'Unable to load alerts'
             : 'From continuous monitoring'}
@@ -233,21 +239,118 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const urgentFixes = useMemo(() => collectUrgentFixes(domains), [domains]);
   const aggregate = useMemo(() => aggregateTrend(domains), [domains]);
 
+  const domainColumns: DataTableColumn<ManagedDomainSummary>[] = [
+    {
+      id: 'domain',
+      header: 'Domain',
+      className: 'font-mono font-semibold text-on-surface',
+      cell: (dom) => dom.name,
+    },
+    {
+      id: 'verification',
+      header: 'Verification',
+      cell: (dom) => (
+        <>
+          <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />
+          <span className="ml-2 text-caption text-on-surface-subtle">
+            {dom.isVerified ? 'Verified' : 'Not verified'}
+          </span>
+        </>
+      ),
+    },
+    {
+      id: 'score',
+      header: 'Score / Grade',
+      className: 'font-mono text-caption tabular-nums',
+      cell: (dom) =>
+        dom.currentScore !== null
+          ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
+          : '—',
+    },
+    {
+      id: 'trend',
+      header: 'Trend',
+      className: 'text-primary',
+      cell: (dom) => (
+        <ScoreSparkline scores={(dom.scoreTrend ?? []).map((p) => p.score)} />
+      ),
+    },
+    {
+      id: 'details',
+      header: 'Details',
+      align: 'right',
+      cell: (dom) => (
+        <Link
+          href={`/dashboard/domains/${dom.id}`}
+          className={getButtonClassName('secondary', 'sm')}
+        >
+          <span>{dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}</span>
+        </Link>
+      ),
+    },
+  ];
+
+  const scanColumns: DataTableColumn<ScanHistoryItem>[] = [
+    {
+      id: 'domain',
+      header: 'Domain',
+      className: 'font-mono font-semibold text-on-surface',
+      cell: (scan) => scan.domain,
+    },
+    {
+      id: 'score',
+      header: 'Score / Grade',
+      cell: (scan) =>
+        scan.scoreTotal !== null ? (
+          <span className="font-mono font-semibold">
+            {scan.scoreTotal}/100 ({scan.grade ?? '—'})
+          </span>
+        ) : (
+          <span className="text-on-surface-muted">—</span>
+        ),
+    },
+    { id: 'status', header: 'Status', cell: (scan) => <StatusBadge status={scan.status} /> },
+    {
+      id: 'date',
+      header: 'Date',
+      className: 'text-on-surface-muted',
+      cell: (scan) => new Date(scan.createdAt).toLocaleString(),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (scan) => (
+        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+          <Link
+            href={`/dashboard/scans/${scan.scanId}`}
+            className={getButtonClassName('secondary', 'sm')}
+          >
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>View Report</span>
+          </Link>
+          <Link
+            href={`/dashboard/fix-wizard/${scan.scanId}`}
+            className={getButtonClassName('secondary', 'sm')}
+          >
+            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Fix Wizard</span>
+          </Link>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
-            Workspace Overview
-          </h1>
-          <p className="mt-1 text-[14px] text-on-surface-subtle">
-            Quick domain scanning and email security posture summary for your
-            account.
-          </p>
-        </div>
+        <PageHeader
+          title="Workspace overview"
+          description="Your domains' email security posture, urgent fixes and recent scans."
+        />
         <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           {isViewer ? (
-            <span className="inline-flex items-center rounded-full border border-outline-subtle bg-surface px-3 py-1 text-[12px] font-medium text-on-surface-muted">
+            <span className="inline-flex items-center rounded-full border border-outline-subtle bg-surface px-3 py-1 text-caption font-medium text-on-surface-muted">
               View-only access in {activeWorkspace?.name ?? 'workspace'}
             </span>
           ) : (
@@ -271,7 +374,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                     if (quickScanErr) setQuickScanErr(null);
                   }}
                   placeholder="Scan a domain (e.g. mystore.com)"
-                  className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-[13px] text-on-surface focus:border-primary focus:outline-none sm:w-60"
+                  className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-body-sm text-on-surface focus:border-primary focus:outline-none sm:w-60"
                 />
                 <Button
                   type="submit"
@@ -299,10 +402,19 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       {quickScanErr && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
         >
           {quickScanErr}
         </div>
+      )}
+
+      {!domainsQuery.isLoading && !domainsQuery.error && !recentScansQuery.isLoading && !recentScansQuery.error && (
+        <OnboardingChecklist
+          domainCount={domainsQuery.data?.total ?? 0}
+          verifiedDomainCount={verifiedDomains}
+          scanCount={recentScansQuery.data?.total ?? 0}
+          canManage={!isViewer}
+        />
       )}
 
       {/* KPI Row */}
@@ -324,40 +436,41 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       {/* Urgent fixes + trend */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Urgent fixes
           </h2>
-          <p className="text-[12px] text-on-surface-muted">
+          <p className="text-caption text-on-surface-muted">
             Highest-severity findings from the latest scan of each domain.
           </p>
           {domainsQuery.isLoading && (
-            <p className="mt-4 text-[13px] text-on-surface-muted">
-              Loading urgent fixes...
-            </p>
+            <div className="mt-4">
+              <SkeletonRows rows={2} label="Loading urgent fixes" />
+            </div>
           )}
           {domainsQuery.error && (
-            <p role="alert" className="mt-4 text-[13px] text-error">
+            <Alert variant="error" className="mt-4">
               Unable to load urgent fixes.
-            </p>
+            </Alert>
           )}
           {!domainsQuery.isLoading &&
             !domainsQuery.error &&
             urgentFixes.length === 0 && (
-              <p className="mt-4 text-[13px] text-on-surface-muted">
-                No urgent fixes right now. Nothing high or critical was found in
-                the latest scans.
-              </p>
+              <EmptyState
+                className="py-6"
+                title="No urgent fixes right now"
+                description="Nothing high or critical was found in the latest scans."
+              />
             )}
           {urgentFixes.length > 0 && (
             <ul className="mt-3 divide-y divide-outline-subtle">
               {urgentFixes.map((fix) => (
                 <li
                   key={`${fix.domainId}-${fix.title}`}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[13px]"
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-body-sm"
                 >
                   <div className="min-w-0">
                     <p className="font-medium text-on-surface">{fix.title}</p>
-                    <p className="font-mono text-[12px] text-on-surface-muted">
+                    <p className="font-mono text-caption text-on-surface-muted">
                       {fix.domainName}
                       {fix.severity ? ` · ${fix.severity}` : ''}
                     </p>
@@ -375,15 +488,15 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           )}
         </Card>
         <Card>
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Score trend
           </h2>
-          <p className="text-[12px] text-on-surface-muted">
+          <p className="text-caption text-on-surface-muted">
             Average of your domains across their recent scans.
           </p>
           <div className="mt-4 text-primary">
             {domainsQuery.isLoading ? (
-              <span className="text-[13px] text-on-surface-muted">Loading...</span>
+              <SkeletonRows rows={1} label="Loading score trend" />
             ) : aggregate.length >= 2 ? (
               <ScoreSparkline
                 scores={aggregate}
@@ -392,7 +505,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 label="Average score trend"
               />
             ) : (
-              <p className="text-[13px] text-on-surface-muted">
+              <p className="text-body-sm text-on-surface-muted">
                 Not enough scan history yet. Run at least two scans to see a trend.
               </p>
             )}
@@ -404,7 +517,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       <Card className="p-0 overflow-hidden">
         <div className="space-y-3 border-b border-outline-subtle px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-[16px] font-semibold text-on-surface">
+            <h2 className="text-h3 font-semibold text-on-surface">
               Your domains
             </h2>
             <Link
@@ -423,106 +536,54 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
             totalCount={domains.length}
           />
         </div>
-        <div className="overflow-x-auto">
-          <table className="responsive-table w-full text-left text-[13px]">
-            <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-              <tr>
-                <th className="px-3 py-3 sm:px-5">Domain</th>
-                <th className="px-3 py-3 sm:px-5">Verification</th>
-                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
-                <th className="px-3 py-3 sm:px-5">Trend</th>
-                <th className="px-3 py-3 sm:px-5 text-right">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {domainsQuery.isLoading && (
-                <tr>
-                  <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-on-surface-muted">
-                    Loading domains...
-                  </td>
-                </tr>
-              )}
-              {domainsQuery.error && (
-                <tr>
-                  <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-error">
-                    {domainsQuery.error instanceof Error
-                      ? domainsQuery.error.message
-                      : 'Unable to load domains.'}
-                  </td>
-                </tr>
-              )}
-              {!domainsQuery.isLoading &&
-                !domainsQuery.error &&
-                domains.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-on-surface-muted">
-                      No managed domains yet. Add one from Manage Domains.
-                    </td>
-                  </tr>
-                )}
-              {!domainsQuery.isLoading &&
-                !domainsQuery.error &&
-                domains.length > 0 &&
-                visibleDomains.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-on-surface-muted">
-                      <p className="font-medium text-on-surface">
-                        No domains match your filters.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
-                        className="mt-2 text-[13px] font-medium text-primary hover:underline"
-                      >
-                        Clear search and filters
-                      </button>
-                    </td>
-                  </tr>
-                )}
-              {visibleDomains.map((dom) => (
-                <tr key={dom.id} className="hover:bg-surface-subtle/60">
-                  <td className="px-3 py-3 sm:px-5 font-mono font-semibold text-on-surface">
-                    {dom.name}
-                  </td>
-                  <td className="px-3 py-3 sm:px-5">
-                    <StatusBadge status={dom.isVerified ? 'PASS' : 'WARN'} />
-                    <span className="ml-2 text-[12px] text-on-surface-subtle">
-                      {dom.isVerified ? 'Verified' : 'Not verified'}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 sm:px-5 font-mono text-[12px] tabular-nums">
-                    {dom.currentScore !== null
-                      ? `${dom.currentScore}/100 (${dom.currentGrade ?? '—'})`
-                      : '—'}
-                  </td>
-                  <td className="px-3 py-3 sm:px-5 text-primary">
-                    <ScoreSparkline
-                      scores={(dom.scoreTrend ?? []).map((p) => p.score)}
-                    />
-                  </td>
-                  <td className="px-3 py-3 sm:px-5 text-right">
-                    <Link
-                      href={`/dashboard/domains/${dom.id}`}
-                      className={getButtonClassName('secondary', 'sm')}
-                    >
-                      <span>{dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}</span>
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Your domains"
+          columns={domainColumns}
+          rows={visibleDomains}
+          getRowKey={(dom) => dom.id}
+          isLoading={domainsQuery.isLoading}
+          error={queryErrorMessage(domainsQuery.error, 'Unable to load domains.')}
+          onRetry={() => void domainsQuery.refetch()}
+          loadingLabel="Loading domains"
+          emptyTitle={
+            domains.length === 0
+              ? 'No managed domains yet'
+              : 'No domains match your filters.'
+          }
+          emptyDescription={
+            domains.length === 0 ? 'Add one from Manage Domains.' : undefined
+          }
+          emptyAction={
+            domains.length === 0 ? (
+              !isViewer && (
+                <Link
+                  href="/dashboard/domains"
+                  className={getButtonClassName('secondary', 'sm')}
+                >
+                  Add a domain
+                </Link>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
+                className="text-body-sm font-medium text-primary hover:underline"
+              >
+                Clear search and filters
+              </button>
+            )
+          }
+        />
       </Card>
 
       {/* Recent Scans Preview */}
       <Card className="p-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle px-5 py-4">
           <div>
-            <h2 className="text-[16px] font-semibold text-on-surface">
+            <h2 className="text-h3 font-semibold text-on-surface">
               Recent Scans
             </h2>
-            <p className="text-[12px] text-on-surface-muted">
+            <p className="text-caption text-on-surface-muted">
               Latest 5 scans across your workspace.
             </p>
           </div>
@@ -535,156 +596,28 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           </Link>
         </div>
 
-        <div className="min-[1100px]:hidden">
-          {recentScansQuery.isLoading && (
-            <p className="px-4 py-8 text-center text-on-surface-muted">
-              Loading recent scans...
-            </p>
-          )}
-          {recentScansQuery.error && (
-            <p className="px-4 py-8 text-center text-error">
-              {recentScansQuery.error instanceof Error
-                ? recentScansQuery.error.message
-                : 'Unable to load recent scans.'}
-            </p>
-          )}
-          {!recentScansQuery.isLoading &&
-            !recentScansQuery.error &&
-            recentScans.length === 0 && (
-              <p className="px-4 py-8 text-center text-on-surface-muted">
-                No claimed scans yet. Run a scan above to get started.
-              </p>
-            )}
-          {!recentScansQuery.isLoading && !recentScansQuery.error && (
-            <ul className="divide-y divide-outline-subtle">
-              {recentScans.map((scan) => (
-                <li key={scan.scanId} className="space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <span className="min-w-0 break-all font-mono text-[13px] font-semibold text-on-surface">
-                      {scan.domain}
-                    </span>
-                    <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-on-surface">
-                      {scan.scoreTotal !== null
-                        ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
-                        : '—'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    <StatusBadge status={getScanStatusBadge(scan.status)} />
-                    <span className="text-[12px] text-on-surface-muted">
-                      {new Date(scan.createdAt).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Link
-                      href={`/dashboard/scans/${scan.scanId}`}
-                      className={getButtonClassName('secondary', 'sm')}
-                    >
-                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>View Report</span>
-                    </Link>
-                    <Link
-                      href={`/dashboard/fix-wizard/${scan.scanId}`}
-                      className={getButtonClassName('secondary', 'sm')}
-                    >
-                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Fix Wizard</span>
-                    </Link>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="hidden overflow-x-auto min-[1100px]:block">
-          <table className="fit-table w-full text-left text-[13px]">
-            <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-              <tr>
-                <th className="px-3 py-3 sm:px-5">Domain</th>
-                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
-                <th className="px-3 py-3 sm:px-5">Status</th>
-                <th className="px-3 py-3 sm:px-5">Date</th>
-                <th className="px-3 py-3 sm:px-5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {recentScansQuery.isLoading && (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-3 py-8 sm:px-5 text-center text-on-surface-muted"
-                  >
-                    Loading recent scans...
-                  </td>
-                </tr>
-              )}
-              {recentScansQuery.error && (
-                <tr>
-                  <td colSpan={5} className="px-3 py-8 sm:px-5 text-center text-error">
-                    {recentScansQuery.error instanceof Error
-                      ? recentScansQuery.error.message
-                      : 'Unable to load recent scans.'}
-                  </td>
-                </tr>
-              )}
-              {!recentScansQuery.isLoading &&
-                !recentScansQuery.error &&
-                recentScans.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="px-3 py-8 sm:px-5 text-center text-on-surface-muted"
-                    >
-                      No claimed scans yet. Run a scan above to get started.
-                    </td>
-                  </tr>
-                )}
-              {!recentScansQuery.isLoading &&
-                !recentScansQuery.error &&
-                recentScans.map((scan) => (
-                  <tr key={scan.scanId} className="hover:bg-surface-subtle/60">
-                    <td className="px-3 py-3.5 sm:px-5 font-mono font-semibold text-on-surface">
-                      {scan.domain}
-                    </td>
-                    <td className="px-3 py-3.5 sm:px-5">
-                      {scan.scoreTotal !== null ? (
-                        <span className="font-mono font-semibold">
-                          {scan.scoreTotal}/100 ({scan.grade ?? '—'})
-                        </span>
-                      ) : (
-                        <span className="text-on-surface-muted">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3.5 sm:px-5">
-                      <StatusBadge status={getScanStatusBadge(scan.status)} />
-                    </td>
-                    <td className="px-3 py-3.5 sm:px-5 text-on-surface-muted">
-                      {new Date(scan.createdAt).toLocaleString()}
-                    </td>
-                    <td className="px-3 py-3.5 sm:px-5 text-right">
-                      <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                        <Link
-                          href={`/dashboard/scans/${scan.scanId}`}
-                          className={getButtonClassName('secondary', 'sm')}
-                        >
-                          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>View Report</span>
-                        </Link>
-                        <Link
-                          href={`/dashboard/fix-wizard/${scan.scanId}`}
-                          className={getButtonClassName('secondary', 'sm')}
-                        >
-                          <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Fix Wizard</span>
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Recent scans"
+          columns={scanColumns}
+          rows={recentScans}
+          getRowKey={(scan) => scan.scanId}
+          isLoading={recentScansQuery.isLoading}
+          error={queryErrorMessage(recentScansQuery.error, 'Unable to load recent scans.')}
+          onRetry={() => void recentScansQuery.refetch()}
+          loadingLabel="Loading recent scans"
+          emptyTitle="No claimed scans yet"
+          emptyDescription="Run a scan above to get started."
+          emptyAction={
+            isViewer ? undefined : (
+              <Link
+                href="/dashboard/domains"
+                className={getButtonClassName('secondary', 'sm')}
+              >
+                Add a domain to scan
+              </Link>
+            )
+          }
+        />
       </Card>
     </div>
   );

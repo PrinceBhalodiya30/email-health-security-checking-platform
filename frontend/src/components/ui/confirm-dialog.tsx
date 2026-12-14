@@ -75,13 +75,13 @@ export function ConfirmDialog({
             <div>
               <h2
                 id="confirm-dialog-title"
-                className="text-[16px] font-semibold text-on-surface"
+                className="text-h3 font-semibold text-on-surface"
               >
                 {title}
               </h2>
               <p
                 id="confirm-dialog-description"
-                className="mt-1.5 text-[13px] leading-relaxed text-on-surface-subtle"
+                className="mt-1.5 text-body-sm leading-relaxed text-on-surface-subtle"
               >
                 {description}
               </p>

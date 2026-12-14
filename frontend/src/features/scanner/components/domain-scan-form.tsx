@@ -85,7 +85,7 @@ export function DomainScanForm({
       >
         <label
           htmlFor={inputId}
-          className="mb-1.5 block text-left text-[13px] font-semibold text-on-surface"
+          className="mb-1.5 block text-left text-body-sm font-semibold text-on-surface"
         >
           Store domain
         </label>
@@ -102,7 +102,7 @@ export function DomainScanForm({
               inputMode="url"
               autoComplete="off"
               {...register('domain')}
-              className="w-full rounded-lg border border-outline bg-surface py-3 pl-11 pr-4 font-mono text-[14px] font-medium text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              className="w-full rounded-lg border border-outline bg-surface py-3 pl-11 pr-4 font-mono text-body font-medium text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
@@ -133,7 +133,7 @@ export function DomainScanForm({
         {errors.domain && (
           <p
             role="alert"
-            className="mt-2.5 flex items-center gap-1.5 text-[13px] font-medium text-error"
+            className="mt-2.5 flex items-center gap-1.5 text-body-sm font-medium text-error"
           >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{errors.domain.message}</span>
@@ -143,7 +143,7 @@ export function DomainScanForm({
         {apiError && (
           <p
             role="alert"
-            className="mt-2.5 flex items-center gap-1.5 text-[13px] font-medium text-error"
+            className="mt-2.5 flex items-center gap-1.5 text-body-sm font-medium text-error"
           >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{apiError}</span>
@@ -152,7 +152,7 @@ export function DomainScanForm({
       </form>
 
       {showQuickDomains && (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 text-[13px] text-on-surface-muted">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 text-body-sm text-on-surface-muted">
           <span>Try a real domain:</span>
           {QUICK_TRY_DOMAINS.map((domain) => (
             <DomainChip

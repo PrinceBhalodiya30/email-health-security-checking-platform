@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input, Select } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useCurrentUser } from '@/features/auth/current-user';
 import {
@@ -27,8 +29,6 @@ import type {
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError } from '@/lib/api/client';
 
-const field =
-  'rounded-md border border-outline bg-surface px-3 py-2 text-[13px] disabled:opacity-60';
 
 export function errText(e: unknown, fallback: string): string {
   if (e instanceof ApiError && e.statusCode === 429) {
@@ -62,7 +62,7 @@ export function ChangeStatusPill({ status }: Readonly<{ status: ResultStatus }>)
   return (
     <span
       data-testid="cloudflare-status-pill"
-      className={`inline-block rounded-full px-2 py-0.5 text-[12px] font-medium ${STATUS_CLASS[status]}`}
+      className={`inline-block rounded-full px-2 py-0.5 text-caption font-medium ${STATUS_CLASS[status]}`}
     >
       {STATUS_LABEL[status]}
     </span>
@@ -75,7 +75,7 @@ function ChangeDiff({ changes }: Readonly<{ changes: CloudflarePlan['changes'] }
       {changes.map((c) => (
         <div
           key={`${c.op}-${c.type}-${c.name}`}
-          className="mt-2 break-all font-mono text-[12px]"
+          className="mt-2 break-all font-mono text-caption"
         >
           <p>
             {c.op.toUpperCase()} {c.type} {c.name}
@@ -105,7 +105,7 @@ function ConnectForm({
   });
   return (
     <div className="mt-3 space-y-2" data-testid="cloudflare-connect">
-      <p className="text-[13px] text-on-surface-muted">
+      <p className="text-body-sm text-on-surface-muted">
         Create an API token in Cloudflare with only these permissions, limited
         to the one zone you want to fix:{' '}
         <strong>Zone → DNS → Edit</strong> and <strong>Zone → Zone → Read</strong>.
@@ -113,12 +113,12 @@ function ConnectForm({
         DNS record.
       </p>
       <div className="flex flex-wrap gap-2">
-        <input
+        <Input
           type="password"
           autoComplete="off"
           spellCheck={false}
           aria-label="Cloudflare API token"
-          className={`${field} min-w-[16rem] flex-1`}
+          className="min-w-[16rem] flex-1"
           placeholder="Cloudflare API token"
           value={token}
           onChange={(e) => setToken(e.target.value)}
@@ -132,7 +132,7 @@ function ConnectForm({
         </Button>
       </div>
       {connect.error && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {errText(connect.error, 'Could not connect.')}
         </p>
       )}
@@ -166,37 +166,37 @@ function ZonePicker({
   });
   return (
     <div className="mt-3 space-y-2" data-testid="cloudflare-zone-picker">
-      <p className="text-[13px]">
+      <p className="text-body-sm">
         Choose the Cloudflare zone that contains <strong>{domainName}</strong>.
         We check that the zone really contains this domain and that your token
         can edit its DNS.
       </p>
       {zones.isLoading && (
-        <p className="text-[13px] text-on-surface-muted">Loading zones…</p>
+        <SkeletonRows rows={1} label="Loading zones" />
       )}
       {zones.error && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {errText(zones.error, 'Could not load your Cloudflare zones.')}
         </p>
       )}
       {zones.data && zones.data.zones.length === 0 && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           None of the {zones.data.accessibleZones} zone(s) this token can see
           contain {domainName}. Check you connected the right Cloudflare
           account, or reconnect with a token for the right zone.
         </p>
       )}
       {zones.data && zones.data.accessibleZones > 1 && (
-        <p className="text-[12px] text-on-surface-muted">
+        <p className="text-caption text-on-surface-muted">
           This token can access {zones.data.accessibleZones} zones. For least
           privilege, create a token limited to just this zone.
         </p>
       )}
       {zones.data && zones.data.zones.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             aria-label="Cloudflare zone"
-            className={field}
+            className="w-auto"
             value={pick}
             onChange={(e) => setChosen(e.target.value)}
           >
@@ -206,7 +206,7 @@ function ZonePicker({
                 {z.status && z.status !== 'active' ? ` (${z.status})` : ''}
               </option>
             ))}
-          </select>
+          </Select>
           <Button
             size="sm"
             disabled={select.isPending || !pick}
@@ -222,7 +222,7 @@ function ZonePicker({
         </div>
       )}
       {select.error && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {errText(select.error, 'Could not use that zone.')}
         </p>
       )}
@@ -308,10 +308,10 @@ function FixWorkflow({
   return (
     <div className="space-y-3" data-testid="cloudflare-fixes">
       {fixes.isLoading && (
-        <p className="text-[13px] text-on-surface-muted">Loading fixes…</p>
+        <SkeletonRows rows={2} label="Loading fixes" />
       )}
       {fixes.error && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {errText(fixes.error, 'Could not load the available fixes.')}
         </p>
       )}
@@ -325,28 +325,28 @@ function FixWorkflow({
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-[14rem] flex-1">
-                  <p className="text-[13px] font-semibold">
+                  <p className="text-body-sm font-semibold">
                     {fix.title}{' '}
                     {fix.recommended && (
-                      <span className="ml-1 rounded-full bg-warn-container px-2 py-0.5 text-[11px] font-medium text-on-warn-container">
+                      <span className="ml-1 rounded-full bg-warn-container px-2 py-0.5 text-caption font-medium text-on-warn-container">
                         Recommended
                       </span>
                     )}
                   </p>
-                  <p className="text-[12px] text-on-surface-muted">
+                  <p className="text-caption text-on-surface-muted">
                     {fix.description}
                   </p>
                   {!fix.available && fix.unavailableReason && (
-                    <p className="mt-1 text-[12px] text-on-surface-muted">
+                    <p className="mt-1 text-caption text-on-surface-muted">
                       {fix.unavailableReason}
                     </p>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {fix.needsService && (
-                    <select
+                    <Select
                       aria-label="Sending service"
-                      className={field}
+                      className="w-auto"
                       value={service}
                       onChange={(e) => setService(e.target.value)}
                     >
@@ -355,7 +355,7 @@ function FixWorkflow({
                           {s.label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                   <Button
                     size="sm"
@@ -377,7 +377,7 @@ function FixWorkflow({
         </ul>
       )}
       {previewMut.error && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {errText(previewMut.error, 'Could not preview this fix.')}
         </p>
       )}
@@ -388,18 +388,18 @@ function FixWorkflow({
           data-testid="cloudflare-plan"
         >
           {preview.plan.blocked ? (
-            <p role="alert" className="text-[13px] text-error">
+            <p role="alert" className="text-body-sm text-error">
               {preview.plan.blocked}
             </p>
           ) : (
             <>
-              <p className="text-[13px] font-semibold">
+              <p className="text-body-sm font-semibold">
                 Only these records in {preview.plan.zone} will change:
               </p>
               <ChangeDiff changes={preview.plan.changes} />
               {canApply ? (
                 <div className="mt-3 space-y-2">
-                  <label className="flex items-start gap-2 text-[13px]">
+                  <label className="flex items-start gap-2 text-body-sm">
                     <input
                       type="checkbox"
                       className="mt-1"
@@ -433,7 +433,7 @@ function FixWorkflow({
                   </div>
                 </div>
               ) : (
-                <p className="mt-2 text-[13px] text-on-surface-muted">
+                <p className="mt-2 text-body-sm text-on-surface-muted">
                   Nothing needs to change.
                 </p>
               )}
@@ -445,7 +445,7 @@ function FixWorkflow({
       {applyMut.error && (
         <p
           role="alert"
-          className="rounded border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+          className="rounded border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
           data-testid="cloudflare-apply-error"
         >
           <ChangeStatusPill status="FAILED" />{' '}
@@ -455,7 +455,7 @@ function FixWorkflow({
       {result && (
         <div
           role="status"
-          className="rounded border border-outline-subtle p-3 text-[13px]"
+          className="rounded border border-outline-subtle p-3 text-body-sm"
           data-testid="cloudflare-result"
         >
           <p>
@@ -513,14 +513,14 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
   if (history.isLoading) return null;
   return (
     <div className="mt-4" data-testid="cloudflare-history">
-      <h3 className="text-[14px] font-semibold">DNS change history</h3>
+      <h3 className="text-body font-semibold">DNS change history</h3>
       {history.error && (
-        <p role="alert" className="mt-1 text-[13px] text-error">
+        <p role="alert" className="mt-1 text-body-sm text-error">
           {errText(history.error, 'Could not load the change history.')}
         </p>
       )}
       {history.data && history.data.length === 0 && (
-        <p className="mt-1 text-[13px] text-on-surface-muted">
+        <p className="mt-1 text-body-sm text-on-surface-muted">
           No changes have been applied through Cloudflare yet.
         </p>
       )}
@@ -529,7 +529,7 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
           {history.data.map((h) => (
             <li
               key={h.id}
-              className="rounded border border-outline-subtle p-2 text-[12px]"
+              className="rounded border border-outline-subtle p-2 text-caption"
             >
               <p className="flex flex-wrap items-center gap-2">
                 <ChangeStatusPill status={h.status} />
@@ -589,22 +589,22 @@ export function CloudflareCard({
   const d = state.data;
   return (
     <Card data-testid="cloudflare-card">
-      <h2 className="text-[16px] font-semibold">Apply with Cloudflare</h2>
+      <h2 className="text-h3 font-semibold">Apply with Cloudflare</h2>
       {state.isLoading && (
-        <p className="mt-2 text-[13px] text-on-surface-muted">Loading…</p>
+        <div className="mt-2"><SkeletonRows rows={1} label="Loading" /></div>
       )}
       {state.error && (
-        <p role="alert" className="mt-2 text-[13px] text-error">
+        <p role="alert" className="mt-2 text-body-sm text-error">
           {errText(state.error, 'Could not load the Cloudflare connection.')}
         </p>
       )}
       {d && !d.configured && (
-        <p className="mt-2 text-[13px] text-on-surface-muted">
+        <p className="mt-2 text-body-sm text-on-surface-muted">
           Not available: the server has no Cloudflare encryption key configured.
         </p>
       )}
       {d && d.configured && !d.domainVerified && (
-        <p className="mt-2 text-[13px] text-on-surface-muted">
+        <p className="mt-2 text-body-sm text-on-surface-muted">
           Verify ownership of {d.domainName} first. DNS changes are limited to
           domains you have proven you own.
         </p>
@@ -613,9 +613,9 @@ export function CloudflareCard({
         <ConnectForm workspaceId={workspaceId} onConnected={reload} />
       )}
       {d && d.configured && d.domainVerified && d.connected && (
-        <div className="mt-3 text-[13px]">
+        <div className="mt-3 text-body-sm">
           <p data-testid="cloudflare-connection-status">
-            <span className="rounded-full bg-pass-container px-2 py-0.5 text-[12px] font-medium text-on-pass-container">
+            <span className="rounded-full bg-pass-container px-2 py-0.5 text-caption font-medium text-on-pass-container">
               Connected
             </span>{' '}
             token ending {d.tokenLast4}
@@ -646,7 +646,7 @@ export function CloudflareCard({
             <p
               role="note"
               data-testid="cloudflare-edit-unconfirmed"
-              className="mt-2 text-[12px] text-on-surface-muted"
+              className="mt-2 text-caption text-on-surface-muted"
             >
               Cloudflare could not confirm that this token can edit DNS. We can
               read the zone, and edit access will be confirmed when you apply
@@ -678,7 +678,7 @@ export function CloudflareCard({
         </div>
       )}
       {disconnect.error && (
-        <p role="alert" className="mt-2 text-[13px] text-error">
+        <p role="alert" className="mt-2 text-body-sm text-error">
           {errText(disconnect.error, 'Could not disconnect.')}
         </p>
       )}

@@ -24,10 +24,10 @@ export function LegalSection({
 }) {
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="font-display text-[20px] font-semibold leading-[28px] text-on-surface">
+      <h2 className="font-display text-h2 font-semibold leading-[28px] text-on-surface">
         {title}
       </h2>
-      <div className="flex flex-col gap-3 text-[15px] leading-[24px] text-on-surface-subtle">
+      <div className="flex flex-col gap-3 text-body leading-[24px] text-on-surface-subtle">
         {children}
       </div>
     </section>
@@ -47,16 +47,16 @@ export function LegalPage({
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle text-on-surface">
       <PublicNavbar />
-      <main className="flex-1 py-10 sm:py-14">
+      <main id="main-content" tabIndex={-1} className="outline-none flex-1 py-10 sm:py-14">
         <article className="mx-auto flex max-w-3xl flex-col gap-8 px-4 sm:px-6">
           <header className="flex flex-col gap-3">
             <h1 className="text-balance font-display text-[32px] font-bold leading-[40px] tracking-[-0.25px] sm:text-[40px] sm:leading-[48px]">
               {title}
             </h1>
-            <p className="text-[16px] leading-[26px] text-on-surface-subtle">
+            <p className="text-h3 leading-[26px] text-on-surface-subtle">
               {intro}
             </p>
-            <p className="text-[13px] text-on-surface-muted">
+            <p className="text-body-sm text-on-surface-muted">
               Last updated {LEGAL_LAST_UPDATED}
             </p>
           </header>

@@ -182,6 +182,18 @@ export class AdminDomainsQueryDto extends AdminSearchPaginationDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   failing?: BoolString;
+
+  @ApiPropertyOptional({
+    enum: ['name', 'current_score', 'last_scanned_at', 'created_at'],
+  })
+  @IsOptional()
+  @IsIn(['name', 'current_score', 'last_scanned_at', 'created_at'])
+  sort?: 'name' | 'current_score' | 'last_scanned_at' | 'created_at';
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'] })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  order?: 'asc' | 'desc';
 }
 
 export class AdminDeleteDomainDto {

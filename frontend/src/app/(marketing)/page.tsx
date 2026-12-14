@@ -14,6 +14,7 @@ import { PublicNavbar } from '@/components/layout/public-navbar';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ChecksCoverageGrid } from '@/features/marketing/components/checks-coverage-grid';
+import { FreeVsAccount } from '@/features/marketing/components/free-vs-account';
 import { LandingFaq } from '@/features/marketing/components/landing-faq';
 import { DomainScanForm } from '@/features/scanner/components/domain-scan-form';
 
@@ -31,7 +32,7 @@ export default function LandingPage() {
     <div className="flex min-h-screen flex-col bg-surface text-on-surface">
       <PublicNavbar />
 
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="outline-none flex-1">
         {/* 1. Hero & Domain Scanner */}
         <section
           id="hero-scanner"
@@ -42,7 +43,7 @@ export default function LandingPage() {
               Check your store&apos;s email security
             </h1>
 
-            <p className="max-w-2xl text-[16px] leading-[24px] text-on-surface-subtle sm:text-[17px] sm:leading-[26px]">
+            <p className="max-w-2xl text-h3 leading-[24px] text-on-surface-subtle sm:text-h3 sm:leading-[26px]">
               See how your domain is set up for store email, delivery, and
               security. No account required.
             </p>
@@ -51,7 +52,7 @@ export default function LandingPage() {
               <DomainScanForm />
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-1 text-[13px] text-on-surface-muted">
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-1 text-body-sm text-on-surface-muted">
               <span className="inline-flex items-center gap-1.5">
                 <Server className="h-4 w-4 text-pass" aria-hidden="true" />
                 Read-only DNS
@@ -72,43 +73,6 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 2. Supported Platforms Strip */}
-        <section
-          aria-label="Supported platforms"
-          className="border-y border-outline-subtle bg-surface px-4 py-8 sm:px-8"
-        >
-          <div className="mx-auto flex max-w-6xl flex-col items-center gap-5 text-center">
-            <div>
-              <h2 className="text-[18px] font-semibold text-on-surface">
-                Scan domains used with common seller platforms
-              </h2>
-              <p className="mt-1 text-[13px] text-on-surface-muted">
-                Enter a domain to check its public records. No platform login
-                needed.
-              </p>
-            </div>
-            <div className="grid w-full gap-5 sm:grid-cols-3">
-              {PLATFORM_GROUPS.map((group) => (
-                <div key={group.label} className="flex flex-col gap-2">
-                  <h3 className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                    {group.label}
-                  </h3>
-                  <ul className="flex flex-wrap justify-center gap-2">
-                    {group.platforms.map((platform) => (
-                      <li
-                        key={platform}
-                        className="rounded-full border border-outline-subtle bg-surface-subtle px-3 py-1 text-[12px] font-semibold text-on-surface-subtle"
-                      >
-                        {platform}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
         {/* 3. Interactive Sample Report Preview */}
         <section
           aria-label="Sample report preview"
@@ -120,7 +84,7 @@ export default function LandingPage() {
                 Plain-English Answers, Not Raw DNS Jargon
               </h2>
 
-              <ul className="flex flex-col gap-3 text-[15px] text-on-surface-subtle">
+              <ul className="flex flex-col gap-3 text-body text-on-surface-subtle">
                 <li className="flex items-start gap-2.5">
                   <CheckCircle2
                     className="mt-0.5 h-5 w-5 shrink-0 text-pass"
@@ -164,7 +128,7 @@ export default function LandingPage() {
             </div>
 
             <div className="flex flex-col gap-5 rounded-xl border border-outline-subtle bg-surface p-6 shadow-sm lg:col-span-7">
-              <p className="self-start rounded-full bg-primary-container px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-on-primary-container">
+              <p className="self-start rounded-full bg-primary-container px-2.5 py-1 text-caption font-semibold uppercase tracking-wide text-on-primary-container">
                 Illustrative example · not a live scan
               </p>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle pb-4">
@@ -172,11 +136,11 @@ export default function LandingPage() {
                   <span className="font-mono text-[18px] font-semibold text-on-surface">
                     example.com
                   </span>
-                  <span className="rounded-full bg-pass-container px-2.5 py-0.5 text-[11px] font-semibold uppercase text-on-pass-container">
+                  <span className="rounded-full bg-pass-container px-2.5 py-0.5 text-caption font-semibold uppercase text-on-pass-container">
                     Complete
                   </span>
                 </div>
-                <span className="text-[13px] font-semibold tabular-nums text-on-surface">
+                <span className="text-body-sm font-semibold tabular-nums text-on-surface">
                   Grade B • 82/100{' '}
                   <span className="font-normal text-on-surface-muted">
                     (illustrative)
@@ -184,73 +148,110 @@ export default function LandingPage() {
                 </span>
               </div>
 
-              <p className="text-[15px] font-semibold text-on-surface">
+              <p className="text-body font-semibold text-on-surface">
                 Example report: two items marked urgent
               </p>
 
               <div className="divide-y divide-outline-subtle overflow-hidden rounded-lg border border-outline-subtle">
                 <div className="flex items-center justify-between gap-3 bg-surface px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="text-[13px] font-semibold text-on-surface">
+                    <span className="text-body-sm font-semibold text-on-surface">
                       DMARC
                     </span>
-                    <span className="rounded-full bg-error-container px-2 py-0.5 text-[11px] font-semibold uppercase text-on-error-container">
+                    <span className="rounded-full bg-error-container px-2 py-0.5 text-caption font-semibold uppercase text-on-error-container">
                       Fail
                     </span>
                   </div>
-                  <span className="truncate text-[13px] text-on-surface-muted">
+                  <span className="truncate text-body-sm text-on-surface-muted">
                     No DMARC record found
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 bg-surface px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="text-[13px] font-semibold text-on-surface">
+                    <span className="text-body-sm font-semibold text-on-surface">
                       SPF
                     </span>
-                    <span className="rounded-full bg-pass-container px-2 py-0.5 text-[11px] font-semibold uppercase text-on-pass-container">
+                    <span className="rounded-full bg-pass-container px-2 py-0.5 text-caption font-semibold uppercase text-on-pass-container">
                       Pass
                     </span>
                   </div>
-                  <span className="truncate text-[13px] text-on-surface-muted">
+                  <span className="truncate text-body-sm text-on-surface-muted">
                     Managed by Red Sift OnDMARC (7/10 lookups)
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 bg-surface px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="text-[13px] font-semibold text-on-surface">
+                    <span className="text-body-sm font-semibold text-on-surface">
                       DKIM
                     </span>
-                    <span className="rounded-full bg-unassessed-container px-2 py-0.5 text-[11px] font-semibold uppercase text-on-unassessed-container">
+                    <span className="rounded-full bg-unassessed-container px-2 py-0.5 text-caption font-semibold uppercase text-on-unassessed-container">
                       Not Assessed
                     </span>
                   </div>
-                  <span className="truncate text-[13px] text-on-surface-muted">
+                  <span className="truncate text-body-sm text-on-surface-muted">
                     Custom selector in use
                   </span>
                 </div>
               </div>
 
               <div className="flex flex-col gap-1.5 rounded-lg bg-warn-container p-3.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-on-warn-container">
+                <span className="text-caption font-semibold uppercase tracking-wide text-on-warn-container">
                   Example spoofed message (illustrative)
                 </span>
-                <p className="font-mono text-[12px] text-on-surface">
+                <p className="font-mono text-caption text-on-surface">
                   From: billing@example.com — Subject: Urgent: Update your order
                   payment details
                 </p>
               </div>
 
               <div className="flex flex-col gap-1.5 rounded-lg bg-surface-subtle p-3.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                   DNS record to add (Cloudflare)
                 </span>
-                <code className="overflow-x-auto font-mono text-[12px] text-on-surface">
+                <code className="overflow-x-auto font-mono text-caption text-on-surface">
                   TXT &nbsp; _dmarc &nbsp; v=DMARC1; p=none;
                   rua=mailto:dmarc@example.com
                 </code>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Supported Platforms Strip */}
+        <section
+          aria-label="Supported platforms"
+          className="border-y border-outline-subtle bg-surface px-4 py-8 sm:px-8"
+        >
+          <div className="mx-auto flex max-w-6xl flex-col items-center gap-5 text-center">
+            <div>
+              <h2 className="text-[18px] font-semibold text-on-surface">
+                Scan domains used with common seller platforms
+              </h2>
+              <p className="mt-1 text-body-sm text-on-surface-muted">
+                Enter a domain to check its public records. No platform login
+                needed.
+              </p>
+            </div>
+            <div className="grid w-full gap-5 sm:grid-cols-3">
+              {PLATFORM_GROUPS.map((group) => (
+                <div key={group.label} className="flex flex-col gap-2">
+                  <h3 className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
+                    {group.label}
+                  </h3>
+                  <ul className="flex flex-wrap justify-center gap-2">
+                    {group.platforms.map((platform) => (
+                      <li
+                        key={platform}
+                        className="rounded-full border border-outline-subtle bg-surface-subtle px-3 py-1 text-caption font-semibold text-on-surface-subtle"
+                      >
+                        {platform}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           </div>
         </section>
@@ -275,7 +276,7 @@ export default function LandingPage() {
                     Reduce payment-change impersonation
                   </h3>
                 </div>
-                <p className="text-[15px] text-on-surface-subtle">
+                <p className="text-body text-on-surface-subtle">
                   SPF, DKIM, and DMARC records give receiving email services
                   rules they can use when assessing messages that claim to come
                   from your domain.
@@ -291,7 +292,7 @@ export default function LandingPage() {
                     Find issues affecting order emails
                   </h3>
                 </div>
-                <p className="text-[15px] text-on-surface-subtle">
+                <p className="text-body text-on-surface-subtle">
                   Check sender-authentication and mail-routing records that
                   help reveal domain setup issues. The scan checks records; it
                   does not test inbox placement.
@@ -307,7 +308,7 @@ export default function LandingPage() {
                     Catch domain issues early
                   </h3>
                 </div>
-                <p className="text-[15px] text-on-surface-subtle">
+                <p className="text-body text-on-surface-subtle">
                   Review public signals such as registration expiry, mail
                   servers, and blocklists that can affect your domain&apos;s
                   email setup.
@@ -336,12 +337,12 @@ export default function LandingPage() {
                   <h3 className="text-[18px] font-semibold text-on-surface">
                     1. SCAN
                   </h3>
-                  <p className="text-[15px] text-on-surface-subtle">
+                  <p className="text-body text-on-surface-subtle">
                     13 checks across email deliverability, domain security,
                     and HTTPS.
                   </p>
                 </div>
-                <span className="text-[12px] font-semibold text-primary">
+                <span className="text-caption font-semibold text-primary">
                   No login required
                 </span>
               </Card>
@@ -354,12 +355,12 @@ export default function LandingPage() {
                   <h3 className="text-[18px] font-semibold text-on-surface">
                     2. FIX
                   </h3>
-                  <p className="text-[15px] text-on-surface-subtle">
+                  <p className="text-body text-on-surface-subtle">
                     Plain-English steps and exact DNS records tailored to your
                     DNS host.
                   </p>
                 </div>
-                <span className="text-[12px] font-semibold text-primary">
+                <span className="text-caption font-semibold text-primary">
                   Zero automatic DNS edits
                 </span>
               </Card>
@@ -372,12 +373,12 @@ export default function LandingPage() {
                   <h3 className="text-[18px] font-semibold text-on-surface">
                     3. PROTECT
                   </h3>
-                  <p className="text-[15px] text-on-surface-subtle">
+                  <p className="text-body text-on-surface-subtle">
                     Save scan history, monitor changes, and verify fixes over
                     time.
                   </p>
                 </div>
-                <span className="text-[12px] font-semibold text-primary">
+                <span className="text-caption font-semibold text-primary">
                   Evidence-backed scoring
                 </span>
               </Card>
@@ -395,7 +396,7 @@ export default function LandingPage() {
               <h2 className="text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
                 Everything We Check for Your Store&apos;s Email &amp; Domain Health
               </h2>
-              <p className="mt-2 text-[15px] text-on-surface-subtle">
+              <p className="mt-2 text-body text-on-surface-subtle">
                 Every check reports real observed records and distinguishes
                 failures from checks that could not be assessed.
               </p>
@@ -403,7 +404,7 @@ export default function LandingPage() {
 
             <ChecksCoverageGrid />
 
-            <p className="text-[13px] text-on-surface-muted">
+            <p className="text-body-sm text-on-surface-muted">
               Every report also includes{' '}
               <strong className="font-medium text-on-surface-subtle">
                 Domain Basics
@@ -412,6 +413,8 @@ export default function LandingPage() {
             </p>
           </div>
         </section>
+
+        <FreeVsAccount />
 
         {/* 7. Plain-English FAQ Accordion */}
         <section
@@ -437,7 +440,7 @@ export default function LandingPage() {
               <h2 className="text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
                 Ready to check your store domain?
               </h2>
-              <p className="mt-2 text-[15px] text-on-surface-subtle">
+              <p className="mt-2 text-body text-on-surface-subtle">
                 Enter your domain to see the public email and security records.
               </p>
             </div>
@@ -452,7 +455,7 @@ export default function LandingPage() {
                 href="/login"
                 className={getButtonClassName('secondary', 'md')}
               >
-                Sign In to Workspace
+                Sign in or create an account
               </Link>
             </div>
           </div>

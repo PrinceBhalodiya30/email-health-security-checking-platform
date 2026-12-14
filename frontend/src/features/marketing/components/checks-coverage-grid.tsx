@@ -50,18 +50,18 @@ export function ChecksCoverageGrid() {
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h4 className="text-[16px] font-semibold text-on-surface">
+          <h4 className="text-h3 font-semibold text-on-surface">
             {check.label}
           </h4>
-          <p className="font-mono text-[12px] text-on-surface-muted">
+          <p className="font-mono text-caption text-on-surface-muted">
             {check.recordHint}
           </p>
         </div>
-        <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold uppercase text-on-surface-muted">
+        <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-caption font-semibold uppercase text-on-surface-muted">
           {check.category}
         </span>
       </div>
-      <p className="text-[14px] text-on-surface-subtle">{check.description}</p>
+      <p className="text-body text-on-surface-subtle">{check.description}</p>
     </Card>
   );
 
@@ -79,7 +79,7 @@ export function ChecksCoverageGrid() {
             role="tab"
             aria-selected={filter === tab.id}
             onClick={() => setFilter(tab.id)}
-            className={`cursor-pointer rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+            className={`cursor-pointer rounded-full px-3.5 py-1.5 text-caption font-semibold transition-colors ${
               filter === tab.id
                 ? 'bg-surface text-on-surface shadow-sm'
                 : 'text-on-surface-muted hover:text-on-surface'
@@ -99,7 +99,7 @@ export function ChecksCoverageGrid() {
             >
               Email essentials
             </h3>
-            <p className="mt-1 text-[13px] text-on-surface-muted">
+            <p className="mt-1 text-body-sm text-on-surface-muted">
               The core records for sending and receiving store email.
             </p>
           </div>
@@ -118,7 +118,7 @@ export function ChecksCoverageGrid() {
             >
               Additional domain checks
             </h3>
-            <p className="mt-1 text-[13px] text-on-surface-muted">
+            <p className="mt-1 text-body-sm text-on-surface-muted">
               Other signals that can affect domain and email security.
             </p>
           </div>

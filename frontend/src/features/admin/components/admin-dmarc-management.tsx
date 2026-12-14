@@ -5,6 +5,7 @@ import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
@@ -51,10 +52,15 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function queryErrorMessage(error: unknown, fallback: string): string | null {
+  if (!error) return null;
+  return error instanceof Error ? error.message : fallback;
+}
+
 function Stat({ label, value }: Readonly<{ label: string; value: string | number }>) {
   return (
     <div>
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+      <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
         {label}
       </p>
       <p className="mt-1 font-mono text-[18px] font-bold text-on-surface">{value}</p>
@@ -154,14 +160,49 @@ export function AdminDmarcManagement() {
   const stats = statsQuery.data;
   const imports = importsQuery.data;
 
+  const importColumns: DataTableColumn<ImportRow>[] = [
+    {
+      id: 'received',
+      header: 'Received',
+      className: 'tabular-nums text-on-surface-muted',
+      cell: (row) => new Date(row.receivedAt).toLocaleString(),
+    },
+    { id: 'domain', header: 'Domain', className: 'font-mono', cell: (row) => row.domain.name },
+    { id: 'file', header: 'File', className: 'max-w-[200px] truncate', cell: (row) => row.fileName },
+    { id: 'size', header: 'Size', className: 'tabular-nums', cell: (row) => formatBytes(row.sizeBytes) },
+    { id: 'status', header: 'Status', className: 'font-semibold', cell: (row) => row.status },
+    {
+      id: 'failure',
+      header: 'Failure',
+      className: 'max-w-[190px] truncate text-error',
+      cell: (row) => `${row.errorCode ?? ''}${row.errorDetail ? ` — ${row.errorDetail}` : ''}`,
+    },
+    {
+      id: 'action',
+      header: 'Action',
+      align: 'right',
+      cell: (row) =>
+        row.retryable && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={retry.isPending}
+            onClick={() => retry.mutate(row.id)}
+          >
+            Retry
+          </Button>
+        ),
+    },
+  ];
+
   return (
     <div className="space-y-4">
       {/* The page title lives in the admin shell header. */}
-      <p className="text-[13px] text-on-surface-muted">
+      <p className="text-body-sm text-on-surface-muted">
         Import status, parsing failures, duplicates and storage (status counts: last 30 days).
       </p>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-[12px] text-on-surface-muted">
+        <p className="max-w-2xl text-caption text-on-surface-muted">
           Reprocess re-parses stored reports with the current sender-identification rules.
           Existing data is kept for any report that can no longer be parsed.
         </p>
@@ -179,7 +220,7 @@ export function AdminDmarcManagement() {
       </div>
 
       {statsQuery.isError && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           Unable to load DMARC statistics.
         </p>
       )}
@@ -195,8 +236,8 @@ export function AdminDmarcManagement() {
       )}
       {stats && stats.failuresByErrorCode.length > 0 && (
         <Card className="space-y-2 p-4">
-          <h2 className="text-[14px] font-semibold text-on-surface">Parsing failures by reason</h2>
-          <ul className="flex flex-wrap gap-2 text-[12px]">
+          <h2 className="text-body font-semibold text-on-surface">Parsing failures by reason</h2>
+          <ul className="flex flex-wrap gap-2 text-caption">
             {stats.failuresByErrorCode.map((f) => (
               <li
                 key={f.errorCode}
@@ -209,13 +250,13 @@ export function AdminDmarcManagement() {
         </Card>
       )}
       {stats && stats.storage.expiringWithin7Days > 0 && (
-        <p className="text-[12px] text-on-surface-muted">
+        <p className="text-caption text-on-surface-muted">
           {stats.storage.expiringWithin7Days} stored file(s) expire within 7 days.
         </p>
       )}
 
       <Card className="flex flex-wrap items-end gap-3 p-4">
-        <label className="relative min-w-[220px] flex-1 text-[12px] font-semibold text-on-surface-muted">
+        <label className="relative min-w-[220px] flex-1 text-caption font-semibold text-on-surface-muted">
           Search file name or domain
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
           <input
@@ -224,10 +265,10 @@ export function AdminDmarcManagement() {
               setSearch(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 text-[13px] font-normal text-on-surface"
+            className="mt-1 block w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 text-body-sm font-normal text-on-surface"
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           Error code
           <input
             value={errorCode}
@@ -236,10 +277,10 @@ export function AdminDmarcManagement() {
               setErrorCode(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] font-normal"
+            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-body-sm font-normal"
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           From
           <input
             type="date"
@@ -249,10 +290,10 @@ export function AdminDmarcManagement() {
               setFrom(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal"
+            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           To
           <input
             type="date"
@@ -262,10 +303,10 @@ export function AdminDmarcManagement() {
               setTo(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal"
+            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           Import status
           <select
             value={status}
@@ -273,7 +314,7 @@ export function AdminDmarcManagement() {
               setStatus(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal"
+            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           >
             <option value="">All</option>
             {STATUSES.map((s) => (
@@ -285,63 +326,23 @@ export function AdminDmarcManagement() {
       </Card>
 
       {message && (
-        <p role="status" className="text-[13px] text-on-surface">
+        <p role="status" className="text-body-sm text-on-surface">
           {message}
         </p>
       )}
 
       <Card className="p-0">
-        <div className="overflow-x-auto">
-          <table className="responsive-table w-full border-collapse text-left text-[12px]">
-            <thead>
-              <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                <th scope="col" className="px-4 py-2.5">Received</th>
-                <th scope="col" className="px-4 py-2.5">Domain</th>
-                <th scope="col" className="px-4 py-2.5">File</th>
-                <th scope="col" className="px-4 py-2.5">Size</th>
-                <th scope="col" className="px-4 py-2.5">Status</th>
-                <th scope="col" className="px-4 py-2.5">Failure</th>
-                <th scope="col" className="px-4 py-2.5 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {imports?.items.map((row) => (
-                <tr key={row.id}>
-                  <td className="px-4 py-2.5 tabular-nums text-on-surface-muted">
-                    {new Date(row.receivedAt).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono">{row.domain.name}</td>
-                  <td className="max-w-[200px] truncate px-4 py-2.5">{row.fileName}</td>
-                  <td className="px-4 py-2.5 tabular-nums">{formatBytes(row.sizeBytes)}</td>
-                  <td className="px-4 py-2.5 font-semibold">{row.status}</td>
-                  <td className="max-w-[190px] truncate px-4 py-2.5 text-error">
-                    {row.errorCode ?? ''}
-                    {row.errorDetail ? ` — ${row.errorDetail}` : ''}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    {row.retryable && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={retry.isPending}
-                        onClick={() => retry.mutate(row.id)}
-                      >
-                        Retry
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {imports && imports.items.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-on-surface-muted">
-                    No imports match these filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="DMARC report imports"
+          columns={importColumns}
+          rows={imports?.items ?? []}
+          getRowKey={(row) => row.id}
+          isLoading={importsQuery.isLoading}
+          error={queryErrorMessage(importsQuery.error, 'Unable to load DMARC imports.')}
+          onRetry={() => void importsQuery.refetch()}
+          loadingLabel="Loading DMARC imports"
+          emptyTitle="No imports match these filters."
+        />
         <Pagination
           page={page}
           limit={20}

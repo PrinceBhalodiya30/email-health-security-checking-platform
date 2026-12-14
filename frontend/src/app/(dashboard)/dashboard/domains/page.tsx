@@ -1,10 +1,15 @@
 "use client";
 
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { EmptyState } from '@/components/ui/empty-state';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Globe, Plus, Radar, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { SavedViewsBar } from "@/features/domains/saved-views-bar";
 import { DomainFilterBar } from "@/features/domains/domain-filter-bar";
 import {
   averageDomainScore,
@@ -51,7 +56,7 @@ function TrendSparkline({
   values,
 }: Readonly<{ values: Array<{ score: number }> }>) {
   if (values.length < 2) {
-    return <span className="text-[12px] text-on-surface-muted">—</span>;
+    return <span className="text-caption text-on-surface-muted">—</span>;
   }
   const scores = values.map((item) => item.score);
   const width = 92;
@@ -282,94 +287,43 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     </div>
   );
 
-  // Empty / loading / no-match states are shared by the table and the mobile card list.
-  let stateContent: React.ReactNode = null;
-  if (domainsQuery.isLoading) {
-    stateContent = "Loading managed domains...";
-  } else if (domains.length === 0) {
-    stateContent = "No managed domains yet. Add your storefront domain above.";
-  } else if (visibleDomains.length === 0) {
-    stateContent = (
-      <>
-        <p className="font-medium text-on-surface">
-          No domains match your filters.
-        </p>
-        <button
-          type="button"
-          onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
-          className="mt-2 text-[13px] font-medium text-primary hover:underline"
-        >
-          Clear search and filters
-        </button>
-      </>
-    );
-  }
+  const clearFiltersButton = (
+    <button
+      type="button"
+      onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
+      className="text-body-sm font-medium text-primary hover:underline"
+    >
+      Clear search and filters
+    </button>
+  );
+  const noDomainsYet = domains.length === 0;
+  const addDomainHint =
+    "Add your storefront domain above, verify ownership with a DNS TXT record, then turn on monitoring.";
 
-  let tableBody: React.ReactNode;
+  // Loading / empty / no-match states for the mobile card list (the table shows its own).
   let mobileList: React.ReactNode;
-  if (stateContent) {
-    tableBody = (
-      <tr>
-        <td
-          colSpan={9}
-          className="px-3 py-10 sm:px-5 text-center text-on-surface-muted"
-        >
-          {stateContent}
-        </td>
-      </tr>
-    );
+  if (domainsQuery.isLoading) {
     mobileList = (
-      <div className="px-4 py-10 text-center text-on-surface-muted">
-        {stateContent}
+      <div className="px-4 py-6">
+        <SkeletonRows rows={3} label="Loading managed domains" />
       </div>
     );
+  } else if (noDomainsYet) {
+    mobileList = (
+      <EmptyState
+        icon={Globe}
+        title="No managed domains yet"
+        description={addDomainHint}
+      />
+    );
+  } else if (visibleDomains.length === 0) {
+    mobileList = (
+      <EmptyState
+        title="No domains match your filters."
+        action={clearFiltersButton}
+      />
+    );
   } else {
-    tableBody = visibleDomains.map((dom) => {
-      const verification = formatVerificationLabel(dom);
-      return (
-        <tr key={dom.id} className="hover:bg-surface-subtle/60">
-          <td className="px-3 py-3.5 sm:px-5">
-            <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
-              <Globe
-                className="h-4 w-4 text-on-surface-muted"
-                aria-hidden="true"
-              />
-              <span>{dom.name}</span>
-            </div>
-          </td>
-          <td className="px-3 py-3.5 sm:px-5">
-            <StatusBadge status={verification.badge} />
-            <span className="ml-2 text-[12px] text-on-surface-subtle">
-              {verification.text}
-            </span>
-          </td>
-          <td className="px-3 py-3.5 sm:px-5 font-mono text-[12px] tabular-nums text-on-surface">
-            {dom.currentScore !== null
-              ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
-              : "—"}
-          </td>
-          <td className="hidden px-3 py-3.5 sm:px-5 2xl:table-cell">
-            <TrendSparkline values={dom.scoreTrend ?? []} />
-          </td>
-          <td className="hidden px-3 py-3.5 sm:px-5 xl:table-cell font-mono text-[12px] capitalize text-on-surface">
-            {dom.dmarcPolicy ?? "—"}
-          </td>
-          <td className="hidden px-3 py-3.5 sm:px-5 xl:table-cell tabular-nums text-on-surface">
-            {dom.urgentFixes ?? 0}
-          </td>
-          <td className="hidden px-3 py-3.5 sm:px-5 tabular-nums text-on-surface 2xl:table-cell">
-            {dom.unreadAlerts ?? 0}
-          </td>
-          <td className="hidden px-3 py-3.5 sm:px-5 text-on-surface-subtle 2xl:table-cell">
-            {[dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") ||
-              "—"}
-          </td>
-          <td className="px-3 py-3.5 sm:px-5">
-            {renderActions(dom, "flex flex-wrap items-center justify-end gap-2")}
-          </td>
-        </tr>
-      );
-    });
     mobileList = (
       <ul className="divide-y divide-outline-subtle">
         {visibleDomains.map((dom) => {
@@ -387,17 +341,17 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
                   />
                   <span className="break-all">{dom.name}</span>
                 </div>
-                <div className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-on-surface">
+                <div className="shrink-0 font-mono text-body-sm font-semibold tabular-nums text-on-surface">
                   {dom.currentScore !== null
                     ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
                     : "—"}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[12px] text-on-surface-subtle">
+              <div className="flex flex-wrap items-center gap-2 text-caption text-on-surface-subtle">
                 <StatusBadge status={verification.badge} />
                 <span>{verification.text}</span>
               </div>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-caption">
                 <div>
                   <dt className="text-on-surface-muted">DMARC</dt>
                   <dd className="font-mono capitalize text-on-surface">
@@ -437,33 +391,87 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     );
   }
 
+
+  const domainColumns: DataTableColumn<ManagedDomain>[] = [
+    {
+      id: 'domain',
+      header: 'Domain',
+      cell: (dom) => (
+        <div className="flex items-center gap-2 font-mono font-semibold text-on-surface">
+          <Globe className="h-4 w-4 text-on-surface-muted" aria-hidden="true" />
+          <span>{dom.name}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'ownership',
+      header: 'DNS Ownership',
+      cell: (dom) => {
+        const verification = formatVerificationLabel(dom);
+        return (
+          <>
+            <StatusBadge status={verification.badge} />
+            <span className="ml-2 text-caption text-on-surface-subtle">
+              {verification.text}
+            </span>
+          </>
+        );
+      },
+    },
+    {
+      id: 'score',
+      header: 'Score / Grade',
+      className: 'font-mono text-caption tabular-nums text-on-surface',
+      cell: (dom) =>
+        dom.currentScore !== null
+          ? `${dom.currentScore}/100 (${dom.currentGrade ?? "—"})`
+          : "—",
+    },
+    { id: 'trend', header: 'Trend', cell: (dom) => <TrendSparkline values={dom.scoreTrend ?? []} /> },
+    {
+      id: 'dmarc',
+      header: 'DMARC',
+      className: 'font-mono text-caption capitalize text-on-surface',
+      cell: (dom) => dom.dmarcPolicy ?? "—",
+    },
+    { id: 'urgent', header: 'Urgent Fixes', className: 'tabular-nums text-on-surface', cell: (dom) => dom.urgentFixes ?? 0 },
+    { id: 'alerts', header: 'Unread Alerts', className: 'tabular-nums text-on-surface', cell: (dom) => dom.unreadAlerts ?? 0 },
+    {
+      id: 'providers',
+      header: 'Providers',
+      className: 'text-on-surface-subtle',
+      cell: (dom) => [dom.dnsProvider, dom.mailProvider].filter(Boolean).join(" · ") || "—",
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (dom) => renderActions(dom, "flex flex-wrap items-center justify-end gap-2"),
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
-          Managed Domains
-        </h1>
-        <p className="mt-1 text-[14px] text-on-surface-subtle">
-          Explicitly add domains to your account, verify ownership via DNS TXT,
-          and enable continuous monitoring.
-        </p>
-      </div>
+      <PageHeader
+        title="Managed Domains"
+        description="Explicitly add domains to your account, verify ownership via DNS TXT, and enable continuous monitoring."
+      />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase text-on-surface-muted">
             Managed Domains
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
             {domainsQuery.data?.total ?? domains.length}
             {maxDomains ? ` / ${maxDomains}` : ""}
           </p>
-          <p className="mt-1 text-[12px] text-on-surface-subtle">
+          <p className="mt-1 text-caption text-on-surface-subtle">
             {verifiedCount} DNS-verified
           </p>
         </Card>
         <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase text-on-surface-muted">
             Average Health
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
@@ -471,7 +479,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </p>
         </Card>
         <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase text-on-surface-muted">
             Urgent Fixes
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
@@ -479,7 +487,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </p>
         </Card>
         <Card>
-          <p className="text-[12px] font-semibold uppercase text-on-surface-muted">
+          <p className="text-caption font-semibold uppercase text-on-surface-muted">
             Unread Alerts
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
@@ -492,7 +500,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         <Card>
           <div className="flex items-center gap-2">
             <Plus className="h-4 w-4 text-primary" aria-hidden="true" />
-            <h2 className="text-[16px] font-semibold text-on-surface">
+            <h2 className="text-h3 font-semibold text-on-surface">
               Add Managed Domain
             </h2>
           </div>
@@ -500,7 +508,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         {(errorMsg || domainsQuery.error) && (
           <div
             role="alert"
-            className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+            className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
           >
             {errorMsg ??
               (domainsQuery.error instanceof Error
@@ -522,7 +530,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           <div className="min-w-0">
             <label
               htmlFor="managed-domain-input"
-              className="mb-1.5 block text-[12px] font-semibold text-on-surface-subtle"
+              className="mb-1.5 block text-caption font-semibold text-on-surface-subtle"
             >
               Domain
             </label>
@@ -540,18 +548,18 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               aria-describedby={
                 domainFieldError ? "managed-domain-input-error" : undefined
               }
-              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] text-on-surface focus:border-primary focus:outline-none"
+              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-body-sm text-on-surface focus:border-primary focus:outline-none"
             />
             {domainFieldError && (
               <p
                 id="managed-domain-input-error"
-                className="mt-1 text-[12px] text-error"
+                className="mt-1 text-caption text-error"
               >
                 {domainFieldError}
               </p>
             )}
           </div>
-          <label className="min-w-0 flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+          <label className="min-w-0 flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
             <span>DNS Provider</span>
             <input
               id="managed-domain-dns-provider"
@@ -559,10 +567,10 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               value={dnsProvider}
               onChange={(e) => setDnsProvider(e.target.value)}
               placeholder="DNS Host (e.g. Cloudflare)"
-              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface focus:border-primary focus:outline-none"
+              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface focus:border-primary focus:outline-none"
             />
           </label>
-          <label className="min-w-0 flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
+          <label className="min-w-0 flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
             <span>Mail Provider</span>
             <input
               id="managed-domain-mail-provider"
@@ -570,7 +578,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               value={mailProvider}
               onChange={(e) => setMailProvider(e.target.value)}
               placeholder="Mail Host (e.g. Google)"
-              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface focus:border-primary focus:outline-none"
+              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface focus:border-primary focus:outline-none"
             />
           </label>
           <Button type="submit" disabled={addMutation.isPending}>
@@ -581,7 +589,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           <p
             role="status"
             aria-live="polite"
-            className="mt-3 text-[13px] text-on-surface-subtle"
+            className="mt-3 text-body-sm text-on-surface-subtle"
           >
             {successMsg}
           </p>
@@ -598,27 +606,23 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             resultCount={visibleDomains.length}
             totalCount={domains.length}
           />
+          <div className="mt-3">
+            <SavedViewsBar userId={userId} filters={filters} onApply={setFilters} />
+          </div>
         </div>
         <div className="min-[1100px]:hidden">{mobileList}</div>
         <div className="hidden overflow-x-auto min-[1100px]:block">
-          <table className="fit-table w-full text-left text-[13px]">
-            <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-              <tr>
-                <th className="px-3 py-3 sm:px-5">Domain</th>
-                <th className="px-3 py-3 sm:px-5">DNS Ownership</th>
-                <th className="px-3 py-3 sm:px-5">Score / Grade</th>
-                <th className="hidden px-3 py-3 sm:px-5 2xl:table-cell">Trend</th>
-                <th className="hidden px-3 py-3 sm:px-5 xl:table-cell">DMARC</th>
-                <th className="hidden px-3 py-3 sm:px-5 xl:table-cell">Urgent Fixes</th>
-                <th className="hidden px-3 py-3 sm:px-5 2xl:table-cell">Unread Alerts</th>
-                <th className="hidden px-3 py-3 sm:px-5 2xl:table-cell">Providers</th>
-                <th className="px-3 py-3 sm:px-5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {tableBody}
-            </tbody>
-          </table>
+          <DataTable
+            caption="Managed domains"
+            columns={domainColumns}
+            rows={visibleDomains}
+            getRowKey={(dom) => dom.id}
+            isLoading={domainsQuery.isLoading}
+            loadingLabel="Loading managed domains"
+            emptyTitle={noDomainsYet ? "No managed domains yet" : "No domains match your filters."}
+            emptyDescription={noDomainsYet ? addDomainHint : undefined}
+            emptyAction={noDomainsYet ? undefined : clearFiltersButton}
+          />
         </div>
         <Pagination
           page={page}

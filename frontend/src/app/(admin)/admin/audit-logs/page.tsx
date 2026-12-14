@@ -3,7 +3,8 @@
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Search } from 'lucide-react';
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
@@ -72,12 +73,73 @@ function AuditLogsContent() {
     [auditQuery.data?.availableEntityTypes, items],
   );
 
+  const auditColumns: DataTableColumn<AdminAuditItem>[] = [
+    {
+      id: 'action',
+      header: 'Action',
+      cell: (a) => (
+        <span
+          title={a.action}
+          className="inline-flex rounded bg-surface-muted px-2.5 py-1 text-caption font-semibold text-on-surface"
+        >
+          {formatAuditAction(a.action)}
+        </span>
+      ),
+    },
+    {
+      id: 'entity',
+      header: 'Entity',
+      className: 'font-mono text-caption text-on-surface-subtle',
+      cell: (a) => (
+        <>
+          <span>{a.entityType}</span>
+          {a.entityId && <span className="ml-1.5 text-on-surface-muted">({a.entityId.slice(0, 8)})</span>}
+        </>
+      ),
+    },
+    {
+      id: 'actor',
+      header: 'Actor Email',
+      className: 'font-mono text-caption text-on-surface',
+      cell: (a) => a.actorEmail ?? 'System',
+    },
+    {
+      id: 'time',
+      header: 'Timestamp',
+      align: 'right',
+      className: 'tabular-nums text-on-surface-muted',
+      cell: (a) => new Date(a.createdAt).toLocaleString(),
+    },
+    {
+      id: 'diff',
+      header: 'Diff',
+      align: 'right',
+      cell: (a) => {
+        const hasDiff = a.before !== null || a.after !== null;
+        if (!hasDiff) return <span className="text-caption text-on-surface-muted">—</span>;
+        const isExpanded = expandedId === a.id;
+        return (
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            aria-controls={`${a.id}-detail`}
+            onClick={() => setExpandedId(isExpanded ? null : a.id)}
+            className="inline-flex items-center gap-1 text-caption font-medium text-primary hover:underline"
+          >
+            <span>{isExpanded ? 'Hide' : 'Details'}</span>
+            {isExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+          </button>
+        );
+      },
+    },
+  ];
+
   return (
     <>
       {auditQuery.error && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {auditQuery.error instanceof Error
             ? auditQuery.error.message
@@ -101,7 +163,7 @@ function AuditLogsContent() {
               setPage(1);
             }}
             placeholder="Search actor email..."
-            className="w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 font-mono text-[12px] text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none"
+            className="w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 font-mono text-caption text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -112,7 +174,7 @@ function AuditLogsContent() {
             setActionFilter(e.target.value);
             setPage(1);
           }}
-          className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface"
+          className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface"
         >
           <option value="ALL">All Actions</option>
           {uniqueActions.map((act) => (
@@ -129,7 +191,7 @@ function AuditLogsContent() {
             setEntityFilter(e.target.value);
             setPage(1);
           }}
-          className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface"
+          className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface"
         >
           <option value="ALL">All Entity Types</option>
           {uniqueEntities.map((ent) => (
@@ -155,134 +217,22 @@ function AuditLogsContent() {
 
       {/* Security Audit Table */}
       <Card className="overflow-hidden p-0">
-        <div className="overflow-x-auto">
-          <table className="responsive-table w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                <th scope="col" className="px-6 py-3">
-                  Action
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  Entity
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  Actor Email
-                </th>
-                <th scope="col" className="px-4 py-3 text-right">
-                  Timestamp
-                </th>
-                <th scope="col" className="px-6 py-3 text-right">
-                  Diff
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle text-[13px]">
-              {auditQuery.isLoading && (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-6 py-10 text-center text-on-surface-muted"
-                  >
-                    Loading audit logs...
-                  </td>
-                </tr>
-              )}
-              {!auditQuery.isLoading && items.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-6 py-10 text-center text-on-surface-muted"
-                  >
-                    No audit events match your filters.
-                  </td>
-                </tr>
-              )}
-              {!auditQuery.isLoading &&
-                items.map((a) => {
-                  const hasDiff = a.before !== null || a.after !== null;
-                  const isExpanded = expandedId === a.id;
-                  return (
-                    <Fragment key={a.id}>
-                      <tr className="hover:bg-surface-subtle">
-                        <td className="px-6 py-4">
-                          <span
-                            title={a.action}
-                            className="inline-flex rounded bg-surface-muted px-2.5 py-1 text-[12px] font-semibold text-on-surface"
-                          >
-                            {formatAuditAction(a.action)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 font-mono text-[12px] text-on-surface-subtle">
-                          <span>{a.entityType}</span>
-                          {a.entityId && (
-                            <span className="ml-1.5 text-on-surface-muted">
-                              ({a.entityId.slice(0, 8)})
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 font-mono text-[12px] text-on-surface">
-                          {a.actorEmail ?? 'System'}
-                        </td>
-                        <td className="px-4 py-4 text-right tabular-nums text-on-surface-muted">
-                          {new Date(a.createdAt).toLocaleString()}
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                          {hasDiff ? (
-                            <button
-                              type="button"
-                              aria-expanded={isExpanded}
-                              aria-controls={`audit-diff-${a.id}`}
-                              onClick={() =>
-                                setExpandedId(isExpanded ? null : a.id)
-                              }
-                              className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
-                            >
-                              <span>{isExpanded ? 'Hide' : 'Details'}</span>
-                              {isExpanded ? (
-                                <ChevronUp
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <ChevronDown
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </button>
-                          ) : (
-                            <span className="text-[12px] text-on-surface-muted">
-                              —
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                      {isExpanded && (
-                        <tr
-                          id={`audit-diff-${a.id}`}
-                          className="bg-surface-subtle"
-                        >
-                          <td colSpan={5} className="px-6 py-3">
-                            <pre className="max-h-56 overflow-auto rounded-lg border border-outline bg-surface p-3 font-mono text-[12px] text-on-surface-subtle">
-                              {JSON.stringify(
-                                {
-                                  entityId: a.entityId,
-                                  before: a.before,
-                                  after: a.after,
-                                },
-                                null,
-                                2,
-                              )}
-                            </pre>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Platform audit events"
+          columns={auditColumns}
+          rows={items}
+          getRowKey={(a) => a.id}
+          isLoading={auditQuery.isLoading}
+          loadingLabel="Loading audit logs"
+          emptyTitle="No audit events match your filters"
+          emptyDescription="Try widening the action, entity or actor filters."
+          expandedRowId={expandedId}
+          renderExpanded={(a) => (
+            <pre className="max-h-56 overflow-auto rounded-lg border border-outline bg-surface p-3 font-mono text-caption text-on-surface-subtle">
+              {JSON.stringify({ entityId: a.entityId, before: a.before, after: a.after }, null, 2)}
+            </pre>
+          )}
+        />
 
         <Pagination
           page={page}

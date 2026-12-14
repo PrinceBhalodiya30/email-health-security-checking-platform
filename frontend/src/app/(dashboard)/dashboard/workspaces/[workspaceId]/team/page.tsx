@@ -1,11 +1,17 @@
 'use client';
 
+import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
+import { Field, Input, Select } from '@/components/ui/field';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { getButtonClassName } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ApiError, apiRequest } from '@/lib/api/client';
 
@@ -36,7 +42,9 @@ interface Invitation {
 
 export default function WorkspaceTeamPage() {
   return (
-    <WorkspaceTeamContent />
+    <WorkspaceSettingsLayout>
+      <WorkspaceTeamContent />
+    </WorkspaceSettingsLayout>
   );
 }
 
@@ -138,11 +146,11 @@ function WorkspaceTeamContent() {
   let membersContent: React.ReactNode;
   if (membersQuery.isLoading) {
     membersContent = (
-      <p className="mt-4 text-[13px] text-on-surface-muted">Loading members...</p>
+      <div className="mt-4"><SkeletonRows rows={3} label="Loading members" /></div>
     );
   } else if (membersQuery.isError) {
     membersContent = (
-      <p role="alert" className="mt-4 text-[13px] text-error">
+      <p role="alert" className="mt-4 text-body-sm text-error">
         {membersQuery.error instanceof ApiError && membersQuery.error.statusCode === 403
           ? 'Only workspace owners and admins can view the member list.'
           : 'Could not load workspace members.'}
@@ -154,13 +162,13 @@ function WorkspaceTeamContent() {
         {membersQuery.data?.map((member) => (
           <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
             <div>
-              <p className="text-[13px] font-medium text-on-surface">{member.name || member.email}</p>
-              <p className="text-[12px] text-on-surface-muted">{member.email}</p>
+              <p className="text-body-sm font-medium text-on-surface">{member.name || member.email}</p>
+              <p className="text-caption text-on-surface-muted">{member.email}</p>
             </div>
             {canManageTeam &&
             member.role !== 'OWNER' &&
             (workspaceRole === 'OWNER' || member.role !== 'ADMIN') ? (
-              <select
+              <Select
                 aria-label={`Role for ${member.email}`}
                 value={member.role}
                 disabled={roleMutation.isPending}
@@ -176,14 +184,14 @@ function WorkspaceTeamContent() {
                     nextRole,
                   });
                 }}
-                className="h-11 rounded-lg border border-outline bg-surface px-3 text-[13px] text-on-surface"
+                className="w-auto"
               >
                 {workspaceRole === 'OWNER' && <option value="ADMIN">Admin</option>}
                 <option value="MEMBER">Member</option>
                 <option value="VIEWER">Viewer</option>
-              </select>
+              </Select>
             ) : (
-              <span className="text-[12px] font-semibold text-on-surface">{member.role}</span>
+              <span className="text-caption font-semibold text-on-surface">{member.role}</span>
             )}
           </div>
         ))}
@@ -194,11 +202,11 @@ function WorkspaceTeamContent() {
   let invitationsContent: React.ReactNode;
   if (invitationsQuery.isLoading) {
     invitationsContent = (
-      <p className="mt-4 text-[13px] text-on-surface-muted">Loading invitations...</p>
+      <div className="mt-4"><SkeletonRows rows={2} label="Loading invitations" /></div>
     );
   } else if (invitationsQuery.data?.length === 0) {
     invitationsContent = (
-      <p className="mt-4 text-[13px] text-on-surface-muted">No invitations have been sent.</p>
+      <p className="mt-4 text-body-sm text-on-surface-muted">No invitations have been sent.</p>
     );
   } else {
     invitationsContent = (
@@ -206,8 +214,8 @@ function WorkspaceTeamContent() {
         {invitationsQuery.data?.map((invitation) => (
           <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
             <div>
-              <p className="text-[13px] font-medium text-on-surface">{invitation.email}</p>
-              <p className="text-[12px] text-on-surface-muted">{invitation.role} · {invitation.status}</p>
+              <p className="text-body-sm font-medium text-on-surface">{invitation.email}</p>
+              <p className="text-caption text-on-surface-muted">{invitation.role} · {invitation.status}</p>
             </div>
             {invitation.status === 'PENDING' && (
               <Button
@@ -227,63 +235,70 @@ function WorkspaceTeamContent() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
-          {workspaceQuery.data?.name ?? 'Workspace'} team
-        </h1>
-        <p className="mt-1 text-[14px] text-on-surface-subtle">Manage members and pending invitations.</p>
-        <Link
-          href={`/dashboard/workspaces/${workspaceId}/branding`}
-          className="mt-2 inline-block text-[13px] text-primary hover:underline"
-        >
-          Report branding
-        </Link>
-      </div>
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Clients', href: '/dashboard/clients' },
+          { label: workspaceQuery.data?.name ?? 'Workspace' },
+          { label: 'Team' },
+        ]}
+        title={`${workspaceQuery.data?.name ?? 'Workspace'} team`}
+        description="Manage members and pending invitations."
+        actions={
+          <Link
+            href={`/dashboard/workspaces/${workspaceId}/branding`}
+            className={getButtonClassName('secondary', 'sm')}
+          >
+            Report branding
+          </Link>
+        }
+      />
 
       {canManageTeam && (
         <Card>
-          <h2 className="text-[17px] font-semibold text-on-surface">Invite member</h2>
+          <h2 className="text-h3 font-semibold text-on-surface">Invite member</h2>
           <form
-            className="mt-4 grid gap-3 sm:grid-cols-[1fr_180px_auto]"
+            className="mt-4 grid gap-3 sm:grid-cols-[1fr_180px_auto] sm:items-end"
             onSubmit={(event) => {
               event.preventDefault();
               if (email.trim()) inviteMutation.mutate();
             }}
           >
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="teammate@example.com"
-              maxLength={254}
-              className="h-11 min-w-0 rounded-lg border border-outline bg-surface px-3 text-[14px] text-on-surface"
-            />
-            <select
-              value={inviteRole}
-              onChange={(event) => setInviteRole(event.target.value as 'ADMIN' | 'MEMBER' | 'VIEWER')}
-              className="h-11 rounded-lg border border-outline bg-surface px-3 text-[13px] text-on-surface"
-            >
-              {workspaceRole === 'OWNER' && <option value="ADMIN">Admin</option>}
-              <option value="MEMBER">Member</option>
-              <option value="VIEWER">Viewer</option>
-            </select>
+            <Field label="Email address">
+              <Input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="teammate@example.com"
+                maxLength={254}
+              />
+            </Field>
+            <Field label="Role">
+              <Select
+                value={inviteRole}
+                onChange={(event) => setInviteRole(event.target.value as 'ADMIN' | 'MEMBER' | 'VIEWER')}
+              >
+                {workspaceRole === 'OWNER' && <option value="ADMIN">Admin</option>}
+                <option value="MEMBER">Member</option>
+                <option value="VIEWER">Viewer</option>
+              </Select>
+            </Field>
             <Button type="submit" disabled={!email.trim() || inviteMutation.isPending}>
               {inviteMutation.isPending ? 'Sending...' : 'Send invite'}
             </Button>
           </form>
-          {error && <p role="alert" className="mt-3 text-[13px] text-error">{error}</p>}
+          {error && <p role="alert" className="mt-3 text-body-sm text-error">{error}</p>}
         </Card>
       )}
 
       <Card>
-        <h2 className="text-[17px] font-semibold text-on-surface">Members</h2>
+        <h2 className="text-h3 font-semibold text-on-surface">Members</h2>
         {memberNotice && (
-          <p role="status" aria-live="polite" className="mt-3 text-[13px] font-medium text-pass">
+          <p role="status" aria-live="polite" className="mt-3 text-body-sm font-medium text-pass">
             {memberNotice}
           </p>
         )}
         {memberError && (
-          <p role="alert" className="mt-3 text-[13px] text-error">
+          <p role="alert" className="mt-3 text-body-sm text-error">
             {memberError}
           </p>
         )}
@@ -292,7 +307,7 @@ function WorkspaceTeamContent() {
 
       {canManageTeam && (
         <Card>
-          <h2 className="text-[17px] font-semibold text-on-surface">Invitations</h2>
+          <h2 className="text-h3 font-semibold text-on-surface">Invitations</h2>
           {invitationsContent}
         </Card>
       )}

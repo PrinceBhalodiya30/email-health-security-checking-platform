@@ -30,7 +30,7 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
   });
 
   if (query.isLoading) {
-    return <p className="py-24 text-center text-[14px]">Loading report…</p>;
+    return <p className="py-24 text-center text-body">Loading report…</p>;
   }
   if (query.error || !query.data) {
     const status = query.error instanceof ApiError ? query.error.statusCode : 0;
@@ -39,8 +39,8 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
         className="mx-auto max-w-xl px-4 py-24 text-center"
         data-testid="branded-report-unavailable"
       >
-        <h1 className="text-[20px] font-semibold">Report unavailable</h1>
-        <p className="mt-2 text-[14px] text-gray-600">
+        <h1 className="text-h2 font-semibold">Report unavailable</h1>
+        <p className="mt-2 text-body text-gray-600">
           {status === 429
             ? 'Too many requests. Please try again in a moment.'
             : 'This report link is no longer available. Ask the sender for a new link.'}
@@ -73,9 +73,9 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
         )}
         <div>
           {branding.companyName && (
-            <p className="text-[14px] font-semibold">{branding.companyName}</p>
+            <p className="text-body font-semibold">{branding.companyName}</p>
           )}
-          <h1 className="text-[20px] font-bold">
+          <h1 className="text-h2 font-bold">
             Email security report: {domain}
           </h1>
         </div>
@@ -85,17 +85,17 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
         <>
           <section className="mt-6 flex items-end gap-6">
             <div>
-              <p className="text-[13px] text-gray-600">Score</p>
+              <p className="text-body-sm text-gray-600">Score</p>
               <p className="text-[44px] font-bold leading-none" style={{ color: accent }}>
                 {latest.score ?? '—'}
-                <span className="text-[16px] text-gray-500">/100</span>
+                <span className="text-h3 text-gray-500">/100</span>
               </p>
             </div>
             <div>
-              <p className="text-[13px] text-gray-600">Grade</p>
+              <p className="text-body-sm text-gray-600">Grade</p>
               <p className="text-[28px] font-semibold">{latest.grade ?? '—'}</p>
             </div>
-            <p className="ml-auto text-[12px] text-gray-500">
+            <p className="ml-auto text-caption text-gray-500">
               Last scanned{' '}
               {latest.scannedAt
                 ? new Date(latest.scannedAt).toLocaleDateString()
@@ -104,12 +104,12 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
           </section>
 
           <section className="mt-6">
-            <h2 className="text-[16px] font-semibold">Checks</h2>
+            <h2 className="text-h3 font-semibold">Checks</h2>
             <ul className="mt-2 divide-y rounded-lg border">
               {latest.checks.map((c) => (
-                <li key={c.type} className="flex items-start gap-3 p-3 text-[13px]">
+                <li key={c.type} className="flex items-start gap-3 p-3 text-body-sm">
                   <span
-                    className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLASS[c.status]}`}
+                    className={`shrink-0 rounded px-2 py-0.5 text-caption font-semibold ${STATUS_CLASS[c.status]}`}
                   >
                     {STATUS_LABEL[c.status]}
                   </span>
@@ -124,8 +124,8 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
 
           {history.length > 1 && (
             <section className="mt-6">
-              <h2 className="text-[16px] font-semibold">Score history</h2>
-              <table className="mt-2 w-full text-[13px]">
+              <h2 className="text-h3 font-semibold">Score history</h2>
+              <table className="mt-2 w-full text-body-sm">
                 <thead>
                   <tr className="text-left text-gray-500">
                     <th className="py-1">Date</th>
@@ -149,13 +149,13 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
           )}
         </>
       ) : (
-        <p className="mt-8 text-[14px] text-gray-600">
+        <p className="mt-8 text-body text-gray-600">
           No completed scan is available for this domain yet.
         </p>
       )}
 
       {branding.reportFooter && (
-        <footer className="mt-10 whitespace-pre-line border-t pt-4 text-[12px] text-gray-600">
+        <footer className="mt-10 whitespace-pre-line border-t pt-4 text-caption text-gray-600">
           {branding.reportFooter}
         </footer>
       )}

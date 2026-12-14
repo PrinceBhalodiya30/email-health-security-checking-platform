@@ -10,7 +10,16 @@ import {
 import { SunMoon } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 
-const THEME_STORAGE_KEY = 'domainpulse-theme';
+const THEME_STORAGE_KEY = 'sendora-theme';
+// Pre-rename key. Still read so existing users keep their saved theme.
+const LEGACY_THEME_STORAGE_KEY = 'domainpulse-theme';
+
+function readStoredTheme(): string | null {
+  return (
+    window.localStorage.getItem(THEME_STORAGE_KEY) ??
+    window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY)
+  );
+}
 
 export type ThemePreference = 'light' | 'dark';
 
@@ -52,7 +61,7 @@ export function ThemeProvider({
     let initial: ThemePreference = getSystemPreference();
     let saved = false;
     try {
-      const savedPreference = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const savedPreference = readStoredTheme();
       if (isThemePreference(savedPreference)) {
         initial = savedPreference;
         saved = true;
@@ -72,7 +81,7 @@ export function ThemeProvider({
     const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
     const handleMediaChange = (event: MediaQueryListEvent) => {
       try {
-        const currentSaved = window.localStorage.getItem(THEME_STORAGE_KEY);
+        const currentSaved = readStoredTheme();
         if (isThemePreference(currentSaved)) return;
       } catch {
         // Ignore storage read failures and follow system change
@@ -139,7 +148,7 @@ export function ThemeProvider({
   );
 }
 
-function useThemePreference(): ThemeContextValue {
+export function useThemePreference(): ThemeContextValue {
   const context = useContext(ThemeContext);
   if (!context) {
     throw new Error('ThemeSelector must be rendered inside ThemeProvider.');

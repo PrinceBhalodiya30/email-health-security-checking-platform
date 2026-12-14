@@ -7,7 +7,7 @@ export default function Loading() {
         className="h-7 w-7 animate-spin text-primary"
         aria-hidden="true"
       />
-      <p className="mt-3 text-[14px]">Loading...</p>
+      <p className="mt-3 text-body">Loading...</p>
     </div>
   );
 }

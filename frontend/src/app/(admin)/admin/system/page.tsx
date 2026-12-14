@@ -13,22 +13,25 @@ import {
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { apiRequest } from '@/lib/api/client';
 import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
+
+interface FailedJob {
+  id?: string;
+  queueName?: string;
+  name: string;
+  failedReason: string;
+  attemptsMade: number;
+  timestamp: number;
+}
 
 interface AllQueuesHealthSnapshot {
   redisConnected: boolean;
   queues: Array<{
     queueName: string;
     counts: Record<string, number>;
-    recentFailedJobs: Array<{
-      id?: string;
-      queueName?: string;
-      name: string;
-      failedReason: string;
-      attemptsMade: number;
-      timestamp: number;
-    }>;
+    recentFailedJobs: FailedJob[];
   }>;
 }
 
@@ -106,11 +109,84 @@ function AdminSystemContent() {
   const allFailedJobs =
     healthQuery.data?.queues.flatMap((q) => q.recentFailedJobs) ?? [];
 
+  const failedJobColumns: DataTableColumn<FailedJob>[] = [
+    {
+      id: 'queue',
+      header: 'Queue',
+      className: 'align-top font-mono text-caption text-on-surface-muted',
+      cell: (job) => job.queueName ?? '—',
+    },
+    {
+      id: 'job',
+      header: 'Job',
+      className: 'align-top font-mono text-caption text-on-surface',
+      cell: (job) => job.name,
+    },
+    {
+      id: 'attempts',
+      header: 'Attempts',
+      className: 'align-top font-mono text-caption tabular-nums text-on-surface',
+      cell: (job) => job.attemptsMade,
+    },
+    {
+      id: 'reason',
+      header: 'Reason',
+      className: 'align-top text-caption text-error',
+      cell: (job) => (
+        // Errors can be long multi-line stack text: collapse and clamp, full text on hover.
+        <span className="line-clamp-3 break-words" title={job.failedReason}>
+          {job.failedReason.replace(/\s+/g, ' ').trim()}
+        </span>
+      ),
+    },
+    {
+      id: 'time',
+      header: 'Time',
+      align: 'right',
+      className: 'align-top text-caption tabular-nums text-on-surface-muted',
+      cell: (job) => (
+        <time dateTime={new Date(job.timestamp).toISOString()}>
+          <span className="block whitespace-nowrap">
+            {new Date(job.timestamp).toLocaleDateString()}
+          </span>
+          <span className="block whitespace-nowrap">
+            {new Date(job.timestamp).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+        </time>
+      ),
+    },
+    {
+      id: 'action',
+      header: 'Action',
+      align: 'right',
+      className: 'align-top',
+      cell: (job) =>
+        job.id && job.queueName ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={retryJobMutation.isPending}
+            onClick={() =>
+              retryJobMutation.mutate({
+                queueName: job.queueName as string,
+                jobId: job.id as string,
+              })
+            }
+          >
+            Retry
+          </Button>
+        ) : null,
+    },
+  ];
+
   let healthSection: React.ReactNode = null;
   if (healthQuery.isLoading) {
     healthSection = (
       <Card>
-        <p className="text-[13px] text-on-surface-muted">
+        <p className="text-body-sm text-on-surface-muted">
           Loading queue health...
         </p>
       </Card>
@@ -118,7 +194,7 @@ function AdminSystemContent() {
   } else if (healthQuery.error) {
     healthSection = (
       <Card>
-        <p className="text-[13px] text-error">
+        <p className="text-body-sm text-error">
           {healthQuery.error instanceof Error
             ? healthQuery.error.message
             : 'Unable to load queue health.'}
@@ -132,10 +208,10 @@ function AdminSystemContent() {
           {healthQuery.data.queues.map((q) => (
             <Card key={q.queueName} className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-mono text-[15px] font-semibold text-on-surface">
+                <h2 className="font-mono text-body font-semibold text-on-surface">
                   {q.queueName}
                 </h2>
-                <span className="text-[12px] text-on-surface-muted">
+                <span className="text-caption text-on-surface-muted">
                   {q.counts.failed ?? '—'} failed
                 </span>
               </div>
@@ -145,7 +221,7 @@ function AdminSystemContent() {
                     key={key}
                     className="rounded-lg border border-outline-subtle bg-surface-subtle p-2.5 text-center"
                   >
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                    <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                       {key}
                     </p>
                     <p className="mt-0.5 font-display text-[18px] font-bold tabular-nums text-on-surface">
@@ -159,110 +235,27 @@ function AdminSystemContent() {
         </div>
 
         <Card className="space-y-3">
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Recent Failed Jobs ({allFailedJobs.length})
           </h2>
-          {allFailedJobs.length === 0 ? (
-            <p className="text-[13px] text-on-surface-muted">
-              No recent failed jobs across any queue.
-            </p>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-outline-subtle">
-              <table className="responsive-table w-full table-fixed border-collapse text-left text-[12px]">
-                <colgroup>
-                  <col className="w-[12%]" />
-                  <col className="w-[18%]" />
-                  <col className="w-[8%]" />
-                  <col />
-                  <col className="w-[130px]" />
-                  <col className="w-[90px]" />
-                </colgroup>
-                <thead>
-                  <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                    <th scope="col" className="px-4 py-2.5">
-                      Queue
-                    </th>
-                    <th scope="col" className="px-4 py-2.5">
-                      Job
-                    </th>
-                    <th scope="col" className="px-4 py-2.5">
-                      Attempts
-                    </th>
-                    <th scope="col" className="px-4 py-2.5">
-                      Reason
-                    </th>
-                    <th scope="col" className="px-4 py-2.5 text-right">
-                      Time
-                    </th>
-                    <th scope="col" className="px-4 py-2.5 text-right">
-                      Action
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-subtle">
-                  {allFailedJobs.map((job, idx) => (
-                    <tr key={job.id ?? `${job.name}-${idx}`}>
-                      <td className="px-4 py-3 align-top font-mono text-on-surface-muted">
-                        {job.queueName ?? '—'}
-                      </td>
-                      <td className="px-4 py-3 align-top font-mono text-on-surface">
-                        {job.name}
-                      </td>
-                      <td className="px-4 py-3 align-top font-mono tabular-nums text-on-surface">
-                        {job.attemptsMade}
-                      </td>
-                      <td className="px-4 py-3 align-top text-error">
-                        {/* Errors can be long multi-line stack text: collapse and clamp, full text on hover. */}
-                        <span
-                          className="line-clamp-3 break-words"
-                          title={job.failedReason}
-                        >
-                          {job.failedReason.replace(/\s+/g, ' ').trim()}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right align-top tabular-nums text-on-surface-muted">
-                        <time dateTime={new Date(job.timestamp).toISOString()}>
-                          <span className="block whitespace-nowrap">
-                            {new Date(job.timestamp).toLocaleDateString()}
-                          </span>
-                          <span className="block whitespace-nowrap">
-                            {new Date(job.timestamp).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        </time>
-                      </td>
-                      <td className="px-4 py-3 text-right align-top">
-                        {job.id && job.queueName && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={retryJobMutation.isPending}
-                            onClick={() =>
-                              retryJobMutation.mutate({
-                                queueName: job.queueName as string,
-                                jobId: job.id as string,
-                              })
-                            }
-                          >
-                            Retry
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <div className="overflow-hidden rounded-lg border border-outline-subtle">
+            <DataTable
+              caption="Recent failed jobs"
+              columns={failedJobColumns}
+              rows={allFailedJobs}
+              getRowKey={(job) =>
+                `${job.queueName ?? ''}-${job.id ?? job.name}-${job.timestamp}`
+              }
+              emptyTitle="No recent failed jobs across any queue"
+            />
+          </div>
 
           <div>
             <button
               type="button"
               aria-expanded={showRawJson}
               onClick={() => setShowRawJson((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
+              className="inline-flex items-center gap-1 text-caption font-medium text-primary hover:underline"
             >
               <span>{showRawJson ? 'Hide raw JSON' : 'Show raw JSON'}</span>
               {showRawJson ? (
@@ -272,7 +265,7 @@ function AdminSystemContent() {
               )}
             </button>
             {showRawJson && (
-              <pre className="mt-2 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-4 font-mono text-[12px] text-on-surface">
+              <pre className="mt-2 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-4 font-mono text-caption text-on-surface">
                 {JSON.stringify(healthQuery.data, null, 2)}
               </pre>
             )}
@@ -287,10 +280,10 @@ function AdminSystemContent() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-on-surface-subtle">
           <Activity className="h-4 w-4 text-primary" aria-hidden="true" />
-          <span className="text-[14px]">
+          <span className="text-body">
             Inspect live BullMQ worker queue counts across all platform queues.
             {healthQuery.dataUpdatedAt > 0 && (
-              <span className="ml-2 text-[12px] text-on-surface-muted">
+              <span className="ml-2 text-caption text-on-surface-muted">
                 Last updated:{' '}
                 {new Date(healthQuery.dataUpdatedAt).toLocaleTimeString()}
               </span>
@@ -300,7 +293,7 @@ function AdminSystemContent() {
         <div className="flex flex-wrap items-center gap-2.5">
           {healthQuery.data && (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-semibold ${
                 healthQuery.data.redisConnected
                   ? 'bg-pass-container text-on-pass-container'
                   : 'bg-error-container text-on-error-container'
@@ -319,7 +312,7 @@ function AdminSystemContent() {
               </span>
             </span>
           )}
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-on-surface-subtle">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-caption text-on-surface-subtle">
             <input
               type="checkbox"
               checked={autoRefresh}
@@ -356,13 +349,13 @@ function AdminSystemContent() {
       {pingErr && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {pingErr}
         </div>
       )}
       {pingMsg && (
-        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 font-mono text-[12px] text-on-pass-container">
+        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 font-mono text-caption text-on-pass-container">
           {pingMsg}
         </div>
       )}
@@ -370,7 +363,7 @@ function AdminSystemContent() {
       {outcomesQuery.data && (
         <Card className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               24h Scans
             </p>
             <p className="mt-1 font-mono text-[18px] font-bold text-on-surface">
@@ -378,7 +371,7 @@ function AdminSystemContent() {
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               24h Failed Scans
             </p>
             <p className="mt-1 font-mono text-[18px] font-bold text-error">
@@ -386,7 +379,7 @@ function AdminSystemContent() {
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               Active Monitors
             </p>
             <p className="mt-1 font-mono text-[18px] font-bold text-on-surface">
@@ -394,10 +387,10 @@ function AdminSystemContent() {
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               Last Monitoring Run
             </p>
-            <p className="mt-1 text-[13px] font-medium text-on-surface">
+            <p className="mt-1 text-body-sm font-medium text-on-surface">
               {outcomesQuery.data.lastMonitoringRunAt
                 ? new Date(outcomesQuery.data.lastMonitoringRunAt).toLocaleString()
                 : 'No scheduled runs yet'}
@@ -409,7 +402,7 @@ function AdminSystemContent() {
       <SystemHealthPanel autoRefresh={autoRefresh} />
 
       {retryMsg && (
-        <p role="status" className="text-[13px] text-on-surface">
+        <p role="status" className="text-body-sm text-on-surface">
           {retryMsg}
         </p>
       )}

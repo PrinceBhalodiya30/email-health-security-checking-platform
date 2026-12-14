@@ -36,7 +36,7 @@ export function SharedReportView({ token }: Readonly<{ token: string }>) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-on-surface-muted">
         <Loader2 className="h-7 w-7 animate-spin text-primary" />
-        <p className="mt-3 text-[14px]">Loading shared report...</p>
+        <p className="mt-3 text-body">Loading shared report...</p>
       </div>
     );
   }
@@ -55,7 +55,7 @@ export function SharedReportView({ token }: Readonly<{ token: string }>) {
           <h1 className="mt-4 text-[24px] font-semibold">
             {gone ? 'This report link is no longer available' : 'This report link is not valid'}
           </h1>
-          <p className="mt-2 text-[15px] text-on-surface-subtle">
+          <p className="mt-2 text-body text-on-surface-subtle">
             {gone
               ? 'It has expired or was revoked by the person who shared it. Ask them to send a new link.'
               : 'The link may be incomplete or mistyped. Ask the sender to share it again.'}
@@ -74,7 +74,7 @@ export function SharedReportView({ token }: Readonly<{ token: string }>) {
   return (
     <>
       <div
-        className="border-b border-outline-subtle bg-surface-muted px-4 py-2 text-center text-[13px] text-on-surface-subtle"
+        className="border-b border-outline-subtle bg-surface-muted px-4 py-2 text-center text-body-sm text-on-surface-subtle"
         data-testid="shared-report-banner"
       >
         Shared read-only report

@@ -2,8 +2,10 @@ import { ButtonHTMLAttributes, forwardRef } from 'react';
 import { cn } from '@/lib/utils/cn';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
-  size?: 'sm' | 'md' | 'lg';
+  variant?: 'primary' | 'secondary' | 'danger' | 'danger-solid' | 'ghost' | 'link';
+  size?: 'sm' | 'md' | 'lg' | 'icon';
+  /** Shows a spinner, disables the button and sets aria-busy. */
+  loading?: boolean;
 }
 
 export function getButtonClassName(
@@ -18,14 +20,19 @@ export function getButtonClassName(
       'bg-surface text-on-surface border border-outline hover:bg-surface-subtle focus-visible:ring-primary',
     danger:
       'bg-error-container text-on-error-container border border-error/30 hover:bg-error/15 focus-visible:ring-error',
+    'danger-solid':
+      'bg-error text-on-error hover:opacity-90 focus-visible:ring-error',
+    link: 'min-h-0 bg-transparent px-0 text-primary underline-offset-2 hover:underline focus-visible:ring-primary',
     ghost:
       'bg-transparent text-on-surface-subtle hover:bg-surface-muted hover:text-on-surface focus-visible:ring-primary',
   }[variant];
 
   const sizeClasses = {
-    sm: 'min-h-[44px] min-w-[44px] px-3.5 py-2 text-[13px] leading-[18px]',
-    md: 'min-h-[44px] min-w-[44px] px-5 py-2.5 text-[14px] leading-[20px]',
-    lg: 'min-h-[44px] min-w-[44px] px-6 py-3 text-[15px] leading-[20px]',
+    // sm/md are compact on fine pointers (mouse) and keep a 44px touch target on touch devices.
+    sm: 'min-h-9 pointer-coarse:min-h-[44px] min-w-9 pointer-coarse:min-w-[44px] px-3.5 py-1.5 text-body-sm leading-[18px]',
+    md: 'min-h-10 pointer-coarse:min-h-[44px] min-w-10 pointer-coarse:min-w-[44px] px-5 py-2 text-body leading-[20px]',
+    lg: 'min-h-12 min-w-[44px] px-6 py-3 text-body leading-[20px]',
+    icon: 'h-9 w-9 pointer-coarse:h-[44px] pointer-coarse:w-[44px] p-0',
   }[size];
 
   return cn(
@@ -38,7 +45,7 @@ export function getButtonClassName(
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   (
-    { className, variant = 'primary', size = 'md', type = 'button', ...props },
+    { className, variant = 'primary', size = 'md', type = 'button', loading = false, disabled, children, ...props },
     ref,
   ) => {
     return (
@@ -46,8 +53,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         type={type}
         className={getButtonClassName(variant, size, className)}
+        disabled={disabled || loading}
+        aria-busy={loading || undefined}
         {...props}
-      />
+      >
+        {loading && (
+          <span
+            aria-hidden="true"
+            className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+          />
+        )}
+        {children}
+      </button>
     );
   },
 );

@@ -5,6 +5,7 @@ import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn, type SortState } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
@@ -63,9 +64,16 @@ function monitoringLabel(d: AdminDomainRow): string {
   return `${state}${failures}`;
 }
 
+/** Table column id -> API sort key (whitelisted server-side). */
+const DOMAIN_SORT_KEYS: Record<string, string> = {
+  domain: 'name',
+  score: 'current_score',
+};
+
 export function AdminDomainsManagement() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<SortState | null>(null);
   const [search, setSearch] = useState('');
   const [verified, setVerified] = useState('');
   const [monitoring, setMonitoring] = useState('');
@@ -86,6 +94,10 @@ export function AdminDomainsManagement() {
   if (verified) params.set('verified', verified);
   if (monitoring) params.set('monitoring', monitoring);
   if (failing) params.set('failing', 'true');
+  if (sort) {
+    params.set('sort', DOMAIN_SORT_KEYS[sort.id]);
+    params.set('order', sort.direction);
+  }
 
   const listQuery = useQuery({
     queryKey: ['admin-domains', params.toString()],
@@ -129,45 +141,84 @@ export function AdminDomainsManagement() {
 
   const data = listQuery.data;
 
-  const renderActions = (d: AdminDomainRow, className: string) => (
-    <div className={className}>
-      {d.monitoring?.active && (
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => setTarget({ action: 'suspend', domain: d })}
-        >
-          Suspend monitoring
-        </Button>
-      )}
-      {d.verified && (
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => setTarget({ action: 'revoke', domain: d })}
-        >
-          Revoke verification
-        </Button>
-      )}
-      <Button
-        size="sm"
-        variant="danger"
-        onClick={() => setTarget({ action: 'remove', domain: d })}
-      >
-        Remove
-      </Button>
-    </div>
-  );
+  const domainColumns: DataTableColumn<AdminDomainRow>[] = [
+    {
+      id: 'domain',
+      header: 'Domain',
+      sortable: true,
+      className: 'break-all font-mono text-caption text-on-surface',
+      cell: (d) => d.name,
+    },
+    {
+      id: 'owner',
+      header: 'Owner',
+      className: 'break-all text-caption text-on-surface-subtle',
+      cell: (d) => d.owner?.email ?? '—',
+    },
+    {
+      id: 'verification',
+      header: 'Verification',
+      className: 'text-caption',
+      cell: (d) => (d.verified ? 'Verified' : d.verificationStatus),
+    },
+    {
+      id: 'score',
+      header: 'Score',
+      sortable: true,
+      className: 'text-caption tabular-nums',
+      cell: (d) => `${d.score ?? '—'} ${d.grade ? `(${d.grade})` : ''}`,
+    },
+    {
+      id: 'monitoring',
+      header: 'Monitoring',
+      className: 'text-caption',
+      cell: (d) => monitoringLabel(d),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (d) => (
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {d.monitoring?.active && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setTarget({ action: 'suspend', domain: d })}
+            >
+              Suspend monitoring
+            </Button>
+          )}
+          {d.verified && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setTarget({ action: 'revoke', domain: d })}
+            >
+              Revoke verification
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => setTarget({ action: 'remove', domain: d })}
+          >
+            Remove
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-4">
       {/* The page title lives in the admin shell header. */}
-      <p className="text-[13px] text-on-surface-muted">
+      <p className="text-body-sm text-on-surface-muted">
         Every domain on the platform. Removal and abuse actions are audited.
       </p>
 
       <Card className="flex flex-wrap items-end gap-3 p-4">
-        <label className="relative min-w-[200px] flex-1 basis-full text-[12px] sm:basis-auto font-semibold text-on-surface-muted">
+        <label className="relative min-w-[200px] flex-1 basis-full text-caption sm:basis-auto font-semibold text-on-surface-muted">
           Search domain or owner email
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
           <input
@@ -176,10 +227,10 @@ export function AdminDomainsManagement() {
               setSearch(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 text-[13px] font-normal text-on-surface"
+            className="mt-1 block w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-3 text-body-sm font-normal text-on-surface"
           />
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           Verified
           <select
             value={verified}
@@ -187,14 +238,14 @@ export function AdminDomainsManagement() {
               setVerified(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal"
+            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           >
             <option value="">All</option>
             <option value="true">Verified</option>
             <option value="false">Unverified</option>
           </select>
         </label>
-        <label className="text-[12px] font-semibold text-on-surface-muted">
+        <label className="text-caption font-semibold text-on-surface-muted">
           Monitoring
           <select
             value={monitoring}
@@ -202,14 +253,14 @@ export function AdminDomainsManagement() {
               setMonitoring(e.target.value);
               setPage(1);
             }}
-            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal"
+            className="mt-1 block rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
           >
             <option value="">All</option>
             <option value="true">Active</option>
             <option value="false">Not active</option>
           </select>
         </label>
-        <label className="flex items-center gap-2 pb-2 text-[12px] font-semibold text-on-surface-muted">
+        <label className="flex items-center gap-2 pb-2 text-caption font-semibold text-on-surface-muted">
           <input
             type="checkbox"
             checked={failing}
@@ -236,93 +287,33 @@ export function AdminDomainsManagement() {
       {notice && (
         <p
           role="status"
-          className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
+          className="rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm text-on-pass-container"
         >
           {notice}
         </p>
       )}
       {listQuery.isError && (
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {listQuery.error instanceof Error ? listQuery.error.message : 'Unable to load domains.'}
         </p>
       )}
 
       <Card className="p-0">
-        <div className="min-[1100px]:hidden">
-          <ul className="divide-y divide-outline-subtle">
-            {data?.items.map((d) => (
-              <li key={d.id} className="space-y-3 p-4 text-[12px]">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="min-w-0 break-all font-mono text-[13px] font-semibold text-on-surface">
-                    {d.name}
-                  </span>
-                  <span className="shrink-0 tabular-nums text-on-surface">
-                    {d.score ?? '—'} {d.grade ? `(${d.grade})` : ''}
-                  </span>
-                </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
-                  <div className="col-span-2">
-                    <dt className="text-on-surface-muted">Owner</dt>
-                    <dd className="break-all text-on-surface-subtle">{d.owner?.email ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-on-surface-muted">Verification</dt>
-                    <dd className="text-on-surface">{d.verified ? 'Verified' : d.verificationStatus}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-on-surface-muted">Monitoring</dt>
-                    <dd className="text-on-surface">{monitoringLabel(d)}</dd>
-                  </div>
-                </dl>
-                {renderActions(d, 'flex flex-wrap gap-1.5')}
-              </li>
-            ))}
-            {data && data.items.length === 0 && (
-              <li className="px-4 py-6 text-center text-on-surface-muted">
-                No domains match these filters.
-              </li>
-            )}
-          </ul>
-        </div>
-        <div className="hidden overflow-x-auto min-[1100px]:block">
-          <table className="fit-table w-full border-collapse text-left text-[12px]">
-            <thead>
-              <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                <th scope="col" className="px-4 py-2.5">Domain</th>
-                <th scope="col" className="px-4 py-2.5">Owner</th>
-                <th scope="col" className="px-4 py-2.5">Verification</th>
-                <th scope="col" className="px-4 py-2.5">Score</th>
-                <th scope="col" className="px-4 py-2.5">Monitoring</th>
-                <th scope="col" className="px-4 py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {data?.items.map((d) => (
-                <tr key={d.id}>
-                  <td className="px-4 py-2.5 font-mono text-on-surface">{d.name}</td>
-                  <td className="px-4 py-2.5 text-on-surface-subtle">{d.owner?.email ?? '—'}</td>
-                  <td className="px-4 py-2.5">{d.verified ? 'Verified' : d.verificationStatus}</td>
-                  <td className="px-4 py-2.5 tabular-nums">
-                    {d.score ?? '—'} {d.grade ? `(${d.grade})` : ''}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    {monitoringLabel(d)}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    {renderActions(d, 'flex flex-wrap justify-end gap-1.5')}
-                  </td>
-                </tr>
-              ))}
-              {data && data.items.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-on-surface-muted">
-                    No domains match these filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Platform domains"
+          columns={domainColumns}
+          rows={data?.items ?? []}
+          getRowKey={(d) => d.id}
+          sort={sort}
+          onSortChange={(next) => {
+            setSort(next);
+            setPage(1);
+          }}
+          isLoading={listQuery.isLoading}
+          loadingLabel="Loading domains"
+          emptyTitle="No domains match these filters"
+          emptyDescription="Try widening the verification, monitoring or search filters."
+        />
         <Pagination
           page={page}
           limit={20}

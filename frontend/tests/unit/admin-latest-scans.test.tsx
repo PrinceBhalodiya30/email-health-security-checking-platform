@@ -55,10 +55,16 @@ function renderPage(scanItems: unknown[] | Error) {
   );
 }
 
+async function findScansTable(): Promise<HTMLElement> {
+  const table = await screen.findByRole('table', { name: /most recent domain scans/i });
+  await within(table).findByText('failed.example');
+  return table;
+}
+
 describe('Admin overview: Latest Domain Scans', () => {
   it('renders an accessible table with column headers for desktop', async () => {
     renderPage(scans);
-    const table = await screen.findByRole('table', { name: /most recent domain scans/i });
+    const table = await findScansTable();
     for (const header of ['Domain', 'Owner', 'Scanned', 'Score', 'Status']) {
       expect(within(table).getByRole('columnheader', { name: header })).toBeTruthy();
     }
@@ -71,7 +77,7 @@ describe('Admin overview: Latest Domain Scans', () => {
 
   it('gives long values a title so truncated text stays readable', async () => {
     renderPage(scans);
-    const table = await screen.findByRole('table');
+    const table = await findScansTable();
     expect(
       within(table).getByTitle('someone.with.a.long.address@example-company.com'),
     ).toBeTruthy();
@@ -80,28 +86,23 @@ describe('Admin overview: Latest Domain Scans', () => {
 
   it('shows Anonymous and a dash when there is no owner or score', async () => {
     renderPage(scans);
-    const table = await screen.findByRole('table');
+    const table = await findScansTable();
     const failedRow = within(table).getByText('failed.example').closest('tr') as HTMLElement;
     expect(within(failedRow).getByText('Anonymous')).toBeTruthy();
     expect(within(failedRow).getByText('—')).toBeTruthy();
   });
 
-  it('also renders a stacked list for mobile with the same scans', async () => {
-    renderPage(scans);
-    const list = await screen.findByRole('list', { name: /most recent domain scans/i });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(list).getByText('failed.example')).toBeTruthy();
-  });
-
   it('keeps the empty and error states', async () => {
     renderPage([]);
-    expect(await screen.findByText('No scans recorded yet.')).toBeTruthy();
-    expect(screen.queryByRole('table')).toBeNull();
+    expect(await screen.findByText('No scans recorded yet')).toBeTruthy();
+    const table = screen.getByRole('table', { name: /most recent domain scans/i });
+    expect(within(table).queryByText('failed.example')).toBeNull();
   });
 
-  it('shows the error message instead of the table when loading fails', async () => {
+  it('shows the error message instead of scan rows when loading fails', async () => {
     renderPage(new Error('boom'));
     expect(await screen.findByText('boom')).toBeTruthy();
-    expect(screen.queryByRole('table')).toBeNull();
+    const table = screen.getByRole('table', { name: /most recent domain scans/i });
+    expect(within(table).queryAllByRole('row')).toHaveLength(2); // header + error row
   });
 });

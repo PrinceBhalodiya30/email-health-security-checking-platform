@@ -6,11 +6,20 @@ import { Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn, type SortState } from '@/components/ui/data-table';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { AuthUser } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import { TypedConfirmDialog } from './typed-confirm-dialog';
+
+/** Table column id -> API sort key (whitelisted server-side). */
+const USER_SORT_KEYS: Record<string, string> = {
+  email: 'email',
+  role: 'role',
+  lastLogin: 'last_login_at',
+};
 
 export interface AdminUserItem {
   id: string;
@@ -60,6 +69,9 @@ export function AdminUsersManagement({
   const debouncedSearch = useDebouncedValue(search);
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'USER'>('ALL');
   const [page, setPage] = useState(1);
+  // Sorting happens on the server (whole result set), not just the visible page.
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [revokeOpen, setRevokeOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -80,7 +92,7 @@ export function AdminUsersManagement({
   }, [statusMsg]);
 
   const usersQuery = useQuery({
-    queryKey: ['admin-users', debouncedSearch, roleFilter, page],
+    queryKey: ['admin-users', debouncedSearch, roleFilter, page, sort],
     queryFn: () => {
       const params = new URLSearchParams({
         limit: '20',
@@ -88,6 +100,10 @@ export function AdminUsersManagement({
       });
       if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (roleFilter !== 'ALL') params.set('role', roleFilter);
+      if (sort) {
+        params.set('sort', USER_SORT_KEYS[sort.id]);
+        params.set('order', sort.direction);
+      }
       return apiRequest<{ items: AdminUserItem[]; total: number }>(
         `/admin/users?${params.toString()}`,
       );
@@ -204,36 +220,17 @@ export function AdminUsersManagement({
   const users = usersQuery.data?.items ?? [];
   const totalUsers = usersQuery.data?.total ?? 0;
 
-  let usersTableBody: React.ReactNode;
-  if (usersQuery.isLoading) {
-    usersTableBody = (
-      <tr>
-        <td
-          colSpan={6}
-          className="px-6 py-10 text-center text-on-surface-muted"
-        >
-          Loading users...
-        </td>
-      </tr>
-    );
-  } else if (users.length === 0) {
-    usersTableBody = (
-      <tr>
-        <td
-          colSpan={6}
-          className="px-6 py-10 text-center text-on-surface-muted"
-        >
-          No users matched your search.
-        </td>
-      </tr>
-    );
-  } else {
-    usersTableBody = users.map((u) => (
-      <tr key={u.id} className="hover:bg-surface-subtle">
-        <td className="px-6 py-4 font-mono text-[12px] text-on-surface">
-          <div>{u.email}</div>
+  const userColumns: DataTableColumn<AdminUserItem>[] = [
+    {
+      id: 'email',
+      header: 'Email',
+      sortable: true,
+      className: 'font-mono text-caption text-on-surface',
+      cell: (u) => (
+        <>
+          <div className="break-all">{u.email}</div>
           <span
-            className={`mt-1 inline-flex rounded-full px-2 py-0.5 font-sans text-[10px] font-semibold uppercase ${
+            className={`mt-1 inline-flex rounded-full px-2 py-0.5 font-sans text-caption font-semibold uppercase ${
               u.emailVerifiedAt
                 ? 'bg-pass-container text-on-pass-container'
                 : 'bg-warn-container text-on-warn-container'
@@ -241,13 +238,23 @@ export function AdminUsersManagement({
           >
             {u.emailVerifiedAt ? 'Verified' : 'Unverified'}
           </span>
-        </td>
-        <td className="px-4 py-4 text-on-surface">
-          {u.name || '—'}
-        </td>
-        <td className="px-4 py-4">
+        </>
+      ),
+    },
+    {
+      id: 'name',
+      header: 'Name',
+      className: 'text-on-surface',
+      cell: (u) => u.name || '—',
+    },
+    {
+      id: 'role',
+      header: 'Platform Role',
+      sortable: true,
+      cell: (u) => (
+        <>
           <span
-            className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${
+            className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-caption font-semibold uppercase ${
               u.role === 'ADMIN'
                 ? 'bg-primary-container text-on-primary-container'
                 : 'bg-surface-muted text-on-surface-subtle'
@@ -256,31 +263,39 @@ export function AdminUsersManagement({
             {u.role}
           </span>
           {u.status === 'SUSPENDED' && (
-            <span className="ml-2 inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-on-error-container">
+            <span className="ml-2 inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-caption font-semibold uppercase text-on-error-container">
               Suspended
             </span>
           )}
-        </td>
-        <td className="px-4 py-4 text-right font-mono text-[12px] tabular-nums text-on-surface">
-          {u.domainCount}
-        </td>
-        <td className="px-4 py-4 text-right tabular-nums text-on-surface-muted">
-          {u.lastLoginAt
-            ? new Date(u.lastLoginAt).toLocaleString()
-            : 'Never'}
-        </td>
-        <td className="px-6 py-4 text-right">
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setSelectedUserId(u.id)}
-          >
-            Inspect
-          </Button>
-        </td>
-      </tr>
-    ));
-  }
+        </>
+      ),
+    },
+    {
+      id: 'domains',
+      header: 'Domains',
+      align: 'right',
+      className: 'font-mono text-caption tabular-nums text-on-surface',
+      cell: (u) => u.domainCount,
+    },
+    {
+      id: 'lastLogin',
+      header: 'Last Login',
+      sortable: true,
+      align: 'right',
+      className: 'tabular-nums text-on-surface-muted',
+      cell: (u) => (u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'),
+    },
+    {
+      id: 'detail',
+      header: 'Detail',
+      align: 'right',
+      cell: (u) => (
+        <Button size="sm" variant="secondary" onClick={() => setSelectedUserId(u.id)}>
+          Inspect
+        </Button>
+      ),
+    },
+  ];
 
   let userDetailTitle = userDetailQuery.data?.email ?? 'User details';
   if (userDetailQuery.isLoading) {
@@ -294,7 +309,7 @@ export function AdminUsersManagement({
       {errMsg && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {errMsg}
         </div>
@@ -302,7 +317,7 @@ export function AdminUsersManagement({
       {usersQuery.error && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {usersQuery.error instanceof Error
             ? usersQuery.error.message
@@ -310,10 +325,26 @@ export function AdminUsersManagement({
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] font-medium text-on-pass-container">
+        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm font-medium text-on-pass-container">
           {statusMsg}
         </div>
       )}
+
+      <ConfirmDialog
+        open={revokeOpen && Boolean(userDetailQuery.data)}
+        title="Force sign-out everywhere?"
+        description={`This ends every active session for ${userDetailQuery.data?.email ?? 'this user'}. They will need to sign in again.`}
+        confirmLabel="Sign out all sessions"
+        isPending={revokeSessionsMutation.isPending}
+        onCancel={() => setRevokeOpen(false)}
+        onConfirm={() => {
+          if (userDetailQuery.data) {
+            revokeSessionsMutation.mutate(userDetailQuery.data.id, {
+              onSettled: () => setRevokeOpen(false),
+            });
+          }
+        }}
+      />
 
       <TypedConfirmDialog
         open={suspendOpen && Boolean(userDetailQuery.data)}
@@ -353,11 +384,11 @@ export function AdminUsersManagement({
         <Card className="space-y-4 border-primary/30 p-5">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-[16px] font-semibold text-on-surface">
+              <h2 className="text-h3 font-semibold text-on-surface">
                 {userDetailTitle}
               </h2>
               {userDetailQuery.data && (
-                <p className="mt-0.5 text-[12px] text-on-surface-muted">
+                <p className="mt-0.5 text-caption text-on-surface-muted">
                   Role: {userDetailQuery.data.role} ·{' '}
                   {userDetailQuery.data.status === 'SUSPENDED'
                     ? `SUSPENDED${userDetailQuery.data.suspendedReason ? ` (${userDetailQuery.data.suspendedReason})` : ''} · `
@@ -386,15 +417,7 @@ export function AdminUsersManagement({
                     size="sm"
                     variant="secondary"
                     disabled={revokeSessionsMutation.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Force sign-out all sessions for ${userDetailQuery.data.email}?`,
-                        )
-                      ) {
-                        revokeSessionsMutation.mutate(userDetailQuery.data.id);
-                      }
-                    }}
+                    onClick={() => setRevokeOpen(true)}
                   >
                     {revokeSessionsMutation.isPending
                       ? 'Revoking...'
@@ -451,7 +474,7 @@ export function AdminUsersManagement({
           {userDetailQuery.isError && (
             <div
               role="alert"
-              className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+              className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
             >
               {userDetailQuery.error instanceof Error
                 ? userDetailQuery.error.message
@@ -462,15 +485,15 @@ export function AdminUsersManagement({
           {userDetailQuery.data && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                <h3 className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                   Domains ({userDetailQuery.data.domains.length})
                 </h3>
                 {userDetailQuery.data.domains.length === 0 ? (
-                  <p className="mt-1.5 text-[12px] text-on-surface-muted">
+                  <p className="mt-1.5 text-caption text-on-surface-muted">
                     None
                   </p>
                 ) : (
-                  <ul className="mt-1.5 space-y-1 text-[12px]">
+                  <ul className="mt-1.5 space-y-1 text-caption">
                     {userDetailQuery.data.domains.map((d) => (
                       <li
                         key={d.id}
@@ -489,24 +512,24 @@ export function AdminUsersManagement({
               </div>
 
               <div>
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                <h3 className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                   Active Sessions ({userDetailQuery.data.activeSessions.length})
                 </h3>
                 {userDetailQuery.data.activeSessions.length === 0 ? (
-                  <p className="mt-1.5 text-[12px] text-on-surface-muted">
+                  <p className="mt-1.5 text-caption text-on-surface-muted">
                     No active sessions
                   </p>
                 ) : (
-                  <ul className="mt-1.5 space-y-1 text-[12px]">
+                  <ul className="mt-1.5 space-y-1 text-caption">
                     {userDetailQuery.data.activeSessions.map((s) => (
                       <li
                         key={s.id}
                         className="rounded bg-surface-subtle px-2.5 py-1.5 text-on-surface-subtle"
                       >
-                        <p className="truncate font-mono text-[11px]">
+                        <p className="truncate font-mono text-caption">
                           {s.userAgent || 'Unknown browser'}
                         </p>
-                        <p className="text-[11px] text-on-surface-muted">
+                        <p className="text-caption text-on-surface-muted">
                           Last seen:{' '}
                           {s.lastSeenAt
                             ? new Date(s.lastSeenAt).toLocaleString()
@@ -535,23 +558,23 @@ export function AdminUsersManagement({
                   aria-label="Danger zone"
                   className="rounded-lg border border-error/40 bg-error-container/20 p-4"
                 >
-                  <h3 className="text-[12px] font-semibold uppercase tracking-wide text-error">
+                  <h3 className="text-caption font-semibold uppercase tracking-wide text-error">
                     Danger zone
                   </h3>
                   <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
                     <div className="max-w-xl">
-                      <p className="text-[13px] font-medium text-on-surface">
+                      <p className="text-body-sm font-medium text-on-surface">
                         {promoting
                           ? 'Grant platform admin access'
                           : 'Remove platform admin access'}
                       </p>
-                      <p className="mt-0.5 text-[12px] text-on-surface-muted">
+                      <p className="mt-0.5 text-caption text-on-surface-muted">
                         {promoting
                           ? 'Platform admins can view all customer data, change roles and force sign-outs. This action is recorded in the audit log.'
                           : 'This user will lose all admin console access. This action is recorded in the audit log.'}
                       </p>
                       {unverified && (
-                        <p className="mt-1 text-[12px] text-error">
+                        <p className="mt-1 text-caption text-error">
                           This user has not verified their email, so they cannot
                           be made an admin.
                         </p>
@@ -571,24 +594,24 @@ export function AdminUsersManagement({
 
                   {roleChangeOpen && !unverified && (
                     <div className="mt-3 space-y-3 border-t border-error/30 pt-3">
-                      <label className="block text-[12px] text-on-surface">
+                      <label className="block text-caption text-on-surface">
                         Reason (required, recorded in audit log)
                         <input
                           type="text"
                           value={roleReason}
                           onChange={(e) => setRoleReason(e.target.value)}
                           maxLength={200}
-                          className="mt-1 w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none"
                         />
                       </label>
-                      <label className="block text-[12px] text-on-surface">
+                      <label className="block text-caption text-on-surface">
                         Type <strong>{target.email}</strong> to confirm
                         <input
                           type="text"
                           value={confirmEmail}
                           onChange={(e) => setConfirmEmail(e.target.value)}
                           autoComplete="off"
-                          className="mt-1 w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none"
                         />
                       </label>
                       <div className="flex gap-2">
@@ -650,7 +673,7 @@ export function AdminUsersManagement({
                 setPage(1);
               }}
               placeholder="Search users by email or name..."
-              className="w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-4 text-[13px] text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none"
+              className="w-full rounded-lg border border-outline bg-surface py-2 pl-9 pr-4 text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none"
             />
           </div>
           <select
@@ -660,7 +683,7 @@ export function AdminUsersManagement({
               setRoleFilter(e.target.value as 'ALL' | 'ADMIN' | 'USER');
               setPage(1);
             }}
-            className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] text-on-surface"
+            className="rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface"
           >
             <option value="ALL">All Roles</option>
             <option value="ADMIN">ADMIN</option>
@@ -680,90 +703,22 @@ export function AdminUsersManagement({
 
       {/* Users Table */}
       <Card id="users-table" className="overflow-hidden p-0">
-        <div className="min-[1100px]:hidden">
-          {usersQuery.isLoading && (
-            <p className="px-4 py-10 text-center text-on-surface-muted">Loading users...</p>
-          )}
-          {!usersQuery.isLoading && users.length === 0 && (
-            <p className="px-4 py-10 text-center text-on-surface-muted">
-              No users matched your search.
-            </p>
-          )}
-          <ul className="divide-y divide-outline-subtle">
-            {!usersQuery.isLoading &&
-              users.map((u) => (
-                <li key={u.id} className="space-y-2.5 p-4 text-[13px]">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="break-all font-mono text-[12px] text-on-surface">{u.email}</p>
-                      {u.name && <p className="text-on-surface-muted">{u.name}</p>}
-                    </div>
-                    <Button size="sm" variant="secondary" onClick={() => setSelectedUserId(u.id)}>
-                      Inspect
-                    </Button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${
-                        u.role === 'ADMIN'
-                          ? 'bg-primary-container text-on-primary-container'
-                          : 'bg-surface-muted text-on-surface-subtle'
-                      }`}
-                    >
-                      {u.role}
-                    </span>
-                    {u.status === 'SUSPENDED' && (
-                      <span className="inline-flex rounded-full bg-error-container px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-on-error-container">
-                        Suspended
-                      </span>
-                    )}
-                    <span
-                      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        u.emailVerifiedAt
-                          ? 'bg-pass-container text-on-pass-container'
-                          : 'bg-warn-container text-on-warn-container'
-                      }`}
-                    >
-                      {u.emailVerifiedAt ? 'Verified' : 'Unverified'}
-                    </span>
-                  </div>
-                  <p className="text-[12px] text-on-surface-muted">
-                    {u.domainCount} domain{u.domainCount === 1 ? '' : 's'} · Last login{' '}
-                    {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'never'}
-                  </p>
-                </li>
-              ))}
-          </ul>
-        </div>
-        <div className="hidden overflow-x-auto min-[1100px]:block">
-          <table className="fit-table w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-                <th scope="col" className="px-6 py-3">
-                  Email
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  Name
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  Platform Role
-                </th>
-                <th scope="col" className="px-4 py-3 text-right">
-                  Domains
-                </th>
-                <th scope="col" className="px-4 py-3 text-right">
-                  Last Login
-                </th>
-                <th scope="col" className="px-6 py-3 text-right">
-                  Detail
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle text-[13px]">
-              {usersTableBody}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Platform users"
+          columns={userColumns}
+          rows={users}
+          getRowKey={(u) => u.id}
+          sort={sort}
+          onSortChange={(next) => {
+            setSort(next);
+            setPage(1);
+          }}
+          isLoading={usersQuery.isLoading}
+          loadingLabel="Loading users"
+          emptyTitle="No users matched your search"
+          emptyDescription="Try a different email, name or role filter."
+          rowClassName={(u) => (u.id === selectedUserId ? 'bg-primary-container/40' : undefined)}
+        />
 
         <Pagination
           page={page}

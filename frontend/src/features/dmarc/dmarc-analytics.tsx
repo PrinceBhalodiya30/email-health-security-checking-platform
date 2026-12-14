@@ -2,7 +2,10 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Alert } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
+import { ChartFrame } from "@/components/ui/chart-frame";
+import { SkeletonRows } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/api/client";
 
 export type AnalyticsWindow = 7 | 30 | 90;
@@ -66,13 +69,13 @@ function SourceTable({
 }>) {
   return (
     <div>
-      <h3 className="text-[13px] font-semibold text-on-surface">{title}</h3>
+      <h3 className="text-body-sm font-semibold text-on-surface">{title}</h3>
       {rows.length === 0 ? (
-        <p className="mt-2 text-[12px] text-on-surface-muted">{empty}</p>
+        <p className="mt-2 text-caption text-on-surface-muted">{empty}</p>
       ) : (
         <ul className="mt-2 divide-y divide-outline-subtle">
           {rows.map((row) => (
-            <li key={`${row.name}-${row.sourceIps.join(",")}`} className="py-2 text-[12px]">
+            <li key={`${row.name}-${row.sourceIps.join(",")}`} className="py-2 text-caption">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="font-semibold text-on-surface">{row.name}</span>
                 <span className="text-on-surface-muted">
@@ -117,7 +120,7 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[17px] font-semibold text-on-surface">DMARC analytics</h2>
+        <h2 className="text-h3 font-semibold text-on-surface">DMARC analytics</h2>
         <div role="group" aria-label="Time range" className="flex gap-1">
           {WINDOWS.map((value) => (
             <button
@@ -128,7 +131,7 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
                 setWindowDays(value);
                 setSelected(null);
               }}
-              className={`rounded-md border px-3 py-1 text-[12px] font-semibold ${
+              className={`rounded-md border px-3 py-1 text-caption font-semibold ${
                 windowDays === value
                   ? "border-primary bg-primary text-on-primary"
                   : "border-outline text-on-surface-muted hover:text-on-surface"
@@ -141,21 +144,23 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
       </div>
 
       {query.isLoading && (
-        <p className="mt-4 text-[13px] text-on-surface-muted">Loading analytics...</p>
+        <div className="mt-4">
+          <SkeletonRows rows={3} label="Loading analytics" />
+        </div>
       )}
       {query.isError && (
-        <p role="alert" className="mt-4 text-[13px] text-error">
+        <Alert variant="error" className="mt-4">
           Could not load DMARC analytics.
-        </p>
+        </Alert>
       )}
       {data && data.totals.totalMessages === 0 && (
-        <p className="mt-4 text-[13px] text-on-surface-muted">
+        <p className="mt-4 text-body-sm text-on-surface-muted">
           No DMARC report data in the last {windowDays} days.
         </p>
       )}
       {data && data.totals.totalMessages > 0 && (
         <div className="mt-4 space-y-5">
-          <p className="text-[13px] text-on-surface-subtle">
+          <p className="text-body-sm text-on-surface-subtle">
             <strong className="text-on-surface">
               {data.totals.dmarcPassRate ?? "—"}%
             </strong>{" "}
@@ -165,13 +170,17 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
             </span>
           </p>
 
-          <div>
+          <ChartFrame
+            caption={`Daily DMARC pass and fail message counts, last ${windowDays} days`}
+            columns={["Date", "Total messages", "DMARC pass", "DMARC fail"]}
+            rows={data.points.map((p) => [p.date, p.totalMessages, p.dmarcPassMessages, p.dmarcFailMessages])}
+          >
             <svg
               viewBox={`0 0 100 ${CHART_HEIGHT}`}
               preserveAspectRatio="none"
               className="h-36 w-full"
-              role="img"
-              aria-label={`Daily DMARC pass and fail volume for the last ${windowDays} days`}
+              role="group"
+              aria-label={`Daily DMARC pass and fail volume for the last ${windowDays} days. Each bar is a focusable day.`}
             >
               {data.points.map((point, index) => {
                 const passH = (point.dmarcPassMessages / max) * (CHART_HEIGHT - 4);
@@ -219,7 +228,7 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
                 );
               })}
             </svg>
-            <div className="mt-1 flex justify-between text-[11px] text-on-surface-muted">
+            <div className="mt-1 flex justify-between text-caption text-on-surface-muted">
               <span>{formatDay(data.points[0].date)}</span>
               <span className="flex gap-3">
                 <span className="inline-flex items-center gap-1">
@@ -231,11 +240,11 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
               </span>
               <span>{formatDay(data.points.at(-1)!.date)}</span>
             </div>
-          </div>
+          </ChartFrame>
 
           <div
             aria-live="polite"
-            className="min-h-16 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-[12px]"
+            className="min-h-16 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-caption"
           >
             {active ? (
               <>

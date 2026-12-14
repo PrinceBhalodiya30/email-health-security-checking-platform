@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   BookmarkCheck,
-  Loader2,
   Lock,
   RotateCcw,
 } from 'lucide-react';
@@ -13,6 +12,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
+import { Alert } from '@/components/ui/alert';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { usePublicScanReportQuery } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -37,7 +38,7 @@ function ReportNoticeCard({
       <Card variant="elevated" className="text-center">
         {icon}
         <h1 className="mt-4 text-[24px] font-semibold">{title}</h1>
-        <p className="mt-2 text-[15px] text-on-surface-subtle">{message}</p>
+        <p className="mt-2 text-body text-on-surface-subtle">{message}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href="/" className={getButtonClassName('primary', 'md')}>
             Run a New Scan
@@ -115,9 +116,11 @@ export function PublicScanReportView({
 
   if (token === undefined || reportQuery.isLoading) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-16 text-center text-on-surface-muted">
-        <Loader2 className="mx-auto h-7 w-7 animate-spin text-primary" />
-        <p className="mt-3 text-[15px]">Loading security report...</p>
+      <div role="status" className="mx-auto max-w-6xl space-y-4 px-4 py-10 sm:px-8">
+        <span className="sr-only">Loading security report…</span>
+        <Skeleton className="h-10 w-1/2" />
+        <SkeletonCard />
+        <SkeletonCard />
       </div>
     );
   }
@@ -161,17 +164,37 @@ export function PublicScanReportView({
   if (!report) {
     return null;
   }
+  const needsAttention = report.checks.filter((c) => c.status === 'FAIL' || c.status === 'WARN' || c.status === 'WARNING').length;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-4 py-10 sm:px-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-10 sm:px-8">
       {claimError && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {claimError}
         </div>
       )}
+
+      <div className="sm:sticky sm:top-2 sm:z-20" data-testid="report-account-banner">
+      <Alert
+        variant="info"
+        title={
+          needsAttention > 0
+            ? `${needsAttention} check${needsAttention === 1 ? '' : 's'} need attention`
+            : 'Keep this domain protected'
+        }
+        action={
+          <Button size="sm" variant="secondary" disabled={claimMutation.isPending} onClick={handleSaveAndClaim}>
+            Save with an account
+          </Button>
+        }
+      >
+        This report is private to this browser. With an account you can keep it, track your score over time,
+        get alerts when records change, and follow the Fix Wizard.
+      </Alert>
+      </div>
 
       <ScanReportBody
         report={report}

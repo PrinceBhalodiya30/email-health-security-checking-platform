@@ -58,7 +58,7 @@ export function ShareReportControl({ scanId }: Readonly<{ scanId: string }>) {
         <span>Share link (30 days)</span>
       </Button>
       {link && (
-        <div className="flex flex-col gap-1.5 rounded-lg border border-outline-subtle bg-surface p-3 text-[12px]">
+        <div className="flex flex-col gap-1.5 rounded-lg border border-outline-subtle bg-surface p-3 text-caption">
           <label className="font-medium text-on-surface" htmlFor="share-link-url">
             Read-only link, expires {new Date(link.expiresAt).toLocaleDateString('en-GB')}
           </label>
@@ -68,7 +68,7 @@ export function ShareReportControl({ scanId }: Readonly<{ scanId: string }>) {
               readOnly
               value={url}
               onFocus={(e) => e.currentTarget.select()}
-              className="min-w-0 flex-1 rounded border border-outline bg-surface px-2 py-1.5 font-mono text-[12px]"
+              className="min-w-0 flex-1 rounded border border-outline bg-surface px-2 py-1.5 font-mono text-caption"
             />
             <Button
               size="sm"
@@ -83,7 +83,7 @@ export function ShareReportControl({ scanId }: Readonly<{ scanId: string }>) {
           </div>
           <button
             type="button"
-            className="inline-flex items-center gap-1 self-start text-[12px] font-semibold text-error hover:underline"
+            className="inline-flex items-center gap-1 self-start text-caption font-semibold text-error hover:underline"
             onClick={() => revoke.mutate()}
             disabled={revoke.isPending}
           >
@@ -93,12 +93,12 @@ export function ShareReportControl({ scanId }: Readonly<{ scanId: string }>) {
         </div>
       )}
       {revoked && (
-        <p role="status" className="text-[12px] text-on-surface-subtle">
+        <p role="status" className="text-caption text-on-surface-subtle">
           All earlier share links for this report have been revoked.
         </p>
       )}
       {(create.isError || revoke.isError) && (
-        <p role="alert" className="text-[12px] text-error">
+        <p role="alert" className="text-caption text-error">
           {(create.error ?? revoke.error) instanceof Error
             ? ((create.error ?? revoke.error) as Error).message
             : 'Something went wrong.'}

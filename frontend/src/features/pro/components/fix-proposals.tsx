@@ -30,7 +30,7 @@ export function ChangeList({
   return (
     <>
       {changes.map((c) => (
-        <div key={`${c.type}-${c.name}`} className="mt-2 font-mono text-[12px]">
+        <div key={`${c.type}-${c.name}`} className="mt-2 font-mono text-caption">
           <p>
             {c.op.toUpperCase()} {c.type} {c.name}
           </p>
@@ -60,15 +60,15 @@ export function RequestHelpCard({
   });
   return (
     <Card data-testid="request-help-card">
-      <h2 className="text-[16px] font-semibold">Need a hand?</h2>
-      <p className="mt-1 text-[13px] text-on-surface-muted">
+      <h2 className="text-h3 font-semibold">Need a hand?</h2>
+      <p className="mt-1 text-body-sm text-on-surface-muted">
         Ask our team to look at this domain. We will propose an exact DNS
         change. Nothing is changed until a workspace owner or admin approves
         it.
       </p>
       <textarea
         aria-label="What do you need help with?"
-        className="mt-3 w-full rounded-md border border-outline bg-surface px-3 py-2 text-[13px]"
+        className="mt-3 w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-sm"
         rows={2}
         maxLength={500}
         placeholder="Optional: what is going wrong?"
@@ -84,12 +84,12 @@ export function RequestHelpCard({
         Request our help
       </Button>
       {send.error && (
-        <p role="alert" className="mt-2 text-[13px] text-error">
+        <p role="alert" className="mt-2 text-body-sm text-error">
           {errText(send.error, 'Could not send the request.')}
         </p>
       )}
       {sent && (
-        <p role="status" className="mt-2 text-[13px] text-success">
+        <p role="status" className="mt-2 text-body-sm text-success">
           Request sent. We will propose a fix, and you will be notified.
         </p>
       )}
@@ -116,18 +116,18 @@ export function FixProposalsCard({
   const items = list.data ?? [];
   return (
     <Card data-testid="fix-proposals-card">
-      <h2 className="text-[16px] font-semibold">Help requests and proposed fixes</h2>
+      <h2 className="text-h3 font-semibold">Help requests and proposed fixes</h2>
       {list.isLoading && (
-        <p className="mt-2 text-[13px] text-on-surface-muted">Loading…</p>
+        <p className="mt-2 text-body-sm text-on-surface-muted">Loading…</p>
       )}
       {!list.isLoading && items.length === 0 && (
-        <p className="mt-2 text-[13px] text-on-surface-muted">
+        <p className="mt-2 text-body-sm text-on-surface-muted">
           No requests yet.
         </p>
       )}
       <ul className="mt-2 space-y-3">
         {items.map((p) => (
-          <li key={p.id} className="rounded border border-outline-subtle p-3 text-[13px]">
+          <li key={p.id} className="rounded border border-outline-subtle p-3 text-body-sm">
             <p className="font-semibold">
               {p.domain} — {STATUS_TEXT[p.status]}
             </p>
@@ -139,7 +139,7 @@ export function FixProposalsCard({
                 <p className="mt-2">Only these records will change:</p>
                 <ChangeList changes={p.changes} />
                 {p.expiresAt && (
-                  <p className="mt-2 text-[12px] text-on-surface-muted">
+                  <p className="mt-2 text-caption text-on-surface-muted">
                     Valid until {new Date(p.expiresAt).toLocaleDateString()}.
                   </p>
                 )}
@@ -162,7 +162,7 @@ export function FixProposalsCard({
                     </Button>
                   </div>
                 ) : (
-                  <p className="mt-2 text-[12px] text-on-surface-muted">
+                  <p className="mt-2 text-caption text-on-surface-muted">
                     A workspace owner or admin must approve this.
                   </p>
                 )}
@@ -175,7 +175,7 @@ export function FixProposalsCard({
         ))}
       </ul>
       {decide.error && (
-        <p role="alert" className="mt-2 text-[13px] text-error">
+        <p role="alert" className="mt-2 text-body-sm text-error">
           {errText(decide.error, 'Could not complete that.')}
         </p>
       )}

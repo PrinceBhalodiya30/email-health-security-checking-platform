@@ -77,7 +77,7 @@ export function ToastProvider({ children }: Readonly<{ children: ReactNode }>) {
               <div
                 key={toast.id}
                 role={toast.variant === 'error' ? 'alert' : 'status'}
-                className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-[13px] shadow-lg ${style}`}
+                className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-body-sm shadow-lg ${style}`}
               >
                 <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="flex-1 leading-snug">{toast.message}</span>

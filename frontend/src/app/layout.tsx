@@ -1,10 +1,6 @@
 import type { Metadata } from 'next';
-import {
-  Instrument_Sans,
-  Red_Hat_Text,
-  Source_Code_Pro,
-} from 'next/font/google';
 import Script from 'next/script';
+import '@/styles/fonts.css';
 import '@/styles/globals.css';
 import { Providers } from './providers';
 
@@ -12,7 +8,7 @@ const themeInitializationScript = `
 (() => {
   let preference = 'light';
   try {
-    const savedPreference = localStorage.getItem('domainpulse-theme');
+    const savedPreference = (localStorage.getItem('sendora-theme') ?? localStorage.getItem('domainpulse-theme'));
     if (savedPreference === 'light' || savedPreference === 'dark') {
       preference = savedPreference;
     } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
@@ -28,24 +24,6 @@ const themeInitializationScript = `
 })();
 `;
 
-const redHatText = Red_Hat_Text({
-  subsets: ['latin'],
-  weight: ['600', '700'],
-  variable: '--font-red-hat-text',
-});
-
-const instrumentSans = Instrument_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-instrument-sans',
-});
-
-const sourceCodePro = Source_Code_Pro({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-source-code-pro',
-});
-
 export const metadata: Metadata = {
   title: 'Sendora — Email Health & Security Platform for Online Sellers',
   description:
@@ -60,7 +38,6 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${redHatText.variable} ${instrumentSans.variable} ${sourceCodePro.variable}`}
       suppressHydrationWarning
     >
       <head>

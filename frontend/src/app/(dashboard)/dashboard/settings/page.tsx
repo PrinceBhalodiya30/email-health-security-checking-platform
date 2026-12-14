@@ -1,11 +1,17 @@
 'use client';
 
+import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
+import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field, Input } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { AuthUser } from '@/features/auth/use-auth';
 import { NotificationPreferencesCard } from '@/features/notifications/components/notification-preferences-card';
 import { apiRequest } from '@/lib/api/client';
@@ -146,33 +152,25 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 
   let sessionsBody: React.ReactNode;
   if (sessionsQuery.isLoading) {
-    sessionsBody = (
-      <p className="text-[13px] text-on-surface-muted">
-        Loading active sessions...
-      </p>
-    );
+    sessionsBody = <SkeletonRows rows={2} label="Loading active sessions" />;
   } else if (sessions.length === 0) {
-    sessionsBody = (
-      <p className="text-[13px] text-on-surface-muted">
-        No active sessions found.
-      </p>
-    );
+    sessionsBody = <EmptyState title="No active sessions found." className="py-4" />;
   } else {
     sessionsBody = sessions.map((s) => (
       <div
         key={s.id}
-        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-[13px]"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-2.5 text-body-sm"
       >
         <div>
           <p className="font-medium text-on-surface">
             {s.userAgent || 'Browser Session'}{' '}
             {s.isCurrent && (
-              <span className="ml-1 rounded bg-primary-container px-2 py-0.5 text-[11px] font-semibold text-on-primary-container">
+              <span className="ml-1 rounded bg-primary-container px-2 py-0.5 text-caption font-semibold text-on-primary-container">
                 Current
               </span>
             )}
           </p>
-          <p className="text-[11px] text-on-surface-muted">
+          <p className="text-caption text-on-surface-muted">
             Created {new Date(s.createdAt).toLocaleString()}
           </p>
         </div>
@@ -191,39 +189,26 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">
-          Account Settings
-        </h1>
-        <p className="mt-1 text-[14px] text-on-surface-subtle">
-          Manage your profile and active sessions.
-        </p>
-      </div>
+      <PageHeader
+        title="Account Settings"
+        description="Manage your profile and active sessions."
+      />
 
       {(errMsg || sessionsQuery.error) && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-        >
+        <Alert variant="error">
           {errMsg ??
             (sessionsQuery.error instanceof Error
               ? sessionsQuery.error.message
               : 'Unable to load settings data.')}
-        </div>
+        </Alert>
       )}
       {statusMsg && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container"
-        >
-          {statusMsg}
-        </div>
+        <Alert variant="success">{statusMsg}</Alert>
       )}
 
       {/* Profile */}
       <Card>
-        <h2 className="text-[16px] font-semibold text-on-surface">Profile</h2>
+        <h2 className="text-h3 font-semibold text-on-surface">Profile</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -231,32 +216,26 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
           }}
           className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3 sm:items-end"
         >
-          <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
-            <span>Full Name</span>
-            <input
-              id="settings-full-name"
+          <Field label="Full Name">
+            <Input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Full Name"
-              className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
             />
-          </label>
-          <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-on-surface-subtle">
-            <span>Store / Company Name</span>
-            <input
-              id="settings-company-name"
+          </Field>
+          <Field label="Store / Company Name">
+            <Input
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
               placeholder="Store / Company Name"
-              className="rounded-lg border border-outline bg-surface px-3 py-2 text-[13px] font-normal text-on-surface"
             />
-          </label>
+          </Field>
           <Button type="submit" disabled={saveProfile.isPending}>
             {saveProfile.isPending ? 'Saving...' : 'Save Profile'}
           </Button>
-          <label className="sm:col-span-3 flex items-center gap-2 text-[13px] text-on-surface-subtle">
+          <label className="sm:col-span-3 flex items-center gap-2 text-body-sm text-on-surface-subtle">
             <input
               type="checkbox"
               checked={marketingOptIn}
@@ -271,7 +250,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
       {/* Active Sessions */}
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Active Sessions
           </h2>
           {sessions.some((s) => !s.isCurrent) && (
@@ -294,10 +273,10 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 
       {/* Danger Zone — Delete Account */}
       <Card className="border-error/30 bg-error-container/20">
-        <h2 className="text-[16px] font-semibold text-on-error-container">
+        <h2 className="text-h3 font-semibold text-on-error-container">
           Danger Zone — Delete Account
         </h2>
-        <p className="mt-1 text-[13px] text-on-surface-subtle">
+        <p className="mt-1 text-body-sm text-on-surface-subtle">
           This signs you out everywhere and permanently deletes your account:
           your name, company and linked Google identity are removed, your email
           is anonymised, and the domains and monitoring only you had access to
@@ -314,13 +293,13 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
           }}
           className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"
         >
-          <input
+          <Input
             type="text"
             aria-label="Type DELETE to confirm account deletion"
             value={deactivateConfirm}
             onChange={(e) => setDeactivateConfirm(e.target.value)}
             placeholder="Type DELETE to confirm"
-            className="flex-1 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-[13px] text-on-surface"
+            className="flex-1 font-mono"
           />
           <Button
             type="submit"
@@ -343,6 +322,8 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 export default function SettingsPage() {
   const user = useCurrentUser();
   return (
-    <SettingsContent user={user} />
+    <WorkspaceSettingsLayout>
+      <SettingsContent user={user} />
+    </WorkspaceSettingsLayout>
   );
 }

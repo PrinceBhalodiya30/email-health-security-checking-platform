@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { apiRequest } from '@/lib/api/client';
 
 type OverviewWindow = '24h' | '7d' | '30d' | 'all';
@@ -56,11 +57,11 @@ function ScanScore({ scan }: Readonly<{ scan: RecentScanRow }>) {
     return <span className="text-on-surface-muted">—</span>;
   }
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums text-on-surface">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-body-sm font-semibold tabular-nums text-on-surface">
       {scan.scoreTotal}
       <span className="font-normal text-on-surface-muted">/100</span>
       {scan.grade && (
-        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-bold">
+        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-caption font-bold">
           {scan.grade}
         </span>
       )}
@@ -68,85 +69,66 @@ function ScanScore({ scan }: Readonly<{ scan: RecentScanRow }>) {
   );
 }
 
-function RecentScansTable({ scans }: Readonly<{ scans: RecentScanRow[] }>) {
-  return (
-    <>
-      {/* Tablet and desktop: a real table with fixed, aligned columns. */}
-      <div className="hidden overflow-x-auto md:block">
-        <table className="w-full min-w-[640px] table-fixed text-left text-[13px]">
-          <caption className="sr-only">Most recent domain scans</caption>
-          <thead>
-            <tr className="border-b border-outline-subtle text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
-              <th scope="col" className="w-[32%] px-5 py-2.5">Domain</th>
-              <th scope="col" className="w-[26%] px-3 py-2.5">Owner</th>
-              <th scope="col" className="w-[19%] px-3 py-2.5">Scanned</th>
-              <th scope="col" className="w-[11%] px-3 py-2.5 text-right">Score</th>
-              <th scope="col" className="w-[12%] px-5 py-2.5 text-right">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-outline-subtle">
-            {scans.map((scan) => (
-              <tr key={scan.scanId} className="hover:bg-surface-muted/50">
-                <td className="px-5 py-3">
-                  <span
-                    title={scan.domain}
-                    className="block truncate font-mono font-semibold text-on-surface"
-                  >
-                    {scan.domain}
-                  </span>
-                </td>
-                <td className="px-3 py-3">
-                  <span
-                    title={scan.ownerEmail ?? 'Anonymous'}
-                    className="block truncate text-on-surface-subtle"
-                  >
-                    {scan.ownerEmail ?? 'Anonymous'}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 tabular-nums text-on-surface-muted">
-                  <time dateTime={scan.createdAt}>
-                    {formatScanTime(scan.createdAt)}
-                  </time>
-                </td>
-                <td className="px-3 py-3 text-right">
-                  <ScanScore scan={scan} />
-                </td>
-                <td className="px-5 py-3 text-right">
-                  <StatusBadge status={scan.status} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+const recentScanColumns: DataTableColumn<RecentScanRow>[] = [
+  {
+    id: 'domain',
+    header: 'Domain',
+    className: 'break-all font-mono font-semibold text-on-surface',
+    cell: (scan) => <span title={scan.domain}>{scan.domain}</span>,
+  },
+  {
+    id: 'owner',
+    header: 'Owner',
+    className: 'break-all text-on-surface-subtle',
+    cell: (scan) => (
+      <span title={scan.ownerEmail ?? 'Anonymous'}>{scan.ownerEmail ?? 'Anonymous'}</span>
+    ),
+  },
+  {
+    id: 'scanned',
+    header: 'Scanned',
+    className: 'whitespace-nowrap tabular-nums text-on-surface-muted',
+    cell: (scan) => <time dateTime={scan.createdAt}>{formatScanTime(scan.createdAt)}</time>,
+  },
+  {
+    id: 'score',
+    header: 'Score',
+    align: 'right',
+    cell: (scan) => <ScanScore scan={scan} />,
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    align: 'right',
+    cell: (scan) => <StatusBadge status={scan.status} />,
+  },
+];
 
-      {/* Mobile: one stacked card per scan so nothing is squeezed or clipped. */}
-      <ul
-        aria-label="Most recent domain scans"
-        className="divide-y divide-outline-subtle md:hidden"
-      >
-        {scans.map((scan) => (
-          <li key={scan.scanId} className="space-y-1.5 px-4 py-3 text-[13px]">
-            <div className="flex items-start justify-between gap-3">
-              <p className="min-w-0 break-all font-mono font-semibold text-on-surface">
-                {scan.domain}
-              </p>
-              <StatusBadge status={scan.status} className="shrink-0" />
-            </div>
-            <p className="break-all text-[12px] text-on-surface-subtle">
-              {scan.ownerEmail ?? 'Anonymous'}
-            </p>
-            <div className="flex items-center justify-between gap-3 text-[12px] text-on-surface-muted">
-              <time dateTime={scan.createdAt}>
-                {formatScanTime(scan.createdAt)}
-              </time>
-              <ScanScore scan={scan} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
+const recentAuditColumns: DataTableColumn<RecentAuditRow>[] = [
+  {
+    id: 'action',
+    header: 'Action',
+    className: 'break-all font-mono text-caption font-semibold text-on-surface',
+    cell: (event) => event.action,
+  },
+  {
+    id: 'actor',
+    header: 'Actor',
+    className: 'text-caption text-on-surface-muted',
+    cell: (event) => `${event.actorEmail ?? 'System'} · ${event.entityType}`,
+  },
+  {
+    id: 'time',
+    header: 'Timestamp',
+    align: 'right',
+    className: 'text-caption tabular-nums text-on-surface-muted',
+    cell: (event) => new Date(event.createdAt).toLocaleString(),
+  },
+];
+
+function errorText(error: unknown, fallback: string): string | null {
+  if (!error) return null;
+  return error instanceof Error ? error.message : fallback;
 }
 
 function RecentScansCard({
@@ -158,43 +140,29 @@ function RecentScansCard({
   error: unknown;
   scans: RecentScanRow[];
 }>) {
-  let content: React.ReactNode;
-  if (isLoading) {
-    content = (
-      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-        Loading recent scans...
-      </p>
-    );
-  } else if (error) {
-    content = (
-      <p role="alert" className="px-5 py-6 text-[13px] text-error">
-        {error instanceof Error ? error.message : 'Unable to load recent scans.'}
-      </p>
-    );
-  } else if (scans.length === 0) {
-    content = (
-      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-        No scans recorded yet.
-      </p>
-    );
-  } else {
-    content = <RecentScansTable scans={scans} />;
-  }
-
   return (
     <Card className="overflow-hidden p-0">
       <div className="flex items-center justify-between gap-3 border-b border-outline-subtle px-4 py-3.5 sm:px-5">
-        <h2 className="text-[15px] font-semibold text-on-surface">
+        <h2 className="text-body font-semibold text-on-surface">
           Latest Domain Scans
         </h2>
         <Link
           href="/admin/scans"
-          className="shrink-0 text-[12px] font-medium text-primary hover:underline"
+          className="shrink-0 text-caption font-medium text-primary hover:underline"
         >
           All Scans →
         </Link>
       </div>
-      {content}
+      <DataTable
+        caption="Most recent domain scans"
+        columns={recentScanColumns}
+        rows={scans}
+        getRowKey={(scan) => scan.scanId}
+        isLoading={isLoading}
+        loadingLabel="Loading recent scans"
+        error={errorText(error, 'Unable to load recent scans.')}
+        emptyTitle="No scans recorded yet"
+      />
     </Card>
   );
 }
@@ -208,60 +176,29 @@ function RecentAuditCard({
   error: unknown;
   events: RecentAuditRow[];
 }>) {
-  let content: React.ReactNode;
-  if (isLoading) {
-    content = (
-      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-        Loading audit events...
-      </p>
-    );
-  } else if (error) {
-    content = (
-      <p role="alert" className="px-5 py-6 text-[13px] text-error">
-        {error instanceof Error ? error.message : 'Unable to load audit events.'}
-      </p>
-    );
-  } else if (events.length === 0) {
-    content = (
-      <p className="px-5 py-6 text-[13px] text-on-surface-muted">
-        No audit events recorded yet.
-      </p>
-    );
-  } else {
-    content = events.map((event) => (
-      <div
-        key={event.id}
-        className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]"
-      >
-        <div className="min-w-0">
-          <p className="truncate font-mono text-[12px] font-semibold text-on-surface">
-            {event.action}
-          </p>
-          <p className="truncate text-[12px] text-on-surface-muted">
-            {event.actorEmail ?? 'System'} · {event.entityType}
-          </p>
-        </div>
-        <span className="shrink-0 text-[12px] tabular-nums text-on-surface-muted">
-          {new Date(event.createdAt).toLocaleString()}
-        </span>
-      </div>
-    ));
-  }
-
   return (
     <Card className="p-0 overflow-hidden">
       <div className="flex items-center justify-between border-b border-outline-subtle px-5 py-3.5">
-        <h2 className="text-[15px] font-semibold text-on-surface">
+        <h2 className="text-body font-semibold text-on-surface">
           Latest Audit Events
         </h2>
         <Link
           href="/admin/audit-logs"
-          className="text-[12px] font-medium text-primary hover:underline"
+          className="text-caption font-medium text-primary hover:underline"
         >
           View all →
         </Link>
       </div>
-      <div className="divide-y divide-outline-subtle">{content}</div>
+      <DataTable
+        caption="Most recent audit events"
+        columns={recentAuditColumns}
+        rows={events}
+        getRowKey={(event) => event.id}
+        isLoading={isLoading}
+        loadingLabel="Loading audit events"
+        error={errorText(error, 'Unable to load audit events.')}
+        emptyTitle="No audit events recorded yet"
+      />
     </Card>
   );
 }
@@ -291,6 +228,9 @@ function AdminOverviewContent() {
   });
 
   const ov = overviewQuery.data;
+  // Never show a zero when the API failed: "—" plus an explicit error state.
+  const tileValue = (value: number | undefined) =>
+    overviewQuery.isLoading ? '...' : (value ?? '—');
   const recentScans = recentScansQuery.data?.items ?? [];
   const recentAudit = recentAuditQuery.data?.items ?? [];
 
@@ -299,7 +239,7 @@ function AdminOverviewContent() {
       {overviewQuery.error && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {overviewQuery.error instanceof Error
             ? overviewQuery.error.message
@@ -307,8 +247,25 @@ function AdminOverviewContent() {
         </div>
       )}
 
+      <p className="text-caption text-on-surface-muted" aria-live="polite">
+        {overviewQuery.error
+          ? 'Platform metrics unavailable. Showing no figures rather than zeros.'
+          : overviewQuery.dataUpdatedAt
+            ? `As of ${new Date(overviewQuery.dataUpdatedAt).toLocaleTimeString()}`
+            : 'Loading platform metrics…'}
+        {overviewQuery.error && (
+          <button
+            type="button"
+            onClick={() => void overviewQuery.refetch()}
+            className="ml-2 cursor-pointer font-medium text-primary hover:underline"
+          >
+            Retry
+          </button>
+        )}
+      </p>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-[13px] text-on-surface-muted">
+        <span className="text-body-sm text-on-surface-muted">
           Activity window for scan &amp; sign-up counts:
         </span>
         <div
@@ -321,7 +278,7 @@ function AdminOverviewContent() {
               key={w}
               type="button"
               onClick={() => setWindowRange(w)}
-              className={`cursor-pointer rounded-full px-3 py-1 text-[12px] font-semibold transition-colors ${
+              className={`cursor-pointer rounded-full px-3 py-1 text-caption font-semibold transition-colors ${
                 windowRange === w
                   ? 'bg-primary text-on-primary'
                   : 'text-on-surface-muted hover:text-on-surface'
@@ -340,19 +297,19 @@ function AdminOverviewContent() {
       >
         <Card className="flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               Total Users
             </span>
-            <span className="text-[11px] text-on-surface-muted">
-              +{ov?.windowNewUsers ?? 0} ({windowRange})
+            <span className="text-caption text-on-surface-muted">
+              {ov ? `+${ov.windowNewUsers ?? 0} (${windowRange})` : '—'}
             </span>
           </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
-            {overviewQuery.isLoading ? '...' : (ov?.totalUsers ?? '—')}
+            {tileValue(ov?.totalUsers)}
           </span>
           <Link
             href="/admin/users"
-            className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-1 text-body-sm font-medium text-primary hover:underline"
           >
             <span>Manage users &amp; roles</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -361,17 +318,17 @@ function AdminOverviewContent() {
 
         <Card className="flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               Active Monitors
             </span>
-            <span className="text-[11px] text-on-surface-muted">All-time</span>
+            <span className="text-caption text-on-surface-muted">All-time</span>
           </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
-            {overviewQuery.isLoading ? '...' : (ov?.activeMonitors ?? '—')}
+            {tileValue(ov?.activeMonitors)}
           </span>
           <Link
             href="/admin/monitoring"
-            className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-1 text-body-sm font-medium text-primary hover:underline"
           >
             <span>View monitoring</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -380,41 +337,42 @@ function AdminOverviewContent() {
 
         <Card className="flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               Scans ({windowRange})
             </span>
-            <span className="text-[11px] text-error">
-              {ov?.windowFailedScans ?? 0} failed
+            <span className="text-caption text-error">
+              {ov ? `${ov.windowFailedScans ?? 0} failed` : '—'}
             </span>
           </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
-            {overviewQuery.isLoading ? '...' : (ov?.windowScans ?? ov?.totalScans ?? '—')}
+            {tileValue(ov?.windowScans ?? ov?.totalScans)}
           </span>
           <Link
             href="/admin/scans"
-            className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-1 text-body-sm font-medium text-primary hover:underline"
           >
-            <span>All {ov?.totalScans ?? 0} platform scans</span>
+            <span>{ov ? `All ${ov.totalScans} platform scans` : 'All platform scans'}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </Card>
 
         <Card className="flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+            <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
               Verified Domains
             </span>
-            <span className="text-[11px] text-on-surface-muted">Active</span>
+            <span className="text-caption text-on-surface-muted">Active</span>
           </div>
           <span className="font-display text-[32px] font-bold leading-10 tabular-nums text-on-surface">
-            {overviewQuery.isLoading ? '...' : (ov?.verifiedDomains ?? '—')}
+            {tileValue(ov?.verifiedDomains)}
           </span>
           <Link
             href="/admin/monitoring"
-            className="text-[13px] tabular-nums text-primary hover:underline"
+            className="text-body-sm tabular-nums text-primary hover:underline"
           >
-            {ov?.totalDomains ?? 0} total · {ov?.activeMonitors ?? 0} monitors ·{' '}
-            {ov?.pendingAlerts ?? 0} alerts →
+            {ov
+              ? `${ov.totalDomains} total · ${ov.activeMonitors} monitors · ${ov.pendingAlerts} alerts →`
+              : 'Monitoring →'}
           </Link>
         </Card>
       </section>

@@ -69,27 +69,27 @@ type DiffTab = 'resolved' | 'added' | 'unchanged';
 function DeltaPill({ delta }: Readonly<{ delta: number | null }>) {
   if (delta === null) {
     return (
-      <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold text-on-surface-muted">
+      <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-caption font-semibold text-on-surface-muted">
         —
       </span>
     );
   }
   if (delta > 0) {
     return (
-      <span className="rounded-full bg-pass-container px-2 py-0.5 font-mono text-[11px] font-semibold text-on-pass-container">
+      <span className="rounded-full bg-pass-container px-2 py-0.5 font-mono text-caption font-semibold text-on-pass-container">
         +{delta} pts
       </span>
     );
   }
   if (delta < 0) {
     return (
-      <span className="rounded-full bg-error-container px-2 py-0.5 font-mono text-[11px] font-semibold text-on-error-container">
+      <span className="rounded-full bg-error-container px-2 py-0.5 font-mono text-caption font-semibold text-on-error-container">
         {delta} pts
       </span>
     );
   }
   return (
-    <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold text-on-surface-muted">
+    <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-caption font-semibold text-on-surface-muted">
       0 pts
     </span>
   );
@@ -113,12 +113,12 @@ function ScoreDeltaCard({
   return (
     <div className="rounded-xl border border-outline-subtle bg-surface-subtle p-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+        <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
           {label}
         </span>
         <DeltaPill delta={delta} />
       </div>
-      <div className="mt-2 flex items-center gap-2 font-mono text-[15px] font-bold text-on-surface">
+      <div className="mt-2 flex items-center gap-2 font-mono text-body font-bold text-on-surface">
         <span>
           {prevScore ?? '—'}
           {prevGrade ? ` (${prevGrade})` : ''}
@@ -144,7 +144,7 @@ function FindingDiffList({
 }>) {
   if (items.length === 0) {
     return (
-      <p className="rounded-lg border border-outline-subtle bg-surface-subtle p-4 text-[13px] text-on-surface-muted">
+      <p className="rounded-lg border border-outline-subtle bg-surface-subtle p-4 text-body-sm text-on-surface-muted">
         {emptyText}
       </p>
     );
@@ -163,16 +163,16 @@ function FindingDiffList({
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={f.severity} />
             {f.checkType && (
-              <span className="rounded bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold text-on-surface-subtle">
+              <span className="rounded bg-surface px-2 py-0.5 font-mono text-caption font-semibold text-on-surface-subtle">
                 {f.checkType}
               </span>
             )}
-            <span className="text-[13px] font-semibold text-on-surface">
+            <span className="text-body-sm font-semibold text-on-surface">
               {f.title}
             </span>
           </div>
           {f.detail && (
-            <p className="mt-1.5 text-[12px] leading-relaxed text-on-surface-subtle">
+            <p className="mt-1.5 text-caption leading-relaxed text-on-surface-subtle">
               {f.detail}
             </p>
           )}
@@ -276,7 +276,7 @@ export function ScanComparisonDrawer({
           </div>
 
           {data && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]">
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-caption">
               <span className="rounded-md bg-surface-muted px-2.5 py-1 font-mono text-on-surface">
                 Baseline: {new Date(data.baseline.createdAt).toLocaleDateString()}{' '}
                 {data.baseline.grade ? `(${data.baseline.grade})` : ''}
@@ -296,7 +296,7 @@ export function ScanComparisonDrawer({
         {/* Body */}
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
           {compareQuery.isLoading && (
-            <p className="text-[13px] text-on-surface-muted">
+            <p className="text-body-sm text-on-surface-muted">
               Comparing scan results...
             </p>
           )}
@@ -304,7 +304,7 @@ export function ScanComparisonDrawer({
           {compareQuery.error && (
             <div
               role="alert"
-              className="rounded-lg border border-error/30 bg-error-container p-4 text-[13px] text-on-error-container"
+              className="rounded-lg border border-error/30 bg-error-container p-4 text-body-sm text-on-error-container"
             >
               {compareQuery.error instanceof Error
                 ? compareQuery.error.message
@@ -344,7 +344,7 @@ export function ScanComparisonDrawer({
                   <button
                     type="button"
                     onClick={() => setActiveTab('resolved')}
-                    className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
                       activeTab === 'resolved'
                         ? 'bg-pass-container text-on-pass-container'
                         : 'text-on-surface-muted hover:bg-surface-subtle'
@@ -355,7 +355,7 @@ export function ScanComparisonDrawer({
                   <button
                     type="button"
                     onClick={() => setActiveTab('added')}
-                    className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
                       activeTab === 'added'
                         ? 'bg-error-container text-on-error-container'
                         : 'text-on-surface-muted hover:bg-surface-subtle'
@@ -366,7 +366,7 @@ export function ScanComparisonDrawer({
                   <button
                     type="button"
                     onClick={() => setActiveTab('unchanged')}
-                    className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
                       activeTab === 'unchanged'
                         ? 'bg-surface-muted text-on-surface'
                         : 'text-on-surface-muted hover:bg-surface-subtle'
@@ -401,12 +401,12 @@ export function ScanComparisonDrawer({
 
               {/* Check-by-Check Matrix */}
               <section className="space-y-2.5">
-                <h3 className="text-[13px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                <h3 className="text-body-sm font-semibold uppercase tracking-wide text-on-surface-muted">
                   Check-by-Check Matrix
                 </h3>
                 <div className="overflow-x-auto rounded-xl border border-outline-subtle">
-                  <table className="w-full text-left text-[12px]">
-                    <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
+                  <table className="w-full text-left text-caption">
+                    <thead className="border-b border-outline-subtle bg-surface-subtle text-caption font-semibold uppercase text-on-surface-muted">
                       <tr>
                         <th className="px-4 py-2.5">Check</th>
                         <th className="px-4 py-2.5">Baseline</th>

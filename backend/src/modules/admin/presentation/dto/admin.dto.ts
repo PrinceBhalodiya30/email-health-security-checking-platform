@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -65,6 +66,20 @@ export class AdminListQueryDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   failingOnly?: 'true' | 'false';
+
+  @ApiPropertyOptional({
+    description:
+      'Sort column. Each endpoint accepts its own whitelist; unknown values are ignored.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z_]{1,30}$/)
+  sort?: string;
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'] })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  order?: 'asc' | 'desc';
 }
 
 export class AdminUpdateUserRoleDto {

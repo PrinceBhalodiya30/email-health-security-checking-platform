@@ -1,5 +1,10 @@
 "use client";
 
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { Tabs } from '@/components/ui/tabs';
+import { EmptyState } from '@/components/ui/empty-state';
+import { BellOff } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -118,6 +123,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   const [logPage, setLogPage] = useState(1);
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const alertParams = new URLSearchParams({
     limit: "20",
@@ -187,6 +193,29 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     },
   });
 
+  const bulkAcknowledgeMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const results = await Promise.allSettled(
+        ids.map((id) =>
+          apiRequest(`/notifications/alerts/${id}/acknowledge`, { method: "POST" }),
+        ),
+      );
+      const failed = results.filter((r) => r.status === "rejected").length;
+      if (failed > 0) {
+        throw new Error(`${failed} of ${ids.length} alerts could not be acknowledged.`);
+      }
+    },
+    onSettled: () => {
+      setSelectedIds(new Set());
+      void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
+      void queryClient.invalidateQueries({ queryKey: ["alerts-unread-count", userId] });
+    },
+    onSuccess: () => setActionError(null),
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : "Unable to acknowledge alerts.");
+    },
+  });
+
   const markAllReadMutation = useMutation({
     mutationFn: () =>
       apiRequest("/notifications/alerts/mark-all-read", {
@@ -206,6 +235,17 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   });
 
   const alerts = alertsQuery.data?.items ?? [];
+  const openAlertIds = alerts
+    .filter((a) => (a.lifecycleStatus ?? "OPEN") === "OPEN")
+    .map((a) => a.id);
+  const selectedOpenIds = openAlertIds.filter((id) => selectedIds.has(id));
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const unreadCount = alertsQuery.data?.unreadCount ?? 0;
   // Polite live-region announcement when polling reveals new unread alerts.
   const prevUnreadRef = useRef<number | null>(null);
@@ -242,74 +282,35 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     ["logs", "Email Delivery History"],
   ] as const;
 
-  const handleTabKeyDown = (
-    event: React.KeyboardEvent<HTMLButtonElement>,
-    index: number,
-  ) => {
-    let nextIndex = index;
-    if (event.key === "ArrowRight") {
-      nextIndex = (index + 1) % tabs.length;
-    } else if (event.key === "ArrowLeft") {
-      nextIndex = (index - 1 + tabs.length) % tabs.length;
-    } else if (event.key === "Home") {
-      nextIndex = 0;
-    } else if (event.key === "End") {
-      nextIndex = tabs.length - 1;
-    } else {
-      return;
-    }
-    event.preventDefault();
-    const [nextKey] = tabs[nextIndex];
-    setTab(nextKey);
-    document.getElementById(`notifications-tab-${nextKey}`)?.focus();
-  };
-
-  let logsTableBody: React.ReactNode;
-  if (logsQuery.isLoading) {
-    logsTableBody = (
-      <tr>
-        <td colSpan={3} className="px-5 py-8 text-center text-on-surface-muted">
-          Loading delivery history...
-        </td>
-      </tr>
-    );
-  } else if (logs.length === 0) {
-    logsTableBody = (
-      <tr>
-        <td colSpan={3} className="px-5 py-8 text-center text-on-surface-muted">
-          No email delivery attempts recorded yet.
-        </td>
-      </tr>
-    );
-  } else {
-    logsTableBody = logs.map((l) => (
-      <tr key={l.id}>
-        <td className="px-5 py-3 text-on-surface">
+  const logColumns: DataTableColumn<(typeof logs)[number]>[] = [
+    {
+      id: 'subject',
+      header: 'Subject',
+      className: 'text-on-surface',
+      cell: (l) => (
+        <>
           {l.subject}
-          {l.channel && (
-            <span className="ml-2 font-mono text-[10px] text-on-surface-muted">
-              {l.channel}
-            </span>
-          )}
-          {l.error && <p className="text-[11px] text-error">{l.error}</p>}
-        </td>
-        <td className="px-5 py-3 font-mono">{l.status}</td>
-        <td className="px-5 py-3 text-on-surface-muted">
-          {new Date(l.sentAt ?? l.createdAt).toLocaleString()}
-        </td>
-      </tr>
-    ));
-  }
+          {l.channel && <span className="ml-2 font-mono text-caption text-on-surface-muted">{l.channel}</span>}
+          {l.error && <p className="text-caption text-error">{l.error}</p>}
+        </>
+      ),
+    },
+    { id: 'status', header: 'Status', className: 'font-mono', cell: (l) => l.status },
+    {
+      id: 'time',
+      header: 'Timestamp',
+      className: 'text-on-surface-muted',
+      cell: (l) => new Date(l.sentAt ?? l.createdAt).toLocaleString(),
+    },
+  ];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[24px] font-bold sm:text-[28px] text-on-surface">Alerts</h1>
-          <p className="mt-1 text-[14px] text-on-surface-subtle">
-            Security change alerts and email delivery history for your workspace.
-          </p>
-        </div>
+        <PageHeader
+        title="Alerts"
+        description="Security change alerts and email delivery history for your workspace."
+      />
         {!isViewer && (
           <Link
             href="/dashboard/settings"
@@ -320,14 +321,14 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
         )}
       </div>
 
-      <p role="status" aria-live="polite" aria-atomic="true" className={liveMessage ? "text-[13px] font-medium text-primary" : "sr-only"}>
+      <p role="status" aria-live="polite" aria-atomic="true" className={liveMessage ? "text-body-sm font-medium text-primary" : "sr-only"}>
         {liveMessage}
       </p>
 
       {(actionError || activeQueryErr) && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           <span>
             {actionError ??
@@ -343,32 +344,13 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
         </div>
       )}
 
-      <div
-        role="tablist"
-        aria-label="Notification sections"
-        className="flex flex-wrap gap-2 border-b border-outline-subtle pb-2"
-      >
-        {tabs.map(([key, label], index) => (
-          <button
-            key={key}
-            id={`notifications-tab-${key}`}
-            role="tab"
-            type="button"
-            aria-selected={tab === key}
-            aria-controls={`notifications-panel-${key}`}
-            tabIndex={tab === key ? 0 : -1}
-            onClick={() => setTab(key)}
-            onKeyDown={(e) => handleTabKeyDown(e, index)}
-            className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold cursor-pointer ${
-              tab === key
-                ? "bg-primary-container text-on-primary-container"
-                : "text-on-surface-subtle hover:bg-surface-muted"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        idPrefix="notifications"
+        label="Notification sections"
+        items={tabs.map(([key, label]) => ({ key, label }))}
+        value={tab}
+        onChange={(key) => setTab(key as "alerts" | "logs")}
+      />
 
       {tab === "alerts" && (
         <div
@@ -386,7 +368,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                   setAlertStatus(e.target.value);
                   setAlertPage(1);
                 }}
-                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
+                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
               >
                 <option value="">All Alert Statuses</option>
                 <option value="OPEN">UNREAD (open)</option>
@@ -402,7 +384,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                   setAlertSeverity(e.target.value);
                   setAlertPage(1);
                 }}
-                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-[13px] text-on-surface"
+                className="rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
               >
                 <option value="">All Severities</option>
                 <option value="CRITICAL">CRITICAL</option>
@@ -424,7 +406,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 
             <div className="flex flex-wrap items-center gap-3">
               <span
-                className="text-[13px] font-semibold text-on-surface"
+                className="text-body-sm font-semibold text-on-surface"
                 data-testid="unread-alert-count"
               >
                 {unreadCount} unread
@@ -448,11 +430,41 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
             </div>
           </div>
 
+          {!isViewer && openAlertIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2">
+              <label className="flex items-center gap-2 text-body-sm text-on-surface">
+                <input
+                  type="checkbox"
+                  checked={selectedOpenIds.length === openAlertIds.length}
+                  onChange={(e) =>
+                    setSelectedIds(e.target.checked ? new Set(openAlertIds) : new Set())
+                  }
+                />
+                Select all unread on this page
+              </label>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={selectedOpenIds.length === 0 || bulkAcknowledgeMutation.isPending}
+                onClick={() => bulkAcknowledgeMutation.mutate(selectedOpenIds)}
+              >
+                Mark selected as read ({selectedOpenIds.length})
+              </Button>
+            </div>
+          )}
+
           {alerts.length === 0 ? (
             <Card>
-              <p className="text-[14px] text-on-surface-muted">
-                No alerts recorded yet.
-              </p>
+              <EmptyState
+                icon={BellOff}
+                title="No alerts yet"
+                description="Alerts appear here when monitoring detects a change in a verified domain's DNS or security records."
+                action={
+                  <Link href="/dashboard/domains" className={getButtonClassName("secondary", "sm")}>
+                    Review monitored domains
+                  </Link>
+                }
+              />
             </Card>
           ) : (
             alerts.map((a) => {
@@ -463,6 +475,14 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <div className="flex items-center gap-2">
+                        {!isViewer && lifecycle === "OPEN" && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select alert: ${a.title}`}
+                            checked={selectedIds.has(a.id)}
+                            onChange={() => toggleSelected(a.id)}
+                          />
+                        )}
                         <StatusBadge
                           status={
                             a.severity === "CRITICAL" || a.severity === "HIGH"
@@ -470,7 +490,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                               : "WARN"
                           }
                         />
-                        <span className="font-mono text-[11px] font-semibold text-on-surface-muted">
+                        <span className="font-mono text-caption font-semibold text-on-surface-muted">
                           {a.category ? `${a.category} · ` : ""}
                           {a.type} ·{" "}
                           {lifecycle === "OPEN"
@@ -480,18 +500,18 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                               : lifecycle}
                         </span>
                       </div>
-                      <h3 className="mt-1.5 text-[15px] font-semibold text-on-surface">
+                      <h3 className="mt-1.5 text-body font-semibold text-on-surface">
                         {a.title}
                       </h3>
-                      <p className="mt-0.5 text-[13px] text-on-surface-subtle">
+                      <p className="mt-0.5 text-body-sm text-on-surface-subtle">
                         {a.body}
                       </p>
                       {a.recommendedAction && (
-                        <p className="mt-1 text-[12px] text-on-surface-muted">
+                        <p className="mt-1 text-caption text-on-surface-muted">
                           <strong>Recommended:</strong> {a.recommendedAction}
                         </p>
                       )}
-                      <p className="mt-1 text-[11px] text-on-surface-muted">
+                      <p className="mt-1 text-caption text-on-surface-muted">
                         {new Date(a.createdAt).toLocaleString()}
                       </p>
                       {(a.relatedScanId || a.domainId) && (
@@ -591,7 +611,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                   </div>
 
                   {isSelected && (
-                    <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[12px]">
+                    <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-caption">
                       <AlertDetailsBox
                         isLoading={alertDetailQuery.isLoading}
                         error={alertDetailQuery.error}
@@ -613,20 +633,16 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
           aria-labelledby="notifications-tab-logs"
         >
           <Card className="p-0 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="responsive-table w-full text-left text-[13px]">
-                <thead className="border-b border-outline-subtle bg-surface-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-                  <tr>
-                    <th className="px-5 py-3">Subject</th>
-                    <th className="px-5 py-3">Status</th>
-                    <th className="px-5 py-3">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-subtle">
-                  {logsTableBody}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              caption="Email delivery history"
+              columns={logColumns}
+              rows={logs}
+              getRowKey={(l) => l.id}
+              isLoading={logsQuery.isLoading}
+              loadingLabel="Loading delivery history"
+              emptyTitle="No email delivery attempts yet"
+              emptyDescription="Emails sent for your alerts will be listed here with their delivery status."
+            />
             <Pagination
               page={logPage}
               limit={20}

@@ -11,8 +11,8 @@ import {
 } from './domain-list-utils';
 
 const FIELD =
-  'h-10 w-full rounded-lg border border-outline bg-surface px-3 text-[13px] text-on-surface focus:border-primary focus:outline-none';
-const LABEL = 'mb-1 block text-[12px] font-semibold text-on-surface-subtle';
+  'h-10 w-full rounded-lg border border-outline bg-surface px-3 text-body-sm text-on-surface focus:border-primary focus:outline-none';
+const LABEL = 'mb-1 block text-caption font-semibold text-on-surface-subtle';
 
 export function DomainFilterBar({
   idPrefix,
@@ -109,7 +109,7 @@ export function DomainFilterBar({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <p role="status" aria-live="polite" className="text-[12px] text-on-surface-muted">
+        <p role="status" aria-live="polite" className="text-caption text-on-surface-muted">
           Showing {resultCount} of {totalCount} domain{totalCount === 1 ? '' : 's'}
         </p>
         {active && (

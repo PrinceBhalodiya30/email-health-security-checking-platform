@@ -106,7 +106,7 @@ export function LandingFaq() {
               onClick={() => setOpenId(isOpen ? null : item.id)}
               className="flex w-full cursor-pointer items-center justify-between gap-4 px-6 py-4 text-left transition-colors hover:bg-surface-subtle"
             >
-              <span className="text-[15px] font-semibold text-on-surface">
+              <span className="text-body font-semibold text-on-surface">
                 {item.question}
               </span>
               {isOpen ? (
@@ -124,7 +124,7 @@ export function LandingFaq() {
             {isOpen && (
               <div
                 id={item.id}
-                className="px-6 pb-5 text-[15px] leading-[22px] text-on-surface-subtle"
+                className="px-6 pb-5 text-body leading-[22px] text-on-surface-subtle"
               >
                 {item.answer}
               </div>

@@ -1,7 +1,9 @@
 'use client';
 
+import { Breadcrumbs } from '@/components/ui/page-header';
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Loader2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { getButtonClassName } from '@/components/ui/button';
@@ -22,9 +24,11 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
 
   if (reportQuery.isLoading) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 text-on-surface-muted">
-        <Loader2 className="h-7 w-7 animate-spin text-primary" />
-        <p className="mt-3 text-[14px]">Loading claimed scan report...</p>
+      <div role="status" className="space-y-4">
+        <span className="sr-only">Loading scan report…</span>
+        <Skeleton className="h-9 w-1/2" />
+        <SkeletonCard />
+        <SkeletonCard />
       </div>
     );
   }
@@ -36,10 +40,10 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
           className="mx-auto h-10 w-10 text-error"
           aria-hidden="true"
         />
-        <h1 className="mt-4 text-[20px] font-bold text-on-surface">
+        <h1 className="mt-4 text-h2 font-bold text-on-surface">
           Unable to Load Scan Report
         </h1>
-        <p className="mt-2 text-[14px] text-on-surface-subtle">
+        <p className="mt-2 text-body text-on-surface-subtle">
           {reportQuery.error instanceof Error
             ? reportQuery.error.message
             : 'Scan report not found or you do not have access.'}
@@ -57,6 +61,8 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
   }
 
   return (
+    <div className="space-y-4">
+    <Breadcrumbs items={[{ label: 'Scans', href: '/dashboard/scans' }, { label: reportQuery.data.domain }]} />
     <ScanReportBody
       report={reportQuery.data}
       pdfPath={`/scans/${encodeURIComponent(scanId)}/report.pdf`}
@@ -80,6 +86,7 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
         </>
       }
     />
+    </div>
   );
 }
 

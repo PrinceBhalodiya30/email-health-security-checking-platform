@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { Input } from '@/components/ui/field';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { apiRequest } from '@/lib/api/client';
 
 export interface NotificationPreferences {
@@ -95,10 +98,10 @@ export function NotificationPreferencesCard({
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-[16px] font-semibold text-on-surface">
+          <h2 className="text-h3 font-semibold text-on-surface">
             Notification Preferences
           </h2>
-          <p className="mt-0.5 text-[13px] text-on-surface-subtle">
+          <p className="mt-0.5 text-body-sm text-on-surface-subtle">
             Choose which monitoring alerts and digests you receive, and configure
             webhook channels.
           </p>
@@ -107,7 +110,7 @@ export function NotificationPreferencesCard({
           <span
             role="status"
             aria-live="polite"
-            className="text-[12px] font-semibold text-on-pass-container"
+            className="text-caption font-semibold text-on-pass-container"
           >
             {savedMsg}
           </span>
@@ -115,22 +118,13 @@ export function NotificationPreferencesCard({
       </div>
 
       {errorMsg && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
-        >
-          {errorMsg}
-        </div>
+        <Alert variant="error">{errorMsg}</Alert>
       )}
 
       {prefsQuery.isLoading ? (
-        <p className="text-[13px] text-on-surface-muted">
-          Loading notification preferences...
-        </p>
+        <SkeletonRows rows={3} label="Loading notification preferences" />
       ) : prefsQuery.isError ? (
-        <p role="alert" className="text-[13px] text-error">
-          Unable to load notification preferences.
-        </p>
+        <Alert variant="error">Unable to load notification preferences.</Alert>
       ) : prefs ? (
         <>
           {preferenceFields.map(([field, label]) => (
@@ -138,7 +132,7 @@ export function NotificationPreferencesCard({
               key={field}
               className="flex cursor-pointer items-center justify-between rounded-lg border border-outline-subtle px-4 py-3"
             >
-              <span className="text-[14px] font-medium text-on-surface">
+              <span className="text-body font-medium text-on-surface">
                 {label}
               </span>
               <input
@@ -153,7 +147,7 @@ export function NotificationPreferencesCard({
           ))}
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-3">
-            <p className="text-[13px] text-on-surface-muted">
+            <p className="text-body-sm text-on-surface-muted">
               Send a test email to your own account address to confirm email
               alerts are delivered.
             </p>
@@ -169,18 +163,18 @@ export function NotificationPreferencesCard({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-2 rounded-lg border border-outline-subtle p-4">
-              <p className="text-[13px] font-semibold text-on-surface">Slack</p>
-              <p className="text-[12px] text-on-surface-muted">
+              <p className="text-body-sm font-semibold text-on-surface">Slack</p>
+              <p className="text-caption text-on-surface-muted">
                 {prefs.slackConfigured
                   ? 'Webhook configured'
                   : 'Webhook not configured'}
               </p>
-              <input
+              <Input
                 type="url"
+                aria-label="Slack webhook URL"
                 value={slackWebhookUrl}
                 onChange={(e) => setSlackWebhookUrl(e.target.value)}
                 placeholder="https://hooks.slack.com/services/..."
-                className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[12px] text-on-surface"
               />
               <div className="flex gap-2">
                 <Button
@@ -207,20 +201,20 @@ export function NotificationPreferencesCard({
             </div>
 
             <div className="space-y-2 rounded-lg border border-outline-subtle p-4">
-              <p className="text-[13px] font-semibold text-on-surface">
+              <p className="text-body-sm font-semibold text-on-surface">
                 Microsoft Teams
               </p>
-              <p className="text-[12px] text-on-surface-muted">
+              <p className="text-caption text-on-surface-muted">
                 {prefs.teamsConfigured
                   ? 'Webhook configured'
                   : 'Webhook not configured'}
               </p>
-              <input
+              <Input
                 type="url"
+                aria-label="Microsoft Teams webhook URL"
                 value={teamsWebhookUrl}
                 onChange={(e) => setTeamsWebhookUrl(e.target.value)}
                 placeholder="https://...webhook.office.com/..."
-                className="w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[12px] text-on-surface"
               />
               <div className="flex gap-2">
                 <Button

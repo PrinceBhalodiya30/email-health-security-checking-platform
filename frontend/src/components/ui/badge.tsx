@@ -60,8 +60,8 @@ const STATUS_STYLE: Record<
     label: 'NOT ASSESSED',
   },
   INFO: {
-    container: 'bg-primary-container text-on-primary-container',
-    dot: 'bg-primary',
+    container: 'bg-info-container text-on-info-container',
+    dot: 'bg-info',
     label: 'INFO',
   },
   QUEUED: {
@@ -93,7 +93,7 @@ export function StatusBadge({
   return (
     <output
       className={cn(
-        'inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.3px] whitespace-normal sm:whitespace-nowrap',
+        'inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-caption font-semibold uppercase tracking-[0.3px] whitespace-normal sm:whitespace-nowrap',
         style.container,
         className,
       )}
@@ -105,4 +105,21 @@ export function StatusBadge({
       <span>{style.label}</span>
     </output>
   );
+}
+
+/** Container/on-container classes for an A–F score grade (single source of truth). */
+export function gradeToneClasses(grade: string | null): string {
+  switch (grade) {
+    case 'A':
+      return 'bg-pass-container text-on-pass-container';
+    case 'B':
+    case 'C':
+      return 'bg-warn-container text-on-warn-container';
+    case 'D':
+    case 'E':
+    case 'F':
+      return 'bg-error-container text-on-error-container';
+    default:
+      return 'bg-surface-muted text-on-surface-muted';
+  }
 }

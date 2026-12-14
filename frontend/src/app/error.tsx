@@ -27,7 +27,7 @@ export default function GlobalError({
         <h1 className="mt-4 text-[24px] font-bold leading-[32px] text-on-surface">
           Something went wrong
         </h1>
-        <p className="mt-2 text-[15px] leading-[22px] text-on-surface-subtle">
+        <p className="mt-2 text-body leading-[22px] text-on-surface-subtle">
           An unexpected error occurred while loading this page. Try again or
           return to the homepage.
         </p>

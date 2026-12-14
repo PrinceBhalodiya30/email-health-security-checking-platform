@@ -113,7 +113,7 @@ describe('PublicScanReportView', () => {
       screen.getByText(/DNSSEC was not assessed/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Review and strengthen your SPF TXT record/i),
+      screen.getAllByText(/Review and strengthen your SPF TXT record/i)[0],
     ).toBeInTheDocument();
 
     await waitFor(() => {

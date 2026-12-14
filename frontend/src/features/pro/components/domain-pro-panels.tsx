@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { Input, Select } from '@/components/ui/field';
 import { CloudflareCard } from '@/features/pro/components/cloudflare-card';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
@@ -25,8 +27,6 @@ import type { HostedRecord } from '@/features/pro/api/pro.api';
 
 const errText = (e: unknown, fallback: string) =>
   e instanceof Error ? e.message : fallback;
-const field =
-  'rounded-md border border-outline bg-surface px-3 py-2 text-[13px] disabled:opacity-60';
 
 export function ReportLinksCard({
   domainId,
@@ -50,22 +50,22 @@ export function ReportLinksCard({
   });
   return (
     <Card data-testid="report-links-card">
-      <h2 className="text-[16px] font-semibold">Client report links</h2>
-      <p className="mt-1 text-[13px] text-on-surface-muted">
+      <h2 className="text-h3 font-semibold">Client report links</h2>
+      <p className="mt-1 text-body-sm text-on-surface-muted">
         Public, read-only, branded reports for your client. Revoke any link at
         any time.
       </p>
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label className="text-[13px]">
+          <label className="text-body-sm">
             Expires in{' '}
-            <input
+            <Input
               type="number"
               min={1}
               max={365}
               value={days}
               onChange={(e) => setDays(Number(e.target.value))}
-              className={`${field} w-20`}
+              className="inline-block w-20 align-middle"
             />{' '}
             days
           </label>
@@ -75,7 +75,7 @@ export function ReportLinksCard({
         </div>
       )}
       {fresh && (
-        <p className="mt-3 break-all rounded bg-surface-subtle p-2 font-mono text-[12px]" role="status">
+        <p className="mt-3 break-all rounded bg-surface-subtle p-2 font-mono text-caption" role="status">
           {fresh}
           <span className="block text-on-surface-muted">
             Copy it now: it is shown only once.
@@ -83,13 +83,13 @@ export function ReportLinksCard({
         </p>
       )}
       {create.error && (
-        <p role="alert" className="mt-2 text-[13px] text-error">
+        <Alert variant="error" className="mt-2">
           {errText(create.error, 'Could not create link.')}
-        </p>
+        </Alert>
       )}
       <ul className="mt-3 space-y-2">
         {(links.data ?? []).map((l) => (
-          <li key={l.id} className="flex items-center justify-between gap-3 text-[13px]">
+          <li key={l.id} className="flex items-center justify-between gap-3 text-body-sm">
             <span>
               {l.status} · created {new Date(l.createdAt).toLocaleDateString()}
               {l.expiresAt && ` · expires ${new Date(l.expiresAt).toLocaleDateString()}`}
@@ -103,7 +103,7 @@ export function ReportLinksCard({
           </li>
         ))}
         {links.data?.length === 0 && (
-          <li className="text-[13px] text-on-surface-muted">No links yet.</li>
+          <li className="text-body-sm text-on-surface-muted">No links yet.</li>
         )}
       </ul>
     </Card>
@@ -112,7 +112,7 @@ export function ReportLinksCard({
 
 function SetupInstruction({ record }: Readonly<{ record: HostedRecord }>) {
   return (
-    <div className="mt-2 rounded bg-surface-subtle p-3 text-[12px]">
+    <div className="mt-2 rounded bg-surface-subtle p-3 text-caption">
       <p className="font-semibold">
         Add this {record.setup.type} record at your DNS provider:
       </p>
@@ -172,18 +172,18 @@ export function HostedDnsCard({
   });
   return (
     <Card data-testid="hosted-dns-card">
-      <h2 className="text-[16px] font-semibold">Hosted DMARC &amp; SPF</h2>
-      <p className="mt-1 text-[13px] text-on-surface-muted">
+      <h2 className="text-h3 font-semibold">Hosted DMARC &amp; SPF</h2>
+      <p className="mt-1 text-body-sm text-on-surface-muted">
         Change your policy or sending services here instead of editing DNS each
         time. You add one record once; we keep it current and warn you if it is
         removed.
       </p>
 
-      <h3 className="mt-4 text-[14px] font-semibold">DMARC</h3>
+      <h3 className="mt-4 text-body font-semibold">DMARC</h3>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <select
+        <Select
           aria-label="DMARC policy"
-          className={field}
+          className="w-auto"
           disabled={!canEdit}
           value={policy}
           onChange={(e) => setPolicy(e.target.value as typeof policy)}
@@ -191,7 +191,7 @@ export function HostedDnsCard({
           <option value="none">none (monitor)</option>
           <option value="quarantine">quarantine</option>
           <option value="reject">reject</option>
-        </select>
+        </Select>
         {canEdit && (
           <Button size="sm" disabled={dmarcMut.isPending} onClick={() => dmarcMut.mutate()}>
             {dmarc ? 'Update policy' : 'Enable hosted DMARC'}
@@ -203,15 +203,15 @@ export function HostedDnsCard({
           </Button>
         )}
       </div>
-      {dmarcMut.error && <p role="alert" className="mt-2 text-[13px] text-error">{errText(dmarcMut.error, 'Could not save.')}</p>}
+      {dmarcMut.error && <Alert variant="error" className="mt-2">{errText(dmarcMut.error, 'Could not save.')}</Alert>}
       {dmarc && <SetupInstruction record={dmarc} />}
 
-      <h3 className="mt-5 text-[14px] font-semibold">SPF</h3>
+      <h3 className="mt-5 text-body font-semibold">SPF</h3>
       {canEdit && (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-3">
             {(services.data ?? []).map((s) => (
-              <label key={s.key} className="flex items-center gap-1 text-[13px]">
+              <label key={s.key} className="flex items-center gap-1 text-body-sm">
                 <input
                   type="checkbox"
                   checked={picked.includes(s.key) || (spf?.services.includes(s.key) && picked.length === 0) || false}
@@ -226,8 +226,8 @@ export function HostedDnsCard({
               </label>
             ))}
           </div>
-          <input
-            className={`${field} w-full`}
+          <Input
+            aria-label="Extra IP ranges"
             placeholder="Extra IP ranges, e.g. 203.0.113.0/24"
             value={ranges}
             onChange={(e) => setRanges(e.target.value)}
@@ -244,7 +244,7 @@ export function HostedDnsCard({
           </div>
         </div>
       )}
-      {spfMut.error && <p role="alert" className="mt-2 text-[13px] text-error">{errText(spfMut.error, 'Could not save.')}</p>}
+      {spfMut.error && <Alert variant="error" className="mt-2">{errText(spfMut.error, 'Could not save.')}</Alert>}
       {spf && <SetupInstruction record={spf} />}
     </Card>
   );
@@ -310,7 +310,7 @@ export function WizardCloudflareSection({
   if (!activeWorkspace || !canManageWorkspace || !match) return null;
   return (
     <section aria-label="Apply with Cloudflare" className="space-y-3">
-      <p className="text-[13px] text-on-surface-muted">
+      <p className="text-body-sm text-on-surface-muted">
         Your domain uses Cloudflare? Connect it to apply a fix without editing
         DNS by hand. You always see the exact change first.
       </p>

@@ -53,7 +53,7 @@ export function Pagination({
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center justify-between gap-3 border-t border-outline-subtle px-5 py-3 text-[13px]',
+        'flex flex-wrap items-center justify-between gap-3 border-t border-outline-subtle px-5 py-3 text-body-sm',
         className,
       )}
     >
@@ -63,13 +63,13 @@ export function Pagination({
       </span>
       <div className="flex flex-wrap items-center gap-3">
         {showPageSize && (
-          <label className="flex items-center gap-1.5 text-[12px] text-on-surface-muted">
+          <label className="flex items-center gap-1.5 text-caption text-on-surface-muted">
             <span>Per page</span>
             <select
               aria-label="Items per page"
               value={limit}
               onChange={(e) => onPageSizeChange?.(Number(e.target.value))}
-              className="h-8 rounded-md border border-outline bg-surface px-2 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+              className="h-8 rounded-md border border-outline bg-surface px-2 text-caption text-on-surface focus:border-primary focus:outline-none"
             >
               {pageSizeOptions?.map((size) => (
                 <option key={size} value={size}>

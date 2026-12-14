@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DataTable, type DataTableColumn, type SortState } from '@/components/ui/data-table';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { apiRequest } from '@/lib/api/client';
@@ -142,7 +143,7 @@ function ScanDetailDrawer({
               </h2>
               {detail && <StatusBadge status={detail.status} />}
             </div>
-            <p className="mt-1 truncate font-mono text-[12px] text-on-surface-muted">
+            <p className="mt-1 truncate font-mono text-caption text-on-surface-muted">
               Scan ID: {scanId}
             </p>
           </div>
@@ -160,14 +161,14 @@ function ScanDetailDrawer({
           {detailQuery.isLoading && (
             <div className="flex items-center justify-center py-12 text-on-surface-muted">
               <Loader2 className="mr-2 h-5 w-5 animate-spin text-primary" />
-              <span className="text-[13px]">Loading scan evidence...</span>
+              <span className="text-body-sm">Loading scan evidence...</span>
             </div>
           )}
 
           {detailQuery.error && (
             <div
               role="alert"
-              className="rounded-lg border border-error/30 bg-error-container p-3.5 text-[13px] font-medium text-on-error-container"
+              className="rounded-lg border border-error/30 bg-error-container p-3.5 text-body-sm font-medium text-on-error-container"
             >
               {detailQuery.error instanceof Error
                 ? detailQuery.error.message
@@ -182,30 +183,30 @@ function ScanDetailDrawer({
                 className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3"
               >
                 <div className="flex flex-col gap-1 rounded border border-outline-subtle bg-surface-subtle p-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Total Score
                   </span>
-                  <span className="font-mono text-[14px] font-semibold tabular-nums text-on-surface">
+                  <span className="font-mono text-body font-semibold tabular-nums text-on-surface">
                     {detail.scoreTotal !== null
                       ? `${detail.scoreTotal}/100${detail.grade ? ` · ${detail.grade}` : ''}`
                       : '—'}
                   </span>
                 </div>
                 <div className="flex flex-col gap-1 rounded border border-outline-subtle bg-surface-subtle p-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Delivery
                   </span>
-                  <span className="font-mono text-[14px] font-semibold tabular-nums text-on-surface">
+                  <span className="font-mono text-body font-semibold tabular-nums text-on-surface">
                     {detail.scoreDelivery !== null
                       ? `${detail.scoreDelivery}/50`
                       : '—'}
                   </span>
                 </div>
                 <div className="flex flex-col gap-1 rounded border border-outline-subtle bg-surface-subtle p-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Security
                   </span>
-                  <span className="font-mono text-[14px] font-semibold tabular-nums text-on-surface">
+                  <span className="font-mono text-body font-semibold tabular-nums text-on-surface">
                     {detail.scoreSecurity !== null
                       ? `${detail.scoreSecurity}/50`
                       : '—'}
@@ -218,40 +219,40 @@ function ScanDetailDrawer({
                 className="grid grid-cols-2 gap-x-4 gap-y-3 rounded border border-outline-subtle bg-surface-subtle p-4"
               >
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Owner
                   </span>
                   {detail.ownerEmail ? (
-                    <span className="truncate text-[13px] text-on-surface">
+                    <span className="truncate text-body-sm text-on-surface">
                       {detail.ownerEmail}
                     </span>
                   ) : (
-                    <span className="inline-flex w-fit items-center rounded-full bg-unassessed-container px-2 py-0.5 text-[11px] font-semibold text-on-unassessed-container">
+                    <span className="inline-flex w-fit items-center rounded-full bg-unassessed-container px-2 py-0.5 text-caption font-semibold text-on-unassessed-container">
                       Anonymous
                     </span>
                   )}
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Rules Version
                   </span>
-                  <span className="font-mono text-[12px] text-on-surface">
+                  <span className="font-mono text-caption text-on-surface">
                     {detail.rulesVersion}
                   </span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Created
                   </span>
-                  <span className="font-mono text-[12px] tabular-nums text-on-surface-subtle">
+                  <span className="font-mono text-caption tabular-nums text-on-surface-subtle">
                     {formatDateTime(detail.createdAt)}
                   </span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
                     Started / Completed
                   </span>
-                  <span className="font-mono text-[12px] tabular-nums text-on-surface-subtle">
+                  <span className="font-mono text-caption tabular-nums text-on-surface-subtle">
                     {formatTimeOnly(detail.startedAt)} →{' '}
                     {formatTimeOnly(detail.completedAt)}
                   </span>
@@ -268,10 +269,10 @@ function ScanDetailDrawer({
                     aria-hidden="true"
                   />
                   <div className="flex flex-col gap-0.5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-on-error-container">
+                    <span className="text-caption font-semibold uppercase tracking-wide text-on-error-container">
                       Failure Reason
                     </span>
-                    <p className="font-mono text-[12px] text-on-error-container">
+                    <p className="font-mono text-caption text-on-error-container">
                       {summariseFailureReason(detail.failureReason)}
                     </p>
                     {detail.status === 'FAILED' && (
@@ -289,7 +290,7 @@ function ScanDetailDrawer({
                               : 'Retry scan'}
                         </Button>
                         {retryMutation.isError && (
-                          <p role="alert" className="mt-1 text-[12px] text-error">
+                          <p role="alert" className="mt-1 text-caption text-error">
                             {retryMutation.error instanceof Error
                               ? retryMutation.error.message
                               : 'Retry failed.'}
@@ -305,11 +306,11 @@ function ScanDetailDrawer({
                 aria-label="Per-check evidence"
                 className="flex flex-col gap-2.5"
               >
-                <h3 className="font-display text-[15px] font-semibold text-on-surface">
+                <h3 className="font-display text-body font-semibold text-on-surface">
                   Per-Check Evidence ({detail.checks.length})
                 </h3>
                 {detail.checks.length === 0 ? (
-                  <p className="rounded border border-outline-subtle bg-surface-subtle p-4 text-[13px] text-on-surface-muted">
+                  <p className="rounded border border-outline-subtle bg-surface-subtle p-4 text-body-sm text-on-surface-muted">
                     No per-check results recorded for this scan yet.
                   </p>
                 ) : (
@@ -320,36 +321,36 @@ function ScanDetailDrawer({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[13px] font-semibold text-on-surface">
+                          <span className="font-mono text-body-sm font-semibold text-on-surface">
                             {check.checkType}
                           </span>
-                          <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-on-surface-subtle">
+                          <span className="rounded bg-surface-muted px-2 py-0.5 text-caption font-semibold text-on-surface-subtle">
                             {check.category}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[12px] tabular-nums text-on-surface-subtle">
+                          <span className="font-mono text-caption tabular-nums text-on-surface-subtle">
                             {check.score}/{check.maxScore}
                           </span>
                           <StatusBadge status={check.status} />
                         </div>
                       </div>
                       {check.summary && (
-                        <p className="text-[13px] text-on-surface-subtle">
+                        <p className="text-body-sm text-on-surface-subtle">
                           {check.summary}
                         </p>
                       )}
                       {check.details !== null &&
                         check.details !== undefined && (
                           <details className="group">
-                            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12px] font-semibold text-primary hover:underline">
+                            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-caption font-semibold text-primary hover:underline">
                               <span>View raw evidence</span>
                               <ChevronDown
                                 className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
                                 aria-hidden="true"
                               />
                             </summary>
-                            <pre className="mt-2 max-h-48 overflow-auto rounded bg-surface-muted p-2.5 font-mono text-[11px] text-on-surface">
+                            <pre className="mt-2 max-h-48 overflow-auto rounded bg-surface-muted p-2.5 font-mono text-caption text-on-surface">
                               {formatRawDetails(check.details)}
                             </pre>
                           </details>
@@ -372,16 +373,25 @@ function summariseFailureReason(reason: string): string {
   return firstLine.length > 180 ? `${firstLine.slice(0, 177)}…` : firstLine;
 }
 
+/** Table column id -> API sort key (whitelisted server-side). */
+const SCAN_SORT_KEYS: Record<string, string> = {
+  domain: 'normalized_domain',
+  score: 'score_total',
+  status: 'status',
+  createdAt: 'created_at',
+};
+
 export function AdminScansManagement() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search);
   const [scope, setScope] = useState<ScanScope>('all');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ScanStatus>('ALL');
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<SortState | null>(null);
   const [selectedScanId, setSelectedScanId] = useState<string | null>(null);
 
   const scansQuery = useQuery({
-    queryKey: ['admin-scans', debouncedSearch, scope, statusFilter, page],
+    queryKey: ['admin-scans', debouncedSearch, scope, statusFilter, page, sort],
     queryFn: () => {
       const params = new URLSearchParams({
         limit: '20',
@@ -390,6 +400,10 @@ export function AdminScansManagement() {
       if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (scope !== 'all') params.set('scope', scope);
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (sort) {
+        params.set('sort', SCAN_SORT_KEYS[sort.id]);
+        params.set('order', sort.direction);
+      }
       return apiRequest<{ items: AdminScanItem[]; total: number }>(
         `/admin/scans?${params.toString()}`,
       );
@@ -402,87 +416,78 @@ export function AdminScansManagement() {
     search.trim() || scope !== 'all' || statusFilter !== 'ALL',
   );
 
-  let tableBody: React.ReactNode;
-  if (scansQuery.isLoading) {
-    tableBody = (
-      <tr>
-        <td
-          colSpan={7}
-          className="px-6 py-10 text-center text-[13px] text-on-surface-muted"
+  const scanColumns: DataTableColumn<AdminScanItem>[] = [
+    {
+      id: 'domain',
+      header: 'Domain',
+      sortable: true,
+      className: 'font-mono text-body-sm font-semibold text-on-surface',
+      cell: (scan) => scan.domain,
+    },
+    {
+      id: 'owner',
+      header: 'Source / Owner',
+      cell: (scan) =>
+        scan.isAnonymous ? (
+          <span className="inline-flex items-center rounded-full bg-unassessed-container px-2.5 py-0.5 text-caption font-semibold text-on-unassessed-container">
+            Anonymous
+          </span>
+        ) : (
+          <span className="text-body-sm text-on-surface-subtle">
+            {scan.ownerEmail ?? 'Registered user'}
+          </span>
+        ),
+    },
+    {
+      id: 'score',
+      header: 'Score & Grade',
+      sortable: true,
+      className: 'font-mono text-caption tabular-nums text-on-surface',
+      cell: (scan) =>
+        scan.scoreTotal !== null ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})` : '—',
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      cell: (scan) => <StatusBadge status={scan.status} />,
+    },
+    {
+      id: 'rules',
+      header: 'Rules',
+      cell: (scan) => (
+        <span className="inline-flex items-center rounded bg-surface-muted px-2 py-0.5 font-mono text-caption text-on-surface-subtle">
+          {scan.rulesVersion}
+        </span>
+      ),
+    },
+    {
+      id: 'createdAt',
+      header: 'Scanned At',
+      sortable: true,
+      className: 'font-mono text-caption tabular-nums text-on-surface-muted',
+      cell: (scan) => formatDateTime(scan.createdAt),
+    },
+    {
+      id: 'action',
+      header: 'Action',
+      align: 'right',
+      cell: (scan) => (
+        <button
+          type="button"
+          onClick={() => setSelectedScanId(scan.scanId)}
+          className="cursor-pointer text-body-sm font-semibold text-primary hover:underline"
         >
-          Loading domain scans...
-        </td>
-      </tr>
-    );
-  } else if (scans.length === 0) {
-    tableBody = (
-      <tr>
-        <td
-          colSpan={7}
-          className="px-6 py-10 text-center text-[13px] text-on-surface-muted"
-        >
-          No scans matched your filters.
-        </td>
-      </tr>
-    );
-  } else {
-    tableBody = scans.map((scan) => {
-      const isSelected = scan.scanId === selectedScanId;
-      return (
-        <tr
-          key={scan.scanId}
-          className={
-            isSelected ? 'bg-primary-container/60' : 'hover:bg-surface-subtle'
-          }
-        >
-          <td className="px-5 py-3.5 font-mono text-[13px] font-semibold text-on-surface">
-            {scan.domain}
-          </td>
-          <td className="px-4 py-3.5">
-            {scan.isAnonymous ? (
-              <span className="inline-flex items-center rounded-full bg-unassessed-container px-2.5 py-0.5 text-[11px] font-semibold text-on-unassessed-container">
-                Anonymous
-              </span>
-            ) : (
-              <span className="text-[13px] text-on-surface-subtle">
-                {scan.ownerEmail ?? 'Registered user'}
-              </span>
-            )}
-          </td>
-          <td className="px-4 py-3.5 font-mono text-[12px] tabular-nums text-on-surface">
-            {scan.scoreTotal !== null
-              ? `${scan.scoreTotal}/100 (${scan.grade ?? '—'})`
-              : '—'}
-          </td>
-          <td className="px-4 py-3.5">
-            <StatusBadge status={scan.status} />
-          </td>
-          <td className="px-4 py-3.5">
-            <span className="inline-flex items-center rounded bg-surface-muted px-2 py-0.5 font-mono text-[12px] text-on-surface-subtle">
-              {scan.rulesVersion}
-            </span>
-          </td>
-          <td className="px-4 py-3.5 font-mono text-[12px] tabular-nums text-on-surface-muted">
-            {formatDateTime(scan.createdAt)}
-          </td>
-          <td className="px-5 py-3.5 text-right">
-            <button
-              type="button"
-              onClick={() => setSelectedScanId(scan.scanId)}
-              className="cursor-pointer text-[13px] font-semibold text-primary hover:underline"
-            >
-              Inspect
-            </button>
-          </td>
-        </tr>
-      );
-    });
-  }
+          Inspect
+        </button>
+      ),
+    },
+  ];
 
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-on-surface-muted">
+        <p className="text-body-sm text-on-surface-muted">
           Inspect public anonymous scans and registered user domain scans across
           the platform.
         </p>
@@ -503,7 +508,7 @@ export function AdminScansManagement() {
       {scansQuery.error && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {scansQuery.error instanceof Error
             ? scansQuery.error.message
@@ -530,7 +535,7 @@ export function AdminScansManagement() {
                 setPage(1);
               }}
               placeholder="Search by domain (e.g. shopify-store.com)..."
-              className="h-9 w-72 rounded-md border border-outline bg-surface pl-9 pr-3 text-[13px] text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none sm:w-80"
+              className="h-9 w-72 rounded-md border border-outline bg-surface pl-9 pr-3 text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none sm:w-80"
             />
           </div>
 
@@ -553,7 +558,7 @@ export function AdminScansManagement() {
                   setScope(opt.value);
                   setPage(1);
                 }}
-                className={`cursor-pointer rounded px-3 py-1 text-[12px] font-semibold transition-colors ${
+                className={`cursor-pointer rounded px-3 py-1 text-caption font-semibold transition-colors ${
                   scope === opt.value
                     ? 'bg-surface text-on-surface shadow-sm'
                     : 'text-on-surface-subtle hover:text-on-surface'
@@ -576,7 +581,7 @@ export function AdminScansManagement() {
               setStatusFilter(e.target.value as 'ALL' | ScanStatus);
               setPage(1);
             }}
-            className="h-9 rounded-md border border-outline bg-surface px-3 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+            className="h-9 rounded-md border border-outline bg-surface px-3 text-body-sm text-on-surface focus:border-primary focus:outline-none"
           >
             <option value="ALL">All Statuses</option>
             <option value="COMPLETE">Complete</option>
@@ -600,59 +605,24 @@ export function AdminScansManagement() {
       </Card>
 
       <Card className="overflow-hidden p-0">
-        <div className="overflow-x-auto">
-          <table className="responsive-table w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-outline-subtle bg-surface-subtle">
-                <th
-                  scope="col"
-                  className="px-5 py-3 text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Domain
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Source / Owner
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Score &amp; Grade
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Status
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Rules
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Scanned At
-                </th>
-                <th
-                  scope="col"
-                  className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted"
-                >
-                  Action
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-subtle">
-              {tableBody}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          caption="Domain scans"
+          columns={scanColumns}
+          rows={scans}
+          getRowKey={(scan) => scan.scanId}
+          sort={sort}
+          onSortChange={(next) => {
+            setSort(next);
+            setPage(1);
+          }}
+          isLoading={scansQuery.isLoading}
+          loadingLabel="Loading domain scans"
+          emptyTitle="No scans matched your filters"
+          emptyDescription="Try widening the scope, status or domain search."
+          rowClassName={(scan) =>
+            scan.scanId === selectedScanId ? 'bg-primary-container/60' : undefined
+          }
+        />
 
         <Pagination
           page={page}

@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { useAuthSession } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
@@ -63,8 +65,8 @@ export default function InvitePage() {
     return (
       <main className="mx-auto flex min-h-screen max-w-md items-center px-4">
         <Card className="w-full text-center">
-          <h1 className="text-[20px] font-bold text-on-surface">Invitation missing</h1>
-          <p className="mt-2 text-[14px] text-on-surface-subtle">Open the complete invitation link from your email.</p>
+          <h1 className="text-h2 font-bold text-on-surface">Invitation missing</h1>
+          <p className="mt-2 text-body text-on-surface-subtle">Open the complete invitation link from your email.</p>
         </Card>
       </main>
     );
@@ -74,7 +76,7 @@ export default function InvitePage() {
     return (
       <main className="mx-auto flex min-h-screen max-w-md items-center px-4">
         <Card className="w-full text-center">
-          <p className="text-[13px] text-on-surface-muted">Checking invitation...</p>
+          <SkeletonRows rows={1} label="Checking invitation" />
         </Card>
       </main>
     );
@@ -87,13 +89,13 @@ export default function InvitePage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-md items-center px-4">
       <Card className="w-full">
-        <h1 className="text-[20px] font-bold text-on-surface">Workspace invitation</h1>
-        <p className="mt-2 text-[14px] text-on-surface-subtle">
+        <h1 className="text-h2 font-bold text-on-surface">Workspace invitation</h1>
+        <p className="mt-2 text-body text-on-surface-subtle">
           Accept this invitation while signed in as {auth.data.email}.
         </p>
         {message ? (
           <div className="mt-5 space-y-4">
-            <output className="block text-[14px] font-medium text-pass">{message}</output>
+            <output className="block text-body font-medium text-pass">{message}</output>
             <Link href="/dashboard/clients" className={getButtonClassName('primary', 'md')}>View clients</Link>
           </div>
         ) : (
@@ -118,11 +120,11 @@ export default function InvitePage() {
           </div>
         )}
         {acceptMutation.isError && (
-          <p role="alert" className="mt-3 text-[13px] text-error">
+          <Alert variant="error" className="mt-3 text-left">
             {acceptMutation.error instanceof Error
               ? acceptMutation.error.message
               : 'Could not accept invitation.'}
-          </p>
+          </Alert>
         )}
       </Card>
     </main>

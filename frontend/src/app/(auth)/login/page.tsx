@@ -163,7 +163,7 @@ function LoginContent() {
           user?: { platformRole?: string };
         };
         if (!res.ok) {
-          throw new Error(body.message || 'Invalid or expired magic link.');
+          throw new Error(failureMessage(res, body.message, 'Invalid or expired magic link.'));
         }
         if (!cancelled) {
           await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
@@ -209,7 +209,7 @@ function LoginContent() {
         message?: string;
       };
       if (!res.ok) {
-        throw new Error(body.message || 'Unable to send sign-in link.');
+        throw new Error(failureMessage(res, body.message, 'Unable to send sign-in link.'));
       }
 
       setSubmittedEmail(values.email);
@@ -255,7 +255,7 @@ function LoginContent() {
         user?: { platformRole?: string };
       };
       if (!res.ok) {
-        throw new Error(body.message || 'Invalid or expired verification code.');
+        throw new Error(failureMessage(res, body.message, 'Invalid or expired verification code.'));
       }
 
       await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
@@ -283,14 +283,14 @@ function LoginContent() {
         <h1 className="mt-4 text-[24px] font-bold text-on-surface">
           Sign in to your Email Security Workspace
         </h1>
-        <p className="mt-2 text-[14px] text-on-surface-subtle">
+        <p className="mt-2 text-body text-on-surface-subtle">
           Continue with Google or get a one-time link &amp; 6-digit code in your
           inbox.
         </p>
       </div>
 
       {hasPendingClaim && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-container/60 p-3 text-[13px] text-on-primary-container">
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-container/60 p-3 text-body-sm text-on-primary-container">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             Sign in to save and claim your scan report into your workspace.
@@ -299,7 +299,7 @@ function LoginContent() {
       )}
 
       {hasPendingInvite && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-container/60 p-3 text-[13px] text-on-primary-container">
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-container/60 p-3 text-body-sm text-on-primary-container">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             {invitePreview ? (
@@ -322,7 +322,7 @@ function LoginContent() {
       {oauthErrorParam?.startsWith('google_') && !errorMessage && (
         <div
           role="alert"
-          className="mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {oauthErrorParam === 'google_unavailable'
             ? 'Google sign-in is not available right now. Use the email option instead.'
@@ -333,14 +333,14 @@ function LoginContent() {
       {errorMessage && (
         <div
           role="alert"
-          className="mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-[13px] font-medium text-on-error-container"
+          className="mt-4 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
         >
           {errorMessage}
         </div>
       )}
 
       {statusMessage && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-pass/30 bg-pass-container p-3 text-[13px] text-on-pass-container">
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm text-on-pass-container">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{statusMessage}</span>
         </div>
@@ -349,13 +349,13 @@ function LoginContent() {
       <div className="mt-6">
         <a
           href={`${getApiBaseUrl()}/auth/google`}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-outline bg-surface px-4 py-2.5 text-[14px] font-semibold text-on-surface transition-colors hover:bg-surface-subtle"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-outline bg-surface px-4 py-2.5 text-body font-semibold text-on-surface transition-colors hover:bg-surface-subtle"
         >
           Continue with Google
         </a>
       </div>
 
-      <div className="my-5 flex items-center gap-3 text-[12px] text-on-surface-muted">
+      <div className="my-5 flex items-center gap-3 text-caption text-on-surface-muted">
         <span className="h-px flex-1 bg-outline-subtle" />
         <span>OR</span>
         <span className="h-px flex-1 bg-outline-subtle" />
@@ -368,7 +368,7 @@ function LoginContent() {
           className="space-y-4"
         >
           <label className="flex flex-col gap-1.5">
-            <span className="text-[13px] font-semibold text-on-surface">
+            <span className="text-body-sm font-semibold text-on-surface">
               Work or Store Email Address
             </span>
             <div className="relative flex items-center">
@@ -380,11 +380,11 @@ function LoginContent() {
                 type="email"
                 placeholder="founder@yourstore.com"
                 {...register('email')}
-                className="w-full rounded-lg border border-outline bg-surface py-2.5 pl-10 pr-4 text-[14px] text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="w-full rounded-lg border border-outline bg-surface py-2.5 pl-10 pr-4 text-body text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
             </div>
             {errors.email && (
-              <span className="text-[12px] font-medium text-error">
+              <span className="text-caption font-medium text-error">
                 {errors.email.message}
               </span>
             )}
@@ -415,7 +415,7 @@ function LoginContent() {
       ) : (
         <form onSubmit={onVerifyOtp} className="space-y-4">
           <label className="flex flex-col gap-1.5">
-            <span className="text-[13px] font-semibold text-on-surface">
+            <span className="text-body-sm font-semibold text-on-surface">
               6-Digit Verification Code
             </span>
             <input
@@ -445,7 +445,7 @@ function LoginContent() {
               <span
                 id="otp-format-error"
                 role="alert"
-                className="text-[12px] font-medium text-error"
+                className="text-caption font-medium text-error"
               >
                 {otpFormatError}
               </span>
@@ -465,14 +465,14 @@ function LoginContent() {
               setOtp('');
               setStatusMessage(null);
             }}
-            className="w-full text-center text-[13px] font-medium text-primary hover:underline cursor-pointer"
+            className="w-full text-center text-body-sm font-medium text-primary hover:underline cursor-pointer"
           >
             Use a different email
           </button>
         </form>
       )}
 
-      <div className="mt-6 border-t border-outline-subtle pt-4 text-center text-[13px] text-on-surface-muted">
+      <div className="mt-6 border-t border-outline-subtle pt-4 text-center text-body-sm text-on-surface-muted">
         Want to check a domain now?{' '}
         <Link href="/" className="font-semibold text-primary hover:underline">
           Run a free public scan
@@ -482,12 +482,25 @@ function LoginContent() {
   );
 }
 
+/** Builds a user-facing failure message; on HTTP 429 includes how long to wait. */
+function failureMessage(res: Response, message: string | undefined, fallback: string): string {
+  if (res.status === 429) {
+    const seconds = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      const wait = seconds >= 90 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} seconds`;
+      return `Too many attempts. Please try again in ${wait}.`;
+    }
+    return 'Too many attempts. Please wait a few minutes and try again.';
+  }
+  return message || fallback;
+}
+
 export default function MagicLinkLoginPage() {
   return (
     <div className="flex min-h-screen flex-col">
       <PublicNavbar />
 
-      <main className="flex flex-1 items-center justify-center bg-surface-subtle px-4 py-16">
+      <main id="main-content" tabIndex={-1} className="outline-none flex flex-1 items-center justify-center bg-surface-subtle px-4 py-16">
         <Suspense fallback={<Card className="w-full max-w-md p-8" />}>
           <LoginContent />
         </Suspense>

@@ -5,6 +5,8 @@ import { CheckCircle2, Loader2, Send } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { Field, Input, Textarea } from '@/components/ui/field';
 import { apiRequest } from '@/lib/api/client';
 
 interface EmailFixesResult {
@@ -52,53 +54,44 @@ export function EmailFixesCard({ scanId }: Readonly<{ scanId: string }>) {
 
   return (
     <Card data-testid="email-fixes-card">
-      <h2 className="text-[16px] font-semibold text-on-surface">
+      <h2 className="text-h3 font-semibold text-on-surface">
         Email these fixes to your developer
       </h2>
-      <p className="mt-1 text-[13px] text-on-surface-subtle">
+      <p className="mt-1 text-body-sm text-on-surface-subtle">
         We send every fix with the exact DNS values (type, host, current value and new value). Their
         replies come straight back to you. Nothing is changed in your DNS.
       </p>
       <form onSubmit={onSubmit} className="mt-4 flex flex-col gap-3" noValidate>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium text-on-surface">Developer email</span>
-          <input
+        <Field label="Developer email" error={validationError}>
+          <Input
             type="email"
             name="developerEmail"
             value={developerEmail}
             onChange={(e) => setDeveloperEmail(e.target.value)}
             placeholder="developer@agency.com"
             autoComplete="off"
-            className="w-full rounded-lg border border-outline bg-surface px-3.5 py-2.5 text-[14px] text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium text-on-surface">Message (optional)</span>
-          <textarea
+        </Field>
+        <Field label="Message (optional)">
+          <Textarea
             name="note"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             maxLength={1000}
             rows={3}
-            className="w-full rounded-lg border border-outline bg-surface px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
-        </label>
-        {validationError && (
-          <p role="alert" className="text-[12px] font-medium text-error">
-            {validationError}
-          </p>
-        )}
+        </Field>
         {mutation.isError && (
-          <p role="alert" className="text-[12px] font-medium text-error">
+          <Alert variant="error">
             {mutation.error instanceof Error
               ? mutation.error.message
               : 'The email could not be sent.'}
-          </p>
+          </Alert>
         )}
         {result && (
           <p
             role="status"
-            className="flex items-start gap-2 text-[13px] text-on-surface"
+            className="flex items-start gap-2 text-body-sm text-on-surface"
             data-testid="email-fixes-success"
           >
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />

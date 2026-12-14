@@ -1,5 +1,6 @@
 'use client';
 
+import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Loader2, Radar, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
@@ -11,6 +12,7 @@ import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { WizardCloudflareSection } from '@/features/pro/components/domain-pro-panels';
 import { DownloadButton } from '@/features/reports/components/download-button';
+import { FixWizardOutcome, FixWizardProgress } from '@/features/reports/components/fix-wizard-progress';
 import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -151,6 +153,16 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   });
 
   const plan = planQuery.data;
+  const startRescan = async () => {
+    if (!plan?.domain) return;
+    setRescanErr(null);
+    try {
+      const res = await rescanMutation.mutateAsync(plan.domain);
+      router.push(`/scans/${res.scanId}`);
+    } catch (err: unknown) {
+      setRescanErr(err instanceof Error ? err.message : 'Unable to start verification rescan.');
+    }
+  };
   const steps = plan?.steps ?? [];
   const confirmedCount = steps.filter((s) => s.userConfirmed).length;
 
@@ -164,7 +176,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   } else if (planQuery.isError) {
     planContent = (
       <Card className="border-error/30 bg-error-container text-on-error-container">
-        <p className="text-[14px] font-medium">
+        <p className="text-body font-medium">
           {planQuery.error instanceof Error
             ? planQuery.error.message
             : 'Unable to load Fix Plan for this scan.'}
@@ -174,7 +186,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   } else if (plan?.steps.length === 0) {
     planContent = (
       <Card>
-        <p className="text-[14px] text-on-surface-subtle">
+        <p className="text-body text-on-surface-subtle">
           No remediation steps needed — no FAIL or WARN checks were found in this scan.
         </p>
       </Card>
@@ -190,23 +202,23 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             stepBadgeStatus = 'INFO';
           }
           return (
-            <Card key={step.id}>
+            <Card key={step.id} id={`fix-step-${step.id}`} className="scroll-mt-24">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[12px] font-bold text-primary">
+                    <span className="font-mono text-caption font-bold text-primary">
                       STEP {step.stepOrder}
                     </span>
                     {step.timing && (
-                      <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-on-surface-muted">
+                      <span className="rounded bg-surface-muted px-2 py-0.5 text-caption font-semibold text-on-surface-muted">
                         {step.timing}
                       </span>
                     )}
                     <StatusBadge status={stepBadgeStatus} />
                   </div>
-                <h3 className="mt-1.5 text-[16px] font-semibold text-on-surface">{step.title}</h3>
+                <h3 className="mt-1.5 text-h3 font-semibold text-on-surface">{step.title}</h3>
                 {step.location && (
-                  <p className="mt-0.5 font-mono text-[12px] text-on-surface-muted">
+                  <p className="mt-0.5 font-mono text-caption text-on-surface-muted">
                     Target: {step.location}
                   </p>
                 )}
@@ -236,7 +248,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
               >
                 {verifyStep.isPending ? 'Checking DNS...' : 'Verify with DNS'}
               </Button>
-              <p className="text-[12px] text-on-surface-muted">
+              <p className="text-caption text-on-surface-muted">
                 {step.technicallyVerified
                   ? 'Latest DNS check confirms this fix.'
                   : 'DNS verification is separate from marking the step as applied.'}
@@ -245,12 +257,12 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
 
             {step.recheckHistory.length > 0 && (
               <details className="mt-4 rounded-lg border border-outline-subtle p-3">
-                <summary className="cursor-pointer text-[12px] font-semibold text-on-surface">
+                <summary className="cursor-pointer text-caption font-semibold text-on-surface">
                   Verification history ({step.recheckHistory.length})
                 </summary>
                 <ul className="mt-3 space-y-3">
                   {step.recheckHistory.map((result) => (
-                    <li key={result.id} className="border-t border-outline-subtle pt-3 text-[12px]">
+                    <li key={result.id} className="border-t border-outline-subtle pt-3 text-caption">
                       <p className="font-semibold text-on-surface">
                         {result.outcome.replaceAll('_', ' ')} · {result.currentStatus}
                         <time className="ml-2 font-normal text-on-surface-muted">
@@ -273,10 +285,10 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
 
             {step.providerInstructions && step.providerInstructions.length > 0 && (
               <details className="mt-4 rounded-lg border border-outline-subtle p-3" open>
-                <summary className="cursor-pointer text-[12px] font-semibold text-on-surface">
+                <summary className="cursor-pointer text-caption font-semibold text-on-surface">
                   How to do this in {plan?.dnsProvider?.selectedLabel ?? 'your DNS provider'}
                 </summary>
-                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[13px] text-on-surface-subtle">
+                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-body-sm text-on-surface-subtle">
                   {step.providerInstructions.map((line) => (
                     <li key={line}>{line}</li>
                   ))}
@@ -285,7 +297,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             )}
 
             {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
-              <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-[12px] sm:grid-cols-2">
+              <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-caption sm:grid-cols-2">
                 {step.recordType && (
                   <div>
                     <dt className="text-on-surface-muted">Record type</dt>
@@ -329,7 +341,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
 
             {step.recordText && (
               <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
-                <code className="overflow-x-auto font-mono text-[12px] text-on-surface">
+                <code className="overflow-x-auto font-mono text-caption text-on-surface">
                   {step.recordText}
                 </code>
                 <button
@@ -369,17 +381,16 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <p className="text-[12px] font-semibold uppercase tracking-wide text-on-surface-muted">
-            Guided Fix Wizard
-          </p>
-          <h1 className="mt-1 font-mono text-[24px] font-bold text-on-surface">
-            {plan ? plan.domain : `Scan ${scanId}`}
-          </h1>
-          {plan?.headline && (
-            <p className="mt-1 text-[14px] text-on-surface-subtle">{plan.headline}</p>
-          )}
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Scans", href: "/dashboard/scans" },
+            { label: plan ? plan.domain : "Scan", href: `/dashboard/scans/${scanId}` },
+            { label: "Fix Wizard" },
+          ]}
+          title={plan ? plan.domain : `Scan ${scanId}`}
+          mono
+          description={plan?.headline}
+        />
         <div className="flex flex-wrap gap-2.5">
           <Link href="/dashboard" className={getButtonClassName('secondary', 'sm')}>
             Back to Dashboard
@@ -388,17 +399,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             <Button
               size="sm"
               disabled={rescanMutation.isPending}
-              onClick={async () => {
-                setRescanErr(null);
-                try {
-                  const res = await rescanMutation.mutateAsync(plan.domain);
-                  router.push(`/scans/${res.scanId}`);
-                } catch (err: unknown) {
-                  setRescanErr(
-                    err instanceof Error ? err.message : 'Unable to start verification rescan.',
-                  );
-                }
-              }}
+              onClick={() => void startRescan()}
             >
               <Radar className="h-4 w-4" aria-hidden="true" />
               <span>{rescanMutation.isPending ? 'Starting...' : 'Run Verification Rescan'}</span>
@@ -414,7 +415,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       {(rescanErr || copyErr) && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
         >
           {rescanErr ?? copyErr}
         </div>
@@ -429,13 +430,13 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       {stepErr && (
         <div
           role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-[13px] text-on-error-container"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
         >
           {stepErr}
         </div>
       )}
 
-      <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-container p-4 text-[13px] text-on-warn-container">
+      <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-container p-4 text-body-sm text-on-warn-container">
         <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         <span>
           <strong>Manual DNS control:</strong> Marking a step applied saves your progress (
@@ -451,7 +452,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             <div className="max-w-xl">
               <label
                 htmlFor="dns-provider"
-                className="text-[13px] font-semibold text-on-surface"
+                className="text-body-sm font-semibold text-on-surface"
               >
                 Where is your DNS managed?
               </label>
@@ -463,7 +464,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                     e.target.value === plan.dnsProvider?.detected ? null : e.target.value,
                   )
                 }
-                className="mt-1.5 block w-full rounded-lg border border-outline bg-surface px-3 py-2 text-[14px] text-on-surface"
+                className="mt-1.5 block w-full rounded-lg border border-outline bg-surface px-3 py-2 text-body text-on-surface"
               >
                 {plan.dnsProvider.options.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -472,7 +473,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                   </option>
                 ))}
               </select>
-              <p className="mt-1.5 text-[12px] text-on-surface-muted">
+              <p className="mt-1.5 text-caption text-on-surface-muted">
                 {plan.dnsProvider.overridden
                   ? `You chose ${plan.dnsProvider.selectedLabel}. We detected ${plan.dnsProvider.detectedLabel}.`
                   : plan.dnsProvider.detectionReason}
@@ -498,6 +499,17 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
 
       {plan && plan.steps.length > 0 && (
         <WizardCloudflareSection domainName={plan.domain} />
+      )}
+
+      {plan && plan.steps.length > 0 && (
+        <>
+          <FixWizardProgress steps={plan.steps} />
+          <FixWizardOutcome
+            steps={plan.steps}
+            onRescan={() => void startRescan()}
+            rescanPending={rescanMutation.isPending}
+          />
+        </>
       )}
 
       {planContent}

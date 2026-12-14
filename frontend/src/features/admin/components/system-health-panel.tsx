@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { useQuery } from '@tanstack/react-query';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api/client';
@@ -78,7 +79,7 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
   if (healthQuery.isError) {
     return (
       <Card>
-        <p role="alert" className="text-[13px] text-error">
+        <p role="alert" className="text-body-sm text-error">
           {healthQuery.error instanceof Error
             ? healthQuery.error.message
             : 'Unable to load system health.'}
@@ -90,23 +91,37 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
   if (!h) {
     return (
       <Card>
-        <p className="text-[13px] text-on-surface-muted">Loading system health...</p>
+        <p className="text-body-sm text-on-surface-muted">Loading system health...</p>
       </Card>
     );
   }
   const perf = perfQuery.data?.scans24h;
 
+  const schedulerColumns: DataTableColumn<(typeof h.schedulers)[number]>[] = [
+    { id: 'queue', header: 'Queue', sortable: true, sortValue: (r) => r.queueName, className: 'font-medium text-on-surface', cell: (r) => r.queueName },
+    { id: 'job', header: 'Job', sortable: true, sortValue: (r) => r.name, className: 'font-mono text-caption text-on-surface', cell: (r) => r.name },
+    { id: 'runs', header: 'Runs', className: 'text-on-surface-muted', cell: (r) => r.pattern ?? formatEvery(r.everyMs) },
+    {
+      id: 'next',
+      header: 'Next run',
+      sortable: true,
+      sortValue: (r) => (r.nextRunAt ? new Date(r.nextRunAt).getTime() : null),
+      className: 'text-on-surface-muted',
+      cell: (r) => (r.nextRunAt ? new Date(r.nextRunAt).toLocaleString() : 'unknown'),
+    },
+  ];
+
   return (
     <div className="space-y-4" data-testid="system-health-panel">
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[16px] font-semibold text-on-surface">System status</h2>
-          <span className={`font-mono text-[14px] font-bold ${STATUS_STYLE[h.status]}`}>
+          <h2 className="text-h3 font-semibold text-on-surface">System status</h2>
+          <span className={`font-mono text-body font-bold ${STATUS_STYLE[h.status]}`}>
             {h.status}
           </span>
         </div>
         {h.problems.length > 0 && (
-          <ul className="list-disc space-y-1 pl-5 text-[13px] text-error">
+          <ul className="list-disc space-y-1 pl-5 text-body-sm text-error">
             {h.problems.map((p) => (
               <li key={p}>{p}</li>
             ))}
@@ -114,43 +129,43 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
         )}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Redis</p>
-            <p className="mt-1 text-[14px] font-medium text-on-surface">
+            <p className="text-caption font-semibold uppercase text-on-surface-muted">Redis</p>
+            <p className="mt-1 text-body font-medium text-on-surface">
               {h.redis.connected ? `Connected (${h.redis.latencyMs ?? '?'} ms)` : 'Unreachable'}
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase text-on-surface-muted">Workers</p>
-            <p className="mt-1 text-[14px] font-medium text-on-surface">
+            <p className="text-caption font-semibold uppercase text-on-surface-muted">Workers</p>
+            <p className="mt-1 text-body font-medium text-on-surface">
               {h.workers.alive} alive / {h.workers.total} seen
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+            <p className="text-caption font-semibold uppercase text-on-surface-muted">
               Email provider
             </p>
-            <p className="mt-1 text-[14px] font-medium text-on-surface">
+            <p className="mt-1 text-body font-medium text-on-surface">
               {h.email.provider} · {h.email.configured ? 'configured' : 'NOT configured'}
             </p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase text-on-surface-muted">
+            <p className="text-caption font-semibold uppercase text-on-surface-muted">
               Scans 24h (avg / p95)
             </p>
-            <p className="mt-1 text-[14px] font-medium tabular-nums text-on-surface">
+            <p className="mt-1 text-body font-medium tabular-nums text-on-surface">
               {perf?.avgDurationSeconds ?? '—'}s / {perf?.p95DurationSeconds ?? '—'}s
             </p>
           </div>
         </div>
-        <p className="text-[12px] text-on-surface-muted">{h.email.detail}</p>
+        <p className="text-caption text-on-surface-muted">{h.email.detail}</p>
       </Card>
 
       <Card className="space-y-2">
-        <h2 className="text-[14px] font-semibold text-on-surface">Worker heartbeat</h2>
+        <h2 className="text-body font-semibold text-on-surface">Worker heartbeat</h2>
         {h.workers.items.length === 0 ? (
-          <p className="text-[13px] text-error">No worker heartbeat found in Redis.</p>
+          <p className="text-body-sm text-error">No worker heartbeat found in Redis.</p>
         ) : (
-          <ul className="divide-y divide-outline-subtle text-[12px]">
+          <ul className="divide-y divide-outline-subtle text-caption">
             {h.workers.items.map((w) => (
               <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span className="font-mono text-on-surface">
@@ -169,36 +184,16 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
       </Card>
 
       <Card className="space-y-2">
-        <h2 className="text-[14px] font-semibold text-on-surface">Schedulers</h2>
+        <h2 className="text-body font-semibold text-on-surface">Schedulers</h2>
         {h.schedulers.length === 0 ? (
-          <p className="text-[13px] text-on-surface-muted">No recurring schedulers registered.</p>
+          <p className="text-body-sm text-on-surface-muted">No recurring schedulers registered.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="responsive-table w-full table-fixed text-left text-[13px]">
-              <thead className="border-b border-outline-subtle text-[11px] font-semibold uppercase text-on-surface-muted">
-                <tr>
-                  <th className="w-[18%] px-3 py-2">Queue</th>
-                  <th className="w-[36%] px-3 py-2">Job</th>
-                  <th className="w-[16%] px-3 py-2">Runs</th>
-                  <th className="w-[30%] px-3 py-2">Next run</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-outline-subtle">
-                {h.schedulers.map((s) => (
-                  <tr key={`${s.queueName}-${s.id}`} className="hover:bg-surface-subtle/60">
-                    <td className="px-3 py-2.5 font-medium text-on-surface">{s.queueName}</td>
-                    <td className="px-3 py-2.5 font-mono text-[12px] text-on-surface">{s.name}</td>
-                    <td className="px-3 py-2.5 text-on-surface-muted" data-short>
-                      {s.pattern ?? formatEvery(s.everyMs)}
-                    </td>
-                    <td className="px-3 py-2.5 text-on-surface-muted">
-                      {s.nextRunAt ? new Date(s.nextRunAt).toLocaleString() : 'unknown'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            caption="Recurring job schedulers"
+            columns={schedulerColumns}
+            rows={h.schedulers}
+            getRowKey={(s) => `${s.queueName}-${s.id}`}
+          />
         )}
       </Card>
     </div>

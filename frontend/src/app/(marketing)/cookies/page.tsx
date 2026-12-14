@@ -37,7 +37,7 @@ export default function CookiesPage() {
     >
       <LegalSection title="Cookies we set">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[32rem] border-collapse text-left text-[14px]">
+          <table className="w-full min-w-[32rem] border-collapse text-left text-body">
             <caption className="sr-only">Cookies set by Sendora</caption>
             <thead>
               <tr className="border-b border-outline-subtle text-on-surface">
@@ -58,7 +58,7 @@ export default function CookiesPage() {
                   key={cookie.name}
                   className="border-b border-outline-subtle align-top"
                 >
-                  <td className="py-2 pr-4 font-mono text-[13px]">
+                  <td className="py-2 pr-4 font-mono text-body-sm">
                     {cookie.name}
                   </td>
                   <td className="py-2 pr-4">{cookie.purpose}</td>
