@@ -114,28 +114,33 @@ function AdminSystemContent() {
     {
       id: 'queue',
       header: 'Queue',
-      className: 'align-top font-mono text-caption text-on-surface-muted',
+      className: 'align-top font-mono text-caption text-on-surface-muted xl:whitespace-nowrap',
       cell: (job) => job.queueName ?? '—',
     },
     {
       id: 'job',
       header: 'Job',
-      className: 'align-top font-mono text-caption text-on-surface',
+      primary: true,
+      className: 'align-top font-mono text-caption font-medium text-on-surface xl:whitespace-nowrap',
       cell: (job) => job.name,
     },
     {
       id: 'attempts',
       header: 'Attempts',
-      className: 'align-top font-mono text-caption tabular-nums text-on-surface',
+      className: 'align-top font-mono text-caption tabular-nums text-on-surface xl:whitespace-nowrap',
       cell: (job) => job.attemptsMade,
     },
     {
       id: 'reason',
       header: 'Reason',
-      className: 'align-top text-caption text-error',
+      block: true,
+      className: 'min-w-[16rem] max-w-md align-top text-caption text-error',
       cell: (job) => (
-        // Errors can be long multi-line stack text: collapse and clamp, full text on hover.
-        <span className="line-clamp-3 break-words" title={job.failedReason}>
+        // Errors can be long multi-line stack text or unbroken IDs: clamp and allow breaking anywhere.
+        <span
+          className="line-clamp-3 break-words [overflow-wrap:anywhere]"
+          title={job.failedReason}
+        >
           {job.failedReason.replace(/\s+/g, ' ').trim()}
         </span>
       ),
@@ -144,7 +149,7 @@ function AdminSystemContent() {
       id: 'time',
       header: 'Time',
       align: 'right',
-      className: 'align-top text-caption tabular-nums text-on-surface-muted',
+      className: 'align-top text-caption tabular-nums text-on-surface-muted xl:whitespace-nowrap',
       cell: (job) => (
         <time dateTime={new Date(job.timestamp).toISOString()}>
           <span className="block whitespace-nowrap">
@@ -163,7 +168,8 @@ function AdminSystemContent() {
       id: 'action',
       header: 'Action',
       align: 'right',
-      className: 'align-top',
+      emptyText: null,
+      className: 'align-top xl:whitespace-nowrap',
       cell: (job) =>
         job.id && job.queueName ? (
           <Button

@@ -28,7 +28,6 @@ import {
 import { ThemeSelector } from '@/components/theme/theme-provider';
 import { Dialog } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { CommandPalette } from './command-palette';
 import { NavList, type NavGroup } from './nav-list';
 
 const ADMIN_NAV_GROUPS: NavGroup[] = [
@@ -132,8 +131,6 @@ export function AdminShell({
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle lg:flex-row">
       <a href="#main-content" className="skip-link">Skip to main content</a>
-
-      <CommandPalette groups={ADMIN_NAV_GROUPS} />
 
       <Dialog open={mobileOpen} onClose={() => setMobileOpen(false)} title="Admin navigation" side="left" hideTitle>
         <NavList groups={ADMIN_NAV_GROUPS} ariaLabel="Platform admin navigation (mobile)" onNavigate={() => setMobileOpen(false)} />

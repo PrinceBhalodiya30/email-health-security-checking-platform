@@ -21,7 +21,6 @@ import { formatBadgeCount } from '@/features/live/polling';
 import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
 import { canSeeNavItem, type NavAccess } from '@/features/workspaces/nav-access';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
-import { CommandPalette } from './command-palette';
 import { NavList, type NavEntry, type NavGroup } from './nav-list';
 
 interface GroupDef {
@@ -126,7 +125,6 @@ export function DashboardSidebar({ mobileActions }: Readonly<{ mobileActions?: R
 
   return (
     <>
-      <CommandPalette groups={groups} />
       {/* Single mobile/tablet header: menu, brand and (when provided) workspace + account controls. */}
       <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-outline-subtle bg-surface px-3 lg:hidden">
         <button

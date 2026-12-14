@@ -81,9 +81,6 @@ export function UserMenu({ showAdminLink = false }: Readonly<{ showAdminLink?: b
               <span>Theme</span>
               <ThemeSelector />
             </div>
-            <p className="px-2 py-1 text-caption text-on-surface-muted">
-              Quick search: <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd>
-            </p>
           </div>
           <button
             type="button"
