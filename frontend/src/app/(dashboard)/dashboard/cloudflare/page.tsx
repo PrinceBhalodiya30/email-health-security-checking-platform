@@ -63,7 +63,7 @@ function CloudflarePageContent() {
 
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4" data-testid="cloudflare-page">
+    <div className="space-y-6" data-testid="cloudflare-page">
       <PageHeader
         title="Cloudflare"
         description="Connect Cloudflare once, then apply SPF and DMARC fixes in one click."

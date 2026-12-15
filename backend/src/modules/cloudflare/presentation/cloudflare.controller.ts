@@ -88,6 +88,16 @@ export class OAuthCallbackQuery {
   @IsString()
   @MaxLength(200)
   error?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  error_description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  error_uri?: string;
 }
 
 export class SelectZoneDto {
