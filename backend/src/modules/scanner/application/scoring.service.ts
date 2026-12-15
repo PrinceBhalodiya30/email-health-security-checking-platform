@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common/decorators/core/injectable.decorator'
 import {
   CheckerResult,
   CheckScoreEntry,
+  INFORMATIONAL_CHECK_TYPES,
   LogicalCheckStatus,
   mapLogicalStatusToDb,
   NormalizedScoreReport,
@@ -149,6 +150,14 @@ export const CHECK_WEIGHT_TABLE: Record<ScannerCheckType, CheckWeightConfig> = {
     warnRatio: 0.6,
     countsTowardDelivery: false,
     countsTowardSecurity: true,
+  },
+  // Informational only (always INFO, so it never reaches the scoring paths).
+  BIMI: {
+    category: 'DELIVERY',
+    maxScore: 0,
+    warnRatio: 0,
+    countsTowardDelivery: false,
+    countsTowardSecurity: false,
   },
 };
 
@@ -638,9 +647,14 @@ export class ScoringService {
       scoreTotal,
     );
 
+    // Informational checks (BIMI) are shown but never counted, so coverage and
+    // "X of N checks" are identical to what they were before they existed.
+    const countedResultsLength = results.filter(
+      (r) => !INFORMATIONAL_CHECK_TYPES.has(r.checkType),
+    ).length;
     const assessmentCoveragePercent =
-      results.length > 0
-        ? Math.round((assessedCount / results.length) * 100)
+      countedResultsLength > 0
+        ? Math.round((assessedCount / countedResultsLength) * 100)
         : 0;
 
     return {
@@ -652,7 +666,7 @@ export class ScoringService {
       grade,
       finalScanStatus,
       assessedCount,
-      totalChecksCount: results.length,
+      totalChecksCount: countedResultsLength,
       assessmentCoveragePercent,
       notAssessedCount,
       errorCount,

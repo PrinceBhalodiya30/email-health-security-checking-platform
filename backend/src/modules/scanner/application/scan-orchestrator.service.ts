@@ -11,6 +11,7 @@ import { DomainChecker, SCANNER_CHECKERS } from '../domain/checker.interface';
 import {
   CheckerContext,
   CheckerResult,
+  INFORMATIONAL_CHECK_TYPES,
   NormalizedScoreReport,
 } from '../domain/scanner.types';
 import {
@@ -289,6 +290,30 @@ export class ScanOrchestratorService {
       this.logger.warn(
         `Checker ${checker.checkType} failed for domain=${context.domain}: ${reason}`,
       );
+      if (INFORMATIONAL_CHECK_TYPES.has(checker.checkType)) {
+        // Informational checks must never turn a scan PARTIAL or FAILED: degrade to INFO.
+        return {
+          checkType: checker.checkType,
+          category: 'DELIVERY',
+          logicalStatus: 'INFO',
+          severity: 'LOW',
+          observedValue: null,
+          expectedCondition: 'Informational check',
+          evidence: {
+            informational: true,
+            readiness: 'not_assessed',
+            subChecks: [],
+            limitations: ['This informational check could not be completed.'],
+          },
+          source: 'scanner-orchestrator',
+          observedAt: new Date(),
+          explanation: `${checker.checkType} could not be assessed this time. This is informational and does not affect your score.`,
+          recommendationCode: null,
+          errorReason: null,
+          checkerVersion: DOMAIN_CHECKER_VERSION,
+          dnsRecords: [],
+        };
+      }
       return {
         checkType: checker.checkType,
         category:

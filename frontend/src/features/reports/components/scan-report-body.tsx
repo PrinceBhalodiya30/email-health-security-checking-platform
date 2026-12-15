@@ -31,7 +31,8 @@ HelpCircle,
 Printer
 } from 'lucide-react';
 import Link from 'next/link';
-import { ReactNode,useEffect,useState } from 'react';
+import { ReactNode,useEffect,useMemo,useState } from 'react';
+import { BimiReadinessCard } from './report/bimi-readiness-card';
 import { DiagnosticChecksSection } from './report/diagnostic-checks';
 import { DomainBasicsAndContextStrip } from './report/domain-context-panels';
 import { CustomDkimSelectorBox,DetectedPlatformsSection,SenderRulesSection,scoreBarColor } from './report/platform-sections';
@@ -144,7 +145,7 @@ export function extractSavedRecheckState(
 }
 
 export function ScanReportBody({
-  report,
+  report: fullReport,
   enteredDomain,
   scanToken,
   actions,
@@ -160,6 +161,12 @@ export function ScanReportBody({
   /** Shared-link view: no re-checks or selector tests (they need an owner session). */
   readOnly?: boolean;
 }>) {
+  // BIMI is informational: keep it out of every scored/counted view and render it in its own card.
+  const bimiCheck = fullReport.checks.find((c) => c.checkType === 'BIMI');
+  const report = useMemo(
+    () => ({ ...fullReport, checks: fullReport.checks.filter((c) => c.checkType !== 'BIMI') }),
+    [fullReport],
+  );
   const {
     mainRecommendations,
     optionalExtraRecommendations,
@@ -640,6 +647,8 @@ export function ScanReportBody({
         expandedChecks={expandedChecks}
         onToggleCheck={toggleCheck}
       />
+
+      <BimiReadinessCard check={bimiCheck} />
 
       {report.status !== 'FAILED' && !readOnly && (
         <CustomDkimSelectorBox

@@ -10,6 +10,7 @@ import { DomainChecker, SCANNER_CHECKERS } from './domain/checker.interface';
 import { DNSSEC_PROVIDER } from './domain/dnssec-provider.interface';
 import { RDAP_PROVIDER } from './domain/rdap-provider.interface';
 import { SCANNER_REPOSITORY } from './domain/scanner-repository.port';
+import { BimiChecker } from './infrastructure/checkers/bimi.checker';
 import { BlocklistsChecker } from './infrastructure/checkers/blocklists.checker';
 import { CaaChecker } from './infrastructure/checkers/caa.checker';
 import { DanglingDnsChecker } from './infrastructure/checkers/dangling-dns.checker';
@@ -42,6 +43,7 @@ const CHECKER_CLASSES = [
   LookalikeDomainsChecker,
   DanglingDnsChecker,
   DomainExpiryChecker,
+  BimiChecker,
 ];
 
 @Module({

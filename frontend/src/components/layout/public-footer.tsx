@@ -62,6 +62,14 @@ export function PublicFooter() {
               </li>
               <li>
                 <Link
+                  href="/tools/email-header-analyzer"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Email header analyser
+                </Link>
+              </li>
+              <li>
+                <Link
                   href="/#faq"
                   className="text-on-surface-subtle hover:text-primary hover:underline"
                 >

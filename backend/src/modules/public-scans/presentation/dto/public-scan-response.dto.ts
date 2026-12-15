@@ -1,3 +1,7 @@
+import {
+  INFORMATIONAL_CHECK_TYPES,
+  ScannerCheckType,
+} from '../../../scanner/domain/scanner.types';
 import { Expose, plainToInstance, Type } from 'class-transformer';
 import {
   DetectedPlatformAssessment,
@@ -154,8 +158,13 @@ export class PublicScanStatusResponseDto implements PublicScanStatusView {
 
   static fromDomain(
     scan: PublicScanRecord,
-    completedChecks: string[] = [],
+    allCompletedChecks: string[] = [],
   ): PublicScanStatusResponseDto {
+    // Informational checks (BIMI) are not part of the 13 scored checks, so keep
+    // them out of the progress count to avoid "14 of 13".
+    const completedChecks = allCompletedChecks.filter(
+      (c) => !INFORMATIONAL_CHECK_TYPES.has(c as ScannerCheckType),
+    );
     return plainToInstance(
       PublicScanStatusResponseDto,
       {

@@ -11,7 +11,15 @@ export type ScannerCheckType =
   | 'LOOKALIKE_DOMAINS'
   | 'FORGOTTEN_SERVICES'
   | 'DOMAIN_EXPIRY'
-  | 'TLS_CERTIFICATE';
+  | 'TLS_CERTIFICATE'
+  | 'BIMI';
+
+/**
+ * Checks that are shown in reports but never scored, counted in coverage, or
+ * turned into findings, fix steps or monitoring alerts.
+ */
+export const INFORMATIONAL_CHECK_TYPES: ReadonlySet<ScannerCheckType> =
+  new Set<ScannerCheckType>(['BIMI']);
 
 export type ScannerCheckCategory = 'DELIVERY' | 'SECURITY';
 

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  BadgeCheck,
   Bell,
   Cloud,
   Globe,
@@ -37,6 +38,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
       { href: '/dashboard/domains', label: 'Domains', icon: Globe, access: 'any' },
       { href: '/dashboard/scans', label: 'Scans', icon: History, access: 'any' },
       { href: '/dashboard/notifications', label: 'Alerts', icon: Bell, access: 'any' },
+      { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any' },
     ],
   },
   {

@@ -28,6 +28,7 @@ import { ClientReportsModule } from '../modules/client-reports/client-reports.mo
 import { HostedDnsModule } from '../modules/hosted-dns/hosted-dns.module';
 import { CloudflareModule } from '../modules/cloudflare/cloudflare.module';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
+import { TrustBadgeModule } from '../modules/trust-badge/trust-badge.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
     PublicScansModule,
     DmarcModule,
     WorkspacesModule,
+    TrustBadgeModule,
     ClientReportsModule,
     HostedDnsModule,
     CloudflareModule,

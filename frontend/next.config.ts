@@ -23,7 +23,7 @@ export function buildSecurityHeaders(
     "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
     "frame-src https://challenges.cloudflare.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    `img-src 'self' data: ${apiOrigin}`,
     "font-src 'self' data:",
     `connect-src 'self' ${apiOrigin} https://challenges.cloudflare.com`,
     "frame-ancestors 'none'",

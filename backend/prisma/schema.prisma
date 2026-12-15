@@ -134,6 +134,8 @@ model domains {
   verification_failure_count                                    Int                         @default(0)
   verification_grace_until                                      DateTime?                   @db.Timestamptz(6)
   last_verification_checked_at                                  DateTime?                   @db.Timestamptz(6)
+  badge_enabled                                                 Boolean                     @default(false)
+  badge_public_id                                               String?                     @unique
   alerts                                                        alerts[]
   domain_verifications                                          domain_verifications[]
   scans_domains_last_scan_idToscans                             scans?                      @relation("domains_last_scan_idToscans", fields: [last_scan_id], references: [id], onUpdate: NoAction)
@@ -1411,6 +1413,7 @@ enum check_type {
   DOMAIN_EXPIRY
   TLS_CERTIFICATE
   FORGOTTEN_SERVICES
+  BIMI
 }
 
 enum fix_timing {
