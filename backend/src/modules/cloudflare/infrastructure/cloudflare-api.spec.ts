@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
+/* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import { CloudflareApiError, FetchCloudflareApi } from './cloudflare-api';
 
 const BASE = 'https://api.cloudflare.test/client/v4';
@@ -97,6 +97,56 @@ describe('FetchCloudflareApi', () => {
     expect(url).toBe(`${BASE}/zones/${ZONE}/dns_records/${REC}`);
     expect(init.method).toBe('PATCH');
     expect(JSON.parse(init.body)).toEqual({ content: 'v=spf1 -all' });
+  });
+
+  it('forces DNS-only (proxied:false) on CNAME and TXT updates, and sends nothing extra for MX', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(ok({ id: REC })));
+    const api = new FetchCloudflareApi(BASE);
+    await api.updateRecordContent(TOKEN, ZONE, REC, 'a.example', 'CNAME');
+    await api.updateRecordContent(TOKEN, ZONE, REC, 'v=DKIM1; p=x', 'TXT');
+    await api.updateRecordContent(TOKEN, ZONE, REC, 'mx.example', 'MX');
+    const bodies = fetchMock.mock.calls.map((c) =>
+      JSON.parse((c as [string, any])[1].body),
+    );
+    expect(bodies[0]).toEqual({ content: 'a.example', proxied: false });
+    expect(bodies[1]).toEqual({ content: 'v=DKIM1; p=x', proxied: false });
+    expect(bodies[2]).toEqual({ content: 'mx.example' });
+  });
+
+  it('creates every record type DNS-only and sends the MX priority', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(ok({ id: REC })));
+    const api = new FetchCloudflareApi(BASE);
+    for (const rec of [
+      { type: 'TXT', name: 'a.example', content: 'x' },
+      { type: 'CNAME', name: 'b.a.example', content: 'x.example' },
+      { type: 'MX', name: 'a.example', content: 'mx.example', priority: 10 },
+    ]) {
+      await api.createRecord(TOKEN, ZONE, rec);
+    }
+    const bodies = fetchMock.mock.calls.map((c) =>
+      JSON.parse((c as [string, any])[1].body),
+    );
+    expect(bodies.every((b) => b.proxied === false && b.ttl === 1)).toBe(true);
+    expect(bodies[2].priority).toBe(10);
+    expect(bodies[0].priority).toBeUndefined();
+  });
+
+  it('deletes exactly one record by validated id, never retried', async () => {
+    fetchMock.mockResolvedValue(ok({ id: REC }));
+    await new FetchCloudflareApi(BASE).deleteRecord(TOKEN, ZONE, REC);
+    const [url, init] = fetchMock.mock.calls[0] as [string, any];
+    expect(url).toBe(`${BASE}/zones/${ZONE}/dns_records/${REC}`);
+    expect(init.method).toBe('DELETE');
+    fetchMock.mockClear();
+    await expect(
+      new FetchCloudflareApi(BASE).deleteRecord(TOKEN, ZONE, '../../zones'),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValue(fail(503));
+    await expect(
+      new FetchCloudflareApi(BASE).deleteRecord(TOKEN, ZONE, REC),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('returns the id of a created record', async () => {

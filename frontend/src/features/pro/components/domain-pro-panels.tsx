@@ -19,10 +19,8 @@ import {
   saveHostedDmarc,
   saveHostedSpf,
 } from '@/features/pro/api/pro.api';
-import {
-  FixProposalsCard,
-  RequestHelpCard,
-} from '@/features/pro/components/fix-proposals';
+import { DnsFixPanel } from '@/features/pro/components/dns-fix-panel';
+import { FixProposalsCard } from '@/features/pro/components/fix-proposals';
 import type { HostedRecord } from '@/features/pro/api/pro.api';
 
 const errText = (e: unknown, fallback: string) =>
@@ -265,22 +263,25 @@ export function AgencyToolsSection({
       <ReportLinksCard domainId={domainId} canEdit={canEdit} />
       <HostedDnsCard domainId={domainId} canEdit={canEdit} />
       {activeWorkspace && (
+        <DnsFixPanel
+          workspaceId={activeWorkspace.id}
+          domainId={domainId}
+          canManage={canManageWorkspace}
+          canRequest={canEdit}
+        />
+      )}
+      {activeWorkspace && (
         <CloudflareCard
           workspaceId={activeWorkspace.id}
           domainId={domainId}
           canManage={canManageWorkspace}
         />
       )}
-      {activeWorkspace && canEdit && (
-        <RequestHelpCard
-          workspaceId={activeWorkspace.id}
-          domainId={domainId}
-        />
-      )}
       {activeWorkspace && (
         <FixProposalsCard
           workspaceId={activeWorkspace.id}
           canDecide={canManageWorkspace}
+          hideProposed
         />
       )}
     </section>
@@ -314,12 +315,17 @@ export function WizardCloudflareSection({
         Your domain uses Cloudflare? Connect it to apply a fix without editing
         DNS by hand. You always see the exact change first.
       </p>
+      <DnsFixPanel
+        workspaceId={activeWorkspace.id}
+        domainId={match.id}
+        canManage={canManageWorkspace}
+        canRequest={canManageWorkspace}
+      />
       <CloudflareCard
         workspaceId={activeWorkspace.id}
         domainId={match.id}
         canManage={canManageWorkspace}
       />
-      <RequestHelpCard workspaceId={activeWorkspace.id} domainId={match.id} />
     </section>
   );
 }

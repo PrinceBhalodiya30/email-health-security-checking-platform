@@ -17,7 +17,11 @@ export class PostmarkEmailAdapter implements EmailProvider {
       .get<string>('POSTMARK_SERVER_TOKEN', '')
       .trim();
     if (!serverToken) {
-      return { providerMessageId: 'postmark-not-configured', accepted: false, status: 'NOT_CONFIGURED' };
+      return {
+        providerMessageId: 'postmark-not-configured',
+        accepted: false,
+        status: 'NOT_CONFIGURED',
+      };
     }
 
     const from = this.configService
@@ -53,7 +57,11 @@ export class PostmarkEmailAdapter implements EmailProvider {
         this.logger.error(
           `Postmark delivery failed (recipientDomain=${input.to.split('@')[1] ?? 'unknown'}, correlationId=${input.correlationId ?? 'none'}, error=${payload.ErrorCode ?? 'HTTP'}): ${payload.Message ?? 'Unknown error'}`,
         );
-        return { providerMessageId: 'postmark-failed', accepted: false, status: 'FAILED' };
+        return {
+          providerMessageId: 'postmark-failed',
+          accepted: false,
+          status: 'FAILED',
+        };
       }
       this.logger.log(
         `Email dispatched via Postmark (recipientDomain=${input.to.split('@')[1] ?? 'unknown'}, correlationId=${input.correlationId ?? 'none'}, messageId=${payload.MessageID ?? 'unknown'})`,
@@ -68,7 +76,11 @@ export class PostmarkEmailAdapter implements EmailProvider {
       this.logger.error(
         `Postmark delivery failed (recipientDomain=${input.to.split('@')[1] ?? 'unknown'}, correlationId=${input.correlationId ?? 'none'}): ${reason}`,
       );
-      return { providerMessageId: 'postmark-failed', accepted: false, status: 'FAILED' };
+      return {
+        providerMessageId: 'postmark-failed',
+        accepted: false,
+        status: 'FAILED',
+      };
     } finally {
       clearTimeout(timer);
     }

@@ -4,10 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
 import {
+  ACTION_LABEL,
   decideFixProposal,
   fetchFixProposals,
   requestDnsHelp,
+  type DnsChange,
   type FixProposal,
 } from '@/features/pro/api/pro.api';
 
@@ -24,21 +27,152 @@ const STATUS_TEXT: Record<FixProposal['status'], string> = {
   CLOSED: 'Closed',
 };
 
+/** Exact before/after of each record a change touches. */
 export function ChangeList({
   changes,
-}: Readonly<{ changes: NonNullable<FixProposal['changes']> }>) {
+}: Readonly<{ changes: readonly DnsChange[] }>) {
   return (
     <>
-      {changes.map((c) => (
-        <div key={`${c.type}-${c.name}`} className="mt-2 font-mono text-caption">
+      {changes.map((c, i) => (
+        <div
+          key={`${c.op}-${c.type}-${c.name}-${i}`}
+          className="mt-2 break-all font-mono text-caption"
+          data-testid="change-diff"
+        >
           <p>
             {c.op.toUpperCase()} {c.type} {c.name}
+            {c.priority !== undefined ? ` (priority ${c.priority})` : ''}
           </p>
           {c.before && <p className="text-error">− {c.before}</p>}
-          <p className="text-success">+ {c.after}</p>
+          {c.after && <p className="text-success">+ {c.after}</p>}
+          {c.reason && (
+            <p className="font-sans text-on-surface-muted">{c.reason}</p>
+          )}
         </div>
       ))}
     </>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+/** "expires in 3 days" / "expires today" / "expired", plus the date itself. */
+export function expiryText(expiresAt: string, now = Date.now()): string {
+  const when = new Date(expiresAt);
+  const days = Math.ceil((when.getTime() - now) / DAY_MS);
+  const rel =
+    when.getTime() <= now
+      ? 'expired'
+      : days <= 1
+        ? 'expires today'
+        : `expires in ${days} days`;
+  return `${rel} (${when.toLocaleString()})`;
+}
+
+/**
+ * Prominent notice for fixes our team proposed that wait for an owner/admin.
+ * Nothing changes until they approve; each proposal shows its exact diff and
+ * its deadline.
+ */
+export function PendingFixesBanner({
+  workspaceId,
+  canDecide,
+  domainId,
+}: Readonly<{
+  workspaceId: string;
+  canDecide: boolean;
+  /** Only show proposals for this domain. */
+  domainId?: string;
+}>) {
+  const qc = useQueryClient();
+  const key = ['fix-proposals', workspaceId];
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () => fetchFixProposals(workspaceId),
+  });
+  const decide = useMutation({
+    mutationFn: (v: { id: string; decision: 'approve' | 'reject' }) =>
+      decideFixProposal(workspaceId, v.id, v.decision),
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: key }),
+        qc.invalidateQueries({ queryKey: ['cloudflare-history'] }),
+        qc.invalidateQueries({ queryKey: ['domains'] }),
+      ]);
+    },
+  });
+  const waiting = (list.data ?? []).filter(
+    (p) =>
+      p.status === 'PROPOSED' &&
+      (!domainId || p.domainId === domainId) &&
+      (!p.expiresAt || new Date(p.expiresAt).getTime() > Date.now()),
+  );
+  if (waiting.length === 0) return null;
+  return (
+    <div data-testid="pending-fixes-banner">
+    <Alert
+      variant="warning"
+      title={
+        waiting.length === 1
+          ? 'A DNS fix is waiting for approval'
+          : `${waiting.length} DNS fixes are waiting for approval`
+      }
+    >
+      <p className="text-body-sm">
+        Our team proposed {waiting.length === 1 ? 'a change' : 'changes'} to your
+        DNS. Nothing is changed until a workspace owner or admin approves.
+      </p>
+      <ul className="mt-2 space-y-3">
+        {waiting.map((p) => (
+          <li
+            key={p.id}
+            className="rounded border border-outline-subtle bg-surface p-3 text-body-sm"
+            data-testid="pending-fix"
+          >
+            <p className="font-semibold">
+              {p.domain}
+              {p.action ? ` — ${ACTION_LABEL[p.action]}` : ''}
+            </p>
+            {p.expiresAt && (
+              <p className="text-caption text-on-surface-muted">
+                This proposal {expiryText(p.expiresAt)}.
+              </p>
+            )}
+            <p className="mt-2">Only these records will change:</p>
+            {p.changes && <ChangeList changes={p.changes} />}
+            {canDecide ? (
+              <div className="mt-3 flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={decide.isPending}
+                  onClick={() => decide.mutate({ id: p.id, decision: 'approve' })}
+                >
+                  Approve and apply
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={decide.isPending}
+                  onClick={() => decide.mutate({ id: p.id, decision: 'reject' })}
+                >
+                  Reject
+                </Button>
+              </div>
+            ) : (
+              <p className="mt-2 text-caption text-on-surface-muted">
+                Ask a workspace owner or admin to review and approve this.
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+      {decide.error && (
+        <p role="alert" className="mt-2 text-body-sm text-error">
+          {errText(decide.error, 'Could not complete that.')}
+        </p>
+      )}
+    </Alert>
+    </div>
   );
 }
 
@@ -101,7 +235,13 @@ export function RequestHelpCard({
 export function FixProposalsCard({
   workspaceId,
   canDecide,
-}: Readonly<{ workspaceId: string; canDecide: boolean }>) {
+  hideProposed = false,
+}: Readonly<{
+  workspaceId: string;
+  canDecide: boolean;
+  /** Proposals waiting for approval are already shown by a PendingFixesBanner. */
+  hideProposed?: boolean;
+}>) {
   const qc = useQueryClient();
   const key = ['fix-proposals', workspaceId];
   const list = useQuery({
@@ -113,9 +253,11 @@ export function FixProposalsCard({
       decideFixProposal(workspaceId, v.id, v.decision),
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
-  const items = list.data ?? [];
+  const items = (list.data ?? []).filter(
+    (p) => !hideProposed || p.status !== 'PROPOSED',
+  );
   return (
-    <Card data-testid="fix-proposals-card">
+    <Card data-testid="fix-proposals-card" id="fix-proposals">
       <h2 className="text-h3 font-semibold">Help requests and proposed fixes</h2>
       {list.isLoading && (
         <p className="mt-2 text-body-sm text-on-surface-muted">Loading…</p>
@@ -140,7 +282,7 @@ export function FixProposalsCard({
                 <ChangeList changes={p.changes} />
                 {p.expiresAt && (
                   <p className="mt-2 text-caption text-on-surface-muted">
-                    Valid until {new Date(p.expiresAt).toLocaleDateString()}.
+                    This proposal {expiryText(p.expiresAt)}.
                   </p>
                 )}
                 {canDecide ? (

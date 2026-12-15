@@ -10,7 +10,18 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, Length, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Length,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { FixParamsDto, toFixRequest } from './fix-params.dto';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
   AuthGuard,
@@ -35,7 +46,7 @@ export class RequestHelpDto {
   note?: string;
 }
 
-export class ProposeFixDto {
+export class ProposeFixDto extends FixParamsDto {
   @IsIn([...CLOUDFLARE_ACTIONS])
   action!: CloudflareAction;
 
@@ -58,6 +69,24 @@ export class AdminListQuery {
   @IsOptional()
   @IsIn(STATUSES)
   status?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  pageSize?: number;
 }
 
 @ApiTags('dns-fixes')
@@ -120,7 +149,19 @@ export class DnsFixAdminController {
   @Get()
   @ApiOperation({ summary: 'Help requests across all workspaces (staff)' })
   list(@Query() q: AdminListQuery) {
-    return this.svc.adminList(q.status);
+    return this.svc.adminList(q);
+  }
+
+  @Post(':id/preview')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Preview the exact DNS change a proposal would make (read-only)',
+  })
+  preview(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ProposeFixDto,
+  ) {
+    return this.svc.adminPreview(id, toFixRequest(dto));
   }
 
   @Post(':id/propose')
@@ -133,7 +174,7 @@ export class DnsFixAdminController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: ProposeFixDto,
   ) {
-    return this.svc.adminPropose(ctx.userId, id, dto);
+    return this.svc.adminPropose(ctx.userId, id, toFixRequest(dto));
   }
 
   @Post(':id/close')

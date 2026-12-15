@@ -97,6 +97,12 @@ export interface RecoverStuckDmarcImportsPayload extends BaseJobPayload {
   maxAgeHours: number;
 }
 
+export interface CloudflareVerifyChangePayload extends BaseJobPayload {
+  changeId: string;
+  workspaceId: string;
+  domainId: string;
+}
+
 export interface RetentionPurgePayload extends BaseJobPayload {
   batchSize: number;
 }

@@ -263,6 +263,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     });
     const result = await processor.process(summaryJob);
     expect(result).toEqual({ outcome: 'weekly_summary_complete', sent: 0 });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
     expect(prisma.notification_logs.create).not.toHaveBeenCalled();
     expect(sendEmail).not.toHaveBeenCalled();
   });

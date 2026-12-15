@@ -94,7 +94,7 @@ describe('eraseUserAccount', () => {
         google_sub: null,
         marketing_opt_in: false,
         active_workspace_id: null,
-      }),
+      }) as Record<string, unknown>,
     });
     expect(tx.notification_preferences.deleteMany).toHaveBeenCalledWith({
       where: { user_id: 'u1' },
@@ -105,7 +105,9 @@ describe('eraseUserAccount', () => {
     expect(tx.sessions.updateMany).toHaveBeenCalled();
     expect(tx.notification_logs.updateMany).toHaveBeenCalledWith({
       where: { user_id: 'u1' },
-      data: expect.objectContaining({ email: 'deleted+u1@deleted.invalid' }),
+      data: expect.objectContaining({
+        email: 'deleted+u1@deleted.invalid',
+      }) as Record<string, unknown>,
     });
     expect(tx.test_emails.updateMany).toHaveBeenCalledWith({
       where: { user_id: 'u1' },
@@ -120,7 +122,7 @@ describe('eraseUserAccount', () => {
         data: expect.objectContaining({
           active: false,
           suspended_reason: 'ACCOUNT_DELETED',
-        }),
+        }) as Record<string, unknown>,
       }),
     );
     expect(tx.workspaces.updateMany).toHaveBeenCalled();
@@ -194,7 +196,7 @@ describe('eraseUserAccount', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           OR: [{ workspace_id: null }, { workspace_id: { in: ['ws-solo'] } }],
-        }),
+        }) as Record<string, unknown>,
       }),
     );
   });

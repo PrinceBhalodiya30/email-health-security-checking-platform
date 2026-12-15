@@ -123,48 +123,106 @@ export const disableHosted = (domainId: string, kind: 'DMARC' | 'SPF') =>
     { method: 'DELETE' },
   );
 
+export interface CloudflareConnection {
+  id: string;
+  label: string;
+  authType: 'API_TOKEN' | 'OAUTH';
+  tokenLast4: string | null;
+  lastVerifiedAt: string | null;
+  tokenExpiresAt: string | null;
+  zoneCount: number | null;
+}
+
 export interface CloudflareStatus {
   configured: boolean;
+  /** Sign in with Cloudflare is set up on the server. */
+  oauthAvailable: boolean;
   connected: boolean;
   tokenLast4: string | null;
   lastVerifiedAt: string | null;
+  connections: CloudflareConnection[];
 }
 
 export type CloudflareAction =
   | 'SPF_ADD_SERVICE'
   | 'SPF_USE_HOSTED'
-  | 'DMARC_USE_HOSTED';
+  | 'DMARC_USE_HOSTED'
+  | 'DMARC_SET_POLICY'
+  | 'DKIM_ADD_RECORD'
+  | 'CUSTOM_DNS_RECORD';
+
+export const ACTION_LABEL: Record<CloudflareAction, string> = {
+  SPF_USE_HOSTED: 'Use hosted SPF',
+  DMARC_USE_HOSTED: 'Use hosted DMARC',
+  SPF_ADD_SERVICE: 'Add sending service to SPF',
+  DMARC_SET_POLICY: 'Set DMARC policy',
+  DKIM_ADD_RECORD: 'Add DKIM record',
+  CUSTOM_DNS_RECORD: 'Custom TXT/CNAME/MX record',
+};
+
+/** Input for the actions that need more than a service name. */
+export interface FixParams {
+  policy?: 'none' | 'quarantine' | 'reject';
+  rua?: string;
+  selector?: string;
+  recordType?: 'TXT' | 'CNAME' | 'MX';
+  name?: string;
+  value?: string;
+  priority?: number;
+}
+
+export interface DnsChange {
+  op: 'noop' | 'create' | 'update' | 'delete';
+  type: string;
+  name: string;
+  before?: string;
+  after?: string;
+  priority?: number;
+  reason?: string;
+}
 
 export interface CloudflarePlan {
   zone: string;
   blocked: string | null;
-  changes: Array<{
-    op: 'noop' | 'create' | 'update';
-    type: string;
-    name: string;
-    before?: string;
-    after: string;
-    reason?: string;
-  }>;
+  params?: FixParams | null;
+  changes: DnsChange[];
 }
 
 export const fetchCloudflareStatus = (workspaceId: string) =>
   apiRequest<CloudflareStatus>(`/workspaces/${workspaceId}/cloudflare`);
 
-export const connectCloudflare = (workspaceId: string, token: string) =>
+export const connectCloudflare = (
+  workspaceId: string,
+  token: string,
+  label?: string,
+) =>
   apiRequest<CloudflareStatus & { accessibleZones: number }>(`/workspaces/${workspaceId}/cloudflare`, {
     method: 'PUT',
-    body: { token },
+    body: { token, label: label || undefined },
   });
 
-export const disconnectCloudflare = (workspaceId: string) =>
-  apiRequest<{ connected: false }>(`/workspaces/${workspaceId}/cloudflare`, {
-    method: 'DELETE',
-  });
+/** Returns the Cloudflare sign-in URL to send the browser to. */
+export const startCloudflareOAuth = (workspaceId: string, label?: string) =>
+  apiRequest<{ url: string; expiresInSeconds: number }>(
+    `/workspaces/${workspaceId}/cloudflare/oauth/start${
+      label ? `?label=${encodeURIComponent(label)}` : ''
+    }`,
+  );
+
+export const disconnectCloudflare = (
+  workspaceId: string,
+  connectionId?: string,
+) =>
+  apiRequest<{ connected: boolean }>(
+    `/workspaces/${workspaceId}/cloudflare${
+      connectionId ? `?connectionId=${encodeURIComponent(connectionId)}` : ''
+    }`,
+    { method: 'DELETE' },
+  );
 
 export const planCloudflareFix = (
   domainId: string,
-  body: { action: CloudflareAction; service?: string },
+  body: { action: CloudflareAction; service?: string } & FixParams,
 ) =>
   apiRequest<CloudflarePlan>(`/domains/${domainId}/cloudflare/plan`, {
     method: 'POST',
@@ -195,7 +253,7 @@ export interface CloudflareApplyResult {
 
 export const applyCloudflareFix = (
   domainId: string,
-  body: { action: CloudflareAction; service?: string },
+  body: { action: CloudflareAction; service?: string } & FixParams,
 ) =>
   apiRequest<CloudflareApplyResult>(`/domains/${domainId}/cloudflare/apply`, {
     method: 'POST',
@@ -204,15 +262,21 @@ export const applyCloudflareFix = (
 
 export interface CloudflareDomainState {
   configured: boolean;
+  oauthAvailable: boolean;
   connected: boolean;
   tokenLast4: string | null;
   lastVerifiedAt: string | null;
+  /** The connection this domain's zone is bound to (or the only one). */
+  connectionId: string | null;
+  connectionLabel: string | null;
+  connections: CloudflareConnection[];
   domainName: string;
   domainVerified: boolean;
   zone: { zoneId: string; zoneName: string; verifiedAt: string } | null;
 }
 
 export interface CloudflareZoneList {
+  connectionId: string;
   accessibleZones: number;
   selectedZoneId: string | null;
   zones: Array<{ id: string; name: string; status: string | null }>;
@@ -235,14 +299,18 @@ export interface CloudflareFixList {
 
 export interface CloudflareHistoryItem {
   id: string;
-  action: CloudflareAction;
+  action: CloudflareAction | 'DNS_ROLLBACK';
   service: string | null;
   zoneName: string;
   status: CloudflareChangeStatus;
   error: string | null;
-  changes: CloudflarePlan['changes'];
+  changes: DnsChange[];
   appliedBy: string;
   viaProposal: boolean;
+  isRollback: boolean;
+  canRollback: boolean;
+  revertedAt: string | null;
+  revertedByChangeId: string | null;
   createdAt: string;
   completedAt: string | null;
   verifiedAt: string | null;
@@ -251,17 +319,33 @@ export interface CloudflareHistoryItem {
 export const fetchCloudflareDomainState = (domainId: string) =>
   apiRequest<CloudflareDomainState>(`/domains/${domainId}/cloudflare`);
 
-export const fetchCloudflareZones = (domainId: string) =>
-  apiRequest<CloudflareZoneList>(`/domains/${domainId}/cloudflare/zones`);
+export const fetchCloudflareZones = (domainId: string, connectionId?: string) =>
+  apiRequest<CloudflareZoneList>(
+    `/domains/${domainId}/cloudflare/zones${
+      connectionId ? `?connectionId=${encodeURIComponent(connectionId)}` : ''
+    }`,
+  );
 
-export const selectCloudflareZone = (domainId: string, zoneId: string) =>
+export const selectCloudflareZone = (
+  domainId: string,
+  zoneId: string,
+  connectionId?: string,
+) =>
   apiRequest<{
     zone: { zoneId: string; zoneName: string };
+    connectionId: string;
     permissions: { dnsRead: boolean; dnsEdit: boolean | null };
   }>(`/domains/${domainId}/cloudflare/zone`, {
     method: 'PUT',
-    body: { zoneId },
+    body: { zoneId, connectionId },
   });
+
+/** Restores the records a change touched; refused if they changed since. */
+export const rollbackCloudflareChange = (domainId: string, changeId: string) =>
+  apiRequest<CloudflareApplyResult>(
+    `/domains/${domainId}/cloudflare/changes/${changeId}/rollback`,
+    { method: 'POST', body: {} },
+  );
 
 export const fetchCloudflareFixes = (domainId: string) =>
   apiRequest<CloudflareFixList>(`/domains/${domainId}/cloudflare/fixes`);
@@ -289,7 +373,8 @@ export interface FixProposal {
   requestedBy: string;
   action: CloudflareAction | null;
   service: string | null;
-  changes: CloudflarePlan['changes'] | null;
+  params?: FixParams | null;
+  changes: DnsChange[] | null;
   resultNote: string | null;
   expiresAt: string | null;
   createdAt: string;
@@ -315,16 +400,68 @@ export const decideFixProposal = (
     { method: 'POST', body: {} },
   );
 
-export const adminFetchDnsFixes = (status?: FixProposalStatus) =>
-  apiRequest<FixProposal[]>(
-    `/admin/dns-fixes${status ? `?status=${status}` : ''}`,
-  );
+export interface AdminDnsFixCheck {
+  type: 'SPF' | 'DKIM' | 'DMARC';
+  status: string | null;
+  summary: string | null;
+  records: string[];
+}
+
+export interface AdminDnsFix extends FixProposal {
+  domainVerified: boolean;
+  cloudflare: {
+    connected: boolean;
+    connectionCount: number;
+    connectionLabel: string | null;
+    zoneBound: boolean;
+    zoneName: string | null;
+  };
+  scan: {
+    score: number | null;
+    grade: string | null;
+    scannedAt: string | null;
+    checks: AdminDnsFixCheck[];
+  } | null;
+}
+
+export interface AdminDnsFixList {
+  items: AdminDnsFix[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: Partial<Record<FixProposalStatus, number>>;
+}
+
+export const adminFetchDnsFixes = (q: {
+  status?: FixProposalStatus;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}) => {
+  const params = new URLSearchParams();
+  if (q.status) params.set('status', q.status);
+  if (q.q) params.set('q', q.q);
+  if (q.page) params.set('page', String(q.page));
+  if (q.pageSize) params.set('pageSize', String(q.pageSize));
+  const qs = params.toString();
+  return apiRequest<AdminDnsFixList>(`/admin/dns-fixes${qs ? `?${qs}` : ''}`);
+};
 
 export const adminProposeDnsFix = (
   id: string,
-  body: { action: CloudflareAction; service?: string },
+  body: { action: CloudflareAction; service?: string } & FixParams,
 ) =>
   apiRequest<FixProposal>(`/admin/dns-fixes/${id}/propose`, {
+    method: 'POST',
+    body,
+  });
+
+/** Exact before/after for a would-be proposal. Read-only. */
+export const adminPreviewDnsFix = (
+  id: string,
+  body: { action: CloudflareAction; service?: string } & FixParams,
+) =>
+  apiRequest<CloudflarePlan>(`/admin/dns-fixes/${id}/preview`, {
     method: 'POST',
     body,
   });

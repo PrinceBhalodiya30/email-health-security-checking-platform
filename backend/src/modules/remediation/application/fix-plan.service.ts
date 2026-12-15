@@ -11,10 +11,7 @@ import {
 } from '../../public-scans/infrastructure/public-scan.prisma-mapper';
 import { FixWizardGeneratorService } from './fix-wizard-generator.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
-import {
-  FixPlanDomain,
-  FixPlanStepDomain,
-} from '../domain/fix-wizard.types';
+import { FixPlanDomain, FixPlanStepDomain } from '../domain/fix-wizard.types';
 import {
   detectDnsProvider,
   DNS_PROVIDER_OPTIONS,
@@ -56,11 +53,22 @@ export class FixPlanService {
     });
 
     if (existing) {
-      const { generated, provider } = this.generateForScan(scan, providerOverride);
-      return this.mapPlan(existing, scan.normalized_domain, generated.steps, provider);
+      const { generated, provider } = this.generateForScan(
+        scan,
+        providerOverride,
+      );
+      return this.mapPlan(
+        existing,
+        scan.normalized_domain,
+        generated.steps,
+        provider,
+      );
     }
 
-    const { generated, provider } = this.generateForScan(scan, providerOverride);
+    const { generated, provider } = this.generateForScan(
+      scan,
+      providerOverride,
+    );
 
     const created = await this.prisma.$transaction(async (tx) => {
       const plan = await tx.fix_plans.create({
@@ -103,7 +111,12 @@ export class FixPlanService {
       });
     });
 
-    return this.mapPlan(created, scan.normalized_domain, generated.steps, provider);
+    return this.mapPlan(
+      created,
+      scan.normalized_domain,
+      generated.steps,
+      provider,
+    );
   }
 
   async getFixPlan(scanId: string, userId: string, providerOverride?: string) {
@@ -125,8 +138,16 @@ export class FixPlanService {
     if (!plan) {
       throw new NotFoundException('Fix plan not found for this scan.');
     }
-    const { generated, provider } = this.generateForScan(scan, providerOverride);
-    return this.mapPlan(plan, scan.normalized_domain, generated.steps, provider);
+    const { generated, provider } = this.generateForScan(
+      scan,
+      providerOverride,
+    );
+    return this.mapPlan(
+      plan,
+      scan.normalized_domain,
+      generated.steps,
+      provider,
+    );
   }
 
   async updateStepProgress(

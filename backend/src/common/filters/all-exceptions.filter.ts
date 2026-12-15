@@ -121,7 +121,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       );
     }
 
-    if (exception instanceof HttpException && statusCode >= 500) {
+    if (exception instanceof HttpException && Number(statusCode) >= 500) {
       this.logger.error(
         `HTTP ${statusCode} on ${request.method} ${request.url}: ${exception.message}`,
         exception.stack,

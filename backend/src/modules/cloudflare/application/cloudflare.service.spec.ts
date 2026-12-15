@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/unbound-method, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await */
+/* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/unbound-method, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await */
 import { randomBytes } from 'node:crypto';
 import {
   BadGatewayException,
@@ -24,6 +24,7 @@ import {
   CloudflareApi,
   CloudflareApiError,
 } from '../infrastructure/cloudflare-api';
+import { CloudflareOAuthError } from '../infrastructure/cloudflare-oauth';
 import { CloudflareService, zoneCoversDomain } from './cloudflare.service';
 import {
   comparePublicDns,
@@ -87,6 +88,10 @@ interface BuildOpts {
   publicTxt?: Record<string, string[]> | 'error';
   /** pre-existing history rows */
   changes?: any[];
+  queue?: any;
+  oauth?: any;
+  redis?: any;
+  alerts?: any;
 }
 
 function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
@@ -133,16 +138,50 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
             (d) => d.id === where.id && d.workspace_id === where.workspace_id,
           ) ?? null,
       ),
+      findUnique: jest.fn(
+        async ({ where }: any) =>
+          [D1, DUNV, D2].find((d) => d.id === where.id) ?? null,
+      ),
     },
     cloudflare_connections: {
       findUnique: jest.fn(async () => conn),
-      upsert: jest.fn(async ({ create, update }: any) => {
-        conn = conn ? { ...conn, ...update } : { id: 'conn-1', ...create };
+      findMany: jest.fn(async () =>
+        conn && conn.status === 'ACTIVE' && !conn.revoked_at
+          ? [{ ...conn, _count: { zones: zoneBinding ? 1 : 0 } }]
+          : [],
+      ),
+      findFirst: jest.fn(async ({ where }: any) =>
+        conn &&
+        conn.status === 'ACTIVE' &&
+        !conn.revoked_at &&
+        String(conn.label).toLowerCase() ===
+          String(where.label.equals).toLowerCase()
+          ? conn
+          : null,
+      ),
+      create: jest.fn(async ({ data }: any) => {
+        conn = {
+          id: 'conn-1',
+          label: 'Cloudflare',
+          auth_type: 'API_TOKEN',
+          ...data,
+        };
         return conn;
       }),
       update: jest.fn(async ({ data }: any) => {
         conn = { ...conn, ...data };
         return conn;
+      }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        if (
+          conn &&
+          conn.id === where.id &&
+          conn.refresh_ciphertext === where.refresh_ciphertext
+        ) {
+          conn = { ...conn, ...data };
+          return { count: 1 };
+        }
+        return { count: 0 };
       }),
     },
     cloudflare_domain_zones: {
@@ -176,11 +215,7 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
       }),
       updateMany: jest.fn(async ({ where, data }: any) => {
         for (const c of changes) {
-          if (
-            c.domain_id === where.domain_id &&
-            c.status === where.status &&
-            c.created_at < where.created_at.lt
-          ) {
+          if (where.id?.in?.includes(c.id) && c.status === where.status) {
             Object.assign(c, data);
           }
         }
@@ -190,8 +225,27 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
         Object.assign(row, data);
         return row;
       }),
-      findMany: jest.fn(async () =>
-        changes.map((c) => ({ ...c, applied_by: { email: 'o@x.test' } })),
+      findMany: jest.fn(async ({ where }: any) =>
+        where?.status === 'PENDING'
+          ? changes
+              .filter(
+                (c) =>
+                  c.domain_id === where.domain_id &&
+                  c.status === 'PENDING' &&
+                  c.created_at < where.created_at.lt,
+              )
+              .map((c) => ({ id: c.id }))
+          : changes.map((c) => ({ ...c, applied_by: { email: 'o@x.test' } })),
+      ),
+      findFirst: jest.fn(
+        async ({ where }: any) =>
+          changes.find(
+            (c) => c.id === where.id && c.domain_id === where.domain_id,
+          ) ?? null,
+      ),
+      findUnique: jest.fn(
+        async ({ where }: any) =>
+          changes.find((c) => c.id === where.id) ?? null,
       ),
     },
     scan_checks: { findMany: jest.fn(async () => []) },
@@ -239,6 +293,7 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
   const calls = {
     created: [] as any[],
     patched: [] as any[],
+    deleted: [] as string[],
     zonesQueried: [] as string[],
   };
   const zones = opts.zones ?? [{ id: 'zone1', name: 'shop.example' }];
@@ -303,6 +358,13 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
       if (r && !opts.dropWrites) r.content = content;
       afterWrite();
     }),
+    deleteRecord: jest.fn(async (_t, _z, id) => {
+      writeGuard();
+      calls.deleted.push(id);
+      const i = records.findIndex((x) => x.id === id);
+      if (i >= 0 && !opts.dropWrites) records.splice(i, 1);
+      afterWrite();
+    }),
   };
   const rateLimit = opts.rateLimitDenies
     ? ({
@@ -322,6 +384,10 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
       api,
       resolver,
       rateLimit,
+      opts.oauth,
+      opts.redis,
+      opts.alerts,
+      opts.queue,
     ),
     calls,
     audits,
@@ -1195,6 +1261,580 @@ describe('Cloudflare integration (4.12)', () => {
           [rec('n', 'v=spf1 ~all'), rec('m', 'v=spf1 ~all')],
         ).verified,
       ).toBe(false);
+    });
+  });
+});
+
+describe('Cloudflare upgrade: new actions, rollback, OAuth, background verification', () => {
+  const POLICY = {
+    action: 'DMARC_SET_POLICY',
+    params: { policy: 'quarantine', rua: 'dmarc@shop.example' },
+  } as const;
+
+  describe('expanded fix actions', () => {
+    it('DMARC_SET_POLICY creates a policy record when none exists and audits it', async () => {
+      const t = await bound(build([]));
+      const res = await t.service.apply('owner', 'd1', POLICY as any);
+      expect(res.status).toBe('VERIFIED');
+      expect(t.calls.created).toHaveLength(1);
+      expect(t.calls.created[0]).toMatchObject({
+        type: 'TXT',
+        name: '_dmarc.shop.example',
+        content: 'v=DMARC1; p=quarantine; rua=mailto:dmarc@shop.example',
+      });
+      expect(t.changes[0].action).toBe('DMARC_SET_POLICY');
+    });
+
+    it('DMARC_SET_POLICY updates only p= and keeps every other tag', async () => {
+      const t = await bound(
+        build([
+          {
+            id: 'rec-dmarc',
+            type: 'TXT',
+            name: '_dmarc.shop.example',
+            content:
+              '"v=DMARC1; p=none; pct=50; rua=mailto:old@shop.example; fo=1"',
+          },
+        ]),
+      );
+      await t.service.apply('owner', 'd1', {
+        action: 'DMARC_SET_POLICY',
+        params: { policy: 'reject' },
+      } as any);
+      expect(t.calls.patched).toEqual([
+        {
+          id: 'rec-dmarc',
+          content:
+            'v=DMARC1; p=reject; pct=50; rua=mailto:old@shop.example; fo=1',
+        },
+      ]);
+    });
+
+    it('DMARC_SET_POLICY refuses to touch a hosted DMARC CNAME', async () => {
+      const t = await bound(
+        build([
+          {
+            id: 'rec-c',
+            type: 'CNAME',
+            name: '_dmarc.shop.example',
+            content: 'x.hosted.dp.test',
+          },
+        ]),
+      );
+      await expect(
+        t.service.apply('owner', 'd1', POLICY as any),
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      expect(t.calls.created).toHaveLength(0);
+    });
+
+    it('DKIM_ADD_RECORD creates a CNAME at selector._domainkey', async () => {
+      const t = await bound(build([]));
+      const res = await t.service.apply('owner', 'd1', {
+        action: 'DKIM_ADD_RECORD',
+        params: {
+          selector: 'S1',
+          recordType: 'CNAME',
+          value: 's1.domainkey.u123.wl.sendgrid.net.',
+        },
+      } as any);
+      expect(res.status).toBe('VERIFIED');
+      expect(t.calls.created[0]).toMatchObject({
+        type: 'CNAME',
+        name: 's1._domainkey.shop.example',
+        content: 's1.domainkey.u123.wl.sendgrid.net',
+      });
+    });
+
+    it('CUSTOM_DNS_RECORD adds an allowed record and refuses anything outside the allowlist', async () => {
+      const t = await bound(build([]));
+      const ok = await t.service.apply('owner', 'd1', {
+        action: 'CUSTOM_DNS_RECORD',
+        params: {
+          recordType: 'TXT',
+          name: '_mta-sts',
+          value: 'v=STSv1; id=20261215',
+        },
+      } as any);
+      expect(ok.status).toBe('VERIFIED');
+      expect(t.calls.created[0].name).toBe('_mta-sts.shop.example');
+      for (const params of [
+        { recordType: 'TXT', name: 'www', value: 'hello' },
+        { recordType: 'CNAME', name: '@', value: 'x.example.net' },
+        { recordType: 'TXT', name: '@', value: 'v=spf1 +all' },
+        { recordType: 'TXT', name: 'evil.other.com', value: 'x' },
+        { recordType: 'MX', name: '@', value: 'mx.example.net' }, // priority missing
+      ]) {
+        await expect(
+          t.service.apply('owner', 'd1', {
+            action: 'CUSTOM_DNS_RECORD',
+            params,
+          } as any),
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      }
+      expect(t.calls.created).toHaveLength(1);
+    });
+
+    it('rejects missing or malformed parameters before touching Cloudflare', async () => {
+      const t = await bound(build([]));
+      for (const req of [
+        { action: 'DMARC_SET_POLICY' },
+        { action: 'DMARC_SET_POLICY', params: { policy: 'reject; rua=x' } },
+        {
+          action: 'DMARC_SET_POLICY',
+          params: { policy: 'none', rua: 'not-an-email' },
+        },
+        {
+          action: 'DKIM_ADD_RECORD',
+          params: { selector: 'a b', recordType: 'TXT' },
+        },
+      ]) {
+        await expect(
+          t.service.plan('owner', 'd1', req as any),
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      }
+    });
+  });
+
+  describe('rollback', () => {
+    it('restores the previous value, records its own history row and marks the original reverted', async () => {
+      const t = await bound(build([SPF, ...UNRELATED]));
+      const applied = await t.service.apply('owner', 'd1', GOOGLE);
+      expect(applied.status).toBe('VERIFIED');
+      const before = (await t.service.history('owner', 'd1'))[0];
+      expect(before.canRollback).toBe(true);
+
+      const undo = await t.service.rollback(
+        'owner',
+        'd1',
+        applied.id as string,
+      );
+      expect(undo.status).toBe('VERIFIED');
+      expect(t.records.find((r) => r.id === 'rec-spf')?.content).toBe(
+        'v=spf1 include:mailgun.org -all',
+      );
+      const rows = await t.service.history('owner', 'd1');
+      const orig = rows.find((r) => r.id === applied.id)!;
+      const rb = rows.find((r) => r.id === undo.id)!;
+      expect(orig.revertedAt).toBeInstanceOf(Date);
+      expect(orig.revertedByChangeId).toBe(undo.id);
+      expect(orig.canRollback).toBe(false);
+      expect(rb.isRollback).toBe(true);
+      expect(rb.canRollback).toBe(false);
+      expect(t.audits.map((a) => a.action)).toContain(
+        'cloudflare.dns_fix_rolled_back',
+      );
+    });
+
+    it('removes a record the change created, and only that record', async () => {
+      const t = await bound(build([...UNRELATED]));
+      const applied = await t.service.apply('owner', 'd1', POLICY as any);
+      await t.service.rollback('owner', 'd1', applied.id as string);
+      expect(t.calls.deleted).toHaveLength(1);
+      expect(t.records.some((r) => r.name === '_dmarc.shop.example')).toBe(
+        false,
+      );
+      expect(t.records.filter((r) => r.name === 'shop.example')).toHaveLength(
+        2,
+      );
+    });
+
+    it('refuses when the record was edited after the change (never overwrites later work)', async () => {
+      const t = await bound(build([SPF, ...UNRELATED]));
+      const applied = await t.service.apply('owner', 'd1', GOOGLE);
+      t.records.find((r) => r.id === 'rec-spf')!.content =
+        'v=spf1 include:someone-else.example -all';
+      const writes = t.api.updateRecordContent as jest.Mock;
+      const before = writes.mock.calls.length;
+      await expect(
+        t.service.rollback('owner', 'd1', applied.id as string),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(writes.mock.calls.length).toBe(before);
+    });
+
+    it('cannot be repeated, cannot undo a rollback, and needs an applied change', async () => {
+      const t = await bound(build([SPF, ...UNRELATED]));
+      const applied = await t.service.apply('owner', 'd1', GOOGLE);
+      const undo = await t.service.rollback(
+        'owner',
+        'd1',
+        applied.id as string,
+      );
+      await expect(
+        t.service.rollback('owner', 'd1', applied.id as string),
+      ).rejects.toBeInstanceOf(ConflictException);
+      await expect(
+        t.service.rollback('owner', 'd1', undo.id as string),
+      ).rejects.toBeInstanceOf(ConflictException);
+      await expect(
+        t.service.rollback(
+          'owner',
+          'd1',
+          '00000000-0000-4000-8000-000000000000',
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('is owner/admin only and isolated per workspace', async () => {
+      const t = await bound(build([SPF, ...UNRELATED]));
+      const applied = await t.service.apply('owner', 'd1', GOOGLE);
+      for (const user of ['member', 'viewer']) {
+        await expect(
+          t.service.rollback(user, 'd1', applied.id as string),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+      }
+      await expect(
+        t.service.rollback('outsider', 'd1', applied.id as string),
+      ).rejects.toBeDefined();
+      expect(
+        (await t.service.rollback('admin', 'd1', applied.id as string)).status,
+      ).toBe('VERIFIED');
+    });
+  });
+
+  describe('background verification', () => {
+    it('queues a bounded, idempotent re-check when a change cannot be confirmed', async () => {
+      const queue = { add: jest.fn(async () => undefined) };
+      const t = await bound(
+        build([SPF, ...UNRELATED], { dropWrites: true, queue }),
+      );
+      const res = await t.service.apply('owner', 'd1', GOOGLE);
+      expect(res.status).toBe('VERIFICATION_PENDING');
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      const [name, payload, opts] = queue.add.mock.calls[0] as unknown as [
+        string,
+        any,
+        any,
+      ];
+      expect(name).toBe('cloudflare.verify-change');
+      expect(opts).toMatchObject({
+        jobId: `cf-verify-${res.id}`,
+        attempts: 6,
+        backoff: { type: 'exponential' },
+      });
+      expect(JSON.stringify(payload)).not.toMatch(/token|secret|ciphertext/i);
+      expect(payload).toMatchObject({ changeId: res.id, domainId: 'd1' });
+    });
+
+    it('does not queue anything for a verified change or fail the request when the queue is down', async () => {
+      const queue = { add: jest.fn(async () => undefined) };
+      const ok = await bound(build([SPF, ...UNRELATED], { queue }));
+      await ok.service.apply('owner', 'd1', GOOGLE);
+      expect(queue.add).not.toHaveBeenCalled();
+      const down = {
+        add: jest.fn(async () => {
+          throw new Error('redis down');
+        }),
+      };
+      const t = await bound(
+        build([SPF, ...UNRELATED], { dropWrites: true, queue: down }),
+      );
+      await expect(
+        t.service.apply('owner', 'd1', GOOGLE),
+      ).resolves.toMatchObject({
+        status: 'VERIFICATION_PENDING',
+      });
+    });
+
+    async function pending(extra: Parameters<typeof build>[1] = {}) {
+      const alerts = { notifyAdmins: jest.fn(async () => undefined) };
+      const t = await bound(
+        build([SPF, ...UNRELATED], { dropWrites: true, alerts, ...extra }),
+      );
+      const res = await t.service.apply('owner', 'd1', GOOGLE);
+      return { t, alerts, id: res.id as string };
+    }
+
+    it('marks the change VERIFIED once Cloudflare and public DNS show it', async () => {
+      const wanted = 'v=spf1 include:mailgun.org include:_spf.google.com -all';
+      const { t, id } = await pending({
+        publicTxt: { 'shop.example': [wanted] },
+      });
+      expect(t.changes.find((c) => c.id === id).changes[0].after).toBe(wanted);
+      t.records.find((r) => r.id === 'rec-spf')!.content = wanted;
+      await expect(t.service.recheckChange(id, { final: false })).resolves.toBe(
+        'VERIFIED',
+      );
+      const row = t.changes.find((c) => c.id === id);
+      expect(row.status).toBe('VERIFIED');
+      expect(row.verified_at).toBeInstanceOf(Date);
+      expect(row.error).toBeNull();
+    });
+
+    it('asks for a retry while not yet visible, then fails and notifies on the last attempt', async () => {
+      const { t, alerts, id } = await pending();
+      await expect(t.service.recheckChange(id, { final: false })).resolves.toBe(
+        'RETRY',
+      );
+      expect(t.changes.find((c) => c.id === id).status).toBe(
+        'VERIFICATION_PENDING',
+      );
+      expect(alerts.notifyAdmins).not.toHaveBeenCalled();
+      await expect(t.service.recheckChange(id, { final: true })).resolves.toBe(
+        'FAILED',
+      );
+      expect(t.changes.find((c) => c.id === id).status).toBe('FAILED');
+      expect(alerts.notifyAdmins).toHaveBeenCalledTimes(1);
+      expect(alerts.notifyAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: 'ws-a',
+          type: 'DNS_CHANGE_VERIFICATION_FAILED',
+          dedupeSeed: `verify-failed:${id}`,
+        }),
+      );
+    });
+
+    it('is idempotent: a resolved change is skipped and never notified again', async () => {
+      const { t, alerts, id } = await pending();
+      await t.service.recheckChange(id, { final: true });
+      await expect(t.service.recheckChange(id, { final: true })).resolves.toBe(
+        'SKIPPED',
+      );
+      await expect(
+        t.service.recheckChange('does-not-exist', { final: true }),
+      ).resolves.toBe('SKIPPED');
+      expect(alerts.notifyAdmins).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails permanently when the zone binding changed or Cloudflare was disconnected', async () => {
+      const { t, id } = await pending();
+      await t.service.disconnect('owner', 'ws-a');
+      await expect(t.service.recheckChange(id, { final: false })).resolves.toBe(
+        'FAILED',
+      );
+    });
+  });
+
+  describe('OAuth', () => {
+    const OAUTH_TOKENS = {
+      accessToken: 'oauth-access-token-0123456789',
+      refreshToken: 'oauth-refresh-token-0123456789',
+      expiresInSeconds: 3600,
+    };
+    function oauthEnv(over: { enabled?: boolean } = {}) {
+      const store = new Map<string, { v: string; ttl: number }>();
+      const redis = {
+        getClient: () => ({
+          set: jest.fn(
+            async (k: string, v: string, _ex: string, ttl: number) => {
+              store.set(k, { v, ttl });
+              return 'OK';
+            },
+          ),
+          getdel: jest.fn(async (k: string) => {
+            const e = store.get(k);
+            store.delete(k);
+            return e?.v ?? null;
+          }),
+        }),
+      };
+      const oauth = {
+        enabled: () => over.enabled ?? true,
+        authorizeUrl: jest.fn(
+          ({ state }: any) => `https://cf.test/oauth2/auth?state=${state}`,
+        ),
+        exchangeCode: jest.fn(async () => ({ ...OAUTH_TOKENS })),
+        refresh: jest.fn(async () => ({
+          accessToken: 'oauth-access-token-REFRESHED00',
+          refreshToken: 'oauth-refresh-token-ROTATED000',
+          expiresInSeconds: 3600,
+        })),
+      };
+      const t = build([], { oauth, redis });
+      const stateOf = (url: string) => new URL(url).searchParams.get('state')!;
+      return { t, oauth, store, stateOf };
+    }
+
+    it('start stores a single-use, expiring state and returns the authorize URL', async () => {
+      const { t, store, stateOf } = oauthEnv();
+      const { url, expiresInSeconds } = await t.service.oauthStart(
+        'owner',
+        'ws-a',
+        'Client A',
+      );
+      const state = stateOf(url);
+      expect(state.length).toBeGreaterThanOrEqual(40);
+      expect(expiresInSeconds).toBe(600);
+      const saved = [...store.entries()][0];
+      expect(saved[0]).toContain(state);
+      expect(saved[1].ttl).toBe(600);
+      expect(JSON.parse(saved[1].v)).toMatchObject({
+        userId: 'owner',
+        workspaceId: 'ws-a',
+        label: 'Client A',
+      });
+    });
+
+    it('is admin-only and unavailable when OAuth is not configured', async () => {
+      const { t } = oauthEnv();
+      await expect(
+        t.service.oauthStart('member', 'ws-a'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      const off = oauthEnv({ enabled: false });
+      await expect(
+        off.t.service.oauthStart('owner', 'ws-a'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      const noKey = build([], {
+        key: null,
+        oauth: { enabled: () => true },
+        redis: {},
+      });
+      await expect(
+        noKey.service.oauthStart('owner', 'ws-a'),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it('callback exchanges the code, stores encrypted tokens and reports connected', async () => {
+      const { t, oauth, stateOf } = oauthEnv();
+      const { url } = await t.service.oauthStart('owner', 'ws-a');
+      const res = await t.service.oauthCallback('owner', {
+        code: 'abc',
+        state: stateOf(url),
+      });
+      expect(res).toEqual({ status: 'connected', workspaceId: 'ws-a' });
+      expect(oauth.exchangeCode).toHaveBeenCalledWith(
+        'abc',
+        expect.any(String),
+      );
+      const conn = t.getConn();
+      expect(conn.auth_type).toBe('OAUTH');
+      expect(conn.token_expires_at).toBeInstanceOf(Date);
+      const stored = JSON.stringify(conn);
+      expect(stored).not.toContain(OAUTH_TOKENS.accessToken);
+      expect(stored).not.toContain(OAUTH_TOKENS.refreshToken);
+      expect(
+        openSecret(
+          {
+            ciphertext: conn.refresh_ciphertext,
+            iv: conn.refresh_iv,
+            tag: conn.refresh_tag,
+          },
+          Buffer.from(KEY, 'base64'),
+        ),
+      ).toBe(OAUTH_TOKENS.refreshToken);
+      const status = await t.service.status('owner', 'ws-a');
+      expect(status.connections[0]).toMatchObject({ authType: 'OAUTH' });
+      expect(JSON.stringify(status)).not.toMatch(/oauth-(access|refresh)/);
+      expect(
+        t.audits.some(
+          (a) =>
+            a.action === 'cloudflare.connected' && a.after.authType === 'OAUTH',
+        ),
+      ).toBe(true);
+    });
+
+    it('rejects a replayed, forged, foreign or denied callback', async () => {
+      const { t, oauth, stateOf } = oauthEnv();
+      const { url } = await t.service.oauthStart('owner', 'ws-a');
+      const state = stateOf(url);
+      // someone else's session using the state
+      expect(
+        await t.service.oauthCallback('admin', { code: 'c', state }),
+      ).toEqual({
+        status: 'error',
+        workspaceId: null,
+      });
+      // the state was consumed by the attempt above: a replay by the owner fails too
+      expect(
+        (await t.service.oauthCallback('owner', { code: 'c', state })).status,
+      ).toBe('error');
+      expect(
+        (await t.service.oauthCallback('owner', { code: 'c', state: 'forged' }))
+          .status,
+      ).toBe('error');
+      expect(
+        (await t.service.oauthCallback('owner', { code: 'c' })).status,
+      ).toBe('error');
+      expect(oauth.exchangeCode).not.toHaveBeenCalled();
+      const again = await t.service.oauthStart('owner', 'ws-a');
+      expect(
+        (
+          await t.service.oauthCallback('owner', {
+            error: 'access_denied',
+            state: stateOf(again.url),
+          })
+        ).status,
+      ).toBe('denied');
+      expect(t.getConn()).toBeNull();
+    });
+
+    it('refreshes an expiring access token, persists the rotated pair and uses the new token', async () => {
+      const { t, oauth, stateOf } = oauthEnv();
+      const { url } = await t.service.oauthStart('owner', 'ws-a');
+      await t.service.oauthCallback('owner', {
+        code: 'abc',
+        state: stateOf(url),
+      });
+      t.getConn().token_expires_at = new Date(Date.now() + 5_000);
+      await t.service.zonesFor('owner', 'd1');
+      expect(oauth.refresh).toHaveBeenCalledWith(OAUTH_TOKENS.refreshToken);
+      const used = (t.api.listZones as jest.Mock).mock.calls.at(-1)?.[0];
+      expect(used).toBe('oauth-access-token-REFRESHED00');
+      expect(t.getConn().token_expires_at.getTime()).toBeGreaterThan(
+        Date.now() + 3_000_000,
+      );
+      expect(JSON.stringify(t.getConn())).not.toContain('REFRESHED00');
+    });
+
+    it('revokes the connection and asks to reconnect when the refresh token is rejected', async () => {
+      const { t, oauth, stateOf } = oauthEnv();
+      const { url } = await t.service.oauthStart('owner', 'ws-a');
+      await t.service.oauthCallback('owner', {
+        code: 'abc',
+        state: stateOf(url),
+      });
+      oauth.refresh.mockRejectedValueOnce(
+        new CloudflareOAuthError('no', 'REJECTED'),
+      );
+      t.getConn().token_expires_at = new Date(Date.now() - 1000);
+      await expect(t.service.zonesFor('owner', 'd1')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(t.getConn().status).toBe('REVOKED');
+      expect(t.getConn().token_ciphertext).toBeNull();
+      expect(t.getConn().refresh_ciphertext).toBeNull();
+    });
+  });
+
+  describe('multiple connections', () => {
+    it('requires a choice when several connections exist, and a bad id is not found', async () => {
+      const t = await bound(build([]));
+      const base = t.getConn();
+      const two = [
+        { ...base, id: 'conn-1', label: 'Primary', _count: { zones: 1 } },
+        { ...base, id: 'conn-2', label: 'Client A', _count: { zones: 0 } },
+      ];
+      t.prisma.cloudflare_connections.findMany = jest.fn(async () => two);
+      const status = await t.service.status('owner', 'ws-a');
+      expect(status.connections.map((c: any) => c.label)).toEqual([
+        'Primary',
+        'Client A',
+      ]);
+      // zones: a bound domain implies its connection, so no ambiguity there
+      await expect(t.service.zonesFor('owner', 'd1')).resolves.toMatchObject({
+        connectionId: 'conn-1',
+      });
+      await expect(
+        t.service.disconnect('owner', 'ws-a'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        t.service.disconnect('owner', 'ws-a', 'conn-404'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        t.service.selectZone('owner', 'd1', 'zone1', 'conn-404'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      const res = await t.service.disconnect('owner', 'ws-a', 'conn-2');
+      expect(res.connected).toBe(true); // one is left
+    });
+
+    it('re-connecting with the same name replaces that connection instead of adding another', async () => {
+      const t = build([]);
+      await t.service.connect('owner', 'ws-a', TOKEN, 'Primary');
+      await t.service.connect('owner', 'ws-a', TOKEN, 'primary');
+      expect(t.prisma.cloudflare_connections.create).toHaveBeenCalledTimes(1);
+      expect(t.prisma.cloudflare_connections.update).toHaveBeenCalledTimes(1);
+      await expect(
+        t.service.connect('owner', 'ws-a', TOKEN, 'x'.repeat(101)),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

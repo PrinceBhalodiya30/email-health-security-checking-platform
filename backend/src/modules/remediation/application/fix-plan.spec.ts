@@ -25,7 +25,9 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       },
     } as unknown as PrismaService;
 
-    (scanRecheckService.isSupportedCheckType as unknown as jest.Mock).mockReturnValue(true);
+    (
+      scanRecheckService.isSupportedCheckType as unknown as jest.Mock
+    ).mockReturnValue(true);
     recheckSingleCheck.mockResolvedValue({ outcome: 'FIXED' });
     const service = new FixPlanService(
       prisma,
@@ -82,7 +84,9 @@ describe('Phase 8 FixPlanService Authorisation', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     } as unknown as PrismaService;
-    (scanRecheckService.isSupportedCheckType as unknown as jest.Mock).mockReturnValue(true);
+    (
+      scanRecheckService.isSupportedCheckType as unknown as jest.Mock
+    ).mockReturnValue(true);
     recheckSingleCheck.mockResolvedValue({ outcome: 'FIXED' });
     const service = new FixPlanService(
       prisma,
@@ -95,6 +99,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       service.verifyStep('scan-1', 'step-1', 'owner-user'),
     ).resolves.toMatchObject({ outcome: 'FIXED' });
     expect(recheckSingleCheck).toHaveBeenCalledTimes(1);
+    // eslint-disable-next-line @typescript-eslint/unbound-method
     expect(prisma.fix_plan_steps.updateMany).toHaveBeenCalledWith({
       where: { id: 'step-1', fix_plan_id: 'plan-1' },
       data: { unlocked: true },

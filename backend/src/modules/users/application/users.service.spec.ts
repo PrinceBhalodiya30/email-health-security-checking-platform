@@ -133,9 +133,9 @@ describe('UsersService', () => {
       'Account deletion requires explicit confirmation.',
     );
     expect(erase).not.toHaveBeenCalled();
-    await expect(service.deleteAccount('user-1', true)).resolves.toEqual(
-      expect.objectContaining({ deleted: true, deletedAt: expect.any(String) }),
-    );
+    const deletedResult = await service.deleteAccount('user-1', true);
+    expect(deletedResult.deleted).toBe(true);
+    expect(typeof deletedResult.deletedAt).toBe('string');
     expect(erase).toHaveBeenCalledWith(tx, 'user-1');
   });
 });

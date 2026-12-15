@@ -1,0 +1,178 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import AdminDnsFixesPage from '@/app/(admin)/admin/dns-fixes/page';
+import * as api from '@/features/pro/api/pro.api';
+import {
+  expiryText,
+  PendingFixesBanner,
+} from '@/features/pro/components/fix-proposals';
+
+jest.mock('@/features/pro/api/pro.api', () => ({
+  ...jest.requireActual('@/features/pro/api/pro.api'),
+  fetchFixProposals: jest.fn(),
+  decideFixProposal: jest.fn(),
+  adminFetchDnsFixes: jest.fn(),
+  adminPreviewDnsFix: jest.fn(),
+  adminProposeDnsFix: jest.fn(),
+  adminCloseDnsFix: jest.fn(),
+}));
+const m = api as jest.Mocked<typeof api>;
+
+const wrap = (ui: React.ReactNode) =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      {ui}
+    </QueryClientProvider>,
+  );
+
+const future = new Date(Date.now() + 3 * 86_400_000).toISOString();
+const proposal = (over: Partial<api.FixProposal> = {}): api.FixProposal => ({
+  id: 'p1',
+  workspaceId: 'ws-1',
+  workspaceName: 'Acme',
+  domainId: 'd1',
+  domain: 'shop.example',
+  status: 'PROPOSED',
+  requestNote: null,
+  requestedBy: 'a@b.c',
+  action: 'DMARC_SET_POLICY',
+  service: null,
+  changes: [
+    { op: 'update', type: 'TXT', name: '_dmarc.shop.example', before: 'v=DMARC1; p=none', after: 'v=DMARC1; p=reject' },
+  ],
+  resultNote: null,
+  expiresAt: future,
+  createdAt: '2026-12-14T00:00:00Z',
+  appliedAt: null,
+  ...over,
+});
+
+beforeEach(() => jest.resetAllMocks());
+
+describe('PendingFixesBanner', () => {
+  it('shows the exact diff and expiry, and approves only on click', async () => {
+    m.fetchFixProposals.mockResolvedValue([proposal()]);
+    m.decideFixProposal.mockResolvedValue(proposal({ status: 'APPLIED' }));
+    wrap(<PendingFixesBanner workspaceId="ws-1" canDecide />);
+    const banner = await screen.findByTestId('pending-fixes-banner');
+    expect(banner).toHaveTextContent('A DNS fix is waiting for approval');
+    expect(banner).toHaveTextContent('− v=DMARC1; p=none');
+    expect(banner).toHaveTextContent('+ v=DMARC1; p=reject');
+    expect(banner).toHaveTextContent(/expires in 3 days/);
+    expect(m.decideFixProposal).not.toHaveBeenCalled();
+    fireEvent.click(within(banner).getByRole('button', { name: 'Approve and apply' }));
+    await waitFor(() =>
+      expect(m.decideFixProposal).toHaveBeenCalledWith('ws-1', 'p1', 'approve'),
+    );
+  });
+
+  it('gives non-approvers no buttons', async () => {
+    m.fetchFixProposals.mockResolvedValue([proposal()]);
+    wrap(<PendingFixesBanner workspaceId="ws-1" canDecide={false} />);
+    const banner = await screen.findByTestId('pending-fixes-banner');
+    expect(within(banner).queryByRole('button')).toBeNull();
+    expect(banner).toHaveTextContent(/owner or admin/);
+  });
+
+  it('renders nothing without a live PROPOSED fix for the domain', async () => {
+    m.fetchFixProposals.mockResolvedValue([
+      proposal({ status: 'APPLIED' }),
+      proposal({ id: 'p2', domainId: 'other' }),
+      proposal({ id: 'p3', expiresAt: '2020-01-01T00:00:00Z' }),
+    ]);
+    wrap(<PendingFixesBanner workspaceId="ws-1" canDecide domainId="d1" />);
+    await waitFor(() => expect(m.fetchFixProposals).toHaveBeenCalled());
+    expect(screen.queryByTestId('pending-fixes-banner')).toBeNull();
+  });
+
+  it('words expiry relative to now', () => {
+    const now = Date.parse('2026-12-15T12:00:00Z');
+    expect(expiryText('2026-12-15T20:00:00Z', now)).toMatch(/^expires today/);
+    expect(expiryText('2026-12-10T00:00:00Z', now)).toMatch(/^expired/);
+  });
+});
+
+const adminFix = (over: Partial<api.AdminDnsFix> = {}): api.AdminDnsFix => ({
+  ...proposal({ status: 'REQUESTED', action: null, changes: null, expiresAt: null }),
+  domainVerified: true,
+  cloudflare: { connected: true, connectionCount: 1, connectionLabel: 'Main', zoneBound: true, zoneName: 'shop.example' },
+  scan: {
+    score: 61,
+    grade: 'C',
+    scannedAt: '2026-12-14T00:00:00Z',
+    checks: [{ type: 'DMARC', status: 'WARNING', summary: 'Policy is none', records: ['v=DMARC1; p=none'] }],
+  },
+  ...over,
+});
+const list = (items: api.AdminDnsFix[]): api.AdminDnsFixList => ({
+  items,
+  total: items.length,
+  page: 1,
+  pageSize: 20,
+  counts: { REQUESTED: items.length },
+});
+
+describe('Admin DNS fixes page', () => {
+  it('shows diagnostics and filters by status tab', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(list([adminFix()]));
+    wrap(<AdminDnsFixesPage />);
+    const diag = await screen.findByTestId('dns-fix-diagnostics');
+    expect(diag).toHaveTextContent('verified');
+    expect(diag).toHaveTextContent('connected (Main)');
+    expect(diag).toHaveTextContent('C (61/100)');
+    expect(diag).toHaveTextContent('v=DMARC1; p=none');
+    fireEvent.click(screen.getByRole('tab', { name: /Proposed/ }));
+    await waitFor(() =>
+      expect(m.adminFetchDnsFixes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'PROPOSED', page: 1 }),
+      ),
+    );
+  });
+
+  it('requires a preview before the proposal can be sent, and blocks a blocked plan', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(list([adminFix()]));
+    m.adminPreviewDnsFix.mockResolvedValue({
+      zone: 'shop.example',
+      blocked: null,
+      changes: [{ op: 'update', type: 'TXT', name: '_dmarc.shop.example', before: 'a', after: 'b' }],
+    });
+    m.adminProposeDnsFix.mockResolvedValue(proposal());
+    wrap(<AdminDnsFixesPage />);
+    await screen.findByTestId('admin-dns-fix');
+    expect(screen.queryByRole('button', { name: 'Propose fix' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Fix action'), {
+      target: { value: 'DMARC_SET_POLICY' },
+    });
+    fireEvent.change(screen.getByLabelText('DMARC policy'), {
+      target: { value: 'reject' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+    const preview = await screen.findByTestId('dns-fix-preview');
+    expect(m.adminPreviewDnsFix).toHaveBeenCalledWith('p1', {
+      action: 'DMARC_SET_POLICY',
+      policy: 'reject',
+      rua: undefined,
+    });
+    expect(preview).toHaveTextContent('+ b');
+    expect(m.adminProposeDnsFix).not.toHaveBeenCalled();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Propose fix' }));
+    await waitFor(() => expect(m.adminProposeDnsFix).toHaveBeenCalledTimes(1));
+  });
+
+  it('disables proposing when the preview is blocked', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(list([adminFix()]));
+    m.adminPreviewDnsFix.mockResolvedValue({
+      zone: 'shop.example',
+      blocked: 'Two SPF records exist.',
+      changes: [],
+    });
+    wrap(<AdminDnsFixesPage />);
+    await screen.findByTestId('admin-dns-fix');
+    fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+    const preview = await screen.findByTestId('dns-fix-preview');
+    expect(preview).toHaveTextContent('Two SPF records exist.');
+    expect(within(preview).getByRole('button', { name: 'Propose fix' })).toBeDisabled();
+  });
+});

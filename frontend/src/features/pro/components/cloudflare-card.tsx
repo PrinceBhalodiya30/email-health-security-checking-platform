@@ -18,11 +18,14 @@ import {
   fetchCloudflareHistory,
   fetchCloudflareZones,
   planCloudflareFix,
+  rollbackCloudflareChange,
   selectCloudflareZone,
+  startCloudflareOAuth,
 } from '@/features/pro/api/pro.api';
 import type {
   CloudflareApplyResult,
   CloudflareChangeStatus,
+  CloudflareConnection,
   CloudflareFixOption,
   CloudflarePlan,
 } from '@/features/pro/api/pro.api';
@@ -72,16 +75,17 @@ export function ChangeStatusPill({ status }: Readonly<{ status: ResultStatus }>)
 function ChangeDiff({ changes }: Readonly<{ changes: CloudflarePlan['changes'] }>) {
   return (
     <>
-      {changes.map((c) => (
+      {changes.map((c, i) => (
         <div
-          key={`${c.op}-${c.type}-${c.name}`}
+          key={`${c.op}-${c.type}-${c.name}-${i}`}
           className="mt-2 break-all font-mono text-caption"
         >
           <p>
             {c.op.toUpperCase()} {c.type} {c.name}
+            {c.priority !== undefined ? ` (priority ${c.priority})` : ''}
           </p>
           {c.before && <p className="text-error">− {c.before}</p>}
-          <p className="text-success">+ {c.after}</p>
+          {c.after && <p className="text-success">+ {c.after}</p>}
           {c.reason && (
             <p className="font-sans text-on-surface-muted">{c.reason}</p>
           )}
@@ -91,50 +95,125 @@ function ChangeDiff({ changes }: Readonly<{ changes: CloudflarePlan['changes'] }
   );
 }
 
+/** Only ever follow an https URL handed back by our API. */
+export function safeRedirectUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function ConnectForm({
   workspaceId,
+  oauthAvailable,
   onConnected,
-}: Readonly<{ workspaceId: string; onConnected: () => Promise<unknown> }>) {
+  onCancel,
+}: Readonly<{
+  workspaceId: string;
+  oauthAvailable: boolean;
+  onConnected: () => Promise<unknown>;
+  onCancel?: () => void;
+}>) {
   const [token, setToken] = useState('');
+  const [label, setLabel] = useState('');
+  const [useToken, setUseToken] = useState(!oauthAvailable);
+  const name = label.trim() || undefined;
   const connect = useMutation({
-    mutationFn: () => connectCloudflare(workspaceId, token.trim()),
+    mutationFn: () => connectCloudflare(workspaceId, token.trim(), name),
     onSuccess: async () => {
       setToken('');
+      setLabel('');
       await onConnected();
+      onCancel?.();
+    },
+  });
+  const oauth = useMutation({
+    mutationFn: async () => {
+      const { url } = await startCloudflareOAuth(workspaceId, name);
+      const safe = safeRedirectUrl(url);
+      if (!safe) throw new Error('Cloudflare sign-in is unavailable right now.');
+      window.location.assign(safe);
     },
   });
   return (
-    <div className="mt-3 space-y-2" data-testid="cloudflare-connect">
-      <p className="text-body-sm text-on-surface-muted">
-        Create an API token in Cloudflare with only these permissions, limited
-        to the one zone you want to fix:{' '}
-        <strong>Zone → DNS → Edit</strong> and <strong>Zone → Zone → Read</strong>.
-        We encrypt it and never show it again. Connecting does not change any
-        DNS record.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          aria-label="Cloudflare API token"
-          className="min-w-[16rem] flex-1"
-          placeholder="Cloudflare API token"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-        />
-        <Button
-          size="sm"
-          disabled={connect.isPending || token.trim().length < 20}
-          onClick={() => connect.mutate()}
-        >
-          {connect.isPending ? 'Checking token…' : 'Connect'}
+    <div className="mt-3 space-y-3" data-testid="cloudflare-connect">
+      <Input
+        aria-label="Connection name (optional)"
+        placeholder="Connection name (optional), e.g. Client account"
+        maxLength={60}
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+      />
+      {oauthAvailable && (
+        <div className="space-y-1">
+          <Button
+            size="sm"
+            disabled={oauth.isPending}
+            onClick={() => oauth.mutate()}
+          >
+            {oauth.isPending ? 'Opening Cloudflare…' : 'Connect with Cloudflare (OAuth)'}
+          </Button>
+          <p className="text-caption text-on-surface-muted">
+            You approve access on Cloudflare. We never see your password, and
+            connecting does not change any DNS record.
+          </p>
+          {oauth.error && (
+            <p role="alert" className="text-body-sm text-error">
+              {errText(oauth.error, 'Could not start Cloudflare sign-in.')}
+            </p>
+          )}
+          {!useToken && (
+            <button
+              type="button"
+              className="text-body-sm text-primary underline"
+              onClick={() => setUseToken(true)}
+            >
+              Use API Token instead
+            </button>
+          )}
+        </div>
+      )}
+      {useToken && (
+        <div className="space-y-2">
+          <p className="text-body-sm text-on-surface-muted">
+            Create an API token in Cloudflare with only these permissions,
+            limited to the one zone you want to fix:{' '}
+            <strong>Zone → DNS → Edit</strong> and{' '}
+            <strong>Zone → Zone → Read</strong>. We encrypt it and never show it
+            again. Connecting does not change any DNS record.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Cloudflare API token"
+              className="min-w-[16rem] flex-1"
+              placeholder="Cloudflare API token"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <Button
+              size="sm"
+              disabled={connect.isPending || token.trim().length < 20}
+              onClick={() => connect.mutate()}
+            >
+              {connect.isPending ? 'Checking token…' : 'Connect'}
+            </Button>
+          </div>
+          {connect.error && (
+            <p role="alert" className="text-body-sm text-error">
+              {errText(connect.error, 'Could not connect.')}
+            </p>
+          )}
+        </div>
+      )}
+      {onCancel && (
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
         </Button>
-      </div>
-      {connect.error && (
-        <p role="alert" className="text-body-sm text-error">
-          {errText(connect.error, 'Could not connect.')}
-        </p>
       )}
     </div>
   );
@@ -143,25 +222,27 @@ function ConnectForm({
 function ZonePicker({
   domainId,
   domainName,
+  connectionId,
   onSelected,
   onCancel,
 }: Readonly<{
   domainId: string;
   domainName: string;
+  connectionId?: string;
   onSelected: (
     result: Awaited<ReturnType<typeof selectCloudflareZone>>,
   ) => Promise<unknown>;
   onCancel?: () => void;
 }>) {
   const zones = useQuery({
-    queryKey: ['cloudflare-zones', domainId],
-    queryFn: () => fetchCloudflareZones(domainId),
+    queryKey: ['cloudflare-zones', domainId, connectionId ?? null],
+    queryFn: () => fetchCloudflareZones(domainId, connectionId),
     retry: false,
   });
   const [chosen, setChosen] = useState('');
   const pick = chosen || zones.data?.selectedZoneId || zones.data?.zones[0]?.id || '';
   const select = useMutation({
-    mutationFn: () => selectCloudflareZone(domainId, pick),
+    mutationFn: () => selectCloudflareZone(domainId, pick, connectionId),
     onSuccess: onSelected,
   });
   return (
@@ -506,9 +587,23 @@ function FixWorkflow({
 }
 
 export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) {
+  const qc = useQueryClient();
   const history = useQuery({
     queryKey: ['cloudflare-history', domainId],
     queryFn: () => fetchCloudflareHistory(domainId),
+  });
+  const [rollbackId, setRollbackId] = useState<string | null>(null);
+  const rollbackItem = history.data?.find((h) => h.id === rollbackId) ?? null;
+  const rollback = useMutation({
+    mutationFn: (changeId: string) => rollbackCloudflareChange(domainId, changeId),
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['cloudflare-history', domainId] }),
+        qc.invalidateQueries({ queryKey: ['cloudflare-fixes', domainId] }),
+        qc.invalidateQueries({ queryKey: ['domains'] }),
+      ]);
+    },
+    onSuccess: () => setRollbackId(null),
   });
   if (history.isLoading) return null;
   return (
@@ -533,7 +628,17 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
             >
               <p className="flex flex-wrap items-center gap-2">
                 <ChangeStatusPill status={h.status} />
-                <span className="font-medium">{h.action.replaceAll('_', ' ')}</span>
+                <span className="font-medium">
+                  {h.isRollback ? 'Rollback' : h.action.replaceAll('_', ' ')}
+                </span>
+                {h.revertedAt && (
+                  <span
+                    data-testid="cloudflare-rolled-back"
+                    className="rounded-full bg-surface-variant px-2 py-0.5 font-medium"
+                  >
+                    Rolled back
+                  </span>
+                )}
                 <span className="text-on-surface-muted">
                   {new Date(h.createdAt).toLocaleString()} · {h.appliedBy}
                   {h.viaProposal ? ' · approved from a support proposal' : ''}
@@ -543,10 +648,43 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
               {h.error && (
                 <p className="mt-1 text-on-surface-muted">{h.error}</p>
               )}
+              {h.canRollback && (
+                <div className="mt-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={rollback.isPending}
+                    onClick={() => {
+                      rollback.reset();
+                      setRollbackId(h.id);
+                    }}
+                  >
+                    Roll back
+                  </Button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {rollback.error && !rollbackItem && (
+        <p role="alert" className="mt-2 text-body-sm text-error">
+          {errText(rollback.error, 'Could not roll back this change.')}
+        </p>
+      )}
+      <ConfirmDialog
+        open={rollbackItem !== null}
+        title="Roll back this DNS change?"
+        description={
+          rollback.error
+            ? errText(rollback.error, 'Could not roll back this change.')
+            : 'The records will be restored to the values they had before this change. This changes live DNS, and the rollback is recorded in the history. If the records were edited since, the rollback is refused.'
+        }
+        confirmLabel="Roll back"
+        isPending={rollback.isPending}
+        onConfirm={() => rollbackItem && rollback.mutate(rollbackItem.id)}
+        onCancel={() => setRollbackId(null)}
+      />
     </div>
   );
 }
@@ -569,7 +707,9 @@ export function CloudflareCard({
   });
   const [changingZone, setChangingZone] = useState(false);
   const [editUnconfirmed, setEditUnconfirmed] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [disconnectId, setDisconnectId] = useState<string | null>(null);
+  const [addingConnection, setAddingConnection] = useState(false);
+  const [pickedConnection, setPickedConnection] = useState('');
   const reload = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: key }),
@@ -578,15 +718,20 @@ export function CloudflareCard({
       qc.invalidateQueries({ queryKey: ['cloudflare', workspaceId] }),
     ]);
   const disconnect = useMutation({
-    mutationFn: () => disconnectCloudflare(workspaceId),
+    mutationFn: (connectionId: string | undefined) =>
+      disconnectCloudflare(workspaceId, connectionId),
     onSuccess: async () => {
-      setConfirmDisconnect(false);
+      setDisconnectId(null);
       setChangingZone(false);
       await reload();
     },
   });
   if (!canManage) return null;
   const d = state.data;
+  const conns: CloudflareConnection[] = d?.connections ?? [];
+  const activeConnId =
+    d?.connectionId ?? (pickedConnection || conns[0]?.id) ?? undefined;
+  const disconnecting = conns.find((c) => c.id === disconnectId);
   return (
     <Card data-testid="cloudflare-card">
       <h2 className="text-h3 font-semibold">Apply with Cloudflare</h2>
@@ -610,7 +755,11 @@ export function CloudflareCard({
         </p>
       )}
       {d && d.configured && d.domainVerified && !d.connected && (
-        <ConnectForm workspaceId={workspaceId} onConnected={reload} />
+        <ConnectForm
+          workspaceId={workspaceId}
+          oauthAvailable={d.oauthAvailable}
+          onConnected={reload}
+        />
       )}
       {d && d.configured && d.domainVerified && d.connected && (
         <div className="mt-3 text-body-sm">
@@ -618,7 +767,8 @@ export function CloudflareCard({
             <span className="rounded-full bg-pass-container px-2 py-0.5 text-caption font-medium text-on-pass-container">
               Connected
             </span>{' '}
-            token ending {d.tokenLast4}
+            {d.connectionLabel ? `${d.connectionLabel} · ` : ''}
+            {d.tokenLast4 ? `token ending ${d.tokenLast4}` : 'signed in with Cloudflare'}
             {d.zone && (
               <>
                 {' · zone '}
@@ -637,11 +787,47 @@ export function CloudflareCard({
             {d.zone && ' · '}
             <button
               className="text-primary underline"
-              onClick={() => setConfirmDisconnect(true)}
+              onClick={() => setDisconnectId(activeConnId ?? '')}
             >
               Disconnect
             </button>
           </p>
+          {(conns.length > 1 || addingConnection) && (
+            <ul className="mt-2 space-y-1" data-testid="cloudflare-connections">
+              {conns.map((c) => (
+                <li key={c.id} className="flex flex-wrap items-center gap-2 text-caption">
+                  <span className="font-medium">{c.label}</span>
+                  <span className="text-on-surface-muted">
+                    {c.authType === 'OAUTH'
+                      ? 'OAuth'
+                      : `API token ending ${c.tokenLast4 ?? '····'}`}
+                  </span>
+                  <button
+                    className="text-primary underline"
+                    onClick={() => setDisconnectId(c.id)}
+                  >
+                    Disconnect {c.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!addingConnection && (
+            <button
+              className="mt-2 text-caption text-primary underline"
+              onClick={() => setAddingConnection(true)}
+            >
+              Add another connection
+            </button>
+          )}
+          {addingConnection && (
+            <ConnectForm
+              workspaceId={workspaceId}
+              oauthAvailable={d.oauthAvailable}
+              onConnected={reload}
+              onCancel={() => setAddingConnection(false)}
+            />
+          )}
           {editUnconfirmed && d.zone && (
             <p
               role="note"
@@ -653,10 +839,26 @@ export function CloudflareCard({
               your first change. Nothing has been changed.
             </p>
           )}
+          {(!d.zone || changingZone) && conns.length > 1 && !d.connectionId && (
+            <Select
+              aria-label="Cloudflare connection"
+              className="mt-3 w-auto"
+              value={pickedConnection || conns[0]?.id}
+              onChange={(e) => setPickedConnection(e.target.value)}
+            >
+              {conns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+          )}
           {(!d.zone || changingZone) && (
             <ZonePicker
+              key={activeConnId ?? 'none'}
               domainId={domainId}
               domainName={d.domainName}
+              connectionId={conns.length > 1 ? activeConnId : undefined}
               onSelected={async (r) => {
                 setChangingZone(false);
                 setEditUnconfirmed(r.permissions.dnsEdit === null);
@@ -683,13 +885,15 @@ export function CloudflareCard({
         </p>
       )}
       <ConfirmDialog
-        open={confirmDisconnect}
-        title="Disconnect Cloudflare?"
-        description="The stored API token is deleted and this workspace's zone selections are cleared. DNS records in Cloudflare are not changed, and your change history is kept."
+        open={disconnectId !== null}
+        title={
+          disconnecting ? `Disconnect ${disconnecting.label}?` : 'Disconnect Cloudflare?'
+        }
+        description="The stored credentials are deleted and this connection's zone selections are cleared. DNS records in Cloudflare are not changed, and your change history is kept."
         confirmLabel="Disconnect"
         isPending={disconnect.isPending}
-        onConfirm={() => disconnect.mutate()}
-        onCancel={() => setConfirmDisconnect(false)}
+        onConfirm={() => disconnect.mutate(disconnectId || undefined)}
+        onCancel={() => setDisconnectId(null)}
       />
     </Card>
   );

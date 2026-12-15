@@ -43,10 +43,11 @@ export function sanitisePdfText(
   maxChars: number,
 ): string {
   if (!value) return '';
-  // eslint-disable-next-line no-control-regex
+
   const cleaned = String(value)
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
-    .replace(/[^ -~ -ÿ]/g, '?')
+    .replace(/[^ -~\u00a0-\u00ff]/g, '?')
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.length > maxChars
@@ -237,9 +238,7 @@ export class ScanReportPdfService {
     }
     doc.moveDown(0.3);
     paragraph(
-      `Checks: ${(
-        ['PASS', 'WARNING', 'FAIL', 'NOT_ASSESSED', 'INFO'] as const
-      )
+      `Checks: ${(['PASS', 'WARNING', 'FAIL', 'NOT_ASSESSED', 'INFO'] as const)
         .map((s) => `${counts[s] ?? 0} ${s}`)
         .join('  |  ')}`,
       { bold: true, size: 9 },
@@ -281,7 +280,9 @@ export class ScanReportPdfService {
         { bold: true },
       );
       paragraph(`Why: ${sanitisePdfText(r.reason, MAX_TEXT_CHARS)}`);
-      paragraph(`Action: ${sanitisePdfText(r.suggestedAction, MAX_TEXT_CHARS)}`);
+      paragraph(
+        `Action: ${sanitisePdfText(r.suggestedAction, MAX_TEXT_CHARS)}`,
+      );
       if (r.limitationsOrPrerequisites) {
         paragraph(
           `Before you start: ${sanitisePdfText(r.limitationsOrPrerequisites, MAX_TEXT_CHARS)}`,
@@ -391,9 +392,9 @@ export class ScanReportPdfService {
       doc.text(sanitisePdfText(check.checkType, 40), cols[0].x, y, {
         width: cols[0].w - 4,
       });
-      doc.font('Helvetica-Bold').fillColor(
-        STATUS_COLOURS[status as DisplayStatus] ?? '#475569',
-      );
+      doc
+        .font('Helvetica-Bold')
+        .fillColor(STATUS_COLOURS[status as DisplayStatus] ?? '#475569');
       doc.text(status, cols[1].x, y, { width: cols[1].w - 4 });
       doc.font('Helvetica').fillColor('#1e293b');
       doc.text(score, cols[2].x, y, { width: cols[2].w - 4 });

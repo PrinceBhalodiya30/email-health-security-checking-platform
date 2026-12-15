@@ -205,6 +205,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
         rawDomain: 'new-store.com',
       }),
     ).rejects.toThrow('You can manage up to 25 domains per account.');
+    // eslint-disable-next-line @typescript-eslint/unbound-method
     expect(prisma.domains.create).not.toHaveBeenCalled();
   });
 

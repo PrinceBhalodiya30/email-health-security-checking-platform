@@ -2,7 +2,9 @@
 
 import { PageHeader } from '@/components/ui/page-header';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Card } from '@/components/ui/card';
 import { Field, Select } from '@/components/ui/field';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -10,6 +12,7 @@ import { CloudflareSetupSteps } from '@/features/pro/components/cloudflare-setup
 import { CloudflareCard } from '@/features/pro/components/domain-pro-panels';
 import {
   FixProposalsCard,
+  PendingFixesBanner,
   RequestHelpCard,
 } from '@/features/pro/components/fix-proposals';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
@@ -21,10 +24,30 @@ interface DomainRow {
   isVerified: boolean;
 }
 
+const OAUTH_NOTICE = {
+  connected: ['success', 'Cloudflare connected. Now choose the zone for your domain.'],
+  denied: ['warning', 'Cloudflare sign-in was cancelled, so nothing was connected.'],
+  error: ['error', 'We could not complete the Cloudflare sign-in. Please try again.'],
+} as const;
+
 export default function CloudflarePage() {
+  return (
+    <Suspense fallback={<SkeletonRows rows={1} label="Loading" />}>
+      <CloudflarePageContent />
+    </Suspense>
+  );
+}
+
+function CloudflarePageContent() {
   const { activeWorkspace, canManageWorkspace, isLoading } =
     useActiveWorkspace();
-  const [selected, setSelected] = useState('');
+  const params = useSearchParams();
+  const [selected, setSelected] = useState(params.get('domainId') ?? '');
+  const oauth = params.get('oauth');
+  const notice =
+    oauth && oauth in OAUTH_NOTICE
+      ? OAUTH_NOTICE[oauth as keyof typeof OAUTH_NOTICE]
+      : null;
 
   const domains = useQuery({
     queryKey: ['cloudflare-page-domains', activeWorkspace?.id],
@@ -33,7 +56,10 @@ export default function CloudflarePage() {
       apiRequest<{ items: DomainRow[] }>('/domains?page=1&limit=100'),
   });
   const verified = (domains.data?.items ?? []).filter((d) => d.isVerified);
-  const domainId = selected || verified[0]?.id || '';
+  const domainId =
+    (verified.some((d) => d.id === selected) ? selected : '') ||
+    verified[0]?.id ||
+    '';
 
 
   return (
@@ -48,19 +74,26 @@ export default function CloudflarePage() {
           How it stays safe
         </h2>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-muted">
-          <li>Your API token is encrypted and never shown again.</li>
+          <li>Your Cloudflare credentials are encrypted and never shown again.</li>
           <li>Only verified domains in this workspace can be changed.</li>
           <li>
             You see exactly which record changes first. Only that one record is
-            touched, and nothing is ever deleted.
+            touched. Platform admins can only propose a change; it is applied
+            after you approve it.
           </li>
           <li>Every applied change is recorded in the audit log.</li>
         </ul>
         <p className="mt-2 text-caption text-on-surface-muted">
-          Create a Cloudflare API token with <strong>Zone → DNS → Edit</strong>{' '}
+          Prefer an API token? Create one with <strong>Zone → DNS → Edit</strong>{' '}
           permission for your zones.
         </p>
       </Card>
+
+      {notice && (
+        <Alert variant={notice[0]}>
+          {notice[1]}
+        </Alert>
+      )}
 
       {isLoading && (
         <SkeletonRows rows={1} label="Loading" />
@@ -101,6 +134,11 @@ export default function CloudflarePage() {
             )}
           </Card>
 
+          <PendingFixesBanner
+            workspaceId={activeWorkspace.id}
+            canDecide={canManageWorkspace}
+          />
+
           {domainId && <CloudflareSetupSteps domainId={domainId} />}
 
           {domainId && (
@@ -120,6 +158,7 @@ export default function CloudflarePage() {
           <FixProposalsCard
             workspaceId={activeWorkspace.id}
             canDecide={canManageWorkspace}
+            hideProposed
           />
         </>
       )}

@@ -202,7 +202,12 @@ interface ProviderGuide {
   /** Navigation concepts, in order. */
   navigation: string[];
   /** Extra points that apply to specific check types or all records. */
-  gotchas: { all?: string[]; SPF?: string[]; DKIM?: string[]; DMARC?: string[] };
+  gotchas: {
+    all?: string[];
+    SPF?: string[];
+    DKIM?: string[];
+    DMARC?: string[];
+  };
 }
 
 const GUIDES: Record<DnsProviderId, ProviderGuide> = {
@@ -241,7 +246,7 @@ const GUIDES: Record<DnsProviderId, ProviderGuide> = {
     ],
     gotchas: {
       all: [
-        'Leave the record name empty for the root domain, and enter only the relative part for subdomains. Make sure you edit the hosted zone that your domain\'s nameservers actually point to.',
+        "Leave the record name empty for the root domain, and enter only the relative part for subdomains. Make sure you edit the hosted zone that your domain's nameservers actually point to.",
         'TXT values must be wrapped in double quotes. A single string cannot exceed 255 characters, so longer values (such as DKIM keys) must be split into several quoted strings on one value, for example "part one" "part two".',
       ],
       SPF: [
@@ -257,7 +262,7 @@ const GUIDES: Record<DnsProviderId, ProviderGuide> = {
     gotchas: {
       all: [
         'Use "@" as the host for the root domain. Namecheap appends your domain automatically, so enter only the part before it (for example "_dmarc").',
-        'This only works if the domain uses Namecheap\'s own DNS. If your nameservers point elsewhere, edit records at that provider instead.',
+        "This only works if the domain uses Namecheap's own DNS. If your nameservers point elsewhere, edit records at that provider instead.",
       ],
     },
   },
@@ -292,7 +297,7 @@ const GUIDES: Record<DnsProviderId, ProviderGuide> = {
     gotchas: {
       all: [
         'Use "@" for the root domain and enter only the relative part for subdomains. The domain is appended automatically.',
-        'Only edit DNS here if your nameservers are 123-reg\'s own. Otherwise change the records at the provider your nameservers point to.',
+        "Only edit DNS here if your nameservers are 123-reg's own. Otherwise change the records at the provider your nameservers point to.",
       ],
     },
   },
@@ -312,7 +317,7 @@ const GUIDES: Record<DnsProviderId, ProviderGuide> = {
   },
   generic: {
     navigation: [
-      'Log in to the provider that hosts your DNS (the company your domain\'s nameservers point to, which may differ from where you bought the domain) and open the DNS zone for your domain.',
+      "Log in to the provider that hosts your DNS (the company your domain's nameservers point to, which may differ from where you bought the domain) and open the DNS zone for your domain.",
       'Add a record with the type, name/host, value and TTL shown above.',
     ],
     gotchas: {

@@ -365,7 +365,11 @@ describe('Phase 8 ScanClaimService', () => {
       },
     ]);
 
-    const res = await service.compareUserScans('scan-old', 'scan-new', 'user-1');
+    const res = await service.compareUserScans(
+      'scan-old',
+      'scan-new',
+      'user-1',
+    );
 
     expect(res.deltas).toEqual({ total: 28, delivery: 32, security: 24 });
     expect(res.findingsDiff.resolved).toHaveLength(1);

@@ -137,7 +137,9 @@ export class ScansController {
       'view',
     );
     if (report.status === 'QUEUED' || report.status === 'RUNNING') {
-      throw new ConflictException('The report is not ready until the scan finishes.');
+      throw new ConflictException(
+        'The report is not ready until the scan finishes.',
+      );
     }
     const buffer = await this.pdfService.render(report);
     return sendPdf(res, buffer, this.pdfService.buildFileName(report.domain));

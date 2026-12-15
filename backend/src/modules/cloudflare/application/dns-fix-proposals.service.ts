@@ -1,15 +1,16 @@
-import { createHash } from 'node:crypto';
+import { plainToInstance } from 'class-transformer';
 import {
   ConflictException,
   Injectable,
-  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { FixParams } from './cloudflare-fix.logic';
+import { AdminDnsFixListView } from '../presentation/admin-dns-fix.view';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import { NotificationsService } from '../../notifications/application/notifications.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import { CloudflareAlertsService } from './cloudflare-alerts.service';
 import {
   CLOUDFLARE_ACTIONS,
   CloudflareAction,
@@ -18,6 +19,43 @@ import {
 
 export const PROPOSAL_TTL_DAYS = 7;
 const DAY_MS = 86_400_000;
+const ADMIN_PAGE_SIZE_DEFAULT = 20;
+const ADMIN_PAGE_SIZE_MAX = 50;
+const RECORD_PREVIEW_CHARS = 200;
+
+/**
+ * `plan` holds the exact ops that were proposed. Older rows store the bare
+ * array; newer ones wrap it with the validated parameters so the same fix can
+ * be re-planned at approval time.
+ */
+export function readPlan(plan: Prisma.JsonValue | null): {
+  changes: unknown;
+  params: FixParams | undefined;
+} {
+  if (plan && typeof plan === 'object' && !Array.isArray(plan)) {
+    const p = plan as { changes?: unknown; params?: unknown };
+    return {
+      changes: p.changes ?? null,
+      params: p.params && typeof p.params === 'object' ? p.params : undefined,
+    };
+  }
+  return { changes: plan, params: undefined };
+}
+
+export interface AdminListInput {
+  status?: string;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+const shorten = (v: string) =>
+  v.length > RECORD_PREVIEW_CHARS ? `${v.slice(0, RECORD_PREVIEW_CHARS)}…` : v;
+
+const stringAnswers = (answers: Prisma.JsonValue): string[] =>
+  Array.isArray(answers)
+    ? answers.filter((a): a is string => typeof a === 'string')
+    : [];
 
 type Row = Prisma.dns_fix_proposalsGetPayload<{
   include: {
@@ -28,6 +66,7 @@ type Row = Prisma.dns_fix_proposalsGetPayload<{
 }>;
 
 function view(r: Row) {
+  const { changes, params } = readPlan(r.plan);
   return {
     id: r.id,
     workspaceId: r.workspace_id,
@@ -39,7 +78,8 @@ function view(r: Row) {
     requestedBy: r.requested_by.email,
     action: r.action,
     service: r.service,
-    changes: r.plan,
+    params: params ?? null,
+    changes,
     resultNote: r.result_note,
     expiresAt: r.expires_at,
     createdAt: r.created_at,
@@ -61,13 +101,11 @@ const include = {
  */
 @Injectable()
 export class DnsFixProposalsService {
-  private readonly logger = new Logger(DnsFixProposalsService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: WorkspaceAccessService,
     private readonly cloudflare: CloudflareService,
-    private readonly notifications: NotificationsService,
+    private readonly alerts: CloudflareAlertsService,
   ) {}
 
   private async audit(
@@ -195,6 +233,7 @@ export class DnsFixProposalsService {
     if (claim.count !== 1) {
       throw new ConflictException('This proposal is already being processed.');
     }
+    const stored = readPlan(row.plan);
     try {
       const result = await this.cloudflare.applyFor(
         workspaceId,
@@ -202,9 +241,10 @@ export class DnsFixProposalsService {
         {
           action: row.action as CloudflareAction,
           service: row.service ?? undefined,
+          params: stored.params,
         },
         { userId, proposalId: id, proposedBy: row.proposed_by_user_id },
-        row.plan,
+        stored.changes,
       );
       const done = await this.prisma.dns_fix_proposals.update({
         where: { id },
@@ -264,21 +304,275 @@ export class DnsFixProposalsService {
 
   // ---- platform staff side --------------------------------------------
 
-  async adminList(status?: string) {
+  /**
+   * Triage list for platform staff: filtered, searchable, paginated, and each
+   * request carries what staff need to diagnose it without opening anything
+   * else. Never includes tokens or any Cloudflare secret.
+   */
+  async adminList(input: AdminListInput = {}): Promise<AdminDnsFixListView> {
     await this.expireStale();
-    const rows = await this.prisma.dns_fix_proposals.findMany({
-      where: status ? { status: status as never } : {},
-      orderBy: { created_at: 'desc' },
-      take: 100,
+    const page = Math.max(1, Math.floor(input.page ?? 1));
+    const pageSize = Math.min(
+      ADMIN_PAGE_SIZE_MAX,
+      Math.max(1, Math.floor(input.pageSize ?? ADMIN_PAGE_SIZE_DEFAULT)),
+    );
+    const q = input.q?.trim();
+    const search: Prisma.dns_fix_proposalsWhereInput = q
+      ? {
+          OR: [
+            { domain: { name: { contains: q, mode: 'insensitive' } } },
+            { workspace: { name: { contains: q, mode: 'insensitive' } } },
+          ],
+        }
+      : {};
+    const where: Prisma.dns_fix_proposalsWhereInput = {
+      ...search,
+      ...(input.status ? { status: input.status as never } : {}),
+    };
+    const [total, rows, grouped] = await Promise.all([
+      this.prisma.dns_fix_proposals.count({ where }),
+      this.prisma.dns_fix_proposals.findMany({
+        where,
+        orderBy: { created_at: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include,
+      }),
+      this.prisma.dns_fix_proposals.groupBy({
+        by: ['status'],
+        where: search,
+        _count: { _all: true },
+      }),
+    ]);
+    const context = await this.diagnostics(rows);
+    const counts: Record<string, number> = {};
+    for (const g of grouped) counts[g.status] = g._count._all;
+    return plainToInstance(
+      AdminDnsFixListView,
+      {
+        items: rows.map((r) => ({
+          ...view(r),
+          ...context.get(r.id),
+        })),
+        total,
+        page,
+        pageSize,
+        counts,
+      },
+      { excludeExtraneousValues: true },
+    );
+  }
+
+  /** Domain verification, Cloudflare state and the latest scan, per request. */
+  private async diagnostics(rows: Row[]) {
+    const out = new Map<
+      string,
+      {
+        domainVerified: boolean;
+        cloudflare: {
+          connected: boolean;
+          connectionCount: number;
+          connectionLabel: string | null;
+          zoneBound: boolean;
+          zoneName: string | null;
+        };
+        scan: {
+          score: number | null;
+          grade: string | null;
+          scannedAt: Date | null;
+          checks: Array<{
+            type: 'SPF' | 'DKIM' | 'DMARC';
+            status: string | null;
+            summary: string | null;
+            records: string[];
+          }>;
+        } | null;
+      }
+    >();
+    if (rows.length === 0) return out;
+    const domainIds = [...new Set(rows.map((r) => r.domain_id))];
+    const workspaceIds = [...new Set(rows.map((r) => r.workspace_id))];
+    const [domains, zones, connections] = await Promise.all([
+      this.prisma.domains.findMany({
+        where: { id: { in: domainIds } },
+        select: {
+          id: true,
+          name: true,
+          verification_status: true,
+          last_scan_id: true,
+        },
+      }),
+      this.prisma.cloudflare_domain_zones.findMany({
+        where: { domain_id: { in: domainIds } },
+        select: { domain_id: true, zone_name: true, connection_id: true },
+      }),
+      this.prisma.cloudflare_connections.findMany({
+        where: {
+          workspace_id: { in: workspaceIds },
+          status: 'ACTIVE',
+          revoked_at: null,
+        },
+        select: { id: true, workspace_id: true, label: true },
+      }),
+    ]);
+    const scanIds = domains
+      .map((d) => d.last_scan_id)
+      .filter((v): v is string => Boolean(v));
+    const [scans, checks, records] = scanIds.length
+      ? await Promise.all([
+          this.prisma.scans.findMany({
+            where: { id: { in: scanIds } },
+            select: {
+              id: true,
+              score_total: true,
+              grade: true,
+              created_at: true,
+            },
+          }),
+          this.prisma.scan_checks.findMany({
+            where: {
+              scan_id: { in: scanIds },
+              check_type: { in: ['SPF', 'DKIM', 'DMARC'] },
+            },
+            select: {
+              scan_id: true,
+              check_type: true,
+              status: true,
+              summary: true,
+            },
+          }),
+          this.prisma.dns_records.findMany({
+            where: {
+              scan_id: { in: scanIds },
+              record_type: { in: ['TXT', 'CNAME'] },
+              OR: domains.flatMap((d) => [
+                {
+                  query_name: {
+                    in: [
+                      d.name.toLowerCase(),
+                      `_dmarc.${d.name.toLowerCase()}`,
+                    ],
+                  },
+                },
+                {
+                  query_name: {
+                    endsWith: `._domainkey.${d.name.toLowerCase()}`,
+                  },
+                },
+              ]),
+            },
+            select: {
+              scan_id: true,
+              query_name: true,
+              record_type: true,
+              answers: true,
+            },
+          }),
+        ])
+      : [[], [], []];
+    for (const r of rows) {
+      const d = domains.find((x) => x.id === r.domain_id);
+      const zone = zones.find((z) => z.domain_id === r.domain_id);
+      const wsConns = connections.filter(
+        (c) => c.workspace_id === r.workspace_id,
+      );
+      const conn = wsConns.find((c) => c.id === zone?.connection_id) ?? null;
+      const scan = scans.find((s) => s.id === d?.last_scan_id) ?? null;
+      const name = d?.name.toLowerCase() ?? '';
+      const scanRecords = records.filter((x) => x.scan_id === scan?.id);
+      const spf = scanRecords
+        .filter((x) => x.query_name === name && x.record_type === 'TXT')
+        .flatMap((x) => stringAnswers(x.answers))
+        .filter((a) => /^v=spf1/i.test(a));
+      const dmarc = scanRecords
+        .filter((x) => x.query_name === `_dmarc.${name}`)
+        .flatMap((x) => stringAnswers(x.answers))
+        .filter((a) => /^v=dmarc1/i.test(a));
+      const dkim = scanRecords
+        .filter((x) => x.query_name.endsWith(`._domainkey.${name}`))
+        .flatMap((x) =>
+          stringAnswers(x.answers).map(
+            (a) => `${x.query_name.split('._domainkey.')[0]}: ${a}`,
+          ),
+        );
+      const byType = {
+        SPF: spf,
+        DKIM: dkim,
+        DMARC: dmarc,
+      } as const;
+      out.set(r.id, {
+        domainVerified: d?.verification_status === 'VERIFIED',
+        cloudflare: {
+          connected: wsConns.length > 0,
+          connectionCount: wsConns.length,
+          connectionLabel: conn?.label ?? null,
+          zoneBound: Boolean(zone),
+          zoneName: zone?.zone_name ?? null,
+        },
+        scan: scan
+          ? {
+              score: scan.score_total,
+              grade: scan.grade,
+              scannedAt: scan.created_at,
+              checks: (['SPF', 'DKIM', 'DMARC'] as const).map((type) => {
+                const c = checks.find(
+                  (x) => x.scan_id === scan.id && x.check_type === type,
+                );
+                return {
+                  type,
+                  status: c?.status ?? null,
+                  summary: c?.summary ?? null,
+                  records: byType[type].slice(0, 5).map(shorten),
+                };
+              }),
+            }
+          : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Exact before/after for a would-be proposal. Read-only: nothing is saved,
+   * no customer is notified, and no token or secret is returned.
+   */
+  async adminPreview(
+    id: string,
+    input: { action: CloudflareAction; service?: string; params?: FixParams },
+  ) {
+    if (!CLOUDFLARE_ACTIONS.includes(input.action)) {
+      throw new UnprocessableEntityException('Unsupported fix action.');
+    }
+    const row = await this.prisma.dns_fix_proposals.findUnique({
+      where: { id },
       include,
     });
-    return rows.map(view);
+    if (!row) throw new NotFoundException('Request not found.');
+    if (row.status !== 'REQUESTED' && row.status !== 'PROPOSED') {
+      throw new ConflictException('This request is closed.');
+    }
+    if (!(await this.cloudflare.isConnected(row.workspace_id))) {
+      throw new ConflictException(
+        'This customer has not connected Cloudflare. Handle it manually and close the request.',
+      );
+    }
+    const plan = await this.cloudflare.planFor(
+      row.workspace_id,
+      row.domain_id,
+      input,
+    );
+    return {
+      zone: plan.zone,
+      blocked: plan.blocked,
+      params: plan.params,
+      changes: plan.changes,
+    };
   }
 
   async adminPropose(
     staffId: string,
     id: string,
-    input: { action: CloudflareAction; service?: string },
+    input: { action: CloudflareAction; service?: string; params?: FixParams },
   ) {
     if (!CLOUDFLARE_ACTIONS.includes(input.action)) {
       throw new UnprocessableEntityException('Unsupported fix action.');
@@ -315,7 +609,10 @@ export class DnsFixProposalsService {
         status: 'PROPOSED',
         action: input.action,
         service: input.service ?? null,
-        plan: plan.changes,
+        plan: {
+          params: plan.params ?? null,
+          changes: plan.changes,
+        } as unknown as Prisma.InputJsonValue,
         proposed_by_user_id: staffId,
         expires_at: expiresAt,
         decided_at: null,
@@ -328,8 +625,20 @@ export class DnsFixProposalsService {
       action: input.action,
       service: input.service ?? null,
       workspaceId: row.workspace_id,
+      revised: row.status === 'PROPOSED',
     });
-    await this.notifyApprovers(updated);
+    await this.alerts.notifyAdmins({
+      workspaceId: updated.workspace_id,
+      domainId: updated.domain_id,
+      type: 'DNS_FIX_PROPOSED',
+      severity: 'MEDIUM',
+      title: `${updated.domain.name}: a DNS fix is waiting for your approval`,
+      body: 'Our team has proposed a DNS change for your domain. Nothing changes until you review and approve it.',
+      recommendedAction:
+        'Open Cloudflare in the dashboard to review and approve or reject the change.',
+      payload: { proposalId: updated.id },
+      dedupeSeed: `${updated.id}:${updated.updated_at.toISOString()}`,
+    });
     return view(updated);
   }
 
@@ -354,47 +663,5 @@ export class DnsFixProposalsService {
       workspaceId: row.workspace_id,
     });
     return view(updated);
-  }
-
-  private async notifyApprovers(row: Row) {
-    const approvers = await this.prisma.workspace_memberships.findMany({
-      where: {
-        workspace_id: row.workspace_id,
-        role: { in: ['OWNER', 'ADMIN'] },
-      },
-      select: { user_id: true },
-    });
-    for (const a of approvers) {
-      try {
-        const alert = await this.prisma.alerts.create({
-          data: {
-            user_id: a.user_id,
-            domain_id: row.domain_id,
-            category: 'MONITORING',
-            type: 'DNS_FIX_PROPOSED',
-            severity: 'MEDIUM',
-            lifecycle_status: 'OPEN',
-            title: `${row.domain.name}: a DNS fix is waiting for your approval`,
-            body: 'Our team has proposed a DNS change for your domain. Nothing changes until you review and approve it.',
-            recommended_action:
-              'Open Cloudflare in the dashboard to review and approve or reject the change.',
-            payload: { proposalId: row.id },
-            dedupe_key: createHash('sha256')
-              .update(
-                `dns-fix:${row.id}:${a.user_id}:${row.updated_at.toISOString()}`,
-              )
-              .digest('hex'),
-          },
-        });
-        await Promise.all([
-          this.notifications.dispatchAlertNotifications(alert.id),
-          this.notifications.dispatchWebhookNotifications(alert.id),
-        ]);
-      } catch (e) {
-        this.logger.warn(
-          `Could not notify approver: ${e instanceof Error ? e.message : 'unknown'}`,
-        );
-      }
-    }
   }
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { useParams, usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { canSeeNavItem, type NavAccess } from '@/features/workspaces/nav-access';
@@ -16,15 +16,21 @@ interface SettingsNavItem {
 /** Existing routes only; nothing moves. Team and Branding need an active workspace. */
 export function WorkspaceSettingsLayout({ children }: Readonly<{ children: ReactNode }>) {
   const pathname = usePathname();
-  const { activeWorkspace, role } = useActiveWorkspace();
+  const params = useParams<{ workspaceId?: string }>();
+  const { activeWorkspace, workspaces } = useActiveWorkspace();
+  // On /workspaces/[workspaceId]/* the URL is the source of truth, not the active workspace.
+  const current =
+    (params?.workspaceId ? workspaces.find((w) => w.id === params.workspaceId) : undefined) ??
+    activeWorkspace;
+  const role = current?.role ?? null;
 
   const items: SettingsNavItem[] = [
     { label: 'Profile & notifications', href: '/dashboard/settings', access: 'any' },
     { label: 'Clients', href: '/dashboard/clients', access: 'any' },
-    ...(activeWorkspace
+    ...(current
       ? [
-          { label: 'Team', href: `/dashboard/workspaces/${activeWorkspace.id}/team`, access: 'any' as const },
-          { label: 'Branding', href: `/dashboard/workspaces/${activeWorkspace.id}/branding`, access: 'admin' as const },
+          { label: 'Team', href: `/dashboard/workspaces/${current.id}/team`, access: 'any' as const },
+          { label: 'Branding', href: `/dashboard/workspaces/${current.id}/branding`, access: 'admin' as const },
         ]
       : []),
   ];

@@ -4,6 +4,11 @@ import { WorkspaceSwitcher } from '@/features/workspaces/components/workspace-sw
 import { apiRequest } from '@/lib/api/client';
 
 jest.mock('@/lib/api/client', () => ({ apiRequest: jest.fn() }));
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => '/dashboard',
+  useParams: () => ({}),
+}));
 const request = apiRequest as jest.Mock;
 
 function renderSwitcher(role: 'OWNER' | 'VIEWER' = 'OWNER') {

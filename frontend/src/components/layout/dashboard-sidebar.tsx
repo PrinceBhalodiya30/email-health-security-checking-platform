@@ -105,9 +105,9 @@ function ScannerLink() {
   return (
     <Link
       href="/"
-      className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-body-sm text-on-surface-muted hover:bg-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-body font-medium text-on-surface-subtle transition-colors hover:bg-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
-      <Radar className="h-4 w-4" aria-hidden="true" />
+      <Radar className="h-4 w-4 shrink-0" aria-hidden="true" />
       Free public scanner
     </Link>
   );
@@ -151,13 +151,15 @@ export function DashboardSidebar({ mobileActions }: Readonly<{ mobileActions?: R
         </div>
       </Dialog>
 
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-outline-subtle bg-surface lg:flex lg:h-full lg:overflow-y-auto">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-outline-subtle bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
         <div className="flex h-16 items-center border-b border-outline-subtle px-5">
           <Brand />
         </div>
-        <div className="flex flex-1 flex-col justify-between p-4">
+        <div className="flex flex-1 flex-col p-4">
           <NavList groups={groups} ariaLabel="Dashboard navigation" />
-          <ScannerLink />
+          <div className="mt-5 border-t border-outline-subtle pt-3">
+            <ScannerLink />
+          </div>
         </div>
       </aside>
     </>

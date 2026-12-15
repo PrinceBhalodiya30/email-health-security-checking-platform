@@ -22,13 +22,31 @@ const TOKEN = 'cf_secret_token_0123456789abcdef';
 
 const state = (over: Partial<api.CloudflareDomainState> = {}): api.CloudflareDomainState => ({
   configured: true,
+  oauthAvailable: false,
   connected: true,
   tokenLast4: 'cdef',
   lastVerifiedAt: null,
+  connectionId: null,
+  connectionLabel: null,
+  connections: [],
   domainName: 'shop.example',
   domainVerified: true,
   zone: { zoneId: 'zone1', zoneName: 'shop.example', verifiedAt: '2026-12-14T00:00:00Z' },
   ...over,
+});
+
+const conn = (
+  id: string,
+  label: string,
+  authType: api.CloudflareConnection['authType'] = 'API_TOKEN',
+): api.CloudflareConnection => ({
+  id,
+  label,
+  authType,
+  tokenLast4: authType === 'OAUTH' ? null : 'cdef',
+  lastVerifiedAt: null,
+  tokenExpiresAt: null,
+  zoneCount: 1,
 });
 
 const fixes: api.CloudflareFixList = {
@@ -89,6 +107,7 @@ beforeEach(() => {
   m.fetchCloudflareFixes.mockResolvedValue(fixes);
   m.fetchCloudflareHistory.mockResolvedValue([]);
   m.fetchCloudflareZones.mockResolvedValue({
+    connectionId: 'c1',
     accessibleZones: 1,
     selectedZoneId: null,
     zones: [{ id: 'zone1', name: 'shop.example', status: 'active' }],
@@ -140,16 +159,18 @@ describe('CloudflareCard', () => {
     it('sends the trimmed token once, clears the field and reloads state', async () => {
       m.connectCloudflare.mockResolvedValue({
         configured: true,
+        oauthAvailable: false,
         connected: true,
         tokenLast4: 'cdef',
         lastVerifiedAt: null,
+        connections: [],
         accessibleZones: 1,
       });
       renderCard();
       const input = await screen.findByLabelText('Cloudflare API token');
       fireEvent.change(input, { target: { value: `  ${TOKEN}  ` } });
       fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-      await waitFor(() => expect(m.connectCloudflare).toHaveBeenCalledWith('ws-1', TOKEN));
+      await waitFor(() => expect(m.connectCloudflare).toHaveBeenCalledWith('ws-1', TOKEN, undefined));
       expect(m.connectCloudflare).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(m.fetchCloudflareDomainState.mock.calls.length).toBeGreaterThan(1));
       expect(document.body.innerHTML).not.toContain(TOKEN);
@@ -184,6 +205,7 @@ describe('CloudflareCard', () => {
 
     it('lists zones, and binds the chosen one', async () => {
       m.selectCloudflareZone.mockResolvedValue({
+        connectionId: 'c1',
         zone: { zoneId: 'zone1', zoneName: 'shop.example' },
         permissions: { dnsRead: true, dnsEdit: true },
       });
@@ -191,7 +213,7 @@ describe('CloudflareCard', () => {
       const select = await screen.findByLabelText('Cloudflare zone');
       expect(within(select).getByRole('option', { name: 'shop.example' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Use this zone' }));
-      await waitFor(() => expect(m.selectCloudflareZone).toHaveBeenCalledWith('dom-1', 'zone1'));
+      await waitFor(() => expect(m.selectCloudflareZone).toHaveBeenCalledWith('dom-1', 'zone1', undefined));
       // fixes are not offered before a zone is bound
       expect(m.fetchCloudflareFixes).not.toHaveBeenCalled();
     });
@@ -201,6 +223,7 @@ describe('CloudflareCard', () => {
         .mockResolvedValueOnce(state({ zone: null }))
         .mockResolvedValue(state());
       m.selectCloudflareZone.mockResolvedValue({
+        connectionId: 'c1',
         zone: { zoneId: 'zone1', zoneName: 'shop.example' },
         permissions: { dnsRead: true, dnsEdit: null },
       });
@@ -215,6 +238,7 @@ describe('CloudflareCard', () => {
         .mockResolvedValueOnce(state({ zone: null }))
         .mockResolvedValue(state());
       m.selectCloudflareZone.mockResolvedValue({
+        connectionId: 'c1',
         zone: { zoneId: 'zone1', zoneName: 'shop.example' },
         permissions: { dnsRead: true, dnsEdit: true },
       });
@@ -226,7 +250,7 @@ describe('CloudflareCard', () => {
     });
 
     it('tells the user when no zone contains the domain', async () => {
-      m.fetchCloudflareZones.mockResolvedValue({ accessibleZones: 3, selectedZoneId: null, zones: [] });
+      m.fetchCloudflareZones.mockResolvedValue({ connectionId: 'c1', accessibleZones: 3, selectedZoneId: null, zones: [] });
       renderCard();
       expect(await screen.findByRole('alert')).toHaveTextContent(/None of the 3 zone\(s\).*shop.example/);
       expect(screen.queryByRole('button', { name: 'Use this zone' })).toBeNull();
@@ -242,6 +266,7 @@ describe('CloudflareCard', () => {
 
     it('warns when the token is broader than needed', async () => {
       m.fetchCloudflareZones.mockResolvedValue({
+        connectionId: 'c1',
         accessibleZones: 4,
         selectedZoneId: null,
         zones: [{ id: 'zone1', name: 'shop.example', status: 'active' }],
@@ -418,13 +443,20 @@ describe('CloudflareCard', () => {
   describe('disconnecting', () => {
     it('asks for confirmation and only then disconnects', async () => {
       m.disconnectCloudflare.mockResolvedValue({ connected: false });
+      m.fetchCloudflareDomainState.mockResolvedValue(
+        state({
+          connectionId: 'c1',
+          connectionLabel: 'Main',
+          connections: [conn('c1', 'Main')],
+        }),
+      );
       renderCard();
       fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }));
       expect(m.disconnectCloudflare).not.toHaveBeenCalled();
       expect(await screen.findByText(/Your change history is kept|your change history is kept/i)).toBeInTheDocument();
       const dialogButtons = screen.getAllByRole('button', { name: 'Disconnect' });
       fireEvent.click(dialogButtons[dialogButtons.length - 1]);
-      await waitFor(() => expect(m.disconnectCloudflare).toHaveBeenCalledWith('ws-1'));
+      await waitFor(() => expect(m.disconnectCloudflare).toHaveBeenCalledWith('ws-1', 'c1'));
     });
   });
 
@@ -441,6 +473,10 @@ describe('CloudflareCard', () => {
           changes: plan.changes,
           appliedBy: 'owner@shop.example',
           viaProposal: false,
+          isRollback: false,
+          canRollback: false,
+          revertedAt: null,
+          revertedByChangeId: null,
           createdAt: '2026-12-14T10:00:00Z',
           completedAt: '2026-12-14T10:00:02Z',
           verifiedAt: '2026-12-14T10:00:02Z',
@@ -455,6 +491,10 @@ describe('CloudflareCard', () => {
           changes: [{ op: 'create', type: 'CNAME', name: '_dmarc.shop.example', after: 'x.example' }],
           appliedBy: 'owner@shop.example',
           viaProposal: true,
+          isRollback: false,
+          canRollback: false,
+          revertedAt: null,
+          revertedByChangeId: null,
           createdAt: '2026-12-13T10:00:00Z',
           completedAt: null,
           verifiedAt: null,
@@ -474,5 +514,147 @@ describe('CloudflareCard', () => {
       renderCard();
       expect(await screen.findByText(/No changes have been applied through Cloudflare yet/)).toBeInTheDocument();
     });
+  });
+});
+
+describe('CloudflareCard — OAuth, connections, rollback', () => {
+  const assign = jest.fn();
+  const original = window.location;
+  beforeEach(() => {
+    assign.mockReset();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...original, assign },
+    });
+  });
+  afterAll(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: original });
+  });
+
+  it('offers OAuth first and reveals the API token form only on request', async () => {
+    m.fetchCloudflareDomainState.mockResolvedValue(
+      state({ oauthAvailable: true, connected: false, connections: [] }),
+    );
+    renderCard();
+    expect(
+      await screen.findByRole('button', { name: 'Connect with Cloudflare (OAuth)' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Cloudflare API token')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use API Token instead' }));
+    expect(await screen.findByLabelText('Cloudflare API token')).toBeInTheDocument();
+  });
+
+  it('redirects to the https URL returned by the API', async () => {
+    m.fetchCloudflareDomainState.mockResolvedValue(
+      state({ oauthAvailable: true, connected: false, connections: [] }),
+    );
+    m.startCloudflareOAuth.mockResolvedValue({
+      url: 'https://dash.cloudflare.com/oauth?state=abc',
+      expiresInSeconds: 600,
+    });
+    renderCard();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Connect with Cloudflare (OAuth)' }),
+    );
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('https://dash.cloudflare.com/oauth?state=abc'),
+    );
+  });
+
+  it('refuses a non-https redirect', async () => {
+    m.fetchCloudflareDomainState.mockResolvedValue(
+      state({ oauthAvailable: true, connected: false, connections: [] }),
+    );
+    m.startCloudflareOAuth.mockResolvedValue({ url: 'javascript:alert(1)', expiresInSeconds: 600 });
+    renderCard();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Connect with Cloudflare (OAuth)' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/unavailable/i);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('lists several connections and disconnects only the chosen one', async () => {
+    m.fetchCloudflareDomainState.mockResolvedValue(
+      state({
+        connectionId: 'c1',
+        connectionLabel: 'Main',
+        connections: [conn('c1', 'Main'), conn('c2', 'Client', 'OAUTH')],
+      }),
+    );
+    m.disconnectCloudflare.mockResolvedValue({ connected: true });
+    renderCard();
+    const list = await screen.findByTestId('cloudflare-connections');
+    expect(list).toHaveTextContent('Main');
+    expect(list).toHaveTextContent('Client');
+    fireEvent.click(within(list).getByRole('button', { name: 'Disconnect Client' }));
+    const buttons = screen.getAllByRole('button', { name: 'Disconnect' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(m.disconnectCloudflare).toHaveBeenCalledWith('ws-1', 'c2'));
+  });
+
+  const historyItem = (over: Partial<api.CloudflareHistoryItem>): api.CloudflareHistoryItem => ({
+    id: 'h1',
+    action: 'SPF_ADD_SERVICE',
+    service: 'google',
+    zoneName: 'shop.example',
+    status: 'VERIFIED',
+    error: null,
+    changes: plan.changes,
+    appliedBy: 'owner@shop.example',
+    viaProposal: false,
+    isRollback: false,
+    canRollback: true,
+    revertedAt: null,
+    revertedByChangeId: null,
+    createdAt: '2026-12-14T10:00:00Z',
+    completedAt: null,
+    verifiedAt: null,
+    ...over,
+  });
+
+  it('rolls back only after confirmation', async () => {
+    m.fetchCloudflareHistory.mockResolvedValue([historyItem({})]);
+    m.rollbackCloudflareChange.mockResolvedValue({
+      status: 'VERIFIED',
+      applied: 1,
+    } as api.CloudflareApplyResult);
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }));
+    expect(m.rollbackCloudflareChange).not.toHaveBeenCalled();
+    const buttons = await screen.findAllByRole('button', { name: 'Roll back' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() =>
+      expect(m.rollbackCloudflareChange).toHaveBeenCalledWith('dom-1', 'h1'),
+    );
+  });
+
+  it('shows the conflict message when the rollback is refused', async () => {
+    m.fetchCloudflareHistory.mockResolvedValue([historyItem({})]);
+    m.rollbackCloudflareChange.mockRejectedValue(
+      new ApiError(409, 'Records changed since this fix, so it cannot be rolled back.'),
+    );
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }));
+    const buttons = await screen.findAllByRole('button', { name: 'Roll back' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    expect(await screen.findByText(/cannot be rolled back/)).toBeInTheDocument();
+  });
+
+  it('marks rolled-back changes and hides their button; renders delete diffs', async () => {
+    m.fetchCloudflareHistory.mockResolvedValue([
+      historyItem({ canRollback: false, revertedAt: '2026-12-15T00:00:00Z' }),
+      historyItem({
+        id: 'h2',
+        action: 'DNS_ROLLBACK',
+        isRollback: true,
+        canRollback: false,
+        changes: [{ op: 'delete', type: 'CNAME', name: '_dmarc.shop.example', before: 'x.example' }],
+      }),
+    ]);
+    renderCard();
+    expect(await screen.findByTestId('cloudflare-rolled-back')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Roll back' })).toBeNull();
+    expect(screen.getByText('DELETE CNAME _dmarc.shop.example')).toBeInTheDocument();
   });
 });

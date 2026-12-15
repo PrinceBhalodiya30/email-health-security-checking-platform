@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { fakeAccess } from '../../workspaces/testing/fake-access';
+import { CloudflareAlertsService } from './cloudflare-alerts.service';
 import { DnsFixProposalsService } from './dns-fix-proposals.service';
 
 const WS = 'ws-1';
@@ -16,7 +17,12 @@ const changes = [
 ];
 
 function setup(
-  opts: { connected?: boolean; blocked?: string; noop?: boolean } = {},
+  opts: {
+    connected?: boolean;
+    blocked?: string;
+    noop?: boolean;
+    zone?: boolean;
+  } = {},
 ) {
   const rows: any[] = [];
   const audits: any[] = [];
@@ -27,6 +33,12 @@ function setup(
     workspace: { name: 'Acme' },
     requested_by: { email: 'a@b.c' },
   });
+  // the real query also carries an OR search; the fake only honours plain fields
+  const simpleWhere = (where: any) => {
+    const rest = { ...(where ?? {}) };
+    delete rest.OR;
+    return rest;
+  };
   const match = (r: any, where: any) =>
     Object.entries(where).every(([k, v]: [string, any]) => {
       if (v && typeof v === 'object' && 'lt' in v) return r[k] && r[k] < v.lt;
@@ -40,8 +52,70 @@ function setup(
           ? { id: DOM, verification_status: 'VERIFIED' }
           : null,
       ),
+      findMany: jest.fn(async () => [
+        {
+          id: DOM,
+          name: 'example.com',
+          verification_status: 'VERIFIED',
+          last_scan_id: 'scan-1',
+        },
+      ]),
     },
     audit_logs: { create: jest.fn(async ({ data }: any) => audits.push(data)) },
+    cloudflare_domain_zones: {
+      findMany: jest.fn(async () =>
+        opts.zone
+          ? [{ domain_id: DOM, zone_name: 'example.com', connection_id: 'c1' }]
+          : [],
+      ),
+    },
+    cloudflare_connections: {
+      findMany: jest.fn(async () => [
+        { id: 'c1', workspace_id: WS, label: 'Primary Cloudflare' },
+      ]),
+    },
+    scans: {
+      findMany: jest.fn(async () => [
+        {
+          id: 'scan-1',
+          score_total: 61,
+          grade: 'C',
+          created_at: new Date('2026-12-01T00:00:00Z'),
+        },
+      ]),
+    },
+    scan_checks: {
+      findMany: jest.fn(async () => [
+        {
+          scan_id: 'scan-1',
+          check_type: 'SPF',
+          status: 'WARN',
+          summary: 'SPF is weak',
+        },
+        {
+          scan_id: 'scan-1',
+          check_type: 'DMARC',
+          status: 'FAIL',
+          summary: 'No DMARC',
+        },
+      ]),
+    },
+    dns_records: {
+      findMany: jest.fn(async () => [
+        {
+          scan_id: 'scan-1',
+          query_name: 'example.com',
+          record_type: 'TXT',
+          answers: ['v=spf1 +all', 'google-site-verification=abc'],
+        },
+        {
+          scan_id: 'scan-1',
+          query_name: 's1._domainkey.example.com',
+          record_type: 'TXT',
+          answers: ['k=rsa; p=' + 'A'.repeat(400)],
+        },
+      ]),
+    },
     alerts: {
       create: jest.fn(async ({ data }: any) => {
         alerts.push(data);
@@ -55,6 +129,18 @@ function setup(
       ]),
     },
     dns_fix_proposals: {
+      count: jest.fn(
+        async ({ where }: any) =>
+          rows.filter((r) => match(r, simpleWhere(where))).length,
+      ),
+      groupBy: jest.fn(async () => {
+        const by: Record<string, number> = {};
+        for (const r of rows) by[r.status] = (by[r.status] ?? 0) + 1;
+        return Object.entries(by).map(([status, n]) => ({
+          status,
+          _count: { _all: n },
+        }));
+      }),
       create: jest.fn(async ({ data }: any) => {
         if (
           rows.some(
@@ -86,8 +172,11 @@ function setup(
         rows.push(r);
         return decorate(r);
       }),
-      findMany: jest.fn(async ({ where }: any) =>
-        rows.filter((r) => match(r, where ?? {})).map(decorate),
+      findMany: jest.fn(async ({ where, skip, take }: any) =>
+        rows
+          .filter((r) => match(r, simpleWhere(where)))
+          .slice(skip ?? 0, take === undefined ? undefined : (skip ?? 0) + take)
+          .map(decorate),
       ),
       findFirst: jest.fn(async ({ where }: any) => {
         const r = rows.find((x) => match(x, where));
@@ -138,11 +227,12 @@ function setup(
       },
     ],
   );
+  const alertsService = new CloudflareAlertsService(prisma, notifications);
   const svc = new DnsFixProposalsService(
     prisma,
     access,
     cloudflare,
-    notifications,
+    alertsService,
   );
   return { svc, rows, audits, alerts, cloudflare, notifications };
 }
@@ -185,7 +275,7 @@ describe('DnsFixProposalsService', () => {
     expect(s.alerts).toHaveLength(2);
     expect(new Set(s.alerts.map((a) => a.dedupe_key)).size).toBe(2);
     expect(s.alerts[0].type).toBe('DNS_FIX_PROPOSED');
-    const out = JSON.stringify(await s.svc.adminList());
+    const out = JSON.stringify(await s.svc.adminList({}));
     expect(out).not.toMatch(/token|ciphertext/i);
     expect(id).toBeTruthy();
   });
@@ -291,10 +381,111 @@ describe('DnsFixProposalsService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('admin list is enriched with domain, Cloudflare and scan context, paginated, and leaks nothing secret', async () => {
+    const s = setup({ zone: true });
+    const id = await proposed(s);
+    const list = await s.svc.adminList({ page: 1, pageSize: 10 });
+    expect(list.total).toBe(1);
+    expect(list.page).toBe(1);
+    expect(list.pageSize).toBe(10);
+    expect(list.counts).toEqual({ PROPOSED: 1 });
+    const item = list.items[0];
+    expect(item.id).toBe(id);
+    expect(item.domainVerified).toBe(true);
+    expect(item.cloudflare).toEqual({
+      connected: true,
+      connectionCount: 1,
+      connectionLabel: 'Primary Cloudflare',
+      zoneBound: true,
+      zoneName: 'example.com',
+    });
+    expect(item.scan?.score).toBe(61);
+    const spf = item.scan?.checks.find((c) => c.type === 'SPF');
+    expect(spf?.status).toBe('WARN');
+    expect(spf?.records).toEqual(['v=spf1 +all']);
+    const dkim = item.scan?.checks.find((c) => c.type === 'DKIM');
+    expect(dkim?.records[0].length).toBeLessThan(260); // long keys are shortened
+    expect(JSON.stringify(list)).not.toMatch(/token|ciphertext|secret/i);
+  });
+
+  it('admin list filters by status, caps the page size and reports counts', async () => {
+    const s = setup();
+    await s.svc.request('member', DOM, undefined);
+    expect((await s.svc.adminList({ status: 'PROPOSED' })).items).toHaveLength(
+      0,
+    );
+    expect((await s.svc.adminList({ status: 'REQUESTED' })).items).toHaveLength(
+      1,
+    );
+    expect((await s.svc.adminList({ pageSize: 9999 })).pageSize).toBe(50);
+    expect((await s.svc.adminList({ page: 0 })).page).toBe(1);
+  });
+
+  it('stores validated parameters with the plan and replays them on approval', async () => {
+    const s = setup();
+    s.cloudflare.planFor.mockResolvedValueOnce({
+      blocked: null,
+      params: { policy: 'quarantine', rua: 'mailto:dmarc@example.com' },
+      changes,
+    });
+    const r = await s.svc.request('member', DOM, undefined);
+    await s.svc.adminPropose('staff', r.id, {
+      action: 'DMARC_SET_POLICY',
+      params: { policy: 'quarantine', rua: 'dmarc@example.com' },
+    });
+    expect(s.rows[0].plan).toEqual({
+      params: { policy: 'quarantine', rua: 'mailto:dmarc@example.com' },
+      changes,
+    });
+    await s.svc.approve('owner', WS, r.id);
+    expect(s.cloudflare.applyFor).toHaveBeenCalledWith(
+      WS,
+      DOM,
+      {
+        action: 'DMARC_SET_POLICY',
+        service: undefined,
+        params: { policy: 'quarantine', rua: 'mailto:dmarc@example.com' },
+      },
+      expect.any(Object),
+      changes,
+    );
+  });
+
   it('list is visible to viewers but not outsiders', async () => {
     const s = setup();
     await s.svc.request('member', DOM, undefined);
     expect(await s.svc.list('viewer', WS)).toHaveLength(1);
     await expect(s.svc.list('outsider', WS)).rejects.toBeDefined();
+  });
+});
+
+describe('DnsFixProposalsService.adminPreview', () => {
+  it('returns the exact plan without saving, notifying or changing status', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, undefined);
+    const out = await s.svc.adminPreview(r.id, { action: 'SPF_USE_HOSTED' });
+    expect(out.changes).toEqual(changes);
+    expect(s.rows[0].status).toBe('REQUESTED');
+    expect(s.rows[0].plan).toBeNull();
+    expect(s.alerts).toHaveLength(0);
+    expect(s.audits).toHaveLength(1); // only the customer's request
+    expect(JSON.stringify(out)).not.toMatch(/token|ciphertext/i);
+  });
+
+  it('refuses closed requests, missing requests and customers without Cloudflare', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, undefined);
+    await s.svc.adminClose('staff', r.id, undefined);
+    await expect(
+      s.svc.adminPreview(r.id, { action: 'SPF_USE_HOSTED' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      s.svc.adminPreview('missing', { action: 'SPF_USE_HOSTED' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const off = setup({ connected: false });
+    const r2 = await off.svc.request('member', DOM, undefined);
+    await expect(
+      off.svc.adminPreview(r2.id, { action: 'SPF_USE_HOSTED' }),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

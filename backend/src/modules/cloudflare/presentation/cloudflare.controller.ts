@@ -9,8 +9,12 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
 import {
   ApiOperation,
   ApiProperty,
@@ -22,8 +26,10 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Matches,
+  MaxLength,
 } from 'class-validator';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
@@ -36,6 +42,7 @@ import {
   CloudflareAction,
   CloudflareService,
 } from '../application/cloudflare.service';
+import { FixParamsDto, toFixRequest } from './fix-params.dto';
 
 export class ConnectCloudflareDto {
   @ApiProperty({ description: 'Cloudflare API token with Zone:DNS:Edit' })
@@ -43,6 +50,44 @@ export class ConnectCloudflareDto {
   @Length(20, 200)
   @Matches(/^[A-Za-z0-9_-]+$/)
   token!: string;
+
+  @ApiPropertyOptional({ description: 'A name for this connection' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  label?: string;
+}
+
+export class ConnectionQuery {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  connectionId?: string;
+}
+
+export class OAuthStartQuery {
+  @ApiPropertyOptional({ description: 'A name for this connection' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  label?: string;
+}
+
+export class OAuthCallbackQuery {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  state?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  error?: string;
 }
 
 export class SelectZoneDto {
@@ -50,9 +95,16 @@ export class SelectZoneDto {
   @IsString()
   @Matches(/^[A-Za-z0-9]{16,64}$/)
   zoneId!: string;
+
+  @ApiPropertyOptional({
+    description: 'Which workspace connection holds the zone',
+  })
+  @IsOptional()
+  @IsUUID()
+  connectionId?: string;
 }
 
-export class CloudflareFixDto {
+export class CloudflareFixDto extends FixParamsDto {
   @ApiProperty({ enum: CLOUDFLARE_ACTIONS })
   @IsIn([...CLOUDFLARE_ACTIONS])
   action!: CloudflareAction;
@@ -94,18 +146,64 @@ export class CloudflareConnectionController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: ConnectCloudflareDto,
   ) {
-    return this.cf.connect(ctx.userId, id, dto.token);
+    return this.cf.connect(ctx.userId, id, dto.token, dto.label);
   }
 
   @Delete()
   @ApiOperation({
-    summary: 'Disconnect and delete the stored token (OWNER/ADMIN)',
+    summary: 'Disconnect and delete the stored secrets (OWNER/ADMIN)',
   })
   disconnect(
     @Param('workspaceId', new ParseUUIDPipe()) id: string,
     @CurrentUser() ctx: AuthenticatedContext,
+    @Query() q: ConnectionQuery,
   ) {
-    return this.cf.disconnect(ctx.userId, id);
+    return this.cf.disconnect(ctx.userId, id, q.connectionId);
+  }
+
+  @Get('oauth/start')
+  @ApiOperation({
+    summary:
+      'Start Sign in with Cloudflare (OWNER/ADMIN); returns the URL to open',
+  })
+  oauthStart(
+    @Param('workspaceId', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Query() q: OAuthStartQuery,
+  ) {
+    return this.cf.oauthStart(ctx.userId, id, q.label);
+  }
+}
+
+/**
+ * Where Cloudflare sends the browser back after sign-in. It carries only the
+ * one-time `state`; the signed-in session must match the user who started it.
+ */
+@ApiTags('cloudflare')
+@Controller('cloudflare/oauth')
+@UseGuards(AuthGuard)
+export class CloudflareOAuthCallbackController {
+  constructor(
+    private readonly cf: CloudflareService,
+    private readonly config: ConfigService,
+  ) {}
+
+  @Get('callback')
+  @ApiOperation({ summary: 'Sign in with Cloudflare redirect target' })
+  async callback(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Query() q: OAuthCallbackQuery,
+    @Res() res: Response,
+  ) {
+    const result = await this.cf.oauthCallback(ctx.userId, q);
+    const base = this.config
+      .get<string>('APP_PUBLIC_URL', 'http://localhost:3001')
+      .replace(/\/+$/, '');
+    const url = new URL(`${base}/dashboard/cloudflare`);
+    url.searchParams.set('oauth', result.status);
+    if (result.workspaceId)
+      url.searchParams.set('workspaceId', result.workspaceId);
+    res.redirect(302, url.toString());
   }
 }
 
@@ -133,8 +231,9 @@ export class CloudflareFixController {
   zones(
     @Param('domainId', new ParseUUIDPipe()) id: string,
     @CurrentUser() ctx: AuthenticatedContext,
+    @Query() q: ConnectionQuery,
   ) {
-    return this.cf.zonesFor(ctx.userId, id);
+    return this.cf.zonesFor(ctx.userId, id, q.connectionId);
   }
 
   @Put('zone')
@@ -147,7 +246,7 @@ export class CloudflareFixController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: SelectZoneDto,
   ) {
-    return this.cf.selectZone(ctx.userId, id, dto.zoneId);
+    return this.cf.selectZone(ctx.userId, id, dto.zoneId, dto.connectionId);
   }
 
   @Get('fixes')
@@ -176,7 +275,7 @@ export class CloudflareFixController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: CloudflareFixDto,
   ) {
-    return this.cf.plan(ctx.userId, id, dto);
+    return this.cf.plan(ctx.userId, id, toFixRequest(dto));
   }
 
   @Post('apply')
@@ -194,6 +293,20 @@ export class CloudflareFixController {
         'Set confirm to true to apply this change.',
       );
     }
-    return this.cf.apply(ctx.userId, id, dto);
+    return this.cf.apply(ctx.userId, id, toFixRequest(dto));
+  }
+
+  @Post('changes/:changeId/rollback')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Roll back an applied DNS change to its recorded previous state (OWNER/ADMIN)',
+  })
+  rollback(
+    @Param('domainId', new ParseUUIDPipe()) id: string,
+    @Param('changeId', new ParseUUIDPipe()) changeId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.cf.rollback(ctx.userId, id, changeId);
   }
 }

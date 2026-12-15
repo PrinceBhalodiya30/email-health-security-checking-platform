@@ -42,15 +42,21 @@ export interface CloudflareApi {
   createRecord(
     token: string,
     zoneId: string,
-    rec: { type: string; name: string; content: string },
+    rec: { type: string; name: string; content: string; priority?: number },
   ): Promise<{ id: string | null }>;
-  /** Updates `content` only; TTL, proxy and comments are left as they are. */
+  /**
+   * Updates `content` only; TTL and comments are left as they are. For CNAME
+   * and TXT records `proxied` is forced to false (DNS only).
+   */
   updateRecordContent(
     token: string,
     zoneId: string,
     recordId: string,
     content: string,
+    type?: string,
   ): Promise<void>;
+  /** Removes exactly one record by id. Only rollback uses this. */
+  deleteRecord(token: string, zoneId: string, recordId: string): Promise<void>;
 }
 
 interface Envelope<T> {
@@ -102,6 +108,7 @@ function parseRecord(v: unknown): CfRecord {
     type: v.type,
     name: v.name.toLowerCase(),
     content: v.content,
+    ...(typeof v.priority === 'number' ? { priority: v.priority } : {}),
   };
 }
 
@@ -301,7 +308,7 @@ export class FetchCloudflareApi implements CloudflareApi {
   async createRecord(
     token: string,
     zoneId: string,
-    rec: { type: string; name: string; content: string },
+    rec: { type: string; name: string; content: string; priority?: number },
   ): Promise<{ id: string | null }> {
     const created = await this.call<unknown>(
       token,
@@ -311,7 +318,8 @@ export class FetchCloudflareApi implements CloudflareApi {
         body: {
           ...rec,
           ttl: 1,
-          ...(rec.type === 'CNAME' ? { proxied: false } : {}),
+          // Mail records must never be proxied (orange cloud).
+          proxied: false,
         },
       },
     );
@@ -325,12 +333,30 @@ export class FetchCloudflareApi implements CloudflareApi {
     zoneId: string,
     recordId: string,
     content: string,
+    type?: string,
   ): Promise<void> {
     await this.call(
       token,
       'PATCH',
       `/zones/${encodeURIComponent(this.id(zoneId))}/dns_records/${encodeURIComponent(this.id(recordId))}`,
-      { body: { content } },
+      {
+        body:
+          type === 'CNAME' || type === 'TXT'
+            ? { content, proxied: false }
+            : { content },
+      },
+    );
+  }
+
+  async deleteRecord(
+    token: string,
+    zoneId: string,
+    recordId: string,
+  ): Promise<void> {
+    await this.call(
+      token,
+      'DELETE',
+      `/zones/${encodeURIComponent(this.id(zoneId))}/dns_records/${encodeURIComponent(this.id(recordId))}`,
     );
   }
 }

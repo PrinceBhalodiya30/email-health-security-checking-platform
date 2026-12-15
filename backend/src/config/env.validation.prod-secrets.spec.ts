@@ -153,7 +153,7 @@ describe('Production deployment settings', () => {
     expect(() =>
       validateEnv({ ...validProd, TRUST_PROXY: 'false' }),
     ).not.toThrow();
-    const { TRUST_PROXY: _omit, ...withoutProxy } = validProd;
+    const withoutProxy = { ...validProd, TRUST_PROXY: undefined };
     expect(() => validateEnv(withoutProxy)).toThrow(/TRUST_PROXY/);
   });
 

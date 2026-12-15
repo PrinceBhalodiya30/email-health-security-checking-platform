@@ -6,6 +6,7 @@ export const MONITORING_QUEUE = 'monitoring';
 export const NOTIFICATIONS_QUEUE = 'notifications';
 export const DMARC_REPORTS_QUEUE = 'dmarc-reports';
 export const RETENTION_QUEUE = 'retention';
+export const CLOUDFLARE_QUEUE = 'cloudflare';
 
 /** Every registered BullMQ queue (keep in sync with QueueModule). */
 export const ALL_QUEUE_NAMES = [
@@ -58,6 +59,19 @@ export const DMARC_REPORT_JOBS = {
   RECOVER_STUCK_IMPORTS: 'dmarc-reports.recover-stuck-imports',
   REPROCESS_DOMAIN: 'dmarc-reports.reprocess-domain',
 } as const;
+
+export const CLOUDFLARE_JOBS = {
+  VERIFY_CHANGE: 'cloudflare.verify-change',
+} as const;
+
+/**
+ * Re-check of a DNS change that Cloudflare accepted but could not be confirmed
+ * yet. Six attempts with exponential backoff (30s, 1m, 2m, 4m, 8m) cover the
+ * usual propagation window (~15 minutes) and then stop.
+ */
+export const CLOUDFLARE_VERIFY_ATTEMPTS = 6;
+export const CLOUDFLARE_VERIFY_BACKOFF_MS = 30_000;
+export const CLOUDFLARE_VERIFY_TIMEOUT_MS = 60_000;
 
 export const RETENTION_JOBS = {
   PURGE: 'retention.purge',

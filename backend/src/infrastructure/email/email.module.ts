@@ -13,8 +13,10 @@ import { PostmarkEmailAdapter } from './postmark-email.adapter';
       provide: EMAIL_PROVIDER,
       inject: [ConfigService],
       useFactory: (configService: ConfigService): EmailProvider => {
-        const emailProvider =
-          configService.get<string>('EMAIL_PROVIDER', '').trim().toLowerCase();
+        const emailProvider = configService
+          .get<string>('EMAIL_PROVIDER', '')
+          .trim()
+          .toLowerCase();
         if (emailProvider === 'postmark') {
           return new PostmarkEmailAdapter(configService);
         }

@@ -256,6 +256,38 @@ export class EnvironmentVariables {
   @IsOptional()
   CLOUDFLARE_API_BASE: string = 'https://api.cloudflare.com/client/v4';
 
+  /**
+   * Cloudflare OAuth (Authorization Code + PKCE). The integration is switched
+   * off until the client id and secret are both set.
+   */
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_OAUTH_CLIENT_ID?: string;
+
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
+
+  /** Defaults to `${API_PUBLIC_URL}/api/cloudflare/oauth/callback`. */
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_OAUTH_REDIRECT_URI?: string;
+
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_OAUTH_AUTHORIZE_URL: string =
+    'https://dash.cloudflare.com/oauth2/auth';
+
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_OAUTH_TOKEN_URL: string =
+    'https://dash.cloudflare.com/oauth2/token';
+
+  @IsString()
+  @IsOptional()
+  CLOUDFLARE_OAUTH_SCOPES: string =
+    'zone:read dns_records:read dns_records:edit offline_access';
+
   // Phase 7: Authentication, OAuth, Email Delivery & Disposable Email Policy
   @Type(() => Number)
   @IsInt()
@@ -659,6 +691,19 @@ export function collectProductionConfigErrors(
   } else if (Buffer.from(webhookKey, 'base64').length !== 32) {
     problems.push(
       'NOTIFICATION_WEBHOOK_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
+    );
+  }
+
+  const cfOauthId = (env.CLOUDFLARE_OAUTH_CLIENT_ID ?? '').trim();
+  const cfOauthSecret = (env.CLOUDFLARE_OAUTH_CLIENT_SECRET ?? '').trim();
+  if (Boolean(cfOauthId) !== Boolean(cfOauthSecret)) {
+    problems.push(
+      'CLOUDFLARE_OAUTH_CLIENT_ID and CLOUDFLARE_OAUTH_CLIENT_SECRET must be set together',
+    );
+  }
+  if (cfOauthId && !(env.CLOUDFLARE_TOKEN_ENCRYPTION_KEY ?? '').trim()) {
+    problems.push(
+      'CLOUDFLARE_TOKEN_ENCRYPTION_KEY is required when Cloudflare OAuth is configured',
     );
   }
 

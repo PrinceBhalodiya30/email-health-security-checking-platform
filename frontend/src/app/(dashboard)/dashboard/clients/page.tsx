@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { useCurrentUser } from '@/features/auth/current-user';
+import { useActivateWorkspace } from '@/features/workspaces/use-active-workspace';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -42,15 +42,14 @@ interface WorkspaceOverview {
 }
 
 export default function ClientsPage() {
-  const user = useCurrentUser();
   return (
     <WorkspaceSettingsLayout>
-      <ClientsContent userId={user.id} />
+      <ClientsContent />
     </WorkspaceSettingsLayout>
   );
 }
 
-function ClientsContent({ userId }: Readonly<{ userId: string }>) {
+function ClientsContent() {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +61,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
     return () => clearTimeout(timer);
   }, [error]);
   const workspacesQuery = useQuery({
-    queryKey: ['workspaces', userId],
+    queryKey: ['workspaces'],
     queryFn: () =>
       apiRequest<{ workspaces: WorkspaceItem[]; activeWorkspaceId: string | null }>(
         '/workspaces',
@@ -83,18 +82,12 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
       setError(createError instanceof Error ? createError.message : 'Could not create client workspace.'),
   });
 
-  const switchMutation = useMutation({
-    mutationFn: (workspaceId: string) =>
-      apiRequest<{ activeWorkspaceId: string }>(
-        `/workspaces/${workspaceId}/activate`,
-        { method: 'POST' },
-      ),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
-    },
-    onError: (switchError) =>
-      setError(switchError instanceof Error ? switchError.message : 'Could not switch client.'),
-  });
+  const switchMutation = useActivateWorkspace();
+  const switchTo = (workspaceId: string) =>
+    switchMutation.mutate(workspaceId, {
+      onError: (switchError) =>
+        setError(switchError instanceof Error ? switchError.message : 'Could not switch client.'),
+    });
 
   const deleteMutation = useMutation({
     mutationFn: (workspaceId: string) =>
@@ -215,7 +208,7 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                     <Button
                       variant="secondary"
                       disabled={switchMutation.isPending}
-                      onClick={() => switchMutation.mutate(client.id)}
+                      onClick={() => switchTo(client.id)}
                     >
                       Switch to this client
                     </Button>
@@ -234,6 +227,10 @@ function ClientsContent({ userId }: Readonly<{ userId: string }>) {
                   {(client.role === 'OWNER' || client.role === 'ADMIN') && (
                     <Link
                       href={`/dashboard/workspaces/${client.id}/team`}
+                      onClick={() => {
+                        // Keep the server-side active workspace in step with the page being opened.
+                        if (!client.isActive) switchTo(client.id);
+                      }}
                       className="inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-muted"
                     >
                       Manage team

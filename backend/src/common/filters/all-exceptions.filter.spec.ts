@@ -9,8 +9,10 @@ import { Prisma } from '@prisma/client';
 import { AllExceptionsFilter } from './all-exceptions.filter';
 
 function run(exception: unknown) {
-  const json = jest.fn();
-  const status = jest.fn().mockReturnValue({ json });
+  const json = jest.fn<undefined, [Record<string, unknown>]>();
+  const status = jest.fn<{ json: typeof json }, [number]>(() => ({
+    json,
+  }));
   const host = {
     switchToHttp: () => ({
       getResponse: () => ({ status }),
@@ -19,8 +21,8 @@ function run(exception: unknown) {
   } as unknown as ArgumentsHost;
   new AllExceptionsFilter().catch(exception, host);
   return {
-    status: status.mock.calls[0][0] as number,
-    body: json.mock.calls[0][0] as Record<string, unknown>,
+    status: status.mock.calls[0][0],
+    body: json.mock.calls[0][0],
   };
 }
 

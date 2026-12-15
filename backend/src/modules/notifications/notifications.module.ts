@@ -6,7 +6,11 @@ import { NotificationsController } from './presentation/notifications.controller
 
 @Module({
   controllers: [NotificationsController],
-  providers: [NotificationsService, WebhookChannelService, WeeklySummaryService],
+  providers: [
+    NotificationsService,
+    WebhookChannelService,
+    WeeklySummaryService,
+  ],
   exports: [NotificationsService, WebhookChannelService, WeeklySummaryService],
 })
 export class NotificationsModule {}

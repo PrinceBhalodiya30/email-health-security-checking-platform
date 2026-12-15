@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
   BadRequestException,
@@ -13,8 +14,10 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
-import { Prisma } from '@prisma/client';
+import { Prisma, cloudflare_connections } from '@prisma/client';
+import { Queue } from 'bullmq';
 import { openSecret, sealSecret } from '../../../common/crypto/secret-box';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
@@ -22,7 +25,15 @@ import {
   DnsLookupError,
   DnsResolver,
 } from '../../../infrastructure/dns/dns-resolver.interface';
+import {
+  CLOUDFLARE_JOBS,
+  CLOUDFLARE_QUEUE,
+  CLOUDFLARE_VERIFY_ATTEMPTS,
+  CLOUDFLARE_VERIFY_BACKOFF_MS,
+} from '../../../infrastructure/queue/queue.constants';
+import { CloudflareVerifyChangePayload } from '../../../infrastructure/queue/queue.types';
 import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
+import { RedisService } from '../../../infrastructure/redis/redis.service';
 import { HostedDnsService } from '../../hosted-dns/application/hosted-dns.service';
 import {
   SPF_LOOKUP_LIMIT,
@@ -38,14 +49,30 @@ import {
   CloudflareApiError,
 } from '../infrastructure/cloudflare-api';
 import {
+  CLOUDFLARE_OAUTH,
+  CloudflareOAuthClient,
+  CloudflareOAuthError,
+  newOAuthState,
+  newPkcePair,
+} from '../infrastructure/cloudflare-oauth';
+import { CloudflareAlertsService } from './cloudflare-alerts.service';
+import {
   CfRecord,
+  FixParams,
   FixPlan,
   PlanOp,
   VerificationResult,
+  checkApplied,
   comparePublicDns,
+  planCustomRecord,
+  planDkimRecord,
   planDmarcHosted,
+  planDmarcPolicy,
+  planRollback,
   planSpfHosted,
   planSpfInclude,
+  queriesForOps,
+  validateFixParams,
   verifyApplied,
 } from './cloudflare-fix.logic';
 
@@ -53,12 +80,20 @@ export const CLOUDFLARE_ACTIONS = [
   'SPF_ADD_SERVICE',
   'SPF_USE_HOSTED',
   'DMARC_USE_HOSTED',
+  'DMARC_SET_POLICY',
+  'DKIM_ADD_RECORD',
+  'CUSTOM_DNS_RECORD',
 ] as const;
 export type CloudflareAction = (typeof CLOUDFLARE_ACTIONS)[number];
+
+/** Recorded on the change row that undoes an earlier change. */
+export const ROLLBACK_ACTION = 'DNS_ROLLBACK';
 
 export interface FixRequest {
   action: CloudflareAction;
   service?: string;
+  /** Required by DMARC_SET_POLICY, DKIM_ADD_RECORD and CUSTOM_DNS_RECORD. */
+  params?: FixParams;
 }
 
 export type ChangeStatus =
@@ -67,8 +102,66 @@ export type ChangeStatus =
 /** An in-flight apply older than this is treated as interrupted. */
 const STALE_PENDING_MS = 2 * 60_000;
 const VERIFY_RETRY_DELAY_MS = 800;
+/** Refresh an OAuth access token this long before it actually expires. */
+const REFRESH_SKEW_MS = 60_000;
+const OAUTH_STATE_TTL_SECONDS = 600;
+const DEFAULT_LABEL = 'Cloudflare';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const oauthStateKey = (state: string) => `cloudflare:oauth:state:${state}`;
+
+interface OAuthStatePayload {
+  userId: string;
+  workspaceId: string;
+  verifier: string;
+  label: string;
+}
+
+export interface OAuthCallbackResult {
+  status: 'connected' | 'denied' | 'error';
+  workspaceId: string | null;
+}
+
+type ConnectionRow = cloudflare_connections;
+
+function cleanLabel(label: string | undefined, fallback: string): string {
+  const v = (label ?? '').trim().replace(/\s+/g, ' ');
+  if (v.length === 0) return fallback;
+  if (v.length > 100) {
+    throw new BadRequestException(
+      'A connection name can be at most 100 characters.',
+    );
+  }
+  return v;
+}
+
+function connectionView(c: ConnectionRow & { _count?: { zones: number } }) {
+  return {
+    id: c.id,
+    label: c.label,
+    authType: c.auth_type,
+    tokenLast4: c.token_last4,
+    lastVerifiedAt: c.last_verified_at,
+    tokenExpiresAt: c.token_expires_at,
+    zoneCount: c._count?.zones ?? null,
+  };
+}
+
+/** Reads the `changes` JSON of a stored row defensively. */
+function readOps(value: Prisma.JsonValue): PlanOp[] | null {
+  if (!Array.isArray(value)) return null;
+  const ok = value.every((v) => {
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+    const o = v as Record<string, unknown>;
+    return (
+      ['noop', 'create', 'update', 'delete'].includes(String(o.op)) &&
+      typeof o.type === 'string' &&
+      typeof o.name === 'string'
+    );
+  });
+  return ok ? (value as unknown as PlanOp[]) : null;
+}
 
 /** The domain lives in the zone when it is the zone apex or a subdomain of it. */
 export function zoneCoversDomain(zoneName: string, domain: string): boolean {
@@ -95,6 +188,14 @@ export class CloudflareService {
     @Inject(CLOUDFLARE_API) private readonly api: CloudflareApi,
     @Inject(DNS_RESOLVER) private readonly resolver: DnsResolver,
     @Optional() private readonly rateLimit?: RateLimitService,
+    @Optional()
+    @Inject(CLOUDFLARE_OAUTH)
+    private readonly oauth?: CloudflareOAuthClient,
+    @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly alerts?: CloudflareAlertsService,
+    @Optional()
+    @InjectQueue(CLOUDFLARE_QUEUE)
+    private readonly verifyQueue?: Queue,
   ) {}
 
   private key(): Buffer {
@@ -146,27 +247,57 @@ export class CloudflareService {
     }
   }
 
-  // ---- connection -----------------------------------------------------
+  // ---- connections ------------------------------------------------------
 
-  private async activeConnection(workspaceId: string) {
-    const row = await this.prisma.cloudflare_connections.findUnique({
-      where: { workspace_id: workspaceId },
+  private activeConnections(workspaceId: string) {
+    return this.prisma.cloudflare_connections.findMany({
+      where: { workspace_id: workspaceId, status: 'ACTIVE', revoked_at: null },
+      orderBy: { created_at: 'asc' },
     });
-    return row && row.status === 'ACTIVE' && !row.revoked_at ? row : null;
+  }
+
+  /** The connection a request means: the one named, or the only one. */
+  private async pickConnection(workspaceId: string, connectionId?: string) {
+    const all = await this.activeConnections(workspaceId);
+    if (connectionId) {
+      const found = all.find((c) => c.id === connectionId);
+      if (!found) {
+        throw new NotFoundException('Cloudflare connection not found.');
+      }
+      return found;
+    }
+    if (all.length === 0) {
+      throw new ConflictException(
+        'Connect a Cloudflare API token for this workspace first.',
+      );
+    }
+    if (all.length > 1) {
+      throw new BadRequestException(
+        'Choose which Cloudflare connection to use.',
+      );
+    }
+    return all[0];
   }
 
   async status(userId: string, workspaceId: string) {
     await this.access.assertMembership(userId, workspaceId);
-    const row = await this.activeConnection(workspaceId);
+    const rows = await this.prisma.cloudflare_connections.findMany({
+      where: { workspace_id: workspaceId, status: 'ACTIVE', revoked_at: null },
+      orderBy: { created_at: 'asc' },
+      include: { _count: { select: { zones: true } } },
+    });
     return {
       configured: this.configured(),
-      connected: Boolean(row),
-      tokenLast4: row?.token_last4 ?? null,
-      lastVerifiedAt: row?.last_verified_at ?? null,
+      oauthAvailable: this.configured() && Boolean(this.oauth?.enabled()),
+      connected: rows.length > 0,
+      // kept for older clients: describes the first connection
+      tokenLast4: rows[0]?.token_last4 ?? null,
+      lastVerifiedAt: rows[0]?.last_verified_at ?? null,
+      connections: rows.map(connectionView),
     };
   }
 
-  /** Connection plus the zone bound to one domain. Never returns the token. */
+  /** Connection plus the zone bound to one domain. Never returns a secret. */
   async domainState(userId: string, domainId: string) {
     const workspaceId = await this.access.getWorkspaceIdForDomain(
       userId,
@@ -180,17 +311,25 @@ export class CloudflareService {
       select: { id: true, name: true, verification_status: true },
     });
     if (!domain) throw new NotFoundException('Domain not found.');
-    const conn = await this.activeConnection(workspaceId);
-    const zone = conn
-      ? await this.prisma.cloudflare_domain_zones.findUnique({
-          where: { domain_id: domainId },
-        })
-      : null;
+    const connections = await this.activeConnections(workspaceId);
+    const zone =
+      connections.length > 0
+        ? await this.prisma.cloudflare_domain_zones.findUnique({
+            where: { domain_id: domainId },
+          })
+        : null;
+    const conn =
+      connections.find((c) => c.id === zone?.connection_id) ??
+      (connections.length === 1 ? connections[0] : null);
     return {
       configured: this.configured(),
-      connected: Boolean(conn),
+      oauthAvailable: this.configured() && Boolean(this.oauth?.enabled()),
+      connected: connections.length > 0,
       tokenLast4: conn?.token_last4 ?? null,
       lastVerifiedAt: conn?.last_verified_at ?? null,
+      connectionId: conn?.id ?? null,
+      connectionLabel: conn?.label ?? null,
+      connections: connections.map(connectionView),
       domainName: domain.name.toLowerCase(),
       domainVerified: domain.verification_status === 'VERIFIED',
       zone: zone
@@ -203,10 +342,17 @@ export class CloudflareService {
     };
   }
 
-  async connect(userId: string, workspaceId: string, token: string) {
+  /** Connects (or re-connects, matched by name) a scoped API token. */
+  async connect(
+    userId: string,
+    workspaceId: string,
+    token: string,
+    label?: string,
+  ) {
     await this.adminOf(userId, workspaceId);
     await this.limit('connect', userId, 10);
     const key = this.key();
+    const name = cleanLabel(label, DEFAULT_LABEL);
     const zones = await this.wrap(async () => {
       if (!(await this.api.verifyToken(token))) {
         throw new BadRequestException(
@@ -233,28 +379,21 @@ export class CloudflareService {
       );
     }
     const sealed = sealSecret(token, key);
-    const now = new Date();
-    const data = {
+    const saved = await this.saveConnection(userId, workspaceId, name, {
+      auth_type: 'API_TOKEN',
       token_ciphertext: sealed.ciphertext,
       token_iv: sealed.iv,
       token_tag: sealed.tag,
       token_last4: token.slice(-4),
-      last_verified_at: now,
-      permissions_checked_at: null,
-      revoked_at: null,
-      status: 'ACTIVE' as const,
-    };
-    await this.prisma.cloudflare_connections.upsert({
-      where: { workspace_id: workspaceId },
-      create: {
-        ...data,
-        workspace_id: workspaceId,
-        created_by_user_id: userId,
-      },
-      update: { ...data, created_by_user_id: userId },
+      refresh_ciphertext: null,
+      refresh_iv: null,
+      refresh_tag: null,
+      token_expires_at: null,
     });
     await this.audit(userId, 'cloudflare.connected', workspaceId, {
       workspaceId,
+      connectionId: saved.id,
+      authType: 'API_TOKEN',
       tokenLast4: token.slice(-4),
       accessibleZones: zones.length,
     });
@@ -264,42 +403,95 @@ export class CloudflareService {
     };
   }
 
-  /**
-   * Wipes the secret and the zone bindings but keeps the connection row, so
-   * DNS change history and audit records stay intact.
-   */
-  async disconnect(userId: string, workspaceId: string) {
-    await this.adminOf(userId, workspaceId);
-    const row = await this.prisma.cloudflare_connections.findUnique({
-      where: { workspace_id: workspaceId },
+  /** Creates the connection, or replaces the secret of the same-named one. */
+  private async saveConnection(
+    userId: string,
+    workspaceId: string,
+    label: string,
+    secret: Prisma.cloudflare_connectionsUncheckedUpdateInput,
+  ) {
+    const data = {
+      ...secret,
+      label,
+      last_verified_at: new Date(),
+      permissions_checked_at: null,
+      revoked_at: null,
+      status: 'ACTIVE' as const,
+    };
+    const existing = await this.prisma.cloudflare_connections.findFirst({
+      where: {
+        workspace_id: workspaceId,
+        status: 'ACTIVE',
+        revoked_at: null,
+        label: { equals: label, mode: 'insensitive' },
+      },
     });
-    if (row) {
-      await this.prisma.$transaction([
-        this.prisma.cloudflare_domain_zones.deleteMany({
-          where: { connection_id: row.id },
-        }),
-        this.prisma.cloudflare_connections.update({
-          where: { id: row.id },
-          data: {
-            status: 'REVOKED',
-            revoked_at: new Date(),
-            token_ciphertext: null,
-            token_iv: null,
-            token_tag: null,
-            token_last4: null,
-          },
-        }),
-      ]);
+    if (existing) {
+      return this.prisma.cloudflare_connections.update({
+        where: { id: existing.id },
+        data: { ...data, created_by_user_id: userId },
+      });
     }
-    await this.audit(userId, 'cloudflare.disconnected', workspaceId, {
-      workspaceId,
+    return this.prisma.cloudflare_connections.create({
+      data: {
+        ...(data as Prisma.cloudflare_connectionsUncheckedCreateInput),
+        workspace_id: workspaceId,
+        created_by_user_id: userId,
+      },
     });
-    return { connected: false };
   }
 
-  private async token(workspaceId: string): Promise<string> {
-    const row = await this.activeConnection(workspaceId);
-    if (!row || !row.token_ciphertext || !row.token_iv || !row.token_tag) {
+  /**
+   * Wipes the secrets and the zone bindings but keeps the connection row, so
+   * DNS change history and audit records stay intact.
+   */
+  async disconnect(userId: string, workspaceId: string, connectionId?: string) {
+    await this.adminOf(userId, workspaceId);
+    const all = await this.activeConnections(workspaceId);
+    let row: ConnectionRow | undefined;
+    if (connectionId) {
+      row = all.find((c) => c.id === connectionId);
+      if (!row) throw new NotFoundException('Cloudflare connection not found.');
+    } else if (all.length === 1) {
+      row = all[0];
+    } else if (all.length > 1) {
+      throw new BadRequestException(
+        'Choose which Cloudflare connection to remove.',
+      );
+    }
+    if (row) await this.revokeConnection(row.id);
+    await this.audit(userId, 'cloudflare.disconnected', workspaceId, {
+      workspaceId,
+      connectionId: row?.id ?? null,
+    });
+    return { connected: all.length - (row ? 1 : 0) > 0 };
+  }
+
+  private async revokeConnection(connectionId: string) {
+    await this.prisma.$transaction([
+      this.prisma.cloudflare_domain_zones.deleteMany({
+        where: { connection_id: connectionId },
+      }),
+      this.prisma.cloudflare_connections.update({
+        where: { id: connectionId },
+        data: {
+          status: 'REVOKED',
+          revoked_at: new Date(),
+          token_ciphertext: null,
+          token_iv: null,
+          token_tag: null,
+          token_last4: null,
+          refresh_ciphertext: null,
+          refresh_iv: null,
+          refresh_tag: null,
+          token_expires_at: null,
+        },
+      }),
+    ]);
+  }
+
+  private decryptToken(row: ConnectionRow): string {
+    if (!row.token_ciphertext || !row.token_iv || !row.token_tag) {
       throw new ConflictException(
         'Connect a Cloudflare API token for this workspace first.',
       );
@@ -318,6 +510,236 @@ export class CloudflareService {
       throw new ServiceUnavailableException(
         'The stored Cloudflare token could not be decrypted. Reconnect it.',
       );
+    }
+  }
+
+  /** The usable bearer token for a connection, refreshing OAuth tokens in time. */
+  private async tokenOf(row: ConnectionRow): Promise<string> {
+    const access = this.decryptToken(row);
+    const expiring =
+      row.auth_type === 'OAUTH' &&
+      row.token_expires_at !== null &&
+      row.token_expires_at.getTime() - Date.now() < REFRESH_SKEW_MS;
+    return expiring ? this.refreshOAuth(row) : access;
+  }
+
+  private async refreshOAuth(row: ConnectionRow): Promise<string> {
+    const reconnect = () =>
+      new ConflictException(
+        'Cloudflare access expired or was revoked. Connect Cloudflare again.',
+      );
+    if (
+      !this.oauth?.enabled() ||
+      !row.refresh_ciphertext ||
+      !row.refresh_iv ||
+      !row.refresh_tag
+    ) {
+      await this.revokeConnection(row.id);
+      throw reconnect();
+    }
+    const key = this.key();
+    try {
+      const refreshToken = openSecret(
+        {
+          ciphertext: row.refresh_ciphertext,
+          iv: row.refresh_iv,
+          tag: row.refresh_tag,
+        },
+        key,
+      );
+      const t = await this.oauth.refresh(refreshToken);
+      const access = sealSecret(t.accessToken, key);
+      const next = t.refreshToken ? sealSecret(t.refreshToken, key) : null;
+      // Optimistic: if another process refreshed first, keep its result.
+      const res = await this.prisma.cloudflare_connections.updateMany({
+        where: {
+          id: row.id,
+          refresh_ciphertext: row.refresh_ciphertext,
+          status: 'ACTIVE',
+        },
+        data: {
+          token_ciphertext: access.ciphertext,
+          token_iv: access.iv,
+          token_tag: access.tag,
+          token_expires_at: new Date(Date.now() + t.expiresInSeconds * 1000),
+          ...(next
+            ? {
+                refresh_ciphertext: next.ciphertext,
+                refresh_iv: next.iv,
+                refresh_tag: next.tag,
+              }
+            : {}),
+        },
+      });
+      if (res.count === 1) return t.accessToken;
+      const fresh = await this.prisma.cloudflare_connections.findUnique({
+        where: { id: row.id },
+      });
+      if (!fresh || fresh.status !== 'ACTIVE') throw reconnect();
+      return this.decryptToken(fresh);
+    } catch (e) {
+      if (e instanceof CloudflareOAuthError && e.kind === 'REJECTED') {
+        // A concurrent refresh may have rotated the refresh token under us.
+        const fresh = await this.prisma.cloudflare_connections.findUnique({
+          where: { id: row.id },
+        });
+        if (
+          fresh?.status === 'ACTIVE' &&
+          fresh.refresh_ciphertext !== row.refresh_ciphertext
+        ) {
+          return this.decryptToken(fresh);
+        }
+        await this.revokeConnection(row.id);
+        throw reconnect();
+      }
+      if (e instanceof CloudflareOAuthError) {
+        throw new ServiceUnavailableException(
+          'Could not refresh the Cloudflare connection. Please try again shortly.',
+        );
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * The token and connection that serve one domain: the connection its zone is
+   * bound to. A domain with no bound zone has no connection to act through yet.
+   */
+  private async domainToken(workspaceId: string, domainId: string) {
+    const active = await this.activeConnections(workspaceId);
+    if (active.length === 0) {
+      throw new ConflictException(
+        'Connect a Cloudflare API token for this workspace first.',
+      );
+    }
+    const bound = await this.prisma.cloudflare_domain_zones.findUnique({
+      where: { domain_id: domainId },
+    });
+    if (!bound || bound.workspace_id !== workspaceId) {
+      throw new ConflictException(
+        'Select the Cloudflare zone for this domain first.',
+      );
+    }
+    const connection = active.find((c) => c.id === bound.connection_id);
+    if (!connection) {
+      throw new ConflictException(
+        'The Cloudflare connection for this domain was removed. Select the zone again.',
+      );
+    }
+    return { token: await this.tokenOf(connection), connection };
+  }
+
+  // ---- OAuth --------------------------------------------------------------
+
+  private oauthClient(): CloudflareOAuthClient {
+    if (!this.oauth?.enabled()) {
+      throw new ServiceUnavailableException(
+        'Sign in with Cloudflare is not available on this server.',
+      );
+    }
+    return this.oauth;
+  }
+
+  /** Starts Authorization Code + PKCE. The state is single-use and expires. */
+  async oauthStart(userId: string, workspaceId: string, label?: string) {
+    await this.adminOf(userId, workspaceId);
+    await this.limit('oauth-start', userId, 20);
+    const oauth = this.oauthClient();
+    this.key();
+    if (!this.redis) {
+      throw new ServiceUnavailableException(
+        'Sign-in is temporarily unavailable.',
+      );
+    }
+    const name = cleanLabel(label, `${DEFAULT_LABEL} (OAuth)`);
+    const state = newOAuthState();
+    const pkce = newPkcePair();
+    const payload: OAuthStatePayload = {
+      userId,
+      workspaceId,
+      verifier: pkce.verifier,
+      label: name,
+    };
+    try {
+      await this.redis
+        .getClient()
+        .set(
+          oauthStateKey(state),
+          JSON.stringify(payload),
+          'EX',
+          OAUTH_STATE_TTL_SECONDS,
+        );
+    } catch {
+      throw new ServiceUnavailableException(
+        'Sign-in is temporarily unavailable.',
+      );
+    }
+    return {
+      url: oauth.authorizeUrl({ state, codeChallenge: pkce.challenge }),
+      expiresInSeconds: OAUTH_STATE_TTL_SECONDS,
+    };
+  }
+
+  /**
+   * Completes the redirect from Cloudflare. The state must exist (it is
+   * consumed here, so a replay fails), belong to the signed-in user, and the
+   * user must still be an admin of the workspace it was started for.
+   */
+  async oauthCallback(
+    userId: string,
+    q: { code?: string; state?: string; error?: string },
+  ): Promise<OAuthCallbackResult> {
+    let workspaceId: string | null = null;
+    try {
+      if (!q.state || !this.redis) return { status: 'error', workspaceId };
+      const raw = await this.redis.getClient().getdel(oauthStateKey(q.state));
+      if (!raw) return { status: 'error', workspaceId };
+      const st = JSON.parse(raw) as OAuthStatePayload;
+      if (st.userId !== userId) return { status: 'error', workspaceId };
+      workspaceId = st.workspaceId;
+      if (q.error) return { status: 'denied', workspaceId };
+      if (!q.code) return { status: 'error', workspaceId };
+      await this.adminOf(userId, st.workspaceId);
+      const oauth = this.oauthClient();
+      const key = this.key();
+      const tokens = await oauth.exchangeCode(q.code, st.verifier);
+      const zones = await this.api.listZones(tokens.accessToken);
+      if (zones.length === 0) return { status: 'error', workspaceId };
+      const access = sealSecret(tokens.accessToken, key);
+      const refresh = tokens.refreshToken
+        ? sealSecret(tokens.refreshToken, key)
+        : null;
+      const saved = await this.saveConnection(
+        userId,
+        st.workspaceId,
+        st.label,
+        {
+          auth_type: 'OAUTH',
+          token_ciphertext: access.ciphertext,
+          token_iv: access.iv,
+          token_tag: access.tag,
+          token_last4: null,
+          refresh_ciphertext: refresh?.ciphertext ?? null,
+          refresh_iv: refresh?.iv ?? null,
+          refresh_tag: refresh?.tag ?? null,
+          token_expires_at: new Date(
+            Date.now() + tokens.expiresInSeconds * 1000,
+          ),
+        },
+      );
+      await this.audit(userId, 'cloudflare.connected', st.workspaceId, {
+        workspaceId: st.workspaceId,
+        connectionId: saved.id,
+        authType: 'OAUTH',
+        accessibleZones: zones.length,
+      });
+      return { status: 'connected', workspaceId };
+    } catch (e) {
+      // Never log the error object: it could carry request details.
+      this.logger.warn(
+        `Cloudflare OAuth callback failed (${e instanceof Error ? e.name : 'error'})`,
+      );
+      return { status: 'error', workspaceId };
     }
   }
 
@@ -362,18 +784,24 @@ export class CloudflareService {
     return { id: domain.id, name: domain.name.toLowerCase() };
   }
 
-  /** Zones the token can see that could hold this domain. */
-  async zonesFor(userId: string, domainId: string) {
+  /** Zones the chosen connection can see that could hold this domain. */
+  async zonesFor(userId: string, domainId: string, connectionId?: string) {
     const { workspaceId, domain } = await this.ownedDomain(userId, domainId);
     await this.limit('zones', userId, 60);
-    const token = await this.token(workspaceId);
-    const all = await this.wrap(() => this.api.listZones(token));
     const bound = await this.prisma.cloudflare_domain_zones.findUnique({
       where: { domain_id: domain.id },
     });
+    const conn = await this.pickConnection(
+      workspaceId,
+      connectionId ?? bound?.connection_id,
+    );
+    const token = await this.tokenOf(conn);
+    const all = await this.wrap(() => this.api.listZones(token));
     return {
+      connectionId: conn.id,
       accessibleZones: all.length,
-      selectedZoneId: bound?.zone_id ?? null,
+      selectedZoneId:
+        bound && bound.connection_id === conn.id ? bound.zone_id : null,
       zones: all
         .filter((z) => zoneCoversDomain(z.name, domain.name))
         .map((z) => ({ id: z.id, name: z.name, status: z.status ?? null })),
@@ -407,14 +835,22 @@ export class CloudflareService {
     };
   }
 
-  async selectZone(userId: string, domainId: string, zoneId: string) {
+  async selectZone(
+    userId: string,
+    domainId: string,
+    zoneId: string,
+    connectionId?: string,
+  ) {
     const { workspaceId, domain } = await this.ownedDomain(userId, domainId);
     await this.limit('select-zone', userId, 30);
-    const token = await this.token(workspaceId);
-    const conn = await this.activeConnection(workspaceId);
-    if (!conn) {
-      throw new ConflictException('Connect Cloudflare first.');
-    }
+    const existing = await this.prisma.cloudflare_domain_zones.findUnique({
+      where: { domain_id: domain.id },
+    });
+    const conn = await this.pickConnection(
+      workspaceId,
+      connectionId ?? existing?.connection_id,
+    );
+    const token = await this.tokenOf(conn);
     const { zone, permissions } = await this.wrap(async () => {
       const z = await this.api.getZone(token, zoneId);
       if (!z) {
@@ -479,6 +915,7 @@ export class CloudflareService {
     });
     return {
       zone: { zoneId: zone.id, zoneName: zone.name },
+      connectionId: conn.id,
       permissions,
     };
   }
@@ -516,27 +953,59 @@ export class CloudflareService {
 
   // ---- planning --------------------------------------------------------
 
+  /** Checks and normalises the parameters an action needs. */
+  private prepare(domain: { name: string }, req: FixRequest): FixRequest {
+    if (
+      req.action === 'DMARC_SET_POLICY' ||
+      req.action === 'DKIM_ADD_RECORD' ||
+      req.action === 'CUSTOM_DNS_RECORD'
+    ) {
+      const r = validateFixParams(req.action, req.params ?? {}, domain.name);
+      if (!r.ok) throw new UnprocessableEntityException(r.error);
+      return { action: req.action, params: r.params };
+    }
+    return { action: req.action, service: req.service };
+  }
+
   private queriesFor(
-    action: CloudflareAction,
+    req: FixRequest,
     domainName: string,
   ): Array<[string, string]> {
-    return action === 'DMARC_USE_HOSTED'
-      ? [
+    switch (req.action) {
+      case 'DMARC_USE_HOSTED':
+      case 'DMARC_SET_POLICY':
+        return [
           ['CNAME', `_dmarc.${domainName}`],
           ['TXT', `_dmarc.${domainName}`],
-        ]
-      : [['TXT', domainName]];
+        ];
+      case 'DKIM_ADD_RECORD': {
+        const name = `${req.params?.selector ?? ''}._domainkey.${domainName}`;
+        return [
+          ['CNAME', name],
+          ['TXT', name],
+        ];
+      }
+      case 'CUSTOM_DNS_RECORD': {
+        const name = req.params?.name ?? domainName;
+        return [
+          ['TXT', name],
+          ['CNAME', name],
+          ['MX', name],
+        ];
+      }
+      default:
+        return [['TXT', domainName]];
+    }
   }
 
   /** Every record at the names a fix may touch (and nothing else). */
   private async snapshot(
     token: string,
     zoneId: string,
-    action: CloudflareAction,
-    domainName: string,
+    queries: Array<[string, string]>,
   ): Promise<CfRecord[]> {
     const out: CfRecord[] = [];
-    for (const [type, name] of this.queriesFor(action, domainName)) {
+    for (const [type, name] of queries) {
       const rows = await this.api.listRecords(token, zoneId, type, name);
       out.push(
         ...rows.filter((r) => r.name.toLowerCase() === name && r.type === type),
@@ -557,6 +1026,15 @@ export class CloudflareService {
         await this.hostedHost(domain.id, 'DMARC'),
       );
     }
+    if (req.action === 'DMARC_SET_POLICY') {
+      return planDmarcPolicy(domain.name, snap, req.params ?? {});
+    }
+    if (req.action === 'DKIM_ADD_RECORD') {
+      return planDkimRecord(domain.name, snap, req.params ?? {});
+    }
+    if (req.action === 'CUSTOM_DNS_RECORD') {
+      return planCustomRecord(domain.name, snap, req.params ?? {});
+    }
     let plan: FixPlan;
     if (req.action === 'SPF_USE_HOSTED') {
       plan = planSpfHosted(
@@ -571,7 +1049,10 @@ export class CloudflareService {
       plan = planSpfInclude(domain.name, snap, svc.include);
     }
     const change = plan.changes[0];
-    const spfAfter = change && change.op !== 'noop' ? change.after : null;
+    const spfAfter =
+      change && change.op !== 'noop' && change.op !== 'delete'
+        ? change.after
+        : null;
     // Never publish an SPF record we could not prove is within the lookup limit.
     if (!plan.blocked && spfAfter && req.action === 'SPF_ADD_SERVICE') {
       try {
@@ -643,18 +1124,23 @@ export class CloudflareService {
   }
 
   /**
-   * Read-only preview using the workspace's stored token. Callers must have
-   * authorised the caller already (workspace admin, or platform staff acting
-   * on a customer's help request). The token is never returned.
+   * Read-only preview using the connection bound to the domain's zone. Callers
+   * must have authorised the caller already (workspace admin, or platform staff
+   * acting on a customer's help request). The token is never returned.
    */
-  async planFor(workspaceId: string, domainId: string, req: FixRequest) {
+  async planFor(workspaceId: string, domainId: string, input: FixRequest) {
     const domain = await this.verifiedDomainIn(workspaceId, domainId);
-    const token = await this.token(workspaceId);
+    const req = this.prepare(domain, input);
+    const { token } = await this.domainToken(workspaceId, domain.id);
     return this.wrap(async () => {
       const zone = await this.boundZone(token, workspaceId, domain);
-      const snap = await this.snapshot(token, zone.id, req.action, domain.name);
+      const snap = await this.snapshot(
+        token,
+        zone.id,
+        this.queriesFor(req, domain.name),
+      );
       const plan = await this.buildPlan(domain, req, snap);
-      return { zone: zone.name, ...plan };
+      return { zone: zone.name, params: req.params ?? null, ...plan };
     });
   }
 
@@ -668,15 +1154,17 @@ export class CloudflareService {
   async applyFor(
     workspaceId: string,
     domainId: string,
-    req: FixRequest,
+    input: FixRequest,
     actor: { userId: string; proposalId?: string; proposedBy?: string },
     expectedChanges?: unknown,
   ) {
     const domain = await this.verifiedDomainIn(workspaceId, domainId);
-    const token = await this.token(workspaceId);
+    const req = this.prepare(domain, input);
+    const { token } = await this.domainToken(workspaceId, domain.id);
+    const queries = this.queriesFor(req, domain.name);
     const { zone, plan, before } = await this.wrap(async () => {
       const z = await this.boundZone(token, workspaceId, domain);
-      const snap = await this.snapshot(token, z.id, req.action, domain.name);
+      const snap = await this.snapshot(token, z.id, queries);
       return {
         zone: z,
         before: snap,
@@ -701,12 +1189,43 @@ export class CloudflareService {
         verification: null,
       };
     }
-
-    const change = await this.claim(
+    return this.executePlan({
       workspaceId,
+      domain,
+      zone,
+      token,
+      queries,
+      plan,
+      before,
+      label: req.action,
+      service: req.service ?? null,
+      actor,
+    });
+  }
+
+  /**
+   * Claims the per-domain lock, performs the writes, re-reads Cloudflare to
+   * verify and records the outcome. Shared by apply and rollback.
+   */
+  private async executePlan(a: {
+    workspaceId: string;
+    domain: { id: string; name: string };
+    zone: CfZone;
+    token: string;
+    queries: Array<[string, string]>;
+    plan: FixPlan;
+    before: CfRecord[];
+    label: string;
+    service: string | null;
+    actor: { userId: string; proposalId?: string };
+  }) {
+    const { token, zone, plan, before, domain, actor } = a;
+    const change = await this.claim(
+      a.workspaceId,
       domain.id,
       zone,
-      req,
+      a.label,
+      a.service,
       actor,
       plan,
     );
@@ -720,6 +1239,7 @@ export class CloudflareService {
             type: c.type,
             name: c.name,
             content: c.after,
+            ...(c.priority === undefined ? {} : { priority: c.priority }),
           });
           written.push({ ...c, recordId: created?.id ?? null });
         } else if (c.op === 'update') {
@@ -728,7 +1248,11 @@ export class CloudflareService {
             zone.id,
             c.recordId,
             c.after,
+            c.type,
           );
+          written.push(c);
+        } else if (c.op === 'delete') {
+          await this.api.deleteRecord(token, zone.id, c.recordId);
           written.push(c);
         } else {
           written.push(c);
@@ -740,7 +1264,9 @@ export class CloudflareService {
         (e.kind === 'TIMEOUT' || e.kind === 'NETWORK' || e.status >= 500);
       if (!ambiguous) {
         const partial = written.filter((w) => w.op !== 'noop').length;
-        return this.fail(change.id, actor.userId, domain.id, e, partial);
+        return this.fail(change.id, actor.userId, domain.id, e, partial, {
+          workspaceId: a.workspaceId,
+        });
       }
       outcomeUnknown = true;
     }
@@ -753,8 +1279,7 @@ export class CloudflareService {
       ({ verification, after } = await this.reread(
         token,
         zone.id,
-        req,
-        domain.name,
+        a.queries,
         plan,
         before,
       ));
@@ -763,8 +1288,7 @@ export class CloudflareService {
         ({ verification, after } = await this.reread(
           token,
           zone.id,
-          req,
-          domain.name,
+          a.queries,
           plan,
           before,
         ));
@@ -806,11 +1330,13 @@ export class CloudflareService {
       change.id,
       actor.userId,
       domain.id,
+      a.workspaceId,
       status,
       error,
       verification,
       written.length > 0 ? written : plan.changes,
-      req,
+      a.label,
+      a.service,
     );
   }
 
@@ -818,7 +1344,7 @@ export class CloudflareService {
   private async publicDns(changes: PlanOp[]) {
     const served = new Map<string, string[]>();
     for (const c of changes) {
-      if (c.op === 'noop') continue;
+      if (c.op === 'noop' || c.op === 'delete') continue;
       try {
         if (c.type === 'TXT') {
           const rows = await this.resolver.resolveTxt(c.name, 3000);
@@ -843,12 +1369,11 @@ export class CloudflareService {
   private async reread(
     token: string,
     zoneId: string,
-    req: FixRequest,
-    domainName: string,
+    queries: Array<[string, string]>,
     plan: FixPlan,
     before: CfRecord[],
   ): Promise<{ verification: VerificationResult; after: CfRecord[] }> {
-    const after = await this.snapshot(token, zoneId, req.action, domainName);
+    const after = await this.snapshot(token, zoneId, queries);
     return { verification: verifyApplied(plan.changes, before, after), after };
   }
 
@@ -857,22 +1382,32 @@ export class CloudflareService {
     workspaceId: string,
     domainId: string,
     zone: CfZone,
-    req: FixRequest,
+    action: string,
+    service: string | null,
     actor: { userId: string; proposalId?: string },
     plan: FixPlan,
   ) {
-    await this.prisma.cloudflare_dns_changes.updateMany({
+    const stale = await this.prisma.cloudflare_dns_changes.findMany({
       where: {
         domain_id: domainId,
         status: 'PENDING',
         created_at: { lt: new Date(Date.now() - STALE_PENDING_MS) },
       },
-      data: {
-        status: 'VERIFICATION_PENDING',
-        error: 'Interrupted before the result could be confirmed.',
-        completed_at: new Date(),
-      },
+      select: { id: true },
     });
+    if (stale.length > 0) {
+      await this.prisma.cloudflare_dns_changes.updateMany({
+        where: { id: { in: stale.map((s) => s.id) }, status: 'PENDING' },
+        data: {
+          status: 'VERIFICATION_PENDING',
+          error: 'Interrupted before the result could be confirmed.',
+          completed_at: new Date(),
+        },
+      });
+      for (const s of stale) {
+        await this.scheduleVerification(s.id, workspaceId, domainId);
+      }
+    }
     try {
       return await this.prisma.cloudflare_dns_changes.create({
         data: {
@@ -882,8 +1417,8 @@ export class CloudflareService {
           proposal_id: actor.proposalId ?? null,
           zone_id: zone.id,
           zone_name: zone.name,
-          action: req.action,
-          service: req.service ?? null,
+          action,
+          service,
           changes: plan.changes,
           status: 'PENDING',
         },
@@ -907,6 +1442,7 @@ export class CloudflareService {
     domainId: string,
     e: unknown,
     writesDone: number,
+    ctx: { workspaceId: string },
   ): Promise<never> {
     const mapped = e instanceof CloudflareApiError ? this.mapApiError(e) : null;
     const message = (
@@ -923,6 +1459,9 @@ export class CloudflareService {
         completed_at: new Date(),
       },
     });
+    if (writesDone > 0) {
+      await this.scheduleVerification(changeId, ctx.workspaceId, domainId);
+    }
     await this.audit(userId, 'cloudflare.dns_fix_failed', domainId, {
       domainId,
       changeId,
@@ -936,11 +1475,13 @@ export class CloudflareService {
     changeId: string,
     userId: string,
     domainId: string,
+    workspaceId: string,
     status: ChangeStatus,
     error: string | null,
     verification: VerificationResult | null,
     changes: PlanOp[],
-    req: FixRequest,
+    action: string,
+    service: string | null,
   ) {
     const row = await this.prisma.cloudflare_dns_changes.update({
       where: { id: changeId },
@@ -955,15 +1496,17 @@ export class CloudflareService {
         completed_at: new Date(),
       },
     });
-    const action = req.action;
-    await this.audit(userId, 'cloudflare.dns_fix_applied', domainId, {
+    await this.audit(
+      userId,
+      action === ROLLBACK_ACTION
+        ? 'cloudflare.dns_fix_rolled_back'
+        : 'cloudflare.dns_fix_applied',
       domainId,
-      changeId,
-      action,
-      service: req.service ?? null,
-      status,
-      changes,
-    });
+      { domainId, changeId, action, service, status, changes },
+    );
+    if (status === 'VERIFICATION_PENDING') {
+      await this.scheduleVerification(changeId, workspaceId, domainId);
+    }
     if (status === 'FAILED') {
       throw new BadGatewayException(
         error ?? 'Cloudflare did not apply the change.',
@@ -977,6 +1520,224 @@ export class CloudflareService {
       verification,
       note: error,
     };
+  }
+
+  // ---- background verification -----------------------------------------
+
+  /**
+   * Queues a bounded series of re-checks for a change Cloudflare accepted but
+   * that could not be confirmed yet. Never throws: a queue problem must not
+   * turn an applied change into an error for the customer.
+   */
+  private async scheduleVerification(
+    changeId: string,
+    workspaceId: string,
+    domainId: string,
+  ): Promise<void> {
+    if (!this.verifyQueue) return;
+    const payload: CloudflareVerifyChangePayload = {
+      changeId,
+      workspaceId,
+      domainId,
+      correlationId: randomUUID(),
+      idempotencyKey: `cf-verify-${changeId}`,
+      requestedAt: new Date().toISOString(),
+    };
+    try {
+      await this.verifyQueue.add(CLOUDFLARE_JOBS.VERIFY_CHANGE, payload, {
+        jobId: payload.idempotencyKey,
+        delay: CLOUDFLARE_VERIFY_BACKOFF_MS,
+        attempts: CLOUDFLARE_VERIFY_ATTEMPTS,
+        backoff: { type: 'exponential', delay: CLOUDFLARE_VERIFY_BACKOFF_MS },
+      });
+    } catch {
+      this.logger.warn(`Could not queue verification for change ${changeId}`);
+    }
+  }
+
+  /**
+   * One background re-check. Runs in the worker. VERIFIED/FAILED are final;
+   * RETRY asks the queue to try again later (the caller turns it into a retry,
+   * or, on the last attempt, `final` makes it a failure).
+   */
+  async recheckChange(
+    changeId: string,
+    opts: { final: boolean },
+  ): Promise<'VERIFIED' | 'FAILED' | 'RETRY' | 'SKIPPED'> {
+    const change = await this.prisma.cloudflare_dns_changes.findUnique({
+      where: { id: changeId },
+    });
+    if (!change || change.status !== 'VERIFICATION_PENDING') return 'SKIPPED';
+    const giveUp = (reason: string) => this.markUnverified(change, reason);
+    const ops = readOps(change.changes);
+    if (!ops) return giveUp('The recorded change could not be read.');
+    const binding = await this.prisma.cloudflare_domain_zones.findUnique({
+      where: { domain_id: change.domain_id },
+    });
+    if (!binding || binding.zone_id !== change.zone_id) {
+      return giveUp(
+        'The Cloudflare zone for this domain was changed or removed.',
+      );
+    }
+    const conn = await this.prisma.cloudflare_connections.findUnique({
+      where: { id: binding.connection_id },
+    });
+    if (!conn || conn.status !== 'ACTIVE') {
+      return giveUp('The Cloudflare connection for this domain was removed.');
+    }
+    let problems: string[];
+    let publicDns: ReturnType<typeof comparePublicDns> = 'UNKNOWN';
+    try {
+      const token = await this.tokenOf(conn);
+      const records = await this.snapshot(
+        token,
+        change.zone_id,
+        queriesForOps(ops),
+      );
+      problems = checkApplied(ops, records);
+      if (problems.length === 0) publicDns = await this.publicDns(ops);
+    } catch (e) {
+      if (e instanceof ConflictException) {
+        return giveUp('Cloudflare access expired or was revoked.');
+      }
+      if (opts.final) {
+        return giveUp('Cloudflare could not be reached to confirm the change.');
+      }
+      return 'RETRY';
+    }
+    if (problems.length > 0) {
+      return opts.final ? giveUp(problems.join(' ').slice(0, 400)) : 'RETRY';
+    }
+    if (publicDns === 'NOT_YET') {
+      return opts.final
+        ? giveUp(
+            'Cloudflare has the record, but public DNS has not picked it up yet. Check again later.',
+          )
+        : 'RETRY';
+    }
+    await this.prisma.cloudflare_dns_changes.update({
+      where: { id: change.id },
+      data: {
+        status: 'VERIFIED',
+        error: null,
+        verified_at: new Date(),
+        verification: {
+          verified: true,
+          recheckedAt: new Date().toISOString(),
+          publicDns,
+          problems: [],
+        },
+      },
+    });
+    return 'VERIFIED';
+  }
+
+  /** Final failure of a background re-check: record it and tell the workspace. */
+  private async markUnverified(
+    change: {
+      id: string;
+      workspace_id: string;
+      domain_id: string;
+      action: string;
+    },
+    reason: string,
+  ): Promise<'FAILED'> {
+    await this.prisma.cloudflare_dns_changes.update({
+      where: { id: change.id },
+      data: { status: 'FAILED', error: reason.slice(0, 500) },
+    });
+    if (change.action === ROLLBACK_ACTION) {
+      // The undo was not confirmed: let the original be rolled back again.
+      await this.prisma.cloudflare_dns_changes.updateMany({
+        where: { reverted_by_change_id: change.id },
+        data: { reverted_at: null, reverted_by_change_id: null },
+      });
+    }
+    const domain = await this.prisma.domains.findUnique({
+      where: { id: change.domain_id },
+      select: { name: true },
+    });
+    await this.alerts?.notifyAdmins({
+      workspaceId: change.workspace_id,
+      domainId: change.domain_id,
+      type: 'DNS_CHANGE_VERIFICATION_FAILED',
+      severity: 'HIGH',
+      title: `${domain?.name ?? 'Your domain'}: a DNS change could not be confirmed`,
+      body: 'A DNS change was sent to Cloudflare but we could not confirm that it is live. Your email authentication may not be what you expect.',
+      recommendedAction:
+        'Open the Cloudflare page in the dashboard, check the DNS history for this domain and fix or roll back the change.',
+      payload: { changeId: change.id, domainId: change.domain_id },
+      dedupeSeed: `verify-failed:${change.id}`,
+    });
+    this.logger.warn(`Cloudflare change ${change.id} could not be verified`);
+    return 'FAILED';
+  }
+
+  // ---- rollback -----------------------------------------------------------
+
+  /**
+   * Restores the records a change touched to the state it recorded. Refuses
+   * when anyone has edited those records since, and records the undo as its own
+   * history row. Only workspace OWNER/ADMIN may do this.
+   */
+  async rollback(userId: string, domainId: string, changeId: string) {
+    const { workspaceId, domain } = await this.ownedDomain(userId, domainId);
+    await this.limit('rollback', userId, 20);
+    const original = await this.prisma.cloudflare_dns_changes.findFirst({
+      where: { id: changeId, domain_id: domain.id, workspace_id: workspaceId },
+    });
+    if (!original) throw new NotFoundException('Change not found.');
+    if (original.action === ROLLBACK_ACTION) {
+      throw new ConflictException('A rollback cannot be rolled back.');
+    }
+    if (original.reverted_at) {
+      throw new ConflictException('This change was already rolled back.');
+    }
+    if (
+      original.status !== 'VERIFIED' &&
+      original.status !== 'VERIFICATION_PENDING'
+    ) {
+      throw new ConflictException('Only an applied change can be rolled back.');
+    }
+    const ops = readOps(original.changes);
+    if (!ops || ops.every((o) => o.op === 'noop')) {
+      throw new ConflictException('This change has nothing to roll back.');
+    }
+    const { token } = await this.domainToken(workspaceId, domain.id);
+    const queries = queriesForOps(ops);
+    const { zone, plan, before } = await this.wrap(async () => {
+      const z = await this.boundZone(token, workspaceId, domain);
+      if (z.id !== original.zone_id) {
+        throw new ConflictException(
+          'The domain now uses a different Cloudflare zone, so this change cannot be rolled back automatically.',
+        );
+      }
+      const snap = await this.snapshot(token, z.id, queries);
+      return { zone: z, before: snap, plan: planRollback(ops, snap) };
+    });
+    if (plan.conflict) throw new ConflictException(plan.conflict);
+    if (plan.changes.length === 0) {
+      throw new ConflictException('This change has nothing to roll back.');
+    }
+    const result = await this.executePlan({
+      workspaceId,
+      domain,
+      zone,
+      token,
+      queries,
+      plan: { blocked: null, changes: plan.changes },
+      before,
+      label: ROLLBACK_ACTION,
+      service: null,
+      actor: { userId },
+    });
+    if (result.id) {
+      await this.prisma.cloudflare_dns_changes.update({
+        where: { id: original.id },
+        data: { reverted_at: new Date(), reverted_by_change_id: result.id },
+      });
+    }
+    return result;
   }
 
   async plan(userId: string, domainId: string, req: FixRequest) {
@@ -1088,24 +1849,36 @@ export class CloudflareService {
       take: 50,
       include: { applied_by: { select: { email: true } } },
     });
-    return rows.map((r) => ({
-      id: r.id,
-      action: r.action,
-      service: r.service,
-      zoneName: r.zone_name,
-      status: r.status,
-      error: r.error,
-      changes: r.changes,
-      appliedBy: r.applied_by.email,
-      viaProposal: Boolean(r.proposal_id),
-      createdAt: r.created_at,
-      completedAt: r.completed_at,
-      verifiedAt: r.verified_at,
-    }));
+    return rows.map((r) => {
+      const ops = readOps(r.changes);
+      const rollbackable =
+        r.action !== ROLLBACK_ACTION &&
+        !r.reverted_at &&
+        (r.status === 'VERIFIED' || r.status === 'VERIFICATION_PENDING') &&
+        Boolean(ops?.some((o) => o.op !== 'noop'));
+      return {
+        id: r.id,
+        action: r.action,
+        service: r.service,
+        zoneName: r.zone_name,
+        status: r.status,
+        error: r.error,
+        changes: r.changes,
+        appliedBy: r.applied_by.email,
+        viaProposal: Boolean(r.proposal_id),
+        isRollback: r.action === ROLLBACK_ACTION,
+        canRollback: rollbackable,
+        revertedAt: r.reverted_at,
+        revertedByChangeId: r.reverted_by_change_id,
+        createdAt: r.created_at,
+        completedAt: r.completed_at,
+        verifiedAt: r.verified_at,
+      };
+    });
   }
 
   async isConnected(workspaceId: string): Promise<boolean> {
-    return Boolean(await this.activeConnection(workspaceId));
+    return (await this.activeConnections(workspaceId)).length > 0;
   }
 
   private async audit(

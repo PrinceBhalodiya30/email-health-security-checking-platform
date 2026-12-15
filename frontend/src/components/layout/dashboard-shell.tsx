@@ -192,7 +192,7 @@ export function DashboardShell({
 
       <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
         {isAuthenticated && (
-          <header className="sticky top-0 z-20 hidden items-center justify-between gap-3 border-b border-outline bg-surface px-4 py-2.5 sm:px-8 lg:flex">
+          <header className="sticky top-0 z-20 hidden h-16 items-center justify-between gap-3 border-b border-outline-subtle bg-surface px-4 sm:px-8 lg:flex">
             <WorkspaceSwitcher />
             <UserMenu showAdminLink />
           </header>

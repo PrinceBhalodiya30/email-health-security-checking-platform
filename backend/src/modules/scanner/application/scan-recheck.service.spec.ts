@@ -418,14 +418,16 @@ describe('ScanRecheckService rate limiting', () => {
     await allowedAuthed.service
       .recheckSingleCheck({ ...input, actorUserId: 'user-1' })
       .catch(() => undefined);
-    const keys = allowedAuthed.consume.mock.calls.map((c) => c[0] as string);
+    const keys = (allowedAuthed.consume.mock.calls as [string][]).map(
+      (c) => c[0],
+    );
     expect(keys).toEqual(['recheck:scan:scan-1', 'recheck:user:user-1']);
 
     const anonymous = build(true);
     await anonymous.service.recheckSingleCheck(input).catch(() => undefined);
-    expect(anonymous.consume.mock.calls.map((c) => c[0] as string)).toEqual([
-      'recheck:scan:scan-1',
-    ]);
+    expect(
+      (anonymous.consume.mock.calls as [string][]).map((c) => c[0]),
+    ).toEqual(['recheck:scan:scan-1']);
   });
 
   it('does not move the overall score when a rechecked finding is unchanged', async () => {

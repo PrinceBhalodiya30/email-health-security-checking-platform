@@ -28,6 +28,8 @@ import { RetentionModule } from '../modules/retention/retention.module';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
 import { OpsWatchdogService } from './ops-watchdog.service';
 import { RetentionProcessor } from './processors/retention.processor';
+import { CloudflareModule } from '../modules/cloudflare/cloudflare.module';
+import { CloudflareProcessor } from './processors/cloudflare.processor';
 
 /**
  * WorkerModule hosts background job processors and schedulers (BullMQ)
@@ -55,6 +57,7 @@ import { RetentionProcessor } from './processors/retention.processor';
     WorkspacesModule,
     HostedDnsModule,
     RetentionModule,
+    CloudflareModule,
   ],
   providers: [
     {
@@ -68,6 +71,7 @@ import { RetentionProcessor } from './processors/retention.processor';
     RecurringJobsScheduler,
     DmarcReportProcessor,
     RetentionProcessor,
+    CloudflareProcessor,
     OpsWatchdogService,
     WorkerHeartbeatService,
   ],
