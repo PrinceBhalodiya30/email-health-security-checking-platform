@@ -54,6 +54,14 @@ export function PublicFooter() {
               </li>
               <li>
                 <Link
+                  href="/pricing"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Plans
+                </Link>
+              </li>
+              <li>
+                <Link
                   href="/tools/record-generators"
                   className="text-on-surface-subtle hover:text-primary hover:underline"
                 >

@@ -8,7 +8,9 @@ import { DomainValidatorService } from '../../../common/domain/domain-validator.
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from './domain-verification.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
 
+/** Fallback only. The approved limit is read from plans.max_domains via EntitlementsService. */
 export const MAX_DOMAINS_PER_ACCOUNT = 25;
 
 @Injectable()
@@ -20,6 +22,8 @@ export class DomainsService {
     // Required for injection: a module that forgot WorkspacesModule must fail at
     // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
+    // Required for injection: the saved-domain limit must come from the approved plan data.
+    private readonly entitlements?: EntitlementsService,
   ) {}
 
   async addDomain(input: {
@@ -80,9 +84,13 @@ export class DomainsService {
       );
     }
 
+    if (!workspaceId) {
+      // Every domain belongs to exactly one workspace (workspace_id is NOT NULL).
+      throw new ConflictException('A workspace is required to save a domain.');
+    }
     const createData = {
       user_id: input.userId,
-      ...(workspaceId ? { workspace_id: workspaceId } : {}),
+      workspace_id: workspaceId,
       name: normalized,
       dns_provider: input.dnsProvider?.trim() || null,
       mail_provider: input.mailProvider?.trim() || null,
@@ -134,8 +142,18 @@ export class DomainsService {
     userId: string,
     data: Prisma.domainsUncheckedCreateInput,
   ) {
+    const limit =
+      workspaceId && this.entitlements
+        ? (await this.entitlements.getWorkspaceEntitlements(workspaceId))
+            .maxSavedDomains
+        : MAX_DOMAINS_PER_ACCOUNT;
     const limitError = () =>
-      new ConflictException('You can manage up to 25 domains per account.');
+      new ConflictException(
+        `You can manage up to ${limit} domains per account.`,
+      );
+    // The database trigger is the race-proof backstop; map its rejection to the same 409.
+    const isDbLimit = (error: unknown) =>
+      error instanceof Error && /at most \d+ saved domains/.test(error.message);
     const countWhere = {
       deleted_at: null,
       ...(workspaceId ? { workspace_id: workspaceId } : { user_id: userId }),
@@ -143,21 +161,25 @@ export class DomainsService {
     if (typeof this.prisma.$transaction !== 'function') {
       if (
         typeof this.prisma.domains.count === 'function' &&
-        (await this.prisma.domains.count({ where: countWhere })) >=
-          MAX_DOMAINS_PER_ACCOUNT
+        (await this.prisma.domains.count({ where: countWhere })) >= limit
       ) {
         throw limitError();
       }
       return this.prisma.domains.create({ data });
     }
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`domain-limit:${workspaceId ?? userId}`}))`;
-      const count = await tx.domains.count({ where: countWhere });
-      if (count >= MAX_DOMAINS_PER_ACCOUNT) {
-        throw limitError();
-      }
-      return tx.domains.create({ data });
-    });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`domain-limit:${workspaceId ?? userId}`}))`;
+        const count = await tx.domains.count({ where: countWhere });
+        if (count >= limit) {
+          throw limitError();
+        }
+        return tx.domains.create({ data });
+      });
+    } catch (error) {
+      if (isDbLimit(error)) throw limitError();
+      throw error;
+    }
   }
 
   async listDomains(
@@ -224,7 +246,11 @@ export class DomainsService {
       total,
       page,
       limit,
-      maxDomains: MAX_DOMAINS_PER_ACCOUNT,
+      maxDomains:
+        workspaceId && this.entitlements
+          ? (await this.entitlements.getWorkspaceEntitlements(workspaceId))
+              .maxSavedDomains
+          : MAX_DOMAINS_PER_ACCOUNT,
     };
   }
 

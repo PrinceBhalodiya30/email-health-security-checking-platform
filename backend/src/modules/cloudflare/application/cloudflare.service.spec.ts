@@ -551,7 +551,11 @@ describe('Cloudflare integration (4.12)', () => {
     it('accepts an account-scoped API token when /user/tokens/verify returns false but listZones succeeds', async () => {
       const t = build([]);
       (t.api.verifyToken as jest.Mock).mockResolvedValueOnce(false);
-      const res = await t.service.connect('owner', 'ws-a', 'acct-token-1234567890');
+      const res = await t.service.connect(
+        'owner',
+        'ws-a',
+        'acct-token-1234567890',
+      );
       expect(res.connected).toBe(true);
       expect(res.accessibleZones).toBe(1);
     });

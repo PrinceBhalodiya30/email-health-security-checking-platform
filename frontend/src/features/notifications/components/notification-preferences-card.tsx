@@ -102,8 +102,9 @@ export function NotificationPreferencesCard({
             Notification Preferences
           </h2>
           <p className="mt-0.5 text-body-sm text-on-surface-subtle">
-            Choose which monitoring alerts and digests you receive, and configure
-            webhook channels.
+            Choose which alerts and digests you receive, and configure webhook
+            channels. Security and monitoring alerts are delivered for
+            workspaces on Protect.
           </p>
         </div>
         {savedMsg && (

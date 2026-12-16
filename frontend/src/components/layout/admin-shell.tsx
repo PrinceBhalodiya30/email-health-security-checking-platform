@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldEllipsis,
   Users,
+  Wrench,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -48,6 +49,7 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
       { href: '/admin/dmarc', label: 'DMARC Reports', icon: ShieldQuestion },
       { href: '/admin/monitoring', label: 'Monitoring', icon: BellRing },
       { href: '/admin/dns-fixes', label: 'DNS Fix Requests', icon: Cloud },
+      { href: '/admin/service-jobs', label: 'Done for You Jobs', icon: Wrench },
       { href: '/admin/notifications', label: 'Notification Delivery', icon: Mail },
     ],
   },
@@ -65,6 +67,7 @@ const ADMIN_TITLES: Record<string, string> = {
   '/admin': 'Platform Overview',
   '/admin/abuse': 'Abuse & Traffic',
   '/admin/dns-fixes': 'DNS Fix Requests',
+  '/admin/service-jobs': 'Done for You Jobs',
   '/admin/audit-logs': 'Platform Audit Logs',
   '/admin/monitoring': 'Monitoring Operations',
   '/admin/scans': 'Domain Scans',

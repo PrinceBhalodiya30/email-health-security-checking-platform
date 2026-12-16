@@ -1,0 +1,96 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AuthenticatedContext } from '../../auth/domain/auth.types';
+import {
+  AuthGuard,
+  CurrentUser,
+} from '../../auth/presentation/guards/auth.guard';
+import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
+import { DoneForYouOrdersService } from '../application/done-for-you-orders.service';
+import { CreateOrderDto, JobDetailsDto } from './dto/done-for-you.dto';
+
+/** Customer-facing Done for You. Purchases are OWNER-only; reading is OWNER/ADMIN. */
+@ApiTags('done-for-you')
+@Controller('workspaces/:workspaceId/done-for-you')
+@UseGuards(AuthGuard, CsrfGuard)
+export class DoneForYouController {
+  constructor(private readonly orders: DoneForYouOrdersService) {}
+
+  @Get('orders')
+  @ApiOperation({ summary: 'Done for You orders of the workspace' })
+  list(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.orders.listOrders(ctx.userId, workspaceId);
+  }
+
+  @Post('orders')
+  @HttpCode(201)
+  @ApiOperation({
+    summary:
+      'Order Done for You for a verified domain and start Checkout (OWNER)',
+  })
+  create(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Body() dto: CreateOrderDto,
+  ) {
+    return this.orders.createOrder(ctx.userId, workspaceId, dto.domainId);
+  }
+
+  @Get('orders/:orderId')
+  @ApiOperation({
+    summary: 'Order detail, job progress, scans and completion report',
+  })
+  get(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+  ) {
+    return this.orders.getOrder(ctx.userId, workspaceId, orderId);
+  }
+
+  @Post('orders/:orderId/checkout')
+  @HttpCode(201)
+  @ApiOperation({ summary: 'New Checkout Session for an unpaid order (OWNER)' })
+  checkout(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+  ) {
+    return this.orders.resumeCheckout(ctx.userId, workspaceId, orderId);
+  }
+
+  @Post('orders/:orderId/cancel')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Cancel an unpaid order (OWNER)' })
+  cancel(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+  ) {
+    return this.orders.cancelPending(ctx.userId, workspaceId, orderId);
+  }
+
+  @Patch('orders/:orderId/job')
+  @ApiOperation({ summary: 'Hand-over details for the team (OWNER)' })
+  details(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+    @Body() dto: JobDetailsDto,
+  ) {
+    return this.orders.updateJobDetails(ctx.userId, workspaceId, orderId, dto);
+  }
+}

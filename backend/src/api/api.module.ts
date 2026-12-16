@@ -28,6 +28,9 @@ import { ClientReportsModule } from '../modules/client-reports/client-reports.mo
 import { HostedDnsModule } from '../modules/hosted-dns/hosted-dns.module';
 import { CloudflareModule } from '../modules/cloudflare/cloudflare.module';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
+import { DoneForYouModule } from '../modules/done-for-you/done-for-you.module';
+import { BillingModule } from '../modules/billing/billing.module';
+import { BillingApiModule } from '../modules/billing/billing-api.module';
 import { TrustBadgeModule } from '../modules/trust-badge/trust-badge.module';
 
 @Module({
@@ -58,6 +61,9 @@ import { TrustBadgeModule } from '../modules/trust-badge/trust-badge.module';
     PublicScansModule,
     DmarcModule,
     WorkspacesModule,
+    BillingModule,
+    BillingApiModule,
+    DoneForYouModule,
     TrustBadgeModule,
     ClientReportsModule,
     HostedDnsModule,

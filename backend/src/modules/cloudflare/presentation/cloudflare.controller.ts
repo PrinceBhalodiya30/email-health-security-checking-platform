@@ -52,9 +52,7 @@ import { FixParamsDto, toFixRequest } from './fix-params.dto';
 export class ConnectCloudflareDto {
   @ApiProperty({ description: 'Cloudflare API token with Zone:DNS:Edit' })
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string'
-      ? value.trim().replace(/^Bearer\s+/i, '')
-      : value,
+    typeof value === 'string' ? value.trim().replace(/^Bearer\s+/i, '') : value,
   )
   @IsString()
   @Length(20, 200)

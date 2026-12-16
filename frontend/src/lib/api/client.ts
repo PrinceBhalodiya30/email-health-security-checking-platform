@@ -3,6 +3,8 @@ export class ApiError extends Error {
     public readonly statusCode: number,
     message: string,
     public readonly retryAfterSeconds?: number,
+    /** Machine-readable backend error code (e.g. PROTECT_REQUIRED), when supplied. */
+    public readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -220,11 +222,13 @@ async function retryAfterAuthRefresh(
 async function createApiError(response: Response): Promise<ApiError> {
   let message = `Request failed (${response.status})`;
   let retryAfterSeconds: number | undefined;
+  let code: string | undefined;
 
   try {
     const errBody = (await response.json()) as {
       message?: string | string[];
       retryAfterSeconds?: number;
+      code?: string;
     };
     if (Array.isArray(errBody.message)) {
       message = errBody.message.join(', ');
@@ -234,11 +238,14 @@ async function createApiError(response: Response): Promise<ApiError> {
     if (typeof errBody.retryAfterSeconds === 'number') {
       retryAfterSeconds = errBody.retryAfterSeconds;
     }
+    if (typeof errBody.code === 'string') {
+      code = errBody.code;
+    }
   } catch {
     // Non-JSON error body
   }
 
-  return new ApiError(response.status, message, retryAfterSeconds);
+  return new ApiError(response.status, message, retryAfterSeconds, code);
 }
 
 let refreshInFlight: Promise<boolean> | null = null;

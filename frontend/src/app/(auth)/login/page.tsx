@@ -25,6 +25,10 @@ import {
   getPendingInvite,
   savePendingClaimScan,
 } from '@/lib/auth/scan-token-store';
+import {
+  getSafeNextPath,
+  resolvePostLoginTarget,
+} from '@/lib/auth/safe-next';
 import { Input } from '@/components/ui/field';
 
 const loginSchema = z.object({
@@ -39,6 +43,7 @@ function LoginContent() {
   const searchParams = useSearchParams();
   const tokenParam = searchParams.get('token');
   const claimParam = searchParams.get('claim');
+  const nextParam = getSafeNextPath(searchParams.get('next'));
   const oauthErrorParam = searchParams.get('error');
   const authQuery = useAuthSession();
 
@@ -119,10 +124,11 @@ function LoginContent() {
       !tokenParam
     ) {
       const hasPending = Boolean(getPendingClaimScan() || getPendingInvite());
-      const target =
-        !hasPending && authQuery.data.platformRole === 'ADMIN'
-          ? '/admin'
-          : '/dashboard';
+      const target = resolvePostLoginTarget(
+        hasPending,
+        authQuery.data.platformRole,
+        nextParam,
+      );
       router.replace(target);
     }
   }, [
@@ -131,6 +137,7 @@ function LoginContent() {
     authQuery.isError,
     authQuery.data,
     tokenParam,
+    nextParam,
     router,
   ]);
 
@@ -169,10 +176,11 @@ function LoginContent() {
         if (!cancelled) {
           await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
           const hasPending = Boolean(getPendingClaimScan() || getPendingInvite());
-          const target =
-            !hasPending && body.user?.platformRole === 'ADMIN'
-              ? '/admin'
-              : '/dashboard';
+          const target = resolvePostLoginTarget(
+            hasPending,
+            body.user?.platformRole,
+            nextParam,
+          );
           router.push(target);
         }
       })
@@ -188,7 +196,7 @@ function LoginContent() {
     return () => {
       cancelled = true;
     };
-  }, [tokenParam, router, queryClient]);
+  }, [tokenParam, nextParam, router, queryClient]);
 
   const onSubmitEmail = async (values: LoginValues) => {
     setIsSubmitting(true);
@@ -261,10 +269,11 @@ function LoginContent() {
 
       await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
       const hasPending = Boolean(getPendingClaimScan() || getPendingInvite());
-      const target =
-        !hasPending && body.user?.platformRole === 'ADMIN'
-          ? '/admin'
-          : '/dashboard';
+      const target = resolvePostLoginTarget(
+        hasPending,
+        body.user?.platformRole,
+        nextParam,
+      );
       router.push(target);
     } catch (err: unknown) {
       setErrorMessage(

@@ -1,0 +1,322 @@
+import { DoneForYouOrdersService } from '../../done-for-you/application/done-for-you-orders.service';
+import { Prisma } from '@prisma/client';
+import type Stripe from 'stripe';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { StripeWebhookService } from './stripe-webhook.service';
+import { SubscriptionsService } from './subscriptions.service';
+
+const dup = () =>
+  new Prisma.PrismaClientKnownRequestError('dup', {
+    code: 'P2002',
+    clientVersion: 'x',
+  });
+
+function ev(type: string, object: unknown, id = 'evt_1'): Stripe.Event {
+  return {
+    id,
+    type,
+    object: 'event',
+    data: { object },
+  } as unknown as Stripe.Event;
+}
+
+function build(
+  over: {
+    logCreate?: jest.Mock;
+    logFind?: unknown;
+    charge?: Record<string, unknown>;
+    refunds?: Array<Record<string, unknown>>;
+    order?: unknown;
+    subscription?: unknown;
+    paymentsCreate?: jest.Mock;
+  } = {},
+) {
+  const logUpdate = jest.fn().mockResolvedValue({});
+  const prisma = {
+    billing_webhook_events: {
+      create: over.logCreate ?? jest.fn().mockResolvedValue({ id: 'log-1' }),
+      findUnique: jest.fn().mockResolvedValue(over.logFind ?? null),
+      update: logUpdate,
+    },
+    orders: {
+      findFirst: jest.fn().mockResolvedValue(over.order ?? null),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    service_jobs: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    subscriptions: {
+      findFirst: jest.fn().mockResolvedValue(over.subscription ?? null),
+    },
+    payments: {
+      create: over.paymentsCreate ?? jest.fn().mockResolvedValue({}),
+    },
+  };
+  const stripe = {
+    charges: {
+      retrieve: jest.fn().mockResolvedValue({
+        id: 'ch_1',
+        amount: 14900,
+        amount_refunded: 14900,
+        payment_intent: 'pi_1',
+        customer: 'cus_1',
+        ...over.charge,
+      }),
+    },
+    refunds: {
+      list: jest.fn().mockResolvedValue({
+        data: over.refunds ?? [
+          { id: 're_1', status: 'succeeded', amount: 14900, currency: 'gbp' },
+        ],
+      }),
+    },
+  } as unknown as Stripe;
+  const doneForYou = {
+    markPaid: jest.fn().mockResolvedValue({ handled: true }),
+    markCheckoutExpired: jest.fn().mockResolvedValue({ handled: true }),
+    recordPaymentFailure: jest.fn().mockResolvedValue({ handled: true }),
+  };
+  const sessionsRetrieve = jest.fn().mockResolvedValue({
+    id: 'cs_1',
+    payment_status: 'paid',
+    amount_total: 14900,
+    currency: 'gbp',
+    metadata: {
+      orderId: 'ord-1',
+      workspaceId: 'ws-1',
+      product: 'DONE_FOR_YOU',
+    },
+    payment_intent: { id: 'pi_1', latest_charge: { receipt_url: 'https://r' } },
+  });
+  (stripe as unknown as { checkout: unknown }).checkout = {
+    sessions: { retrieve: sessionsRetrieve },
+  };
+  const service = new StripeWebhookService(
+    prisma as unknown as PrismaService,
+    {} as SubscriptionsService,
+    null,
+    stripe,
+    doneForYou as unknown as DoneForYouOrdersService,
+  );
+  return { service, prisma, logUpdate, doneForYou, sessionsRetrieve };
+}
+
+describe('StripeWebhookService.process (event log)', () => {
+  it('acknowledges an already processed event without handling it again', async () => {
+    const { service, prisma } = build({
+      logCreate: jest.fn().mockRejectedValue(dup()),
+      logFind: { id: 'log-1', processed_at: new Date() },
+    });
+    const spy = jest.spyOn(service, 'handle');
+    const out = await service.process(ev('charge.refunded', { id: 'ch_1' }));
+    expect(out).toEqual({ handled: true, reason: 'duplicate event' });
+    expect(spy).not.toHaveBeenCalled();
+    expect(prisma.payments.create).not.toHaveBeenCalled();
+  });
+
+  it('retries an event whose earlier attempt failed, then marks it processed', async () => {
+    const { service, logUpdate } = build({
+      logCreate: jest.fn().mockRejectedValue(dup()),
+      logFind: { id: 'log-1', processed_at: null },
+    });
+    jest.spyOn(service, 'handle').mockResolvedValue({ handled: true });
+    await service.process(ev('invoice.paid', {}));
+    expect(logUpdate).toHaveBeenCalledWith({
+      where: { id: 'log-1' },
+      data: { processed_at: expect.any(Date) as Date, error: null },
+    });
+  });
+
+  it('records the failure and rethrows so Stripe retries', async () => {
+    const { service, logUpdate } = build();
+    jest.spyOn(service, 'handle').mockRejectedValue(new Error('boom'));
+    await expect(service.process(ev('invoice.paid', {}))).rejects.toThrow(
+      'boom',
+    );
+    expect(logUpdate).toHaveBeenCalledWith({
+      where: { id: 'log-1' },
+      data: { error: 'boom' },
+    });
+  });
+});
+
+describe('StripeWebhookService refunds', () => {
+  it('records a succeeded refund against the order and marks it REFUNDED', async () => {
+    const { service, prisma } = build({ order: { id: 'ord-1' } });
+    const out = await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(out.handled).toBe(true);
+    expect(prisma.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        order_id: 'ord-1',
+        subscription_id: null,
+        stripe_event_id: 'refund:re_1',
+        status: 'REFUNDED',
+        method: 'refund',
+        amount_minor: 14900,
+      }) as unknown,
+    });
+    expect(prisma.orders.update).toHaveBeenCalledWith({
+      where: { id: 'ord-1' },
+      data: { status: 'REFUNDED' },
+    });
+    expect(prisma.service_jobs.updateMany).toHaveBeenCalledWith({
+      where: {
+        order_id: 'ord-1',
+        status: { notIn: ['DONE', 'CANCELED'] },
+      },
+      data: { status: 'CANCELED' },
+    });
+  });
+
+  it('partial refund marks the order PARTIALLY_REFUNDED', async () => {
+    const { service, prisma } = build({
+      order: { id: 'ord-1' },
+      charge: { amount_refunded: 5000 },
+    });
+    await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(prisma.orders.update).toHaveBeenCalledWith({
+      where: { id: 'ord-1' },
+      data: { status: 'PARTIALLY_REFUNDED' },
+    });
+    expect(prisma.service_jobs.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('attributes subscription refunds by invoice subscription first, then falls back to latest customer subscription (P2-01)', async () => {
+    const { service, prisma } = build({
+      subscription: { id: 'sub-exact' },
+      charge: {
+        invoice: { subscription: 'sub_stripe_2' },
+      },
+    });
+    await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(prisma.subscriptions.findFirst).toHaveBeenCalledWith({
+      where: {
+        provider: 'STRIPE',
+        provider_subscription_id: 'sub_stripe_2',
+      },
+      select: { id: true },
+    });
+    expect(prisma.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        subscription_id: 'sub-exact',
+        order_id: null,
+      }) as unknown,
+    });
+  });
+
+  it('falls back to the workspace subscription by customer ordered by newest and does not touch orders', async () => {
+    const { service, prisma } = build({ subscription: { id: 'sub-1' } });
+    await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(prisma.subscriptions.findFirst).toHaveBeenCalledWith({
+      where: { provider: 'STRIPE', provider_customer_id: 'cus_1' },
+      orderBy: { created_at: 'desc' },
+      select: { id: true },
+    });
+    expect(prisma.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        subscription_id: 'sub-1',
+        order_id: null,
+      }) as unknown,
+    });
+    expect(prisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it('refund.updated syncs through the charge; replays are no-ops; pending/failed refunds are not recorded', async () => {
+    const { service, prisma } = build({
+      order: { id: 'ord-1' },
+      paymentsCreate: jest.fn().mockRejectedValue(dup()),
+      refunds: [
+        { id: 're_1', status: 'succeeded', amount: 100, currency: 'gbp' },
+        { id: 're_2', status: 'failed', amount: 100, currency: 'gbp' },
+        { id: 're_3', status: 'pending', amount: 100, currency: 'gbp' },
+      ],
+    });
+    const out = await service.handle(
+      ev('refund.updated', { id: 're_1', charge: 'ch_1' }),
+    );
+    expect(out.handled).toBe(true);
+    expect(prisma.payments.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores refunds it cannot tie to an order or workspace subscription', async () => {
+    const { service, prisma } = build();
+    const out = await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(out.handled).toBe(false);
+    expect(prisma.payments.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('StripeWebhookService Done for You dispatch', () => {
+  it('re-reads the paid session from Stripe and marks the order paid', async () => {
+    const { service, doneForYou, sessionsRetrieve } = build();
+    const out = await service.handle(
+      ev(
+        'checkout.session.completed',
+        { id: 'cs_1', mode: 'payment' },
+        'evt_p',
+      ),
+    );
+    expect(out.handled).toBe(true);
+    expect(sessionsRetrieve).toHaveBeenCalledWith('cs_1', {
+      expand: ['payment_intent.latest_charge'],
+    });
+    expect(doneForYou.markPaid).toHaveBeenCalledWith({
+      eventId: 'evt_p',
+      sessionId: 'cs_1',
+      orderId: 'ord-1',
+      workspaceId: 'ws-1',
+      paymentIntentId: 'pi_1',
+      paymentStatus: 'paid',
+      amountTotal: 14900,
+      currency: 'gbp',
+      receiptUrl: 'https://r',
+    });
+  });
+
+  it('ignores payment checkouts it did not create', async () => {
+    const { service, doneForYou, sessionsRetrieve } = build();
+    sessionsRetrieve.mockResolvedValue({ id: 'cs_x', metadata: {} });
+    const out = await service.handle(
+      ev('checkout.session.completed', { id: 'cs_x', mode: 'payment' }),
+    );
+    expect(out.handled).toBe(false);
+    expect(doneForYou.markPaid).not.toHaveBeenCalled();
+  });
+
+  it('routes expiry and payment failure by the order metadata', async () => {
+    const { service, doneForYou } = build();
+    await service.handle(
+      ev('checkout.session.expired', {
+        id: 'cs_1',
+        mode: 'payment',
+        metadata: { orderId: 'ord-1' },
+      }),
+    );
+    expect(doneForYou.markCheckoutExpired).toHaveBeenCalledWith(
+      'ord-1',
+      'cs_1',
+    );
+    await service.handle(
+      ev(
+        'payment_intent.payment_failed',
+        {
+          amount: 14900,
+          currency: 'gbp',
+          metadata: { orderId: 'ord-1', workspaceId: 'ws-1' },
+        },
+        'evt_f',
+      ),
+    );
+    expect(doneForYou.recordPaymentFailure).toHaveBeenCalledWith({
+      eventId: 'evt_f',
+      orderId: 'ord-1',
+      workspaceId: 'ws-1',
+      amountMinor: 14900,
+      currency: 'gbp',
+    });
+    const none = await service.handle(
+      ev('payment_intent.payment_failed', { metadata: {} }),
+    );
+    expect(none.handled).toBe(false);
+  });
+});

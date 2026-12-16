@@ -13,6 +13,8 @@ import {
   validateSync,
 } from 'class-validator';
 
+import { resolveStripeConfig } from '../modules/billing/infrastructure/stripe/stripe-config';
+
 export const DEV_IP_HASH_SECRET_DEFAULT =
   'dev-ip-hash-secret-change-in-production';
 
@@ -465,6 +467,49 @@ export class EnvironmentVariables {
   @IsOptional()
   ALERT_COOLDOWN_MINUTES: number = 1440;
 
+  // Stripe (the only payment provider). STRIPE_MODE=test|live (default test) selects the
+  // STRIPE_TEST_* or STRIPE_LIVE_* credential set; validated by resolveStripeConfig() below.
+  // Unset credentials => payments stay unavailable (503 PAYMENT_PROVIDER_NOT_CONFIGURED).
+
+  /** Public base URL of the web app, used for Stripe return URLs. */
+  @Transform(({ value }: { value: unknown }) =>
+    value === '' ? undefined : value,
+  )
+  @IsOptional()
+  @IsString()
+  APP_BASE_URL: string = 'http://localhost:3001';
+
+  // Billing & entitlements
+  /** Days past_due keeps Protect access, counted from the date the unpaid renewal fell due. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(60)
+  @IsOptional()
+  BILLING_PAYMENT_GRACE_DAYS: number = 7;
+
+  /** Approved Protect unit price in minor units (GBP pence). The Stripe Price must match it. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  BILLING_PROTECT_UNIT_MINOR: number = 900;
+
+  /** Approved Done for You one-time price in minor units (GBP pence). The Stripe Price must match it. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  BILLING_DONE_FOR_YOU_MINOR: number = 14900;
+
+  /** Manual DMARC report uploads allowed per domain per rolling 24h on Free. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  @IsOptional()
+  DMARC_MANUAL_UPLOAD_DAILY_LIMIT: number = 20;
+
   // Data retention (worker job retention.purge)
   /** Days to keep expired/revoked sessions. */
   @Type(() => Number)
@@ -554,6 +599,9 @@ export function validateEnv(
 
     throw new Error(`Environment configuration validation failed: ${details}`);
   }
+
+  // Throws on mode/credential/price mismatches so a bad Stripe setup fails at startup.
+  resolveStripeConfig(config);
 
   if (validatedConfig.CAPTCHA_ENABLED) {
     const provider = validatedConfig.CAPTCHA_PROVIDER.trim().toLowerCase();

@@ -1,0 +1,157 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AuthenticatedContext } from '../../auth/domain/auth.types';
+import {
+  AuthGuard,
+  CurrentUser,
+} from '../../auth/presentation/guards/auth.guard';
+import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
+import { SubscriptionsService } from '../application/subscriptions.service';
+import {
+  PaymentHistoryQueryDto,
+  ProtectedQuantityDto,
+} from './dto/billing.dto';
+
+@ApiTags('billing')
+@Controller('workspaces/:workspaceId/billing')
+@UseGuards(AuthGuard, CsrfGuard)
+export class BillingController {
+  constructor(private readonly subscriptions: SubscriptionsService) {}
+
+  @Get('entitlements')
+  @ApiOperation({
+    summary:
+      'What this workspace may do (any member). Server-derived, never client-supplied.',
+  })
+  entitlements(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.getEntitlements(ctx.userId, workspaceId);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Billing summary and usage (OWNER or ADMIN)' })
+  summary(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.getBillingSummary(ctx.userId, workspaceId);
+  }
+
+  @Post('checkout')
+  @HttpCode(201)
+  @ApiOperation({
+    summary:
+      'Start a Protect checkout (OWNER). 503 PAYMENT_PROVIDER_NOT_CONFIGURED until a provider is approved.',
+  })
+  checkout(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Body() dto: ProtectedQuantityDto,
+  ) {
+    return this.subscriptions.startCheckout(
+      ctx.userId,
+      workspaceId,
+      dto.quantity,
+    );
+  }
+
+  @Put('quantity')
+  @ApiOperation({ summary: 'Change the protected-domain quantity (OWNER)' })
+  quantity(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Body() dto: ProtectedQuantityDto,
+  ) {
+    return this.subscriptions.changeQuantity(
+      ctx.userId,
+      workspaceId,
+      dto.quantity,
+    );
+  }
+
+  @Post('cancel')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Cancel at the end of the paid period (OWNER)' })
+  cancel(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.cancelAtPeriodEnd(ctx.userId, workspaceId);
+  }
+
+  @Post('reactivate')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Undo a pending cancel-at-period-end (OWNER)',
+  })
+  reactivate(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.reactivate(ctx.userId, workspaceId);
+  }
+
+  @Post('cancel-now')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Cancel the subscription immediately; protection stops now, no refund is issued (OWNER)',
+  })
+  cancelNow(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.cancelImmediately(ctx.userId, workspaceId);
+  }
+
+  @Post('portal')
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create a Stripe Customer Portal session (OWNER)' })
+  portal(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.createPortalSession(ctx.userId, workspaceId);
+  }
+
+  @Get('payments')
+  @ApiOperation({
+    summary: 'Payment and refund history for the workspace (OWNER or ADMIN)',
+  })
+  payments(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Query() query: PaymentHistoryQueryDto,
+  ) {
+    return this.subscriptions.listPayments(
+      ctx.userId,
+      workspaceId,
+      query.limit ?? 50,
+      query.cursor,
+    );
+  }
+
+  @Get('invoices')
+  @ApiOperation({
+    summary: 'Invoice history read from Stripe (OWNER or ADMIN)',
+  })
+  invoices(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.listInvoices(ctx.userId, workspaceId);
+  }
+}

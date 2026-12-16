@@ -1468,7 +1468,12 @@ describe('Scanner Checkers', () => {
           .mockResolvedValue([{ exchange: 'mx.example.com', priority: 10 }]),
         resolveA: jest
           .fn()
-          .mockResolvedValue(['192.0.2.1', '192.0.2.2', '192.0.2.3', '192.0.2.4']),
+          .mockResolvedValue([
+            '192.0.2.1',
+            '192.0.2.2',
+            '192.0.2.3',
+            '192.0.2.4',
+          ]),
       }),
       { checkDomain },
     ).execute(ctx);

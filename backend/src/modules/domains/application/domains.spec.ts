@@ -20,6 +20,25 @@ import {
   VERIFICATION_TXT_PREFIX,
 } from './domain-verification.service';
 import { DomainsService } from './domains.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
+import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+
+/** Every domain belongs to exactly one workspace: creation paths need a resolved workspace. */
+function workspaceStubs() {
+  return {
+    workspaceAccess: {
+      getActiveWorkspaceId: jest.fn().mockResolvedValue('ws-1'),
+      ensurePersonalWorkspace: jest.fn().mockResolvedValue('ws-1'),
+      assertMembership: jest.fn().mockResolvedValue({ role: 'OWNER' }),
+      assertCanOperate: jest.fn(),
+    } as unknown as WorkspaceAccessService,
+    entitlements: {
+      getWorkspaceEntitlements: jest
+        .fn()
+        .mockResolvedValue({ maxSavedDomains: 25 }),
+    } as unknown as EntitlementsService,
+  };
+}
 
 describe('Phase 8 DomainsService & DomainVerificationService', () => {
   it('resolves registrable names and identifies private hosted suffixes', () => {
@@ -141,10 +160,13 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       config,
       dns,
     );
+    const stubs = workspaceStubs();
     const domains = new DomainsService(
       prisma,
       new DomainValidatorService(),
       verification,
+      stubs.workspaceAccess,
+      stubs.entitlements,
     );
 
     return {
@@ -193,10 +215,13 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       },
       audit_logs: { create: jest.fn() },
     } as unknown as PrismaService;
+    const stubs = workspaceStubs();
     const domains = new DomainsService(
       prisma,
       new DomainValidatorService(),
       {} as DomainVerificationService,
+      stubs.workspaceAccess,
+      stubs.entitlements,
     );
 
     await expect(
@@ -353,6 +378,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     expect(createDomain).toHaveBeenCalledWith({
       data: {
         user_id: 'user-1',
+        workspace_id: 'ws-1',
         name: 'www.x.co.uk',
         dns_provider: null,
         mail_provider: null,
@@ -382,6 +408,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
       expect(createDomain).toHaveBeenCalledWith({
         data: {
           user_id: 'user-1',
+          workspace_id: 'ws-1',
           name: target,
           dns_provider: null,
           mail_provider: null,
@@ -406,6 +433,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
     expect(createDomain).toHaveBeenCalledWith({
       data: {
         user_id: 'user-1',
+        workspace_id: 'ws-1',
         name: 'shop.myshopify.com',
         dns_provider: null,
         mail_provider: null,
@@ -428,7 +456,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
 
     expect(findDomain).toHaveBeenCalledWith({
       where: {
-        user_id: 'user-1',
+        workspace_id: 'ws-1',
         name: 'www.x.co.uk',
         deleted_at: null,
       },

@@ -374,8 +374,8 @@ export default function LandingPage() {
                     3. PROTECT
                   </h3>
                   <p className="text-pretty text-body text-on-surface-subtle">
-                    Save scan history, monitor changes, and verify fixes over
-                    time.
+                    Save scan history and verify fixes over time. Add Protect
+                    for ongoing monitoring.
                   </p>
                 </div>
                 <span className="text-caption font-semibold text-primary">

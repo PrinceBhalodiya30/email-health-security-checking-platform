@@ -1,0 +1,342 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input, Select, Textarea } from "@/components/ui/field";
+import { SkeletonRows } from "@/components/ui/skeleton";
+import { StatusPill } from "@/features/billing/components/status-pill";
+import { formatDate } from "@/features/billing/billing-state";
+import { apiRequest } from "@/lib/api/client";
+
+export const JOB_STATUSES = [
+  "QUEUED",
+  "AWAITING_ACCESS",
+  "IN_PROGRESS",
+  "AWAITING_CUSTOMER",
+  "DONE",
+  "CANCELED",
+] as const;
+type JobStatus = (typeof JOB_STATUSES)[number];
+
+/** Mirrors backend domain/order-status.ts; the backend enforces it, this only hides impossible choices. */
+const NEXT: Record<JobStatus, JobStatus[]> = {
+  QUEUED: ["AWAITING_ACCESS", "IN_PROGRESS", "CANCELED"],
+  AWAITING_ACCESS: ["IN_PROGRESS", "AWAITING_CUSTOMER", "CANCELED"],
+  IN_PROGRESS: ["AWAITING_CUSTOMER", "AWAITING_ACCESS", "DONE", "CANCELED"],
+  AWAITING_CUSTOMER: ["IN_PROGRESS", "CANCELED"],
+  DONE: [],
+  CANCELED: [],
+};
+export const allowedNextStatuses = (s: JobStatus): JobStatus[] => [
+  s,
+  ...NEXT[s],
+];
+
+interface JobListItem {
+  id: string;
+  status: JobStatus;
+  orderStatus: string;
+  domainName: string | null;
+  customerEmail: string;
+  paidAt: string | null;
+}
+interface JobDetail extends JobListItem {
+  customerNotes: string | null;
+  internalNotes: string | null;
+  dnsHost: string | null;
+  beforeScanId: string | null;
+  afterScanId: string | null;
+  fixPlanId: string | null;
+  agreedFixes: string[];
+  completedAt: string | null;
+}
+
+const tone = (s: JobStatus) =>
+  s === "DONE"
+    ? "success"
+    : s === "CANCELED"
+      ? "neutral"
+      : s === "QUEUED"
+        ? "warning"
+        : "info";
+
+export function ServiceJobsAdmin() {
+  const [status, setStatus] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const list = useQuery({
+    queryKey: ["admin", "service-jobs", status],
+    queryFn: () =>
+      apiRequest<{ items: JobListItem[]; total: number }>(
+        `/admin/service-jobs?limit=50${status ? `&status=${status}` : ""}`,
+      ),
+  });
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      <Card padding="none">
+        <div className="flex items-center justify-between gap-3 p-4">
+          <h2 className="text-h3 font-semibold text-on-surface">
+            Paid Done for You jobs
+          </h2>
+          <Select
+            aria-label="Filter by status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className="w-44"
+          >
+            <option value="">All statuses</option>
+            {JOB_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {list.isLoading ? (
+          <div className="p-4">
+            <SkeletonRows rows={4} label="Loading jobs" />
+          </div>
+        ) : list.isError ? (
+          <div className="p-4">
+            <Alert variant="error">Jobs could not be loaded.</Alert>
+          </div>
+        ) : (list.data?.items ?? []).length === 0 ? (
+          <p className="p-4 text-body-sm text-on-surface-muted">
+            No paid jobs match.
+          </p>
+        ) : (
+          <ul className="divide-y divide-outline-subtle">
+            {list.data?.items.map((j) => (
+              <li key={j.id}>
+                <button
+                  type="button"
+                  onClick={() => setSelected(j.id)}
+                  aria-current={selected === j.id ? "true" : undefined}
+                  className="flex w-full flex-wrap items-center justify-between gap-2 p-4 text-left hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <span>
+                    <span className="block break-all font-mono text-body-sm font-semibold">
+                      {j.domainName}
+                    </span>
+                    <span className="block text-caption text-on-surface-muted">
+                      {j.customerEmail} · paid {formatDate(j.paidAt)}
+                    </span>
+                  </span>
+                  <StatusPill tone={tone(j.status)}>{j.status}</StatusPill>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      {selected ? (
+        <JobEditor key={selected} jobId={selected} />
+      ) : (
+        <Card>
+          <p className="text-body-sm text-on-surface-muted">
+            Select a job to manage it.
+          </p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
+  const qc = useQueryClient();
+  const job = useQuery({
+    queryKey: ["admin", "service-job", jobId],
+    queryFn: () => apiRequest<JobDetail>(`/admin/service-jobs/${jobId}`),
+  });
+  const [form, setForm] = useState<Record<string, string> | null>(null);
+  const [msg, setMsg] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+  const save = useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      apiRequest<JobDetail>(`/admin/service-jobs/${jobId}`, {
+        method: "PATCH",
+        body,
+      }),
+    onSuccess: () => {
+      setMsg({ kind: "success", text: "Saved." });
+      setForm(null);
+      void qc.invalidateQueries({ queryKey: ["admin"] });
+    },
+    onError: (e) =>
+      setMsg({
+        kind: "error",
+        text: e instanceof Error ? e.message : "Could not save.",
+      }),
+  });
+
+  if (job.isLoading)
+    return (
+      <Card>
+        <SkeletonRows rows={5} label="Loading job" />
+      </Card>
+    );
+  if (job.isError || !job.data)
+    return <Alert variant="error">The job could not be loaded.</Alert>;
+  const j = job.data;
+  const closed = j.status === "DONE" || j.status === "CANCELED";
+  const v = form ?? {
+    status: j.status,
+    customerNotes: j.customerNotes ?? "",
+    internalNotes: j.internalNotes ?? "",
+    beforeScanId: j.beforeScanId ?? "",
+    afterScanId: j.afterScanId ?? "",
+    fixPlanId: j.fixPlanId ?? "",
+    agreedFixes: j.agreedFixes.join("\n"),
+  };
+  const set = (k: string, val: string) => setForm({ ...v, [k]: val });
+  const submit = () => {
+    setMsg(null);
+    const nul = (s: string) => (s.trim() === "" ? null : s.trim());
+    save.mutate({
+      status: v.status,
+      customerNotes: nul(v.customerNotes),
+      internalNotes: nul(v.internalNotes),
+      beforeScanId: nul(v.beforeScanId),
+      afterScanId: nul(v.afterScanId),
+      fixPlanId: nul(v.fixPlanId),
+      agreedFixes: v.agreedFixes
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    });
+  };
+  return (
+    <Card>
+      <h2 className="break-all font-mono text-h3 font-semibold text-on-surface">
+        {j.domainName}
+      </h2>
+      <p className="text-caption text-on-surface-muted">
+        {j.customerEmail} · order status {j.orderStatus}
+      </p>
+      {j.dnsHost && (
+        <p className="mt-1 text-body-sm">Customer DNS host: {j.dnsHost}</p>
+      )}
+      {closed && (
+        <Alert variant="info" className="mt-3">
+          This job is closed and can no longer be changed.
+        </Alert>
+      )}
+      {msg && (
+        <Alert variant={msg.kind} className="mt-3">
+          {msg.text}
+        </Alert>
+      )}
+      <form
+        className="mt-4 space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <Field label="Status" id="sj-status">
+          <Select
+            id="sj-status"
+            value={v.status}
+            disabled={closed}
+            onChange={(e) => set("status", e.target.value)}
+          >
+            {allowedNextStatuses(j.status).map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Agreed fixes (one per line)" id="sj-fixes">
+          <Textarea
+            id="sj-fixes"
+            rows={3}
+            disabled={closed}
+            value={v.agreedFixes}
+            onChange={(e) => set("agreedFixes", e.target.value)}
+          />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Before scan ID" id="sj-before">
+            <Input
+              id="sj-before"
+              disabled={closed}
+              value={v.beforeScanId}
+              onChange={(e) => set("beforeScanId", e.target.value)}
+            />
+          </Field>
+          <Field label="After scan ID" id="sj-after">
+            <Input
+              id="sj-after"
+              disabled={closed}
+              value={v.afterScanId}
+              onChange={(e) => set("afterScanId", e.target.value)}
+            />
+          </Field>
+          <Field label="Fix plan ID" id="sj-plan">
+            <Input
+              id="sj-plan"
+              disabled={closed}
+              value={v.fixPlanId}
+              onChange={(e) => set("fixPlanId", e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label="Notes shown to the customer" id="sj-cnotes">
+          <Textarea
+            id="sj-cnotes"
+            rows={2}
+            disabled={closed}
+            value={v.customerNotes}
+            onChange={(e) => set("customerNotes", e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Internal notes (never shown to the customer)"
+          id="sj-inotes"
+        >
+          <Textarea
+            id="sj-inotes"
+            rows={2}
+            disabled={closed}
+            value={v.internalNotes}
+            onChange={(e) => set("internalNotes", e.target.value)}
+          />
+        </Field>
+        {v.status === "DONE" && (
+          <Alert variant="warning">
+            Completing needs both scan IDs. It freezes the completion report the
+            customer sees and closes the job.
+          </Alert>
+        )}
+        {!closed && (
+          <Button type="submit" loading={save.isPending}>
+            Save changes
+          </Button>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function Field({
+  label,
+  id,
+  children,
+}: Readonly<{ label: string; id: string; children: React.ReactNode }>) {
+  return (
+    <div>
+      <label
+        htmlFor={id}
+        className="block text-caption font-semibold text-on-surface-subtle"
+      >
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}

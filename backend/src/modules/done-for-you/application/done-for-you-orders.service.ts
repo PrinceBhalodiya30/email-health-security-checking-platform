@@ -1,0 +1,540 @@
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { BillingCustomerService } from '../../billing/application/billing-customer.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
+import {
+  PAYMENT_PROVIDER,
+  PaymentProviderPort,
+} from '../../billing/application/payment-provider.port';
+import { CompletionReport } from '../domain/completion-report';
+import {
+  deriveOrderStatus,
+  deriveProgress,
+  JobStatusDb,
+  OrderStatusDb,
+} from '../domain/order-status';
+
+export const DONE_FOR_YOU_PRODUCT_CODE = 'DONE_FOR_YOU';
+const OPEN_JOB: JobStatusDb[] = ['DONE', 'CANCELED'];
+
+export interface PaidCheckoutInput {
+  eventId: string;
+  sessionId: string;
+  orderId: string;
+  workspaceId: string;
+  paymentIntentId: string | null;
+  paymentStatus: string;
+  amountTotal: number | null;
+  currency: string | null;
+  receiptUrl: string | null;
+}
+
+export interface OrderOutcome {
+  handled: boolean;
+  reason?: string;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  );
+}
+
+function metadataOf(value: Prisma.JsonValue | null): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? { ...(value as Record<string, unknown>) }
+    : {};
+}
+
+/**
+ * Done for You orders: one-time Stripe payment per domain, independent of Protect.
+ * Trust model matches subscriptions: an order becomes PAID only from a verified webhook
+ * (markPaid), never from the browser returning from Checkout.
+ */
+@Injectable()
+export class DoneForYouOrdersService {
+  private readonly logger = new Logger(DoneForYouOrdersService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly entitlements: EntitlementsService,
+    private readonly customers: BillingCustomerService,
+    private readonly config: ConfigService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProviderPort,
+  ) {}
+
+  private get amountMinor(): number {
+    return this.config.get<number>('BILLING_DONE_FOR_YOU_MINOR', 14900);
+  }
+
+  // ---------------------------------------------------------------- customer
+
+  /** OWNER starts an order for one verified domain of the workspace and gets a Checkout URL. */
+  async createOrder(userId: string, workspaceId: string, domainId: string) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: domainId, workspace_id: workspaceId, deleted_at: null },
+      select: { id: true, name: true, verified_at: true },
+    });
+    if (!domain) throw new NotFoundException('Domain not found.');
+    if (!domain.verified_at) {
+      throw new ConflictException(
+        'Verify ownership of this domain before ordering Done for You.',
+      );
+    }
+
+    const open = await this.prisma.orders.findFirst({
+      where: {
+        workspace_id: workspaceId,
+        domain_id: domain.id,
+        OR: [
+          { status: 'PENDING' },
+          {
+            status: 'PAID',
+            OR: [
+              { service_jobs: { is: null } },
+              { service_jobs: { is: { status: { notIn: OPEN_JOB } } } },
+            ],
+          },
+        ],
+      },
+      orderBy: { created_at: 'desc' },
+    });
+    if (open?.status === 'PAID') {
+      throw new ConflictException(
+        'This domain already has a Done for You order in progress.',
+      );
+    }
+    if (open) {
+      // An unpaid order for the same domain is resumed instead of duplicated.
+      return this.startCheckout(open, userId);
+    }
+
+    const product = await this.prisma.products.findFirst({
+      where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF' },
+      select: { id: true },
+    });
+    if (!product) {
+      throw new NotFoundException('The Done for You product is not set up.');
+    }
+    // Customer first: with no payment provider this fails closed before any order exists.
+    await this.customers.getOrCreate(workspaceId, userId);
+    const user = await this.prisma.users.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    const order = await this.prisma.orders.create({
+      data: {
+        user_id: userId,
+        customer_email: user?.email ?? '',
+        product_id: product.id,
+        product_type: 'ONE_OFF',
+        domain_id: domain.id,
+        domain_name: domain.name,
+        quantity: 1,
+        amount_minor: this.amountMinor,
+        currency: 'GBP',
+        status: 'PENDING',
+        workspace_id: workspaceId,
+        provider: this.provider.code,
+      },
+    });
+    try {
+      return await this.startCheckout(order, userId);
+    } catch (error) {
+      // Nothing was charged: do not leave an unpayable order behind.
+      await this.prisma.orders.update({
+        where: { id: order.id },
+        data: { status: 'CANCELED' },
+      });
+      throw error;
+    }
+  }
+
+  /** New Checkout Session for a still-unpaid order (the previous session is expired first). */
+  async resumeCheckout(userId: string, workspaceId: string, orderId: string) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const order = await this.requireOrder(workspaceId, orderId);
+    if (order.status !== 'PENDING') {
+      throw new ConflictException('This order is not waiting for payment.');
+    }
+    return this.startCheckout(order, userId);
+  }
+
+  async cancelPending(userId: string, workspaceId: string, orderId: string) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const order = await this.requireOrder(workspaceId, orderId);
+    const result = await this.prisma.orders.updateMany({
+      where: { id: order.id, status: 'PENDING' },
+      data: { status: 'CANCELED' },
+    });
+    if (result.count === 0) {
+      throw new ConflictException('Only an unpaid order can be cancelled.');
+    }
+    if (order.provider_checkout_id) {
+      await this.provider
+        .expireCheckoutSession({ sessionId: order.provider_checkout_id })
+        .catch(() => undefined);
+    }
+    return this.getOrder(userId, workspaceId, orderId);
+  }
+
+  /** The customer supplies non-secret hand-over details; credentials must never be entered here. */
+  async updateJobDetails(
+    userId: string,
+    workspaceId: string,
+    orderId: string,
+    input: { dnsHost?: string; customerNotes?: string },
+  ) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const order = await this.requireOrder(workspaceId, orderId);
+    const job = await this.prisma.service_jobs.findUnique({
+      where: { order_id: order.id },
+      select: { id: true, status: true },
+    });
+    if (!job || OPEN_JOB.includes(job.status)) {
+      throw new ConflictException('This order cannot be updated now.');
+    }
+    await this.prisma.service_jobs.update({
+      where: { id: job.id },
+      data: {
+        ...(input.dnsHost !== undefined ? { dns_host: input.dnsHost } : {}),
+        ...(input.customerNotes !== undefined
+          ? { customer_notes: input.customerNotes }
+          : {}),
+      },
+    });
+    return this.getOrder(userId, workspaceId, orderId);
+  }
+
+  async listOrders(userId: string, workspaceId: string) {
+    await this.entitlements.assertWorkspaceBillingView(userId, workspaceId);
+    const rows = await this.prisma.orders.findMany({
+      where: { workspace_id: workspaceId },
+      orderBy: { created_at: 'desc' },
+      take: 100,
+      include: { service_jobs: { select: { status: true } } },
+    });
+    return rows.map((o) => this.summaryView(o, o.service_jobs?.status ?? null));
+  }
+
+  async getOrder(userId: string, workspaceId: string, orderId: string) {
+    await this.entitlements.assertWorkspaceBillingView(userId, workspaceId);
+    const order = await this.prisma.orders.findFirst({
+      where: { id: orderId, workspace_id: workspaceId },
+      include: {
+        payments: { orderBy: { created_at: 'desc' } },
+        service_jobs: {
+          include: {
+            scans_service_jobs_before_scan_idToscans: true,
+            scans_service_jobs_after_scan_idToscans: true,
+            fix_plans: {
+              include: { fix_plan_steps: { orderBy: { step_order: 'asc' } } },
+            },
+          },
+        },
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found.');
+    const job = order.service_jobs;
+    const meta = metadataOf(order.metadata);
+    const scanView = (
+      s:
+        | {
+            id: string;
+            score_total: number | null;
+            grade: string | null;
+            completed_at: Date | null;
+          }
+        | null
+        | undefined,
+    ) =>
+      s
+        ? {
+            id: s.id,
+            score: s.score_total,
+            grade: s.grade,
+            completedAt: s.completed_at?.toISOString() ?? null,
+          }
+        : null;
+    return {
+      ...this.summaryView(order, job?.status ?? null),
+      job: job
+        ? {
+            status: job.status,
+            startedAt: job.started_at?.toISOString() ?? null,
+            completedAt: job.completed_at?.toISOString() ?? null,
+            dnsHost: job.dns_host,
+            customerNotes: job.customer_notes,
+          }
+        : null,
+      beforeScan: scanView(job?.scans_service_jobs_before_scan_idToscans),
+      afterScan: scanView(job?.scans_service_jobs_after_scan_idToscans),
+      agreedFixes: Array.isArray(meta.agreedFixes)
+        ? (meta.agreedFixes as string[])
+        : [],
+      fixPlanSteps: (job?.fix_plans?.fix_plan_steps ?? []).map((s) => s.title),
+      completionReport:
+        job?.status === 'DONE'
+          ? ((meta.completionReport as CompletionReport | undefined) ?? null)
+          : null,
+      payments: order.payments.map((p) => ({
+        id: p.id,
+        amountMinor: p.amount_minor,
+        currency: p.currency,
+        status: p.status,
+        kind: p.method === 'refund' ? 'REFUND' : 'PAYMENT',
+        receiptUrl: p.receipt_url,
+        createdAt: p.created_at.toISOString(),
+      })),
+    };
+  }
+
+  // ----------------------------------------------------------------- webhooks
+
+  /**
+   * Called from the verified webhook only. Idempotent: replays, retries and two simultaneous
+   * deliveries converge on one PAID order, one payment row and one service job.
+   */
+  async markPaid(input: PaidCheckoutInput): Promise<OrderOutcome> {
+    const order = await this.prisma.orders.findUnique({
+      where: { id: input.orderId },
+    });
+    if (!order || order.workspace_id !== input.workspaceId) {
+      this.logger.warn(`Paid checkout for unknown order ${input.orderId}`);
+      return { handled: false, reason: 'order not found' };
+    }
+    if (input.paymentStatus !== 'paid') {
+      return { handled: false, reason: 'checkout not paid' };
+    }
+    if (
+      input.amountTotal !== order.amount_minor ||
+      input.currency?.toUpperCase() !== order.currency
+    ) {
+      this.logger.error(
+        `Done for You payment amount mismatch order=${order.id}: needs manual reconciliation`,
+      );
+      return { handled: false, reason: 'amount mismatch' };
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const claimed = await tx.orders.updateMany({
+          where: {
+            id: order.id,
+            status: { in: ['PENDING', 'FAILED', 'CANCELED'] },
+          },
+          data: {
+            status: 'PAID',
+            paid_at: new Date(),
+            provider: 'STRIPE',
+            provider_checkout_id: input.sessionId,
+            stripe_session_id: input.sessionId,
+            provider_payment_id: input.paymentIntentId,
+            stripe_payment_intent_id: input.paymentIntentId,
+          },
+        });
+        const firstPayment = claimed.count === 1;
+        const duplicateIntent =
+          !firstPayment &&
+          input.paymentIntentId !== null &&
+          order.provider_payment_id !== null &&
+          order.provider_payment_id !== input.paymentIntentId;
+        if (firstPayment || duplicateIntent) {
+          if (duplicateIntent) {
+            this.logger.error(
+              `Second payment received for already-paid order ${order.id}: refund it in Stripe per policy`,
+            );
+          }
+          await tx.payments.create({
+            data: {
+              order_id: order.id,
+              stripe_event_id: input.eventId,
+              provider: 'STRIPE',
+              provider_event_id: input.eventId,
+              amount_minor: order.amount_minor,
+              currency: order.currency,
+              status: 'SUCCEEDED',
+              receipt_url: input.receiptUrl,
+            },
+          });
+        }
+        const before = order.domain_id
+          ? await tx.scans.findFirst({
+              where: {
+                domain_id: order.domain_id,
+                status: { in: ['COMPLETE', 'PARTIAL'] },
+              },
+              orderBy: { completed_at: 'desc' },
+              select: { id: true },
+            })
+          : null;
+        await tx.service_jobs.upsert({
+          where: { order_id: order.id },
+          create: {
+            order_id: order.id,
+            user_id: order.user_id,
+            workspace_id: order.workspace_id,
+            domain_id: order.domain_id,
+            status: 'QUEUED',
+            before_scan_id: before?.id ?? null,
+          },
+          update: {},
+        });
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) return { handled: true, reason: 'replay' };
+      throw error;
+    }
+    return { handled: true };
+  }
+
+  /** Marks the order cancelled only when the expired session is its current one. */
+  async markCheckoutExpired(
+    orderId: string,
+    sessionId: string,
+  ): Promise<OrderOutcome> {
+    const result = await this.prisma.orders.updateMany({
+      where: {
+        id: orderId,
+        status: 'PENDING',
+        provider_checkout_id: sessionId,
+      },
+      data: { status: 'CANCELED' },
+    });
+    return result.count === 1
+      ? { handled: true }
+      : { handled: false, reason: 'session not current for order' };
+  }
+
+  /** A declined card is recorded as a FAILED payment; the order stays PENDING for a retry. */
+  async recordPaymentFailure(input: {
+    eventId: string;
+    orderId: string;
+    workspaceId: string;
+    amountMinor: number;
+    currency: string;
+  }): Promise<OrderOutcome> {
+    const order = await this.prisma.orders.findUnique({
+      where: { id: input.orderId },
+      select: { id: true, workspace_id: true, status: true },
+    });
+    if (
+      !order ||
+      order.workspace_id !== input.workspaceId ||
+      !['PENDING', 'FAILED'].includes(order.status)
+    ) {
+      return { handled: false, reason: 'no matching unpaid order' };
+    }
+    try {
+      await this.prisma.payments.create({
+        data: {
+          order_id: order.id,
+          stripe_event_id: input.eventId,
+          provider: 'STRIPE',
+          provider_event_id: input.eventId,
+          amount_minor: input.amountMinor,
+          currency: input.currency.toUpperCase(),
+          status: 'FAILED',
+        },
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+    }
+    return { handled: true };
+  }
+
+  // ----------------------------------------------------------------- internals
+
+  private async requireOrder(workspaceId: string, orderId: string) {
+    const order = await this.prisma.orders.findFirst({
+      where: { id: orderId, workspace_id: workspaceId },
+    });
+    if (!order) throw new NotFoundException('Order not found.');
+    return order;
+  }
+
+  private async startCheckout(
+    order: Prisma.ordersGetPayload<object>,
+    userId: string,
+  ) {
+    if (!order.workspace_id) {
+      throw new ConflictException('The order has no workspace.');
+    }
+    const customerId = await this.customers.getOrCreate(
+      order.workspace_id,
+      userId,
+    );
+    if (order.provider_checkout_id) {
+      await this.provider
+        .expireCheckoutSession({ sessionId: order.provider_checkout_id })
+        .catch(() => undefined);
+    }
+    const { checkoutUrl, sessionId } =
+      await this.provider.createOneTimeCheckout({
+        orderId: order.id,
+        workspaceId: order.workspace_id,
+        customerId,
+        purchaserUserId: userId,
+        ...(order.provider_checkout_id
+          ? { attemptKey: order.provider_checkout_id }
+          : {}),
+      });
+    await this.prisma.orders.update({
+      where: { id: order.id },
+      data: {
+        provider: this.provider.code,
+        provider_checkout_id: sessionId,
+        stripe_session_id: sessionId,
+      },
+    });
+    return { orderId: order.id, checkoutUrl };
+  }
+
+  private summaryView(
+    o: {
+      id: string;
+      status: OrderStatusDb;
+      domain_id: string | null;
+      domain_name: string | null;
+      amount_minor: number;
+      currency: string;
+      created_at: Date;
+      paid_at: Date | null;
+    },
+    jobStatus: JobStatusDb | null,
+  ) {
+    return {
+      id: o.id,
+      status: deriveOrderStatus(o.status, jobStatus),
+      progress: deriveProgress(o.status, jobStatus),
+      domainId: o.domain_id,
+      domainName: o.domain_name,
+      amountMinor: o.amount_minor,
+      currency: o.currency,
+      createdAt: o.created_at.toISOString(),
+      paidAt: o.paid_at?.toISOString() ?? null,
+    };
+  }
+}

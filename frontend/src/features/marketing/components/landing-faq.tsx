@@ -20,7 +20,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
     id: 'faq-2',
     question: 'Do I need an account to run a check?',
     answer:
-      'No. Public scans work instantly without signing in. You only need a free workspace account to save scan history, monitor domains, use the Fix Wizard, email fixes to a developer and create shareable report links.',
+      'No. Public scans work instantly without signing in. You only need a free workspace account to save scan history, save domains, use the Fix Wizard, email fixes to a developer and create shareable report links.',
   },
   {
     id: 'faq-3',

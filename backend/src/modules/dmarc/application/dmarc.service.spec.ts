@@ -34,6 +34,7 @@ function makeMocks() {
       update: jest.fn(),
     },
     dmarc_report_imports: {
+      count: jest.fn().mockResolvedValue(0),
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),

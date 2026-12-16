@@ -1,0 +1,314 @@
+import { render, screen } from "@testing-library/react";
+import type {
+  BillingSummary,
+  WorkspaceEntitlements,
+} from "@/features/billing/api/billing.api";
+import {
+  WorkspaceBilling,
+  SubscriptionNotices,
+} from "@/features/billing/components/workspace-billing";
+
+const mockUseWorkspaces = jest.fn();
+const mockEntitlements = jest.fn();
+const mockSummary = jest.fn();
+
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ workspaceId: "w1" }),
+}));
+jest.mock("@/features/workspaces/use-active-workspace", () => ({
+  useWorkspaces: () => mockUseWorkspaces(),
+}));
+jest.mock("@/features/billing/use-billing", () => ({
+  useEntitlements: () => mockEntitlements(),
+  useBillingSummary: () => mockSummary(),
+  useChangeQuantity: () => ({ isPending: false, mutate: jest.fn() }),
+  useCancelProtect: () => ({ isPending: false, mutate: jest.fn() }),
+  useStartCheckout: () => ({ isPending: false, mutate: jest.fn() }),
+  usePortalSession: () => ({ isPending: false, mutate: jest.fn() }),
+  useReactivateProtect: () => ({ isPending: false, mutate: jest.fn() }),
+  useCancelProtectNow: () => ({ isPending: false, mutate: jest.fn() }),
+}));
+jest.mock("@/features/billing/api/pricing.api", () => ({
+  usePricing: () => ({
+    loaded: true,
+    isError: false,
+    pricing: {
+      currency: "GBP",
+      protect: {
+        unitAmountMinor: 900,
+        interval: "month",
+        maxDomains: 25,
+        available: true,
+      },
+      doneForYou: { amountMinor: 14900, available: true },
+      mode: "test",
+    },
+  }),
+}));
+
+const ent = (
+  over: Partial<WorkspaceEntitlements> = {},
+): WorkspaceEntitlements => ({
+  workspaceId: "w1",
+  tier: "FREE",
+  maxSavedDomains: 25,
+  manualScans: true,
+  reportsAndHistory: true,
+  scheduledMonitoring: false,
+  continuousDmarc: false,
+  lookalikeMonitoring: false,
+  automatedAlerts: false,
+  protectedDomainQuantity: 0,
+  subscription: null,
+  ...over,
+});
+const activeSub = {
+  id: "s",
+  status: "ACTIVE" as const,
+  quantity: 2,
+  currentPeriodEnd: "2027-01-10T00:00:00Z",
+  cancelAtPeriodEnd: false,
+  inGracePeriod: false,
+  accessEndsAt: null,
+  reason: "ACTIVE" as const,
+};
+
+function setup(
+  role: string,
+  entitlements: WorkspaceEntitlements,
+  summary?: Partial<BillingSummary>,
+) {
+  mockUseWorkspaces.mockReturnValue({
+    isLoading: false,
+    data: { workspaces: [{ id: "w1", name: "Acme", role }] },
+  });
+  mockEntitlements.mockReturnValue({
+    isLoading: false,
+    isError: false,
+    data: entitlements,
+  });
+  mockSummary.mockReturnValue({
+    isError: false,
+    data:
+      role === "OWNER" || role === "ADMIN"
+        ? {
+            entitlements,
+            usage: { savedDomains: 3, eligibleDomains: 2, protectedDomains: 1 },
+            paymentsAvailable: true,
+            ...summary,
+          }
+        : undefined,
+  });
+}
+
+describe("WorkspaceBilling permissions", () => {
+  it("OWNER on Free sees Start Protect, enabled when payments are available", () => {
+    setup("OWNER", ent());
+    render(<WorkspaceBilling />);
+    expect(screen.getByRole("button", { name: "Start Protect" })).toBeEnabled();
+    expect(screen.getByText("Free Check")).toBeInTheDocument();
+  });
+
+  it("OWNER cannot start Protect while payments are unavailable and sees no fake success path", () => {
+    setup("OWNER", ent(), { paymentsAvailable: false });
+    render(<WorkspaceBilling />);
+    expect(
+      screen.getByRole("button", { name: "Start Protect" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/Payments are not available yet/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the monthly amount, payment status and subscription management to the OWNER", () => {
+    setup(
+      "OWNER",
+      ent({
+        tier: "PROTECT",
+        scheduledMonitoring: true,
+        protectedDomainQuantity: 2,
+        subscription: activeSub,
+      }),
+    );
+    render(<WorkspaceBilling />);
+    expect(screen.getByText("£18 (2 × £9)")).toBeInTheDocument();
+    expect(screen.getByText("Paid and up to date")).toBeInTheDocument();
+    expect(screen.getByText("Next billing date")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: /manage payment method and invoices/i,
+      }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Reactivate subscription" }),
+    ).toBeNull();
+  });
+
+  it("offers Reactivate only while a cancellation is scheduled", () => {
+    setup(
+      "OWNER",
+      ent({
+        tier: "PROTECT",
+        scheduledMonitoring: true,
+        protectedDomainQuantity: 2,
+        subscription: { ...activeSub, cancelAtPeriodEnd: true },
+      }),
+    );
+    render(<WorkspaceBilling />);
+    expect(
+      screen.getByRole("button", { name: "Reactivate subscription" }),
+    ).toBeEnabled();
+  });
+
+  it("ADMIN never sees subscription management", () => {
+    setup(
+      "ADMIN",
+      ent({
+        tier: "PROTECT",
+        scheduledMonitoring: true,
+        protectedDomainQuantity: 2,
+        subscription: activeSub,
+      }),
+    );
+    render(<WorkspaceBilling />);
+    expect(
+      screen.queryByRole("button", { name: /manage payment method/i }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /cancel immediately/i }),
+    ).toBeNull();
+  });
+
+  it("OWNER with Protect sees quantity and cancel actions", () => {
+    setup(
+      "OWNER",
+      ent({
+        tier: "PROTECT",
+        scheduledMonitoring: true,
+        protectedDomainQuantity: 2,
+        subscription: activeSub,
+      }),
+    );
+    render(<WorkspaceBilling />);
+    expect(
+      screen.getByRole("button", { name: "Update quantity" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Cancel subscription" }),
+    ).toBeEnabled();
+  });
+
+  it("ADMIN is view-only", () => {
+    setup("ADMIN", ent({ tier: "PROTECT", subscription: activeSub }));
+    render(<WorkspaceBilling />);
+    expect(screen.getByText("View only")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: /start protect|cancel subscription|update quantity/i,
+      }),
+    ).toBeNull();
+  });
+
+  it("MEMBER gets a clear no-permission message and no billing controls", () => {
+    setup("MEMBER", ent());
+    render(<WorkspaceBilling />);
+    expect(
+      screen.getByText(/managed by the workspace owner/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("SubscriptionNotices", () => {
+  it("past due inside grace", () => {
+    render(
+      <SubscriptionNotices
+        e={ent({
+          subscription: {
+            ...activeSub,
+            status: "PAST_DUE",
+            inGracePeriod: true,
+            accessEndsAt: "2027-01-17T00:00:00Z",
+            reason: "PAST_DUE_IN_GRACE",
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("Payment past due")).toBeInTheDocument();
+  });
+  it("past due after grace shows paused notice", () => {
+    render(
+      <SubscriptionNotices
+        e={ent({
+          subscription: {
+            ...activeSub,
+            status: "PAST_DUE",
+            reason: "PAST_DUE_GRACE_EXPIRED",
+          },
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(/paused because of a payment problem/i),
+    ).toBeInTheDocument();
+  });
+  it("cancellation shows the effective date", () => {
+    render(
+      <SubscriptionNotices
+        e={ent({ subscription: { ...activeSub, cancelAtPeriodEnd: true } })}
+      />,
+    );
+    expect(screen.getByText("Cancellation scheduled")).toBeInTheDocument();
+    expect(screen.getByText(/stays active until/i)).toBeInTheDocument();
+  });
+  it("payment pending", () => {
+    render(
+      <SubscriptionNotices
+        e={ent({
+          subscription: {
+            ...activeSub,
+            status: "INCOMPLETE",
+            reason: "STATE_NOT_ENTITLED",
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("Payment pending")).toBeInTheDocument();
+  });
+});
+
+import { CheckoutReturnNotice } from "@/features/billing/components/workspace-billing";
+
+describe("CheckoutReturnNotice", () => {
+  it("says payment is pending until the backend confirms Protect", () => {
+    render(
+      <CheckoutReturnNotice state="success" e={ent()} pollExpired={false} />,
+    );
+    expect(screen.getByText("Payment pending")).toBeInTheDocument();
+    expect(screen.queryByText("Protect is active")).toBeNull();
+  });
+  it("only claims success when the backend entitlement says PROTECT", () => {
+    render(
+      <CheckoutReturnNotice
+        state="success"
+        e={ent({ tier: "PROTECT", subscription: activeSub })}
+        pollExpired={false}
+      />,
+    );
+    expect(screen.getByText("Protect is active")).toBeInTheDocument();
+  });
+  it("explains a canceled checkout and a long wait", () => {
+    const { rerender } = render(
+      <CheckoutReturnNotice state="canceled" e={ent()} pollExpired={false} />,
+    );
+    expect(screen.getByText(/Nothing was charged/)).toBeInTheDocument();
+    rerender(<CheckoutReturnNotice state="success" e={ent()} pollExpired />);
+    expect(screen.getByText(/not received confirmation/i)).toBeInTheDocument();
+  });
+  it("renders nothing without a return state", () => {
+    const { container } = render(
+      <CheckoutReturnNotice state={null} e={ent()} pollExpired={false} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+});

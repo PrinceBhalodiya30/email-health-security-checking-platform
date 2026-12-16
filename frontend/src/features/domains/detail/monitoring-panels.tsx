@@ -17,6 +17,7 @@ MonitoringScheduleEditor,
 ScheduleDraft,
 describeSchedule
 } from "@/features/protection/components/monitoring-schedule-editor";
+import { MonitoringProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { formatNextScan } from "@/lib/monitoring/format-next-scan";
 import {
 Activity,
@@ -251,6 +252,7 @@ export function MonitoringControlCard({
             Continuous Domain Monitoring
           </h2>
         </div>
+        {!mon?.enabled && <MonitoringProtectNotice className="w-full" />}
         <MonitoringActionControls
           isVerified={isVerified}
           canEdit={canEdit}

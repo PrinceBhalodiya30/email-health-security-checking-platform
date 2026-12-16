@@ -3,13 +3,18 @@
 import {
   BadgeCheck,
   Bell,
+  ClipboardList,
   Cloud,
+  CreditCard,
   Globe,
   History,
   LayoutDashboard,
   Menu,
   Radar,
+  Receipt,
   Settings,
+  ShieldCheck,
+  Tag,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -39,6 +44,17 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
       { href: '/dashboard/scans', label: 'Scans', icon: History, access: 'any' },
       { href: '/dashboard/notifications', label: 'Alerts', icon: Bell, access: 'any' },
       { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any' },
+    ],
+  },
+  {
+    label: 'Plans & billing',
+    items: [
+      // Plans, billing, protected domains, payment history and orders are visible to OWNER/ADMIN.
+      { href: '/dashboard/billing', label: 'Billing & Plans', icon: CreditCard, exact: true, access: 'admin' },
+      { href: '/dashboard/pricing', label: 'Plans & pricing', icon: Tag, access: 'admin' },
+      { href: '/dashboard/protected-domains', label: 'Protected domains', icon: ShieldCheck, access: 'admin' },
+      { href: '/dashboard/billing/payments', label: 'Payment history', icon: Receipt, access: 'admin' },
+      { href: '/dashboard/orders', label: 'Done for You orders', icon: ClipboardList, access: 'admin' },
     ],
   },
   {

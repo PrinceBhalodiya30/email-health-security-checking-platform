@@ -15,6 +15,8 @@ export interface ErrorResponseBody {
   statusCode: number;
   error: string;
   message: string | string[];
+  /** Stable machine-readable code (e.g. PROTECT_REQUIRED) when the exception supplied one. */
+  code?: string;
   timestamp: string;
   path: string;
 }
@@ -70,6 +72,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
     let error = 'Internal Server Error';
     let message: string | string[] = 'An unexpected error occurred';
+    let code: string | undefined;
 
     const prismaMapped =
       exception instanceof Prisma.PrismaClientKnownRequestError
@@ -98,6 +101,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
         }
         error =
           typeof resObj.error === 'string' ? resObj.error : exception.name;
+        // Only a short UPPER_SNAKE_CASE token is forwarded, never arbitrary payload fields.
+        if (
+          typeof resObj.code === 'string' &&
+          /^[A-Z][A-Z0-9_]{1,63}$/.test(resObj.code)
+        ) {
+          code = resObj.code;
+        }
       }
     } else if (
       exception instanceof Prisma.PrismaClientKnownRequestError &&
@@ -144,6 +154,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       statusCode,
       error,
       message,
+      ...(code ? { code } : {}),
       timestamp: new Date().toISOString(),
       path: request.url,
     };

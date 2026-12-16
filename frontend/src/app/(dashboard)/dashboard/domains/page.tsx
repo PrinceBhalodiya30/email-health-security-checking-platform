@@ -29,6 +29,7 @@ import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-s
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 import { Input } from '@/components/ui/field';
+import { WorkspaceProtectionPanel } from '@/features/billing/components/workspace-protection-panel';
 
 interface ManagedDomain {
   id: string;
@@ -224,7 +225,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   );
   const noDomainsYet = domains.length === 0;
   const addDomainHint =
-    "Add your storefront domain above, verify ownership with a DNS TXT record, then turn on monitoring.";
+    "Add your storefront domain above, then verify ownership with a DNS TXT record to unlock DNS fix tools. Protect adds ongoing monitoring.";
 
   const domainColumns: DataTableColumn<ManagedDomain>[] = [
     {
@@ -328,7 +329,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <PageHeader
         title="Managed Domains"
-        description="Explicitly add domains to your account, verify ownership via DNS TXT, and enable continuous monitoring."
+        description="Save domains, verify ownership via DNS TXT and scan them manually. Choose which domains to protect with ongoing monitoring."
       />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -473,9 +474,14 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
       {!canEdit && (
         <ViewerWorkspaceNotice
           variant="inline"
-          hint="add domains, run scans or enable monitoring"
+          hint="add domains, run scans or change protection"
         />
       )}
+
+      <WorkspaceProtectionPanel
+        domains={domains.map((d) => ({ id: d.id, name: d.name, isVerified: d.isVerified }))}
+        savedTotal={domainsQuery.data?.total ?? domains.length}
+      />
 
       <Card className="overflow-hidden" padding="none">
         <div className="border-b border-outline-subtle p-4">
@@ -520,7 +526,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         title="Remove managed domain?"
         description={
           pendingRemoveDomain
-            ? `Remove ${pendingRemoveDomain.name} from your managed domains? Scheduled monitoring for this domain will also stop.`
+            ? `Remove ${pendingRemoveDomain.name} from your managed domains? Protection and scheduled monitoring for this domain will also stop.`
             : ""
         }
         confirmLabel="Remove Domain"

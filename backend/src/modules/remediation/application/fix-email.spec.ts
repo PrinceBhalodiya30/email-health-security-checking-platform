@@ -124,7 +124,9 @@ describe('renderFixEmail', () => {
     });
     expect(out.textBody).toContain('Type: MX');
     expect(out.textBody).toContain('Host / Name: shop.co.uk');
-    expect(out.textBody).toContain('Action: No MX records were found for shop.co.uk.');
+    expect(out.textBody).toContain(
+      'Action: No MX records were found for shop.co.uk.',
+    );
     expect(out.htmlBody).toContain('No MX records were found for shop.co.uk.');
   });
 });

@@ -24,6 +24,7 @@ import { switchToPersonalIfReadOnly } from '@/features/workspaces/ensure-operabl
 import { ViewerWorkspaceNotice } from '@/features/workspaces/components/viewer-workspace-notice';
 import { WorkspaceSwitcher } from '@/features/workspaces/components/workspace-switcher';
 import { UserMenu } from './user-menu';
+import { buildLoginHref } from '@/lib/auth/safe-next';
 import { DashboardSidebar } from './dashboard-sidebar';
 
 export function DashboardShell({
@@ -131,12 +132,14 @@ export function DashboardShell({
 
   const isAuthenticated = Boolean(!isLoading && !isError && user);
 
+  const loginHref = buildLoginHref(pathname);
+
   useEffect(() => {
     if (!isLoading && !isFetching && (isError || !user)) {
       queryClient.removeQueries({ queryKey: ['auth', 'me'] });
-      router.replace('/login');
+      router.replace(loginHref);
     }
-  }, [isLoading, isFetching, isError, user, queryClient, router]);
+  }, [isLoading, isFetching, isError, user, queryClient, router, loginHref]);
 
   let mainContent: ReactNode;
   if (isLoading) {
@@ -161,11 +164,11 @@ export function DashboardShell({
           Sign in to access your workspace
         </h1>
         <p className="mt-2 text-body text-on-surface-subtle">
-          Your claimed scans, managed domains, and monitoring alerts are
-          protected.
+          Your claimed scans and managed domains are kept private to your
+          workspace.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <Link href="/login" className={getButtonClassName('primary', 'md')}>
+          <Link href={loginHref} className={getButtonClassName('primary', 'md')}>
             Sign In
           </Link>
           <Link href="/" className={getButtonClassName('secondary', 'md')}>

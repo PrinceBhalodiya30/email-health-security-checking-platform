@@ -87,4 +87,26 @@ describe('validateEnv', () => {
       warnSpy.mockRestore();
     }
   });
+
+  it('accepts Stripe TEST credentials, treats empty values as unset, and rejects live keys in test mode', () => {
+    expect(() =>
+      validateEnv({ ...validEnv, STRIPE_TEST_SECRET_KEY: 'sk_test_abc123' }),
+    ).not.toThrow();
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        STRIPE_TEST_SECRET_KEY: '',
+        STRIPE_TEST_WEBHOOK_SECRET: '',
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateEnv({ ...validEnv, STRIPE_TEST_SECRET_KEY: 'sk_live_abc123' }),
+    ).toThrow(/TEST key/);
+    expect(() =>
+      validateEnv({ ...validEnv, STRIPE_TEST_WEBHOOK_SECRET: 'nope' }),
+    ).toThrow(/whsec_/);
+    expect(() =>
+      validateEnv({ ...validEnv, STRIPE_TEST_PROTECT_PRICE_ID: 'prod_1' }),
+    ).toThrow(/price_/);
+  });
 });

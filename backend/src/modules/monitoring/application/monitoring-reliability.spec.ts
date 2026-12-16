@@ -85,10 +85,7 @@ describe('monitoring reliability', () => {
               domains_monitoring_domains_domain_idTodomains: asMatcher(
                 expect.objectContaining({
                   deleted_at: null,
-                  OR: [
-                    { workspace_id: null },
-                    { workspaces: { deleted_at: null } },
-                  ],
+                  workspaces: { deleted_at: null },
                 }),
               ),
             }),

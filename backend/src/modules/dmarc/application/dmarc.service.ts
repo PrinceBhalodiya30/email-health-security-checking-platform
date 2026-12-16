@@ -3,6 +3,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -48,6 +50,7 @@ import {
 } from './dmarc-report-parser.service';
 import { registrableDomain } from '../../../common/domain/registrable-domain';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
 
 const MAX_PTR_LOOKUPS_PER_IMPORT = 10;
 const PTR_TIMEOUT_MS = 2000;
@@ -120,7 +123,26 @@ export class DmarcService {
     // Required for injection: a module that forgot WorkspacesModule must fail at
     // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
+    // Required for injection: continuous DMARC processing is a paid (Protect) capability.
+    private readonly entitlements?: EntitlementsService,
   ) {}
+
+  /** Free manual uploads per domain per rolling 24h (DMARC_MANUAL_UPLOAD_DAILY_LIMIT, default 20). */
+  private manualUploadDailyLimit(): number {
+    const value = Number(
+      this.configService?.get<number>('DMARC_MANUAL_UPLOAD_DAILY_LIMIT', 20),
+    );
+    return Number.isInteger(value) && value >= 1 ? value : 20;
+  }
+
+  private async isContinuousDmarcEntitled(domainId: string): Promise<boolean> {
+    if (!this.entitlements) return true;
+    const workspaceId =
+      await this.entitlements.getWorkspaceIdForDomain(domainId);
+    if (!workspaceId) return false;
+    return (await this.entitlements.canProcessContinuousDmarc(workspaceId))
+      .allowed;
+  }
 
   private getInboundAddressPrefix(): string | null {
     const raw =
@@ -388,6 +410,22 @@ export class DmarcService {
     file: UploadedReportFile,
     source: 'MANUAL_UPLOAD' | 'INBOUND_EMAIL',
   ) {
+    // Automatic inbound receiving is continuous processing: Protect only. The sender gets a normal
+    // acknowledgement (so it does not retry forever) but nothing is stored or processed.
+    if (
+      source === 'INBOUND_EMAIL' &&
+      !(await this.isContinuousDmarcEntitled(domainId))
+    ) {
+      this.logger.log(
+        `Inbound DMARC report ignored domain=${domainId}: workspace has no Protect entitlement`,
+      );
+      return {
+        importId: null,
+        status: 'IGNORED_NOT_ENTITLED' as const,
+        duplicate: false,
+        receivedAt: new Date(),
+      };
+    }
     if (!file?.buffer || file.size <= 0 || file.buffer.byteLength <= 0) {
       throw new BadRequestException('A non-empty report file is required.');
     }
@@ -423,6 +461,28 @@ export class DmarcService {
         duplicate: true,
         receivedAt: existing.received_at,
       };
+    }
+
+    if (source === 'MANUAL_UPLOAD') {
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const recent = await this.prisma.dmarc_report_imports.count({
+        where: {
+          domain_id: domainId,
+          source: 'MANUAL_UPLOAD',
+          received_at: { gte: since },
+        },
+      });
+      if (recent >= this.manualUploadDailyLimit()) {
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            error: 'Too Many Requests',
+            message: `Manual DMARC uploads are limited to ${this.manualUploadDailyLimit()} per domain per day.`,
+            code: 'DMARC_UPLOAD_LIMIT',
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
     }
 
     const id = randomUUID();
@@ -781,6 +841,23 @@ export class DmarcService {
     if (!importRow) return { outcome: 'NOT_FOUND' };
     if (importRow.status === 'PROCESSED' || importRow.status === 'DUPLICATE')
       return { outcome: 'ALREADY_PROCESSED' };
+
+    // Queued inbound imports re-check the entitlement: cancellation stops continuous processing.
+    // The stored report stays (retention applies); only the recurring processing is withheld.
+    if (
+      importRow.source === 'INBOUND_EMAIL' &&
+      !(await this.isContinuousDmarcEntitled(importRow.domain_id))
+    ) {
+      await this.prisma.dmarc_report_imports.update({
+        where: { id: importId },
+        data: {
+          status: 'FAILED',
+          error_code: 'NOT_ENTITLED',
+          error_detail: 'Continuous DMARC processing requires Protect.',
+        },
+      });
+      return { outcome: 'SKIPPED_NOT_ENTITLED', permanent: true };
+    }
 
     await this.prisma.dmarc_report_imports.update({
       where: { id: importId },

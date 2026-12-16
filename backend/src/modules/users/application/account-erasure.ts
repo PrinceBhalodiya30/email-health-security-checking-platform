@@ -110,10 +110,7 @@ export async function eraseUserAccount(
     where: {
       user_id: userId,
       deleted_at: null,
-      OR: [
-        { workspace_id: null },
-        { workspace_id: { in: workspacesToDelete } },
-      ],
+      workspace_id: { in: workspacesToDelete },
     },
     select: { id: true },
   });

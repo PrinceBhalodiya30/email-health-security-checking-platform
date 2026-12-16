@@ -193,13 +193,43 @@ describeLive('Monitoring pipeline (live PostgreSQL)', () => {
       create: { user_id: userId, email_enabled: true, weekly_summary: true },
       update: { email_enabled: true, weekly_summary: true },
     });
+    const workspace = await prisma.workspaces.create({
+      data: {
+        name: 'live-e2e',
+        created_by_user_id: userId,
+        members: { create: { user_id: userId, role: 'OWNER' } },
+      },
+    });
     const domain = await prisma.domains.create({
-      data: { user_id: userId, name: domainName, verified_at: new Date() },
+      data: {
+        user_id: userId,
+        workspace_id: workspace.id,
+        name: domainName,
+        verified_at: new Date(),
+      },
     });
     domainId = domain.id;
+    // Active monitoring now requires a Protect subscription for the domain's workspace.
+    const protect = await prisma.products.findFirstOrThrow({
+      where: { code: 'PROTECT_PER_DOMAIN' },
+    });
+    const subscription = await prisma.subscriptions.create({
+      data: {
+        workspace_id: workspace.id,
+        user_id: userId,
+        product_id: protect.id,
+        product_type: 'SUBSCRIPTION',
+        plan_id: protect.plan_id as string,
+        status: 'ACTIVE',
+        domain_count: 1,
+        provider: 'TESTPAY',
+        provider_subscription_id: `live-e2e-${workspace.id}`,
+      },
+    });
     const monitor = await prisma.monitoring_domains.create({
       data: {
         user_id: userId,
+        subscription_id: subscription.id,
         domain_id: domainId,
         name: domainName,
         active: true,
@@ -258,7 +288,20 @@ describeLive('Monitoring pipeline (live PostgreSQL)', () => {
       await prisma.notification_preferences.deleteMany({
         where: { user_id: userId },
       });
-      await prisma.users.deleteMany({ where: { id: userId } });
+      // Financial rows are delete-protected; the test opts in for its own rows only.
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL app.allow_financial_delete = 'on'`;
+        await tx.subscriptions.deleteMany({
+          where: { workspaces: { created_by_user_id: userId } },
+        });
+        await tx.workspace_memberships.deleteMany({
+          where: { user_id: userId },
+        });
+        await tx.workspaces.deleteMany({
+          where: { created_by_user_id: userId },
+        });
+        await tx.users.deleteMany({ where: { id: userId } });
+      });
     }
     await prisma.$disconnect();
   });

@@ -320,16 +320,20 @@ describe('Phase 8 FixPlanService Authorisation', () => {
         findings: [],
       });
     const known = mk(['Microsoft 365'], "Let's Encrypt");
-    expect(known.steps.find((x) => x.checkType === 'CAA')?.recommendedValue).toBe(
-      '0 issue "letsencrypt.org"',
+    expect(
+      known.steps.find((x) => x.checkType === 'CAA')?.recommendedValue,
+    ).toBe('0 issue "letsencrypt.org"');
+    expect(
+      known.steps.find((x) => x.checkType === 'MX')?.recommendedValue,
+    ).toBe('0 shop-example.mail.protection.outlook.com.');
+    const unknown = mk(
+      ['Google Workspace', 'Microsoft 365'],
+      'Some Private CA',
     );
-    expect(known.steps.find((x) => x.checkType === 'MX')?.recommendedValue).toBe(
-      '0 shop-example.mail.protection.outlook.com.',
-    );
-    const unknown = mk(['Google Workspace', 'Microsoft 365'], 'Some Private CA');
     expect(unknown.steps.find((x) => x.checkType === 'CAA')).toBeDefined();
     expect(
-      unknown.steps.find((x) => x.checkType === 'CAA')?.recommendedValue ?? null,
+      unknown.steps.find((x) => x.checkType === 'CAA')?.recommendedValue ??
+        null,
     ).toBeNull();
     expect(
       unknown.steps.find((x) => x.checkType === 'MX')?.recommendedValue ?? null,

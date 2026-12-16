@@ -1,0 +1,236 @@
+/**
+ * Pure entitlement rules (no NestJS, no Prisma). The single place that turns plan
+ * data + subscription state into what a workspace may do.
+ *
+ * Business decisions (documented, configurable where noted):
+ * - Free: manual scans, reports, fixes, manual DMARC upload. No recurring work.
+ * - Protect: recurring monitoring, continuous DMARC, lookalike monitoring, automated alerts.
+ * - past_due keeps recurring access only inside a grace window (BILLING_PAYMENT_GRACE_DAYS)
+ *   measured from current_period_end, the date the unpaid renewal fell due.
+ * - Missing/unknown data fails CLOSED for paid features and OPEN for reading history.
+ */
+
+/** Fallback only when the FREE plan row is missing; the approved value is plans.max_domains. */
+export const DEFAULT_MAX_SAVED_DOMAINS = 25;
+export const DEFAULT_PAYMENT_GRACE_DAYS = 7;
+
+export type SubscriptionStatus =
+  | 'INCOMPLETE'
+  | 'INCOMPLETE_EXPIRED'
+  | 'TRIALING'
+  | 'ACTIVE'
+  | 'PAST_DUE'
+  | 'UNPAID'
+  | 'PAUSED'
+  | 'CANCELED';
+
+export type PlanFeatureFlag =
+  'scheduledMonitoring' | 'continuousDmarc' | 'lookalikeMonitoring' | 'alerts';
+
+export interface PlanDefinition {
+  code: string;
+  maxDomains: number | null;
+  features: Record<string, unknown>;
+}
+
+export interface SubscriptionSnapshot {
+  id: string;
+  status: SubscriptionStatus;
+  quantity: number;
+  currentPeriodEnd: Date | null;
+  cancelAtPeriodEnd: boolean;
+  canceledAt: Date | null;
+}
+
+export type RecurringAccessReason =
+  | 'NO_SUBSCRIPTION'
+  | 'ACTIVE'
+  | 'TRIALING'
+  | 'PAST_DUE_IN_GRACE'
+  | 'PAST_DUE_GRACE_EXPIRED'
+  | 'PERIOD_LAPSED'
+  | 'STATE_NOT_ENTITLED';
+
+export interface RecurringAccess {
+  active: boolean;
+  inGracePeriod: boolean;
+  reason: RecurringAccessReason;
+  /** When recurring access ends / ended (grace end for past_due), if known. */
+  accessEndsAt: Date | null;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function evaluateRecurringAccess(
+  subscription: SubscriptionSnapshot | null,
+  now: Date,
+  graceDays: number,
+): RecurringAccess {
+  if (!subscription) {
+    return {
+      active: false,
+      inGracePeriod: false,
+      reason: 'NO_SUBSCRIPTION',
+      accessEndsAt: null,
+    };
+  }
+  const graceMs = Math.max(0, graceDays) * DAY_MS;
+  const end = subscription.currentPeriodEnd;
+
+  switch (subscription.status) {
+    case 'ACTIVE':
+    case 'TRIALING': {
+      // Safety net for a missed provider webhook: a paid period that ended long ago
+      // does not keep recurring access forever.
+      if (end && now.getTime() > end.getTime() + graceMs) {
+        return {
+          active: false,
+          inGracePeriod: false,
+          reason: 'PERIOD_LAPSED',
+          accessEndsAt: new Date(end.getTime() + graceMs),
+        };
+      }
+      return {
+        active: true,
+        inGracePeriod: false,
+        reason: subscription.status === 'ACTIVE' ? 'ACTIVE' : 'TRIALING',
+        accessEndsAt: end,
+      };
+    }
+    case 'PAST_DUE': {
+      // No anchor date => fail closed.
+      if (!end) {
+        return {
+          active: false,
+          inGracePeriod: false,
+          reason: 'PAST_DUE_GRACE_EXPIRED',
+          accessEndsAt: null,
+        };
+      }
+      const graceEnd = new Date(end.getTime() + graceMs);
+      const inGrace = now.getTime() <= graceEnd.getTime();
+      return {
+        active: inGrace,
+        inGracePeriod: inGrace,
+        reason: inGrace ? 'PAST_DUE_IN_GRACE' : 'PAST_DUE_GRACE_EXPIRED',
+        accessEndsAt: graceEnd,
+      };
+    }
+    default:
+      // INCOMPLETE, INCOMPLETE_EXPIRED, UNPAID, PAUSED, CANCELED
+      return {
+        active: false,
+        inGracePeriod: false,
+        reason: 'STATE_NOT_ENTITLED',
+        accessEndsAt: subscription.canceledAt,
+      };
+  }
+}
+
+export interface WorkspaceEntitlements {
+  workspaceId: string;
+  tier: 'FREE' | 'PROTECT';
+  maxSavedDomains: number;
+  /** Always true: manual scans are part of Free and are never removed. */
+  manualScans: true;
+  /** Always true: history, scans, reports and DMARC data stay readable after entitlement ends. */
+  reportsAndHistory: true;
+  scheduledMonitoring: boolean;
+  continuousDmarc: boolean;
+  lookalikeMonitoring: boolean;
+  automatedAlerts: boolean;
+  /** Protected-domain quantity purchased (0 when there is no recurring entitlement). */
+  protectedDomainQuantity: number;
+  subscription: {
+    id: string;
+    status: SubscriptionStatus;
+    quantity: number;
+    currentPeriodEnd: Date | null;
+    cancelAtPeriodEnd: boolean;
+    inGracePeriod: boolean;
+    accessEndsAt: Date | null;
+    reason: RecurringAccessReason;
+  } | null;
+}
+
+export interface ComputeInput {
+  workspaceId: string;
+  freePlan: PlanDefinition | null;
+  /** Plan of the workspace's current subscription, if any. */
+  subscriptionPlan: PlanDefinition | null;
+  subscription: SubscriptionSnapshot | null;
+  now: Date;
+  graceDays: number;
+}
+
+function flag(plan: PlanDefinition | null, name: PlanFeatureFlag): boolean {
+  return plan?.features?.[name] === true;
+}
+
+export function computeWorkspaceEntitlements(
+  input: ComputeInput,
+): WorkspaceEntitlements {
+  const access = evaluateRecurringAccess(
+    input.subscription,
+    input.now,
+    input.graceDays,
+  );
+  const recurring = access.active && input.subscriptionPlan !== null;
+  const plan = recurring ? input.subscriptionPlan : null;
+
+  const limits = [
+    input.freePlan?.maxDomains,
+    recurring ? input.subscriptionPlan?.maxDomains : undefined,
+  ].filter((v): v is number => typeof v === 'number' && v >= 1);
+  const maxSavedDomains = limits.length
+    ? Math.min(...limits)
+    : DEFAULT_MAX_SAVED_DOMAINS;
+
+  return {
+    workspaceId: input.workspaceId,
+    tier: recurring ? 'PROTECT' : 'FREE',
+    maxSavedDomains,
+    manualScans: true,
+    reportsAndHistory: true,
+    scheduledMonitoring: flag(plan, 'scheduledMonitoring'),
+    continuousDmarc: flag(plan, 'continuousDmarc'),
+    lookalikeMonitoring: flag(plan, 'lookalikeMonitoring'),
+    automatedAlerts: flag(plan, 'alerts'),
+    protectedDomainQuantity:
+      recurring && input.subscription ? input.subscription.quantity : 0,
+    subscription: input.subscription
+      ? {
+          id: input.subscription.id,
+          status: input.subscription.status,
+          quantity: input.subscription.quantity,
+          currentPeriodEnd: input.subscription.currentPeriodEnd,
+          cancelAtPeriodEnd: input.subscription.cancelAtPeriodEnd,
+          inGracePeriod: access.inGracePeriod,
+          accessEndsAt: access.accessEndsAt,
+          reason: access.reason,
+        }
+      : null,
+  };
+}
+
+/**
+ * Alert types that are PROTECT-only (security/monitoring findings). Operational alerts
+ * (verification lost, Cloudflare/hosted-DNS connection and fix workflow) stay available on Free.
+ */
+export const PROTECT_ONLY_ALERT_TYPES: ReadonlySet<string> = new Set([
+  'SCORE_DROPPED',
+  'SENDER_FAILING',
+  'DELIVERY_FAILURE',
+  'SPOOFING_ATTEMPT',
+  'LOOKALIKE_DOMAIN',
+  'BLOCKLISTED',
+  'DOMAIN_EXPIRING',
+  'DNS_RECORD_CHANGED',
+  'DMARC_POLICY_CHANGED',
+  'FORGOTTEN_SERVICE',
+  'RECOVERED',
+]);
+
+export function isProtectOnlyAlertType(type: string): boolean {
+  return PROTECT_ONLY_ALERT_TYPES.has(type);
+}

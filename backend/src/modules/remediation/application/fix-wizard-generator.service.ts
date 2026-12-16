@@ -49,7 +49,9 @@ export class FixWizardGeneratorService {
       (c) => c.status === 'FAIL' || c.status === 'WARN',
     );
 
-    const spfEvidence = input.checks.find((c) => c.checkType === 'SPF')?.evidence;
+    const spfEvidence = input.checks.find(
+      (c) => c.checkType === 'SPF',
+    )?.evidence;
     const detectedSenders = Array.isArray(spfEvidence?.detectedSenders)
       ? spfEvidence.detectedSenders.filter(
           (v): v is string => typeof v === 'string',
@@ -144,8 +146,7 @@ export class FixWizardGeneratorService {
     evidence: Record<string, unknown> | null | undefined,
   ): unknown {
     const website = evidence?.website as
-      | { certificate?: { issuer?: unknown } }
-      | undefined;
+      { certificate?: { issuer?: unknown } } | undefined;
     return website?.certificate?.issuer ?? null;
   }
 
@@ -172,10 +173,7 @@ export class FixWizardGeneratorService {
       case 'MTA_STS': {
         // The id must change whenever the policy file changes, so derive it
         // from the generation time (UTC, YYYYMMDDHHMMSS) rather than a constant.
-        const id = new Date()
-          .toISOString()
-          .replaceAll(/\D/g, '')
-          .slice(0, 14);
+        const id = new Date().toISOString().replaceAll(/\D/g, '').slice(0, 14);
         const value = `v=STSv1; id=${id}`;
         return {
           location: `DNS (TXT at _mta-sts.${domain})`,

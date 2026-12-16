@@ -92,14 +92,12 @@ export class BlocklistsChecker implements DomainChecker {
 
   async execute(context: CheckerContext): Promise<CheckerResult> {
     const targetSources = new Map<string, BlocklistTargetSource>();
-    let hasMxRecords = false;
     try {
       const mx = await this.dnsResolver.resolveMx(context.domain);
       const exchanges = mx
         .slice(0, MAX_MX_EXCHANGES)
         .map((r) => r.exchange)
         .filter((ex) => Boolean(ex) && ex !== '.');
-      hasMxRecords = exchanges.length > 0;
       const [v4Lists, v6Lists] = await Promise.all([
         Promise.all(
           exchanges.map((ex) =>

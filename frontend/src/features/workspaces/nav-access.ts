@@ -16,3 +16,52 @@ export function canSeeNavItem(
   if (access === 'any') return true;
   return role === 'OWNER' || role === 'ADMIN';
 }
+
+// ---------------------------------------------------------------------------------------------
+// State-aware navigation. Pure functions: backend entitlements are the only source of truth and
+// this only decides what to *show*. Hiding a link is never a security boundary.
+// ---------------------------------------------------------------------------------------------
+
+export type NavAvailability = 'visible' | 'locked' | 'hidden';
+
+export interface NavRule {
+  access: NavAccess;
+  /** Entitlement flag that must be true for the entry to be unlocked. */
+  feature?: 'scheduledMonitoring';
+  /** Hide until the workspace has at least one saved domain. */
+  needsDomains?: boolean;
+}
+
+export interface NavContext {
+  role: WorkspaceRole | null;
+  /** undefined while loading or when the request failed. */
+  entitlements:
+    | {
+        tier: 'FREE' | 'PROTECT';
+        scheduledMonitoring: boolean;
+        subscription: {
+          status: string;
+          inGracePeriod: boolean;
+        } | null;
+      }
+    | undefined;
+  /** undefined while loading or when the request failed. */
+  domainCount: number | undefined;
+}
+
+export function resolveNavAvailability(rule: NavRule, ctx: NavContext): NavAvailability {
+  if (!canSeeNavItem(rule.access, ctx.role)) return 'hidden';
+  // Unknown counts fail closed: do not advertise domain-dependent tools before we know.
+  if (rule.needsDomains && !ctx.domainCount) return 'hidden';
+  if (rule.feature && ctx.entitlements && !ctx.entitlements[rule.feature]) return 'locked';
+  return 'visible';
+}
+
+/** Short status for the billing entry, derived only from the backend-confirmed subscription. */
+export function billingNavStatus(ctx: Pick<NavContext, 'entitlements'>): string | null {
+  const sub = ctx.entitlements?.subscription;
+  if (!sub) return null;
+  if (sub.inGracePeriod || sub.status === 'PAST_DUE' || sub.status === 'UNPAID') return 'Payment due';
+  if (sub.status === 'INCOMPLETE') return 'Pending';
+  return null;
+}

@@ -1,0 +1,302 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { buildCompletionReport, ReportScan } from '../domain/completion-report';
+import {
+  canTransition,
+  deriveOrderStatus,
+  JobStatusDb,
+} from '../domain/order-status';
+
+export interface StaffJobUpdate {
+  status?: JobStatusDb;
+  assignedToUserId?: string | null;
+  internalNotes?: string | null;
+  customerNotes?: string | null;
+  beforeScanId?: string | null;
+  afterScanId?: string | null;
+  fixPlanId?: string | null;
+  agreedFixes?: string[];
+}
+
+const SCAN_DONE = ['COMPLETE', 'PARTIAL'] as const;
+
+function reportScan(s: {
+  id: string;
+  score_total: number | null;
+  grade: string | null;
+  completed_at: Date | null;
+}): ReportScan {
+  return {
+    scanId: s.id,
+    score: s.score_total,
+    grade: s.grade,
+    completedAt: s.completed_at?.toISOString() ?? null,
+  };
+}
+
+/** Platform-ADMIN (service team) management of Done for You service jobs. */
+@Injectable()
+export class DoneForYouStaffService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async listJobs(query: { status?: JobStatusDb; page: number; limit: number }) {
+    const where: Prisma.service_jobsWhereInput = {
+      orders: { status: { in: ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'] } },
+      ...(query.status ? { status: query.status } : {}),
+    };
+    const [total, rows] = await Promise.all([
+      this.prisma.service_jobs.count({ where }),
+      this.prisma.service_jobs.findMany({
+        where,
+        orderBy: { created_at: 'desc' },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+        include: {
+          orders: {
+            select: {
+              id: true,
+              status: true,
+              domain_name: true,
+              customer_email: true,
+              workspace_id: true,
+              paid_at: true,
+            },
+          },
+        },
+      }),
+    ]);
+    return {
+      total,
+      page: query.page,
+      limit: query.limit,
+      items: rows.map((j) => ({
+        id: j.id,
+        status: j.status,
+        orderId: j.order_id,
+        orderStatus: j.orders.status,
+        domainName: j.orders.domain_name,
+        customerEmail: j.orders.customer_email,
+        workspaceId: j.orders.workspace_id,
+        assignedToUserId: j.assigned_to_user_id,
+        paidAt: j.orders.paid_at?.toISOString() ?? null,
+        createdAt: j.created_at.toISOString(),
+      })),
+    };
+  }
+
+  async getJob(jobId: string) {
+    const j = await this.prisma.service_jobs.findUnique({
+      where: { id: jobId },
+      include: {
+        orders: true,
+        scans_service_jobs_before_scan_idToscans: true,
+        scans_service_jobs_after_scan_idToscans: true,
+      },
+    });
+    if (!j) throw new NotFoundException('Service job not found.');
+    const meta =
+      j.orders.metadata &&
+      typeof j.orders.metadata === 'object' &&
+      !Array.isArray(j.orders.metadata)
+        ? (j.orders.metadata as Record<string, unknown>)
+        : {};
+    return {
+      id: j.id,
+      status: j.status,
+      customerStatus: deriveOrderStatus(j.orders.status, j.status),
+      orderId: j.order_id,
+      orderStatus: j.orders.status,
+      workspaceId: j.workspace_id,
+      domainId: j.domain_id,
+      domainName: j.orders.domain_name,
+      customerEmail: j.orders.customer_email,
+      assignedToUserId: j.assigned_to_user_id,
+      dnsHost: j.dns_host,
+      accessNotes: j.access_notes,
+      customerNotes: j.customer_notes,
+      internalNotes: j.internal_notes,
+      beforeScanId: j.before_scan_id,
+      afterScanId: j.after_scan_id,
+      fixPlanId: j.fix_plan_id,
+      agreedFixes: Array.isArray(meta.agreedFixes) ? meta.agreedFixes : [],
+      startedAt: j.started_at?.toISOString() ?? null,
+      completedAt: j.completed_at?.toISOString() ?? null,
+      createdAt: j.created_at.toISOString(),
+      completionReport: meta.completionReport ?? null,
+    };
+  }
+
+  async updateJob(actorUserId: string, jobId: string, dto: StaffJobUpdate) {
+    await this.prisma.$transaction(async (tx) => {
+      const job = await tx.service_jobs.findUnique({
+        where: { id: jobId },
+        include: { orders: true },
+      });
+      if (!job) throw new NotFoundException('Service job not found.');
+      if (job.status === 'DONE' || job.status === 'CANCELED') {
+        throw new ConflictException(
+          'This job is closed and cannot be changed.',
+        );
+      }
+      if (
+        job.orders.status === 'REFUNDED' &&
+        dto.status !== undefined &&
+        dto.status !== 'CANCELED'
+      ) {
+        throw new ConflictException(
+          'The order was refunded: the job can only be cancelled.',
+        );
+      }
+
+      const target = dto.status ?? job.status;
+      if (!canTransition(job.status, target)) {
+        throw new ConflictException(
+          `A job cannot move from ${job.status} to ${target}.`,
+        );
+      }
+
+      const data: Prisma.service_jobsUncheckedUpdateInput = {};
+      const scanFor = async (scanId: string) => {
+        const scan = await tx.scans.findFirst({
+          where: {
+            id: scanId,
+            domain_id: job.domain_id,
+            status: { in: [...SCAN_DONE] },
+          },
+        });
+        if (!scan) {
+          throw new ConflictException(
+            'The scan must be a completed scan of this job’s domain.',
+          );
+        }
+        return scan;
+      };
+      if (dto.beforeScanId !== undefined) {
+        if (dto.beforeScanId) await scanFor(dto.beforeScanId);
+        data.before_scan_id = dto.beforeScanId;
+      }
+      if (dto.afterScanId !== undefined) {
+        if (dto.afterScanId) {
+          if (dto.afterScanId === (data.before_scan_id ?? job.before_scan_id)) {
+            throw new ConflictException(
+              'The after-scan must differ from the before-scan.',
+            );
+          }
+          await scanFor(dto.afterScanId);
+        }
+        data.after_scan_id = dto.afterScanId;
+      }
+      if (dto.fixPlanId !== undefined) {
+        if (dto.fixPlanId) {
+          const plan = await tx.fix_plans.findFirst({
+            where: { id: dto.fixPlanId, scans: { domain_id: job.domain_id } },
+            select: { id: true },
+          });
+          if (!plan) {
+            throw new ConflictException(
+              'The fix plan must belong to this job’s domain.',
+            );
+          }
+        }
+        data.fix_plan_id = dto.fixPlanId;
+      }
+      if (dto.assignedToUserId !== undefined) {
+        if (dto.assignedToUserId) {
+          const staff = await tx.users.findFirst({
+            where: { id: dto.assignedToUserId, role: 'ADMIN' },
+            select: { id: true },
+          });
+          if (!staff) {
+            throw new ConflictException('Jobs can only be assigned to admins.');
+          }
+        }
+        data.assigned_to_user_id = dto.assignedToUserId;
+      }
+      if (dto.internalNotes !== undefined)
+        data.internal_notes = dto.internalNotes;
+      if (dto.customerNotes !== undefined)
+        data.customer_notes = dto.customerNotes;
+
+      const meta =
+        job.orders.metadata &&
+        typeof job.orders.metadata === 'object' &&
+        !Array.isArray(job.orders.metadata)
+          ? { ...(job.orders.metadata as Record<string, unknown>) }
+          : {};
+      if (dto.agreedFixes !== undefined) meta.agreedFixes = dto.agreedFixes;
+
+      if (target !== job.status) {
+        data.status = target;
+        if (target === 'IN_PROGRESS' && !job.started_at) {
+          data.started_at = new Date();
+        }
+      }
+
+      if (target === 'DONE') {
+        const beforeId = (data.before_scan_id ?? job.before_scan_id) as
+          string | null;
+        const afterId = (data.after_scan_id ?? job.after_scan_id) as
+          string | null;
+        if (!beforeId || !afterId) {
+          throw new ConflictException(
+            'Record the before-scan and the after-scan before completing the job.',
+          );
+        }
+        const planId = (data.fix_plan_id ?? job.fix_plan_id) as string | null;
+        const [before, after, steps] = await Promise.all([
+          tx.scans.findUniqueOrThrow({ where: { id: beforeId } }),
+          tx.scans.findUniqueOrThrow({ where: { id: afterId } }),
+          planId
+            ? tx.fix_plan_steps.findMany({
+                where: { fix_plan_id: planId },
+                orderBy: { step_order: 'asc' },
+                select: { title: true },
+              })
+            : Promise.resolve([]),
+        ]);
+        const completedAt = new Date();
+        data.completed_at = completedAt;
+        meta.completionReport = buildCompletionReport({
+          domain: job.orders.domain_name ?? '',
+          before: reportScan(before),
+          after: reportScan(after),
+          agreedFixes: Array.isArray(meta.agreedFixes)
+            ? (meta.agreedFixes as string[])
+            : [],
+          fixPlanSteps: steps.map((s) => s.title),
+          teamNotes:
+            (data.customer_notes as string | null | undefined) ??
+            job.customer_notes,
+          now: completedAt,
+        });
+      }
+
+      await tx.service_jobs.update({ where: { id: job.id }, data });
+      if (dto.agreedFixes !== undefined || target === 'DONE') {
+        await tx.orders.update({
+          where: { id: job.order_id },
+          data: { metadata: meta as Prisma.InputJsonValue },
+        });
+      }
+      await tx.audit_logs.create({
+        data: {
+          actor_user_id: actorUserId,
+          action: 'done_for_you.job_updated',
+          entity_type: 'service_job',
+          entity_id: job.id,
+          before: { status: job.status },
+          after: {
+            status: target,
+            fields: Object.keys(dto),
+          },
+        },
+      });
+    });
+    return this.getJob(jobId);
+  }
+}

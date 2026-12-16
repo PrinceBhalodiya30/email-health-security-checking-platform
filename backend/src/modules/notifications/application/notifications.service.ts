@@ -33,6 +33,8 @@ import {
   EmailProvider,
 } from '../../../infrastructure/email/email-provider.interface';
 import { WebhookChannelService } from './webhook-channel.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
+import { isProtectOnlyAlertType } from '../../billing/domain/entitlements';
 
 @Injectable()
 export class NotificationsService {
@@ -52,7 +54,27 @@ export class NotificationsService {
     @Optional()
     @Inject(EMAIL_PROVIDER)
     private readonly emailProvider?: EmailProvider,
+    // Required for injection: automated security alerts are a paid (Protect) capability.
+    private readonly entitlements?: EntitlementsService,
   ) {}
+
+  /**
+   * Automated security/monitoring alerts are Protect-only; operational alerts (verification lost,
+   * DNS-fix and connection workflow) stay on Free. Fails closed for Protect-only types.
+   */
+  private async isAlertDeliveryEntitled(alert: {
+    type: string;
+    domain_id: string | null;
+  }): Promise<boolean> {
+    if (!this.entitlements || !isProtectOnlyAlertType(alert.type)) return true;
+    if (!alert.domain_id) return false;
+    const workspaceId = await this.entitlements.getWorkspaceIdForDomain(
+      alert.domain_id,
+    );
+    if (!workspaceId) return false;
+    return (await this.entitlements.canSendAutomatedAlerts(workspaceId))
+      .allowed;
+  }
 
   private async resolveAlertWhereScope(
     userId: string,
@@ -609,6 +631,12 @@ export class NotificationsService {
     if (!alert || alert.status === 'SUPPRESSED') {
       return 0;
     }
+    if (!(await this.isAlertDeliveryEntitled(alert))) {
+      this.logger.log(
+        `Alert ${alert.id} (${alert.type}) not delivered: workspace has no Protect entitlement`,
+      );
+      return 0;
+    }
     const recipients = await this.resolveAlertRecipientIds(alert);
     const counts = await Promise.all(
       recipients.map((userId) => this.dispatchAlertEmailToUser(alert, userId)),
@@ -711,6 +739,9 @@ export class NotificationsService {
       where: { id: alertId },
     });
     if (!alert || alert.status === 'SUPPRESSED') {
+      return 0;
+    }
+    if (!(await this.isAlertDeliveryEntitled(alert))) {
       return 0;
     }
     const recipients = await this.resolveAlertRecipientIds(alert);

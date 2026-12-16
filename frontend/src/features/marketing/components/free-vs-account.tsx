@@ -12,10 +12,10 @@ const FREE = [
 const ACCOUNT = [
   'Keep your scan history and score over time',
   'Add and verify your domains',
-  'Scheduled monitoring with alerts when records change',
   'Step-by-step Fix Wizard for DNS problems',
-  'DMARC report analysis and sender review',
+  'Manual DMARC report upload and sender review',
   'Optional Cloudflare connection to apply fixes with your approval',
+  'Scheduled monitoring and alerts are available with Protect',
 ];
 
 function List({ items }: Readonly<{ items: string[] }>) {
@@ -47,10 +47,13 @@ export function FreeVsAccount() {
           </div>
           <div className="rounded-xl border border-primary/40 bg-primary-container/40 p-6">
             <h3 className="text-h3 font-semibold text-on-surface">With an account</h3>
-            <p className="mt-1 text-body-sm text-on-surface-muted">Ongoing protection for the domains you manage.</p>
+            <p className="mt-1 text-body-sm text-on-surface-muted">Save up to 25 domains and fix them yourself. Add Protect for ongoing monitoring.</p>
             <List items={ACCOUNT} />
             <Link href="/login" className={getButtonClassName('primary', 'md', 'mt-6')}>
               Sign in or create an account
+            </Link>
+            <Link href="/pricing" className={getButtonClassName('link', 'md', 'mt-3 ml-4')}>
+              See plans
             </Link>
           </div>
         </div>

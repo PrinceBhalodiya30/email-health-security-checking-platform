@@ -30,6 +30,7 @@ export function WorkspaceSettingsLayout({ children }: Readonly<{ children: React
     ...(current
       ? [
           { label: 'Team', href: `/dashboard/workspaces/${current.id}/team`, access: 'any' as const },
+          { label: 'Plan & billing', href: `/dashboard/workspaces/${current.id}/billing`, access: 'any' as const },
           { label: 'Branding', href: `/dashboard/workspaces/${current.id}/branding`, access: 'admin' as const },
         ]
       : []),

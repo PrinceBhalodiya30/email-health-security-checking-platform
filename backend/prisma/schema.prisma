@@ -117,7 +117,7 @@ model domain_verifications {
 model domains {
   id                                                            String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
   user_id                                                       String?
-  workspace_id                                                  String?
+  workspace_id                                                  String
   name                                                          String                      @db.Citext
   verified_at                                                   DateTime?                   @db.Timestamptz(6)
   dns_provider                                                  String?
@@ -160,7 +160,7 @@ model domains {
   dmarc_senders                                                 dmarc_senders[]
   dmarc_sender_decisions                                        dmarc_sender_decisions[]
   dmarc_readiness_snapshots                                     dmarc_readiness_snapshots[]
-  workspaces                                                    workspaces?                 @relation(fields: [workspace_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  workspaces                                                    workspaces                  @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([id, name])
   @@index([last_scan_id], map: "domains_last_scan_idx")
@@ -493,17 +493,20 @@ model monitoring_domains {
   suspended_reason                                   String?
   last_manual_run_at                                 DateTime?                   @db.Timestamptz(6)
   user_id                                            String
+  workspace_id                                       String?
+  workspaces                                         workspaces?                 @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   alerts                                             alerts[]
   scans                                              scans?                      @relation(fields: [baseline_scan_id], references: [id], onUpdate: NoAction)
   domains_monitoring_domains_domain_idTodomains      domains                     @relation("monitoring_domains_domain_idTodomains", fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   domains_monitoring_domains_domain_id_nameTodomains domains                     @relation("monitoring_domains_domain_id_nameTodomains", fields: [domain_id, name], references: [id, name], onDelete: Cascade, onUpdate: NoAction)
-  subscriptions                                      subscriptions?              @relation(fields: [subscription_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  subscriptions                                      subscriptions?              @relation(fields: [subscription_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   users                                              users                       @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   monitoring_findings                                monitoring_findings[]
   monitoring_history                                 monitoring_history[]
 
   @@unique([subscription_id, name])
   @@index([user_id], map: "monitoring_domains_user_idx")
+  @@index([workspace_id], map: "monitoring_domains_workspace_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -600,6 +603,11 @@ model orders {
   paid_at                  DateTime?             @db.Timestamptz(6)
   created_at               DateTime              @default(now()) @db.Timestamptz(6)
   updated_at               DateTime              @default(now()) @db.Timestamptz(6)
+  workspace_id             String?
+  provider                 String?
+  provider_checkout_id     String?
+  provider_payment_id      String?
+  workspaces               workspaces?           @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   domains                  domains?              @relation(fields: [domain_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   products                 products              @relation(fields: [product_id, product_type], references: [id, type], onUpdate: NoAction)
   users                    users?                @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -613,6 +621,7 @@ model orders {
   @@index([product_id, product_type], map: "orders_product_idx")
   @@index([status])
   @@index([user_id], map: "orders_user_idx")
+  @@index([workspace_id], map: "orders_workspace_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -647,18 +656,20 @@ model partners {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model payments {
-  id              String         @id @default(dbgenerated("(gen_random_uuid())::text"))
-  order_id        String?
-  subscription_id String?
-  stripe_event_id String         @unique
-  amount_minor    Int
-  currency        String         @default("GBP") @db.Char(3)
-  status          payment_status
-  method          String?
-  receipt_url     String?
-  created_at      DateTime       @default(now()) @db.Timestamptz(6)
-  orders          orders?        @relation(fields: [order_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  subscriptions   subscriptions? @relation(fields: [subscription_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  id                String         @id @default(dbgenerated("(gen_random_uuid())::text"))
+  order_id          String?
+  subscription_id   String?
+  stripe_event_id   String?        @unique
+  provider          String?
+  provider_event_id String?
+  amount_minor      Int
+  currency          String         @default("GBP") @db.Char(3)
+  status            payment_status
+  method            String?
+  receipt_url       String?
+  created_at        DateTime       @default(now()) @db.Timestamptz(6)
+  orders            orders?        @relation(fields: [order_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  subscriptions     subscriptions? @relation(fields: [subscription_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([order_id], map: "payments_order_idx")
   @@index([subscription_id], map: "payments_subscription_idx")
@@ -695,22 +706,25 @@ model price_bands {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model products {
-  id              String          @id @default(dbgenerated("(gen_random_uuid())::text"))
-  code            String          @unique
-  name            String
-  description     String?
-  type            product_type
-  plan_id         String?
-  price_minor     Int?
-  currency        String          @default("GBP") @db.Char(3)
-  stripe_price_id String?         @unique
-  active          Boolean         @default(true)
-  created_at      DateTime        @default(now()) @db.Timestamptz(6)
-  updated_at      DateTime        @default(now()) @db.Timestamptz(6)
-  orders          orders[]
-  price_bands     price_bands[]
-  plans           plans?          @relation(fields: [plan_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  subscriptions   subscriptions[]
+  id                  String          @id @default(dbgenerated("(gen_random_uuid())::text"))
+  code                String          @unique
+  name                String
+  description         String?
+  type                product_type
+  plan_id             String?
+  price_minor         Int?
+  currency            String          @default("GBP") @db.Char(3)
+  stripe_price_id     String?         @unique
+  provider            String?
+  provider_product_id String?
+  provider_price_id   String?
+  active              Boolean         @default(true)
+  created_at          DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime        @default(now()) @db.Timestamptz(6)
+  orders              orders[]
+  price_bands         price_bands[]
+  plans               plans?          @relation(fields: [plan_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  subscriptions       subscriptions[]
 
   @@unique([id, type])
   @@unique([id, type, plan_id])
@@ -982,30 +996,32 @@ model sending_sources {
 }
 
 model service_jobs {
-  id                                            String     @id @default(dbgenerated("(gen_random_uuid())::text"))
-  order_id                                      String     @unique
+  id                                            String      @id @default(dbgenerated("(gen_random_uuid())::text"))
+  order_id                                      String      @unique
   user_id                                       String?
   domain_id                                     String?
   fix_plan_id                                   String?
   assigned_to_user_id                           String?
-  status                                        job_status @default(QUEUED)
+  status                                        job_status  @default(QUEUED)
   dns_host                                      String?
   access_notes                                  String?
   customer_notes                                String?
   internal_notes                                String?
   before_scan_id                                String?
   after_scan_id                                 String?
-  started_at                                    DateTime?  @db.Timestamptz(6)
-  completed_at                                  DateTime?  @db.Timestamptz(6)
-  created_at                                    DateTime   @default(now()) @db.Timestamptz(6)
-  updated_at                                    DateTime   @default(now()) @db.Timestamptz(6)
-  scans_service_jobs_after_scan_idToscans       scans?     @relation("service_jobs_after_scan_idToscans", fields: [after_scan_id], references: [id], onUpdate: NoAction)
-  users_service_jobs_assigned_to_user_idTousers users?     @relation("service_jobs_assigned_to_user_idTousers", fields: [assigned_to_user_id], references: [id], onUpdate: NoAction)
-  scans_service_jobs_before_scan_idToscans      scans?     @relation("service_jobs_before_scan_idToscans", fields: [before_scan_id], references: [id], onUpdate: NoAction)
-  domains                                       domains?   @relation(fields: [domain_id], references: [id], onUpdate: NoAction)
-  fix_plans                                     fix_plans? @relation(fields: [fix_plan_id], references: [id], onUpdate: NoAction)
-  orders                                        orders     @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  users_service_jobs_user_idTousers             users?     @relation("service_jobs_user_idTousers", fields: [user_id], references: [id], onUpdate: NoAction)
+  started_at                                    DateTime?   @db.Timestamptz(6)
+  completed_at                                  DateTime?   @db.Timestamptz(6)
+  created_at                                    DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at                                    DateTime    @default(now()) @db.Timestamptz(6)
+  workspace_id                                  String?
+  workspaces                                    workspaces? @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  scans_service_jobs_after_scan_idToscans       scans?      @relation("service_jobs_after_scan_idToscans", fields: [after_scan_id], references: [id], onUpdate: NoAction)
+  users_service_jobs_assigned_to_user_idTousers users?      @relation("service_jobs_assigned_to_user_idTousers", fields: [assigned_to_user_id], references: [id], onUpdate: NoAction)
+  scans_service_jobs_before_scan_idToscans      scans?      @relation("service_jobs_before_scan_idToscans", fields: [before_scan_id], references: [id], onUpdate: NoAction)
+  domains                                       domains?    @relation(fields: [domain_id], references: [id], onUpdate: NoAction)
+  fix_plans                                     fix_plans?  @relation(fields: [fix_plan_id], references: [id], onUpdate: NoAction)
+  orders                                        orders      @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_service_jobs_user_idTousers             users?      @relation("service_jobs_user_idTousers", fields: [user_id], references: [id], onUpdate: NoAction)
 
   @@index([after_scan_id], map: "service_jobs_after_idx")
   @@index([assigned_to_user_id], map: "service_jobs_assigned_idx")
@@ -1014,6 +1030,7 @@ model service_jobs {
   @@index([fix_plan_id], map: "service_jobs_plan_idx")
   @@index([status])
   @@index([user_id], map: "service_jobs_user_idx")
+  @@index([workspace_id], map: "service_jobs_workspace_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1059,31 +1076,38 @@ model stripe_webhook_events {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model subscriptions {
-  id                     String               @id @default(dbgenerated("(gen_random_uuid())::text"))
-  user_id                String
-  product_id             String
-  product_type           product_type         @default(SUBSCRIPTION)
-  plan_id                String
-  status                 sub_status           @default(INCOMPLETE)
-  billing_interval       billing_interval     @default(MONTH)
-  domain_count           Int                  @default(1)
-  unit_amount_minor      Int                  @default(0)
-  currency               String               @default("GBP") @db.Char(3)
-  stripe_subscription_id String?              @unique
-  current_period_start   DateTime?            @db.Timestamptz(6)
-  current_period_end     DateTime?            @db.Timestamptz(6)
-  cancel_at_period_end   Boolean              @default(false)
-  created_at             DateTime             @default(now()) @db.Timestamptz(6)
-  updated_at             DateTime             @default(now()) @db.Timestamptz(6)
-  canceled_at            DateTime?            @db.Timestamptz(6)
-  monitoring_domains     monitoring_domains[]
-  payments               payments[]
-  products               products             @relation(fields: [product_id, product_type, plan_id], references: [id, type, plan_id], onUpdate: NoAction)
-  users                  users                @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  id                       String               @id @default(dbgenerated("(gen_random_uuid())::text"))
+  user_id                  String
+  product_id               String
+  product_type             product_type         @default(SUBSCRIPTION)
+  plan_id                  String
+  status                   sub_status           @default(INCOMPLETE)
+  billing_interval         billing_interval     @default(MONTH)
+  domain_count             Int                  @default(1)
+  unit_amount_minor        Int                  @default(0)
+  currency                 String               @default("GBP") @db.Char(3)
+  stripe_subscription_id   String?              @unique
+  current_period_start     DateTime?            @db.Timestamptz(6)
+  current_period_end       DateTime?            @db.Timestamptz(6)
+  cancel_at_period_end     Boolean              @default(false)
+  created_at               DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime             @default(now()) @db.Timestamptz(6)
+  canceled_at              DateTime?            @db.Timestamptz(6)
+  workspace_id             String
+  provider                 String?
+  provider_subscription_id String?
+  provider_customer_id     String?
+  provider_price_id        String?
+  monitoring_domains       monitoring_domains[]
+  payments                 payments[]
+  products                 products             @relation(fields: [product_id, product_type, plan_id], references: [id, type, plan_id], onUpdate: NoAction)
+  users                    users                @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  workspaces               workspaces           @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([product_id, product_type, plan_id], map: "subscriptions_product_idx")
   @@index([status])
   @@index([user_id], map: "subscriptions_user_idx")
+  @@index([workspace_id], map: "subscriptions_workspace_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1179,16 +1203,16 @@ model users {
 }
 
 model workspaces {
-  id                     String                    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  id                     String                       @id @default(dbgenerated("(gen_random_uuid())::text"))
   name                   String
-  workspace_type         workspace_type            @default(CLIENT)
+  workspace_type         workspace_type               @default(CLIENT)
   created_by_user_id     String
-  created_at             DateTime                  @default(now()) @db.Timestamptz(6)
-  updated_at             DateTime                  @default(now()) @db.Timestamptz(6)
+  created_at             DateTime                     @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                     @default(now()) @db.Timestamptz(6)
   deleted_at             DateTime?
   brand_company_name     String?
   brand_logo_url         String?
-  brand_color            String?                   @db.VarChar(7)
+  brand_color            String?                      @db.VarChar(7)
   brand_report_footer    String?
   report_share_links     report_share_links[]
   hosted_dns_records     hosted_dns_records[]
@@ -1196,11 +1220,16 @@ model workspaces {
   cloudflare_zones       cloudflare_domain_zones[]
   cloudflare_dns_changes cloudflare_dns_changes[]
   cloudflare_connections cloudflare_connections[]
-  created_by             users                     @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  active_users           users[]                   @relation("users_active_workspace")
+  created_by             users                        @relation("workspace_created_by", fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  active_users           users[]                      @relation("users_active_workspace")
   members                workspace_memberships[]
   invitations            workspace_invitations[]
   domains                domains[]
+  subscriptions          subscriptions[]
+  orders                 orders[]
+  service_jobs           service_jobs[]
+  monitoring_domains     monitoring_domains[]
+  billing_accounts       workspace_billing_accounts[]
 
   @@index([created_by_user_id], map: "workspaces_created_by_idx")
   @@index([deleted_at], map: "workspaces_deleted_idx")
@@ -1801,4 +1830,32 @@ enum dns_fix_status {
   EXPIRED
   FAILED
   CLOSED
+}
+
+model workspace_billing_accounts {
+  id                   String     @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id         String
+  provider             String
+  provider_customer_id String
+  created_at           DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime   @default(now()) @db.Timestamptz(6)
+  workspaces           workspaces @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspace_id, provider], map: "workspace_billing_accounts_workspace_provider_key")
+  @@unique([provider, provider_customer_id], map: "workspace_billing_accounts_provider_customer_key")
+}
+
+/// Provider-neutral webhook log. Dedupe is (provider, provider_event_id).
+model billing_webhook_events {
+  id                  String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  provider            String
+  provider_event_id   String
+  type                String
+  payload             Json
+  received_at         DateTime  @default(now()) @db.Timestamptz(6)
+  processed_at        DateTime? @db.Timestamptz(6)
+  payload_redacted_at DateTime? @db.Timestamptz(6)
+  error               String?
+
+  @@unique([provider, provider_event_id], map: "billing_webhook_events_provider_event_key")
 }

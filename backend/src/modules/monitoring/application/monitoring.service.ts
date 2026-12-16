@@ -33,6 +33,7 @@ import {
   MonitoringChangeDetectorService,
 } from './monitoring-change-detector.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
 /** Shortest allowed cadence: each run performs many external DNS/TLS probes. */
 export const ALLOWED_INTERVAL_HOURS = [6, 12, 24, 72, 168] as const;
 /** Minimum gap between two manual "Check now" runs of the same domain. */
@@ -76,6 +77,8 @@ export class MonitoringService {
     // Required for injection: a module that forgot WorkspacesModule must fail at
     // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
+    // Required for injection: recurring monitoring is a paid (Protect) capability.
+    private readonly entitlements?: EntitlementsService,
   ) {}
 
   async enableMonitoring(
@@ -88,6 +91,14 @@ export class MonitoringService {
     if (!domainRow) {
       throw new NotFoundException('Managed domain not found.');
     }
+
+    // Protect gate: the domain's own workspace must hold a live subscription with a free slot.
+    const subscriptionId = this.entitlements
+      ? await this.entitlements.assertCanProtectDomain(
+          domainRow.workspace_id,
+          domainRow.id,
+        )
+      : null;
 
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainRow.id },
@@ -110,6 +121,7 @@ export class MonitoringService {
           where: { id: existing.id },
           data: {
             active: true,
+            ...(subscriptionId ? { subscription_id: subscriptionId } : {}),
             status: initialStatus,
             interval_hours: effectiveInterval,
             next_scan_at: this.planNextRun(existing, effectiveInterval, now),
@@ -120,7 +132,8 @@ export class MonitoringService {
       : await this.prisma.monitoring_domains.create({
           data: {
             user_id: userId,
-            subscription_id: null,
+            subscription_id: subscriptionId,
+            workspace_id: domainRow.workspace_id,
             domain_id: domainRow.id,
             name: domainRow.name,
             active: true,
@@ -190,10 +203,18 @@ export class MonitoringService {
     userId: string,
     active: boolean,
   ) {
-    await this.assertManagedDomain(domainId, userId, true);
+    const managed = await this.assertManagedDomain(domainId, userId, true);
     if (active) {
       await this.domainVerification.assertDomainVerified(domainId, userId);
     }
+    // Resuming recurring monitoring needs the same Protect gate as enabling it.
+    const resumeSubscriptionId =
+      active && this.entitlements && managed
+        ? await this.entitlements.assertCanProtectDomain(
+            managed.workspace_id,
+            domainId,
+          )
+        : null;
 
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainId },
@@ -216,6 +237,9 @@ export class MonitoringService {
       data: {
         active,
         status: nextStatus,
+        ...(resumeSubscriptionId
+          ? { subscription_id: resumeSubscriptionId }
+          : {}),
         ...(active
           ? {
               next_scan_at: this.planNextRun(
@@ -314,7 +338,18 @@ export class MonitoringService {
    */
   async runMonitoringNow(domainId: string, userId: string) {
     await this.domainVerification.assertDomainVerified(domainId, userId);
-    await this.assertManagedDomain(domainId, userId, true);
+    const managedForRun = await this.assertManagedDomain(
+      domainId,
+      userId,
+      true,
+    );
+    // A manual run of a protected monitor still needs a live Protect subscription.
+    if (this.entitlements && managedForRun) {
+      await this.entitlements.assertCanProtectDomain(
+        managedForRun.workspace_id,
+        domainId,
+      );
+    }
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domainId },
     });
@@ -549,20 +584,38 @@ export class MonitoringService {
         active: true,
         status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
         OR: [{ next_scan_at: null }, { next_scan_at: { lte: now } }],
+        // Cheap pre-filter so unpaid/legacy monitors never crowd out paid ones in the batch.
+        subscriptions: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
         domains_monitoring_domains_domain_idTodomains: {
           deleted_at: null,
           verified_at: { not: null },
           // Never scan a deleted client's domains (belt and braces: deleting
           // the workspace also soft-deletes them).
-          OR: [{ workspace_id: null }, { workspaces: { deleted_at: null } }],
+          workspaces: { deleted_at: null },
         },
       },
-      take: batchSize,
+      // Over-fetch, then apply the exact entitlement rules (grace window, lapsed periods).
+      take: this.entitlements ? batchSize * 4 : batchSize,
       orderBy: { next_scan_at: 'asc' },
     });
 
+    const entitled = this.entitlements
+      ? (
+          await this.entitlements.filterEntitledMonitors(
+            due,
+            'scheduledMonitoring',
+            now,
+          )
+        ).slice(0, batchSize)
+      : due;
+    if (entitled.length < due.length) {
+      this.logger.log(
+        `Scheduled monitoring skipped ${due.length - entitled.length} monitor(s) without a live Protect entitlement`,
+      );
+    }
+
     const results = await Promise.all(
-      due.map((item) => this.enqueueDueMonitor(item, now)),
+      entitled.map((item) => this.enqueueDueMonitor(item, now)),
     );
 
     return results.filter(Boolean).length;
@@ -663,6 +716,20 @@ export class MonitoringService {
         domainRow?.verified_at === null
       ) {
         return { outcome: 'skipped_inactive_or_unverified' };
+      }
+
+      // Recurring paid work: re-check the entitlement at run time so jobs queued before a
+      // cancellation or payment failure cannot keep running.
+      if (
+        this.entitlements &&
+        (
+          await this.entitlements.filterEntitledMonitors(
+            [monitor],
+            'scheduledMonitoring',
+          )
+        ).length === 0
+      ) {
+        return { outcome: 'skipped_not_entitled' };
       }
 
       const startedAt = new Date();

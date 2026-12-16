@@ -1,0 +1,589 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button, getButtonClassName } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/field";
+import { PageHeader } from "@/components/ui/page-header";
+import { SkeletonRows } from "@/components/ui/skeleton";
+import { useWorkspaces } from "@/features/workspaces/use-active-workspace";
+import { isSafeCheckoutUrl } from "../safe-url";
+import { usePricing } from "../api/pricing.api";
+import { formatMoney, monthlyEstimateMinor } from "../money";
+import { SubscriptionManagement } from "./subscription-management";
+import type { WorkspaceEntitlements } from "../api/billing.api";
+import { billingErrorMessage } from "../billing-errors";
+import {
+  SUBSCRIPTION_STATUS_LABEL,
+  billingPermission,
+  formatDate,
+  paymentStatusLabel,
+} from "../billing-state";
+import {
+  useBillingSummary,
+  useCancelProtect,
+  useChangeQuantity,
+  useEntitlements,
+  useStartCheckout,
+} from "../use-billing";
+
+const MAX_QUANTITY = 25; // backend ProtectedQuantityDto: 1..25
+
+export { isSafeCheckoutUrl };
+
+export function WorkspaceBilling({
+  workspaceId: workspaceIdProp,
+}: Readonly<{ workspaceId?: string }> = {}) {
+  const params = useParams<{ workspaceId?: string }>();
+  const workspaceId = (workspaceIdProp ?? params?.workspaceId) as string;
+  const workspaces = useWorkspaces();
+  const workspace = workspaces.data?.workspaces.find(
+    (w) => w.id === workspaceId,
+  );
+  const permission = billingPermission(workspace?.role ?? null);
+  const canSeeSummary = permission !== "NONE";
+
+  const checkoutReturn = useCheckoutReturn();
+  const [pollExpired, setPollExpired] = useState(false);
+  useEffect(() => {
+    if (checkoutReturn !== "success") return;
+    const t = setTimeout(() => setPollExpired(true), 90_000);
+    return () => clearTimeout(t);
+  }, [checkoutReturn]);
+  // After returning from checkout, keep re-reading the backend until it confirms Protect.
+  const entitlementsQuery = useEntitlements(workspaceId, {
+    pollMs: checkoutReturn === "success" && !pollExpired ? 3000 : false,
+  });
+  const summaryQuery = useBillingSummary(workspaceId, canSeeSummary);
+  const { pricing } = usePricing();
+
+  if (workspaces.isLoading || entitlementsQuery.isLoading) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Plan and billing" />
+        <Card>
+          <SkeletonRows rows={4} label="Loading billing" />
+        </Card>
+      </div>
+    );
+  }
+  if (!workspace || entitlementsQuery.isError || !entitlementsQuery.data) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Plan and billing" />
+        <Alert variant="error" title="Billing unavailable">
+          {entitlementsQuery.isError
+            ? billingErrorMessage(entitlementsQuery.error)
+            : "This workspace could not be found."}
+        </Alert>
+      </div>
+    );
+  }
+
+  const e = entitlementsQuery.data;
+  const summary = summaryQuery.data;
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Plan and billing"
+        description={`Protect subscription for ${workspace.name}.`}
+      />
+      <StatusCard
+        e={e}
+        unitMinor={pricing.protect.unitAmountMinor}
+        workspaceName={workspace.name}
+        protectedDomains={summary?.usage.protectedDomains ?? null}
+        savedDomains={summary?.usage.savedDomains ?? null}
+      />
+      <CheckoutReturnNotice
+        state={checkoutReturn}
+        e={e}
+        pollExpired={pollExpired}
+      />
+      <SubscriptionNotices e={e} />
+      {permission === "NONE" && (
+        <Alert variant="info" title="Billing is managed by the workspace owner">
+          You can see which plan this workspace is on. Payment methods, checkout
+          and cancellation are available to the owner only.
+        </Alert>
+      )}
+      {permission === "VIEW" && (
+        <Alert variant="info" title="View only">
+          Admins can see billing but only the workspace owner can start, change
+          or cancel the subscription.
+        </Alert>
+      )}
+      {summaryQuery.isError && canSeeSummary && (
+        <Alert variant="error">{billingErrorMessage(summaryQuery.error)}</Alert>
+      )}
+      {permission === "MANAGE" && summary && (
+        <>
+          <OwnerActions
+            unitMinor={pricing.protect.unitAmountMinor}
+            workspaceId={workspaceId}
+            e={e}
+            paymentsAvailable={summary.paymentsAvailable}
+            protectedDomains={summary.usage.protectedDomains}
+            eligibleDomains={summary.usage.eligibleDomains}
+          />
+          <SubscriptionManagement workspaceId={workspaceId} e={e} />
+        </>
+      )}
+      <QuickLinks canSeeHistory={canSeeSummary} />
+    </div>
+  );
+}
+
+/** Reads ?checkout=success|canceled once (set by the payment provider return URL). */
+function useCheckoutReturn(): "success" | "canceled" | null {
+  const [state, setState] = useState<"success" | "canceled" | null>(null);
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("checkout");
+    setState(v === "success" || v === "canceled" ? v : null);
+  }, []);
+  return state;
+}
+
+/** The redirect proves nothing: the message follows what the backend confirms. */
+export function CheckoutReturnNotice({
+  state,
+  e,
+  pollExpired,
+}: Readonly<{
+  state: "success" | "canceled" | null;
+  e: WorkspaceEntitlements;
+  pollExpired: boolean;
+}>) {
+  if (state === "canceled") {
+    return (
+      <Alert variant="info" title="Checkout canceled">
+        Nothing was charged. You can start Protect again whenever you are ready.
+      </Alert>
+    );
+  }
+  if (state !== "success") return null;
+  if (e.tier === "PROTECT") {
+    return (
+      <Alert variant="success" title="Protect is active">
+        Your payment was confirmed. Choose which domains to protect on the
+        Managed Domains page.
+      </Alert>
+    );
+  }
+  return (
+    <Alert variant="info" title="Payment pending">
+      {pollExpired
+        ? "We have not received confirmation from the payment provider yet. Protect turns on automatically once payment is confirmed; refresh this page later."
+        : "Waiting for the payment provider to confirm your payment. Protect turns on as soon as it does."}
+    </Alert>
+  );
+}
+
+function StatusCard({
+  unitMinor,
+  e,
+  workspaceName,
+  protectedDomains,
+  savedDomains,
+}: Readonly<{
+  unitMinor: number;
+  e: WorkspaceEntitlements;
+  workspaceName: string;
+  protectedDomains: number | null;
+  savedDomains: number | null;
+}>) {
+  const sub = e.subscription;
+  const renewal = formatDate(sub?.currentPeriodEnd);
+  const rows: Array<[string, string]> = [
+    ["Billing workspace", workspaceName],
+    [
+      "Plan",
+      e.tier === "PROTECT"
+        ? "Protect (monthly, per protected domain)"
+        : "Free Check",
+    ],
+    [
+      "Subscription status",
+      sub ? SUBSCRIPTION_STATUS_LABEL[sub.status] : "No subscription",
+    ],
+    ["Payment status", paymentStatusLabel(sub)],
+    ["Protected-domain quantity", sub ? String(sub.quantity) : "0"],
+    [
+      "Monthly amount",
+      sub && sub.status !== "CANCELED"
+        ? `${formatMoney(monthlyEstimateMinor(unitMinor, sub.quantity))} (${sub.quantity} × ${formatMoney(unitMinor)})`
+        : formatMoney(0),
+    ],
+    [
+      "Protected domains in use",
+      protectedDomains === null
+        ? "Visible to owners and admins"
+        : String(protectedDomains),
+    ],
+    [
+      "Saved domains",
+      savedDomains === null
+        ? `Limit ${e.maxSavedDomains}`
+        : `${savedDomains} of ${e.maxSavedDomains}`,
+    ],
+  ];
+  if (renewal)
+    rows.push([
+      sub?.cancelAtPeriodEnd ? "Access ends" : "Next billing date",
+      renewal,
+    ]);
+  return (
+    <Card>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt className="text-caption text-on-surface-muted">{k}</dt>
+            <dd className="text-body font-semibold text-on-surface">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 text-body-sm text-on-surface-muted">
+        Free features, scan history and reports are always available, whatever
+        the subscription state.
+      </p>
+    </Card>
+  );
+}
+
+export function SubscriptionNotices({
+  e,
+}: Readonly<{ e: WorkspaceEntitlements }>) {
+  const sub = e.subscription;
+  if (!sub) return null;
+  const end = formatDate(sub.accessEndsAt);
+  return (
+    <div className="space-y-3">
+      {sub.status === "INCOMPLETE" && (
+        <Alert variant="info" title="Payment pending">
+          The subscription is not active until the payment provider confirms
+          payment. This page reflects the confirmed state only.
+        </Alert>
+      )}
+      {sub.inGracePeriod && (
+        <Alert variant="warning" title="Payment past due">
+          Protect features stay on during the grace period
+          {end ? ` that ends on ${end}` : ""}. Update the payment to avoid
+          losing them.
+        </Alert>
+      )}
+      {!sub.inGracePeriod &&
+        (sub.status === "PAST_DUE" ||
+          sub.status === "UNPAID" ||
+          sub.reason === "PERIOD_LAPSED") && (
+          <Alert
+            variant="error"
+            title="Protect is paused because of a payment problem"
+          >
+            Monitoring, continuous DMARC processing and alerts are not running.
+            Your reports and history are unaffected.
+          </Alert>
+        )}
+      {sub.cancelAtPeriodEnd && sub.status !== "CANCELED" && (
+        <Alert variant="warning" title="Cancellation scheduled">
+          Protect stays active until{" "}
+          {formatDate(sub.currentPeriodEnd) ?? "the end of the paid period"},
+          then ends.
+        </Alert>
+      )}
+      {sub.status === "CANCELED" && (
+        <Alert variant="info" title="Subscription canceled">
+          Protect is no longer active. You keep Free features and all past
+          reports.
+        </Alert>
+      )}
+    </div>
+  );
+}
+
+type Action = "checkout" | "quantity" | "cancel";
+
+function OwnerActions({
+  unitMinor,
+  workspaceId,
+  e,
+  paymentsAvailable,
+  protectedDomains,
+  eligibleDomains,
+}: Readonly<{
+  unitMinor: number;
+  workspaceId: string;
+  e: WorkspaceEntitlements;
+  paymentsAvailable: boolean;
+  protectedDomains: number;
+  eligibleDomains: number;
+}>) {
+  const sub = e.subscription;
+  const isProtect = e.tier === "PROTECT" && sub !== null;
+  const [quantityInput, setQuantityInput] = useState(
+    String(sub?.quantity ?? Math.max(1, protectedDomains)),
+  );
+  const [confirming, setConfirming] = useState<Action | null>(null);
+  const [result, setResult] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+  const checkout = useStartCheckout(workspaceId);
+  const changeQuantity = useChangeQuantity(workspaceId);
+  const cancel = useCancelProtect(workspaceId);
+
+  const quantity = Number(quantityInput);
+  const validQuantity =
+    Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_QUANTITY;
+  const busy =
+    checkout.isPending || changeQuantity.isPending || cancel.isPending;
+  const quantityError = !validQuantity
+    ? `Enter a whole number from 1 to ${MAX_QUANTITY}.`
+    : isProtect && quantity < protectedDomains
+      ? `${protectedDomains} domains are protected. Remove protection from some first.`
+      : null;
+
+  const fail = (err: unknown) => {
+    setResult({ kind: "error", text: billingErrorMessage(err) });
+    setConfirming(null);
+  };
+
+  const confirm = () => {
+    if (busy) return;
+    if (confirming === "checkout") {
+      checkout.mutate(quantity, {
+        onSuccess: ({ checkoutUrl }) => {
+          if (isSafeCheckoutUrl(checkoutUrl)) {
+            window.location.assign(checkoutUrl);
+          } else {
+            fail(
+              new Error(
+                "The payment provider returned an invalid checkout address.",
+              ),
+            );
+          }
+        },
+        onError: fail,
+      });
+    } else if (confirming === "quantity") {
+      changeQuantity.mutate(quantity, {
+        onSuccess: () => {
+          setResult({
+            kind: "success",
+            text: `Protected-domain quantity is now ${quantity}.`,
+          });
+          setConfirming(null);
+        },
+        onError: fail,
+      });
+    } else if (confirming === "cancel") {
+      cancel.mutate(undefined, {
+        onSuccess: () => {
+          setResult({
+            kind: "success",
+            text: "Cancellation scheduled for the end of the paid period.",
+          });
+          setConfirming(null);
+        },
+        onError: fail,
+      });
+    }
+  };
+
+  const copy: Record<
+    Action,
+    {
+      title: string;
+      text: string;
+      label: string;
+      variant: "primary" | "danger";
+    }
+  > = {
+    checkout: {
+      title: "Continue to payment?",
+      text: `You will be redirected to Stripe to subscribe to Protect for ${quantity} protected domain${quantity === 1 ? "" : "s"}: ${quantity} × ${formatMoney(unitMinor)} = ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))} per month (GBP, before any applicable tax). Protect is not active until payment is confirmed.`,
+      label: "Continue to payment",
+      variant: "primary",
+    },
+    quantity: {
+      title: "Change protected-domain quantity?",
+      text: `The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. Stripe prorates the change on your next invoice.`,
+      label: "Confirm change",
+      variant: "primary",
+    },
+    cancel: {
+      title: "Cancel Protect?",
+      text: `Protect will stay active until ${formatDate(sub?.currentPeriodEnd) ?? "the end of the paid period"} and then end. Monitoring, continuous DMARC processing and alerts will stop. Reports and history are kept.`,
+      label: "Cancel subscription",
+      variant: "danger",
+    },
+  };
+
+  return (
+    <Card>
+      <h2 className="text-h3 font-semibold text-on-surface">Manage Protect</h2>
+      {!paymentsAvailable && (
+        <Alert
+          variant="info"
+          title="Payments are not available yet"
+          className="mt-3"
+        >
+          Subscriptions cannot be started or changed until payments are enabled.
+          Nothing has been charged.
+        </Alert>
+      )}
+      {!isProtect && eligibleDomains < 1 && (
+        <Alert
+          variant="info"
+          title="No verified domains yet — you can still subscribe now"
+          className="mt-3"
+        >
+          <p>
+            You can start Protect now to reserve 1–25 protected-domain slots (
+            {formatMoney(unitMinor)}/month each), then add and verify your
+            domains afterward.
+          </p>
+          <div className="mt-3">
+            <Link
+              href="/dashboard/domains"
+              className={getButtonClassName("secondary", "sm")}
+            >
+              Add &amp; verify a domain
+            </Link>
+          </div>
+        </Alert>
+      )}
+      {result && (
+        <Alert variant={result.kind} className="mt-3">
+          {result.text}
+        </Alert>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        {!sub ||
+        sub.status === "CANCELED" ||
+        sub.status === "INCOMPLETE_EXPIRED" ||
+        isProtect ? (
+          <div>
+            <label
+              htmlFor="protect-quantity"
+              className="block text-caption font-semibold text-on-surface-subtle"
+            >
+              Protected domains
+            </label>
+            <Input
+              id="protect-quantity"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_QUANTITY}
+              value={quantityInput}
+              onChange={(ev) => setQuantityInput(ev.target.value)}
+              aria-invalid={quantityError ? true : undefined}
+              aria-describedby="protect-quantity-help"
+              className="w-28"
+            />
+          </div>
+        ) : null}
+        {!isProtect &&
+          (!sub ||
+            sub.status === "CANCELED" ||
+            sub.status === "INCOMPLETE_EXPIRED") && (
+            <Button
+              onClick={() => setConfirming("checkout")}
+              disabled={busy || !paymentsAvailable || !validQuantity}
+              loading={checkout.isPending}
+            >
+              Start Protect
+            </Button>
+          )}
+        {isProtect && (
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setConfirming("quantity")}
+              disabled={
+                busy ||
+                !paymentsAvailable ||
+                Boolean(quantityError) ||
+                quantity === sub.quantity
+              }
+              loading={changeQuantity.isPending}
+            >
+              Update quantity
+            </Button>
+            {!sub.cancelAtPeriodEnd && (
+              <Button
+                variant="danger"
+                onClick={() => setConfirming("cancel")}
+                disabled={busy || !paymentsAvailable}
+                loading={cancel.isPending}
+              >
+                Cancel subscription
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      <p
+        id="protect-quantity-help"
+        className={
+          quantityError
+            ? "mt-2 text-caption text-error"
+            : "mt-2 text-caption text-on-surface-muted"
+        }
+      >
+        {quantityError ??
+          (eligibleDomains < 1 && !isProtect
+            ? "You can subscribe now for 1–25 protected-domain slots and verify domains afterward."
+            : `You pay for protected domains, not saved domains. ${eligibleDomains} verified domain${eligibleDomains === 1 ? " is" : "s are"} eligible.`)}
+      </p>
+
+      {confirming && (
+        <ConfirmDialog
+          open
+          title={copy[confirming].title}
+          description={copy[confirming].text}
+          confirmLabel={copy[confirming].label}
+          variant={copy[confirming].variant}
+          isPending={busy}
+          onConfirm={confirm}
+          onCancel={() => !busy && setConfirming(null)}
+        />
+      )}
+    </Card>
+  );
+}
+
+function QuickLinks({ canSeeHistory }: Readonly<{ canSeeHistory: boolean }>) {
+  return (
+    <nav aria-label="Related billing pages" className="flex flex-wrap gap-3">
+      <Link
+        href="/dashboard/protected-domains"
+        className={getButtonClassName("secondary", "sm")}
+      >
+        Protected domains
+      </Link>
+      {canSeeHistory && (
+        <Link
+          href="/dashboard/billing/payments"
+          className={getButtonClassName("secondary", "sm")}
+        >
+          Payment history
+        </Link>
+      )}
+      <Link
+        href="/dashboard/orders"
+        className={getButtonClassName("secondary", "sm")}
+      >
+        Done for You orders
+      </Link>
+      <Link href="/pricing" className={getButtonClassName("ghost", "sm")}>
+        Plans and pricing
+      </Link>
+    </nav>
+  );
+}

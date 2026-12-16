@@ -14,6 +14,7 @@ import {
   MONITORING_QUEUE,
 } from '../../../infrastructure/queue/queue.constants';
 import { NotificationsService } from '../../notifications/application/notifications.service';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
 import {
   LookalikeVariant,
   generateLookalikeVariants,
@@ -48,23 +49,39 @@ export class LookalikeMonitorService {
     @Optional()
     @InjectQueue(MONITORING_QUEUE)
     private readonly queue?: Queue,
+    // Required for injection: ongoing lookalike monitoring is a paid (Protect) capability.
+    private readonly entitlements?: EntitlementsService,
   ) {}
 
   /** Daily tick: queue one job per domain that has not been swept for ~7 days. */
   async enqueueDue(batchSize = 50, now: Date = new Date()): Promise<number> {
     if (!this.queue) return 0;
-    const monitors = await this.prisma.monitoring_domains.findMany({
+    const candidates = await this.prisma.monitoring_domains.findMany({
       where: {
         status: 'ACTIVE',
         active: true,
+        subscriptions: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
         domains_monitoring_domains_domain_idTodomains: {
           deleted_at: null,
           verification_status: 'VERIFIED',
         },
       },
-      select: { domain_id: true, name: true, user_id: true },
+      select: {
+        domain_id: true,
+        name: true,
+        user_id: true,
+        workspace_id: true,
+        subscription_id: true,
+      },
       take: batchSize * 4,
     });
+    const monitors = this.entitlements
+      ? await this.entitlements.filterEntitledMonitors(
+          candidates,
+          'lookalikeMonitoring',
+          now,
+        )
+      : candidates;
     let queued = 0;
     const weekKey = Math.floor(now.getTime() / WEEK_MS);
     for (const m of monitors) {
@@ -130,6 +147,28 @@ export class LookalikeMonitorService {
         found: 0,
         newCount: 0,
       };
+
+    // Queued jobs re-check the entitlement: cancellation must stop ongoing lookalike monitoring.
+    if (this.entitlements) {
+      const monitor = await this.prisma.monitoring_domains.findFirst({
+        where: { domain_id: domainId, active: true },
+        select: { workspace_id: true, subscription_id: true },
+      });
+      const entitled = monitor
+        ? await this.entitlements.filterEntitledMonitors(
+            [monitor],
+            'lookalikeMonitoring',
+            now,
+          )
+        : [];
+      if (entitled.length === 0) {
+        return {
+          outcome: 'skipped_not_entitled' as const,
+          found: 0,
+          newCount: 0,
+        };
+      }
+    }
 
     const variants = generateLookalikeVariants(domain.name);
     const active: LookalikeProbe[] = [];

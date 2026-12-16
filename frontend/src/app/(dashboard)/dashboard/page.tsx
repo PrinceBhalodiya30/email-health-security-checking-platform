@@ -175,7 +175,7 @@ function DashboardKpiCards({
         <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
           {alertsHaveError
             ? 'Unable to load alerts'
-            : 'From continuous monitoring'}
+            : 'From protected domains'}
         </p>
       </Card>
     </div>

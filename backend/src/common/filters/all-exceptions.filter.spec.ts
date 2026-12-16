@@ -80,6 +80,39 @@ describe('AllExceptionsFilter', () => {
     expect(body).not.toHaveProperty('stack');
   });
 
+  it('preserves a machine-readable error code from HttpExceptions', () => {
+    const { status, body } = run(
+      new HttpException(
+        {
+          statusCode: 402,
+          error: 'Payment Required',
+          message: 'Upgrade this workspace.',
+          code: 'PROTECT_REQUIRED',
+        },
+        HttpStatus.PAYMENT_REQUIRED,
+      ),
+    );
+    expect(status).toBe(402);
+    expect(body.code).toBe('PROTECT_REQUIRED');
+    expect(body.message).toBe('Upgrade this workspace.');
+  });
+
+  it('drops codes that are not short UPPER_SNAKE tokens and other payload fields', () => {
+    const { body } = run(
+      new HttpException(
+        { message: 'x', code: 'select * from users', secret: 's3' },
+        HttpStatus.BAD_REQUEST,
+      ),
+    );
+    expect(body).not.toHaveProperty('code');
+    expect(body).not.toHaveProperty('secret');
+  });
+
+  it('omits code when the exception has none', () => {
+    const { body } = run(new ConflictException('dup'));
+    expect(body).not.toHaveProperty('code');
+  });
+
   it('passes HttpExceptions through and does not log 4xx', () => {
     const { status, body } = run(new ConflictException('dup'));
     expect(status).toBe(409);

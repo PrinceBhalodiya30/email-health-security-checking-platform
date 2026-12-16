@@ -1,0 +1,75 @@
+/**
+ * Payment-provider abstraction. Stripe is the only provider. The port keeps the application independent of the
+ * Stripe SDK; when Stripe is not configured the unconfigured provider is bound and every call
+ * fails closed.
+ */
+export const PAYMENT_PROVIDER = Symbol('PAYMENT_PROVIDER');
+
+export interface PaymentProviderPort {
+  /** Upper-case provider code stored in provider columns (e.g. 'STRIPE'); null when unconfigured. */
+  readonly code: string | null;
+  /** Creates the provider customer for a workspace (idempotent per workspace at the provider). */
+  createCustomer(input: {
+    workspaceId: string;
+    email: string | null;
+    name: string | null;
+  }): Promise<{ customerId: string }>;
+  createSubscriptionCheckout(input: {
+    workspaceId: string;
+    /** Provider customer of the workspace (see BillingCustomerService). */
+    customerId: string;
+    quantity: number;
+    /** The authenticated workspace OWNER starting the checkout (recorded as the purchaser). */
+    purchaserUserId: string;
+  }): Promise<{ checkoutUrl: string }>;
+  /**
+   * One-time Done for You checkout for an existing PENDING order. The provider verifies the
+   * configured price (amount, currency, one-time) before any session is created.
+   */
+  createOneTimeCheckout(input: {
+    orderId: string;
+    workspaceId: string;
+    customerId: string;
+    purchaserUserId: string;
+    attemptKey?: string;
+  }): Promise<{ checkoutUrl: string; sessionId: string }>;
+  /** Best effort: stops an unpaid checkout session from being completed later. */
+  expireCheckoutSession(input: { sessionId: string }): Promise<void>;
+  updateSubscriptionQuantity(input: {
+    providerSubscriptionId: string;
+    quantity: number;
+  }): Promise<void>;
+  cancelSubscriptionAtPeriodEnd(input: {
+    providerSubscriptionId: string;
+  }): Promise<void>;
+  /** Undoes a pending cancel-at-period-end while the subscription is still running. */
+  reactivateSubscription(input: {
+    providerSubscriptionId: string;
+  }): Promise<void>;
+  /** Ends the subscription now (no proration credit, no final invoice). */
+  cancelSubscriptionImmediately(input: {
+    providerSubscriptionId: string;
+  }): Promise<void>;
+  /** Short-lived hosted page where the customer manages payment method and invoices. */
+  createPortalSession(input: {
+    customerId: string;
+    workspaceId: string;
+  }): Promise<{ url: string }>;
+  listInvoices(input: {
+    customerId: string;
+    limit: number;
+  }): Promise<ProviderInvoice[]>;
+}
+
+/** Provider-neutral invoice view. Invoices are read from the provider, never copied locally. */
+export interface ProviderInvoice {
+  id: string;
+  number: string | null;
+  status: string | null;
+  amountDueMinor: number;
+  amountPaidMinor: number;
+  currency: string;
+  createdAt: string;
+  hostedInvoiceUrl: string | null;
+  invoicePdfUrl: string | null;
+}

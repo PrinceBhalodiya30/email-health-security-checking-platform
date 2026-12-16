@@ -195,7 +195,7 @@ describe('eraseUserAccount', () => {
     expect(tx.domains.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          OR: [{ workspace_id: null }, { workspace_id: { in: ['ws-solo'] } }],
+          workspace_id: { in: ['ws-solo'] },
         }) as Record<string, unknown>,
       }),
     );

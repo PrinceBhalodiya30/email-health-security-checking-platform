@@ -39,7 +39,7 @@ export function OnboardingChecklist({
     {
       key: 'verify',
       title: 'Verify you own it',
-      detail: 'Verification unlocks monitoring, alerts and DNS fix tools.',
+      detail: 'Verification unlocks DNS fix tools and lets you choose the domain for Protect monitoring.',
       done: verifiedDomainCount > 0,
       href: '/dashboard/domains',
       cta: 'Verify domain',

@@ -24,6 +24,7 @@ import { DmarcModule } from '../modules/dmarc/dmarc.module';
 import { DmarcReportProcessor } from './processors/dmarc-report.processor';
 import { HostedDnsModule } from '../modules/hosted-dns/hosted-dns.module';
 import { WorkspacesModule } from '../modules/workspaces/workspaces.module';
+import { BillingModule } from '../modules/billing/billing.module';
 import { RetentionModule } from '../modules/retention/retention.module';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
 import { OpsWatchdogService } from './ops-watchdog.service';
@@ -55,6 +56,7 @@ import { CloudflareProcessor } from './processors/cloudflare.processor';
     MonitoringModule,
     DmarcModule,
     WorkspacesModule,
+    BillingModule,
     HostedDnsModule,
     RetentionModule,
     CloudflareModule,

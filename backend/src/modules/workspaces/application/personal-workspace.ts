@@ -71,11 +71,7 @@ export async function ensurePersonalWorkspaceInTx(
       data: { active_workspace_id: workspace.id },
     });
   }
-  // Domains saved before workspaces existed belong to the personal workspace.
-  await tx.domains.updateMany({
-    where: { user_id: userId, workspace_id: null },
-    data: { workspace_id: workspace.id },
-  });
+  // Every domain already has a workspace (domains.workspace_id is NOT NULL), so nothing to back-fill.
   return workspace.id;
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { DmarcProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { Card } from "@/components/ui/card";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -610,6 +611,7 @@ export function DmarcReportsPanel({
 
   return (
     <div className="space-y-6">
+      <DmarcProtectNotice />
       {addressQuery.isLoading && (
         <Card><SkeletonRows rows={2} label="Loading reporting address" /></Card>
       )}

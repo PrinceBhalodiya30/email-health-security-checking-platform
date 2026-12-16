@@ -1,6 +1,6 @@
 'use client';
 
-import type { LucideIcon } from 'lucide-react';
+import { Lock, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -13,6 +13,8 @@ export interface NavEntry {
   /** Exact match only (use for section roots such as /dashboard and /admin). */
   exact?: boolean;
   badge?: ReactNode;
+  /** Shown but not included in the current plan; the link leads to the upgrade path. */
+  locked?: boolean;
 }
 
 export interface NavGroup {
@@ -60,6 +62,13 @@ export function NavList({
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.locked && (
+                  <span className="inline-flex items-center gap-1 text-caption font-semibold text-on-surface-muted">
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                    <span className="sr-only">Requires Protect</span>
+                    <span aria-hidden="true">Upgrade</span>
+                  </span>
+                )}
                 {item.badge}
               </Link>
             );

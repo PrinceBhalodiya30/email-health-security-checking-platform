@@ -712,7 +712,9 @@ export class CloudflareService {
           return { status: 'denied', workspaceId };
         }
         const safeReason = q.error.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-        this.logger.warn(`Cloudflare OAuth error returned: ${safeReason || 'unknown'}`);
+        this.logger.warn(
+          `Cloudflare OAuth error returned: ${safeReason || 'unknown'}`,
+        );
         return {
           status: 'error',
           workspaceId,
