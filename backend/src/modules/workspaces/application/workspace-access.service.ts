@@ -4,6 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import {
+  EnsurePersonalWorkspaceOptions,
+  ensurePersonalWorkspaceInTx,
+} from './personal-workspace';
 
 export type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
 
@@ -143,44 +147,17 @@ export class WorkspaceAccessService {
     return first.workspace_id;
   }
 
-  async ensurePersonalWorkspace(userId: string) {
-    const existing = await this.prisma.workspace_memberships.findFirst({
-      where: {
-        user_id: userId,
-        role: 'OWNER',
-        workspace: { workspace_type: 'PERSONAL', deleted_at: null },
-      },
-      select: { workspace_id: true },
-    });
-    if (existing) return existing.workspace_id;
-
-    const user = await this.prisma.users.findUnique({
-      where: { id: userId },
-      select: { name: true, email: true },
-    });
-    if (!user) throw new NotFoundException('User not found.');
-
-    const workspace = await this.prisma.workspaces.create({
-      data: {
-        name: user.name?.trim() || 'Personal workspace',
-        workspace_type: 'PERSONAL',
-        created_by_user_id: userId,
-        members: {
-          create: {
-            user_id: userId,
-            role: 'OWNER',
-          },
-        },
-      },
-    });
-    await this.prisma.users.update({
-      where: { id: userId },
-      data: { active_workspace_id: workspace.id },
-    });
-    await this.prisma.domains.updateMany({
-      where: { user_id: userId, workspace_id: null },
-      data: { workspace_id: workspace.id },
-    });
-    return workspace.id;
+  /**
+   * Returns the user's PERSONAL (OWNER) workspace id, creating it when missing.
+   * `activate: false` leaves the user's active workspace untouched.
+   */
+  async ensurePersonalWorkspace(
+    userId: string,
+    options: Partial<EnsurePersonalWorkspaceOptions> = {},
+  ): Promise<string> {
+    const resolved = { activate: options.activate ?? true };
+    return this.prisma.$transaction((tx) =>
+      ensurePersonalWorkspaceInTx(tx, userId, resolved),
+    );
   }
 }

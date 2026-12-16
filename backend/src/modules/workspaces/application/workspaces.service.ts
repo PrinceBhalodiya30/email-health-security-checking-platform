@@ -14,6 +14,7 @@ import {
   NOTIFICATIONS_QUEUE,
 } from '../../../infrastructure/queue/queue.constants';
 import { SendWorkspaceInvitationPayload } from '../../../infrastructure/queue/queue.types';
+import { ensurePersonalWorkspaceInTx } from './personal-workspace';
 import {
   WorkspaceAccessService,
   WorkspaceRole,
@@ -32,7 +33,10 @@ export class WorkspacesService {
   ) {}
 
   async ensureAndList(userId: string) {
-    let memberships = await this.prisma.workspace_memberships.findMany({
+    // Every user keeps a PERSONAL workspace, even one who first arrived as an
+    // invited VIEWER, so they can always switch back to manage their own data.
+    await this.access.ensurePersonalWorkspace(userId, { activate: false });
+    const memberships = await this.prisma.workspace_memberships.findMany({
       where: {
         user_id: userId,
         workspace: { deleted_at: null },
@@ -43,20 +47,6 @@ export class WorkspacesService {
         { workspace: { name: 'asc' } },
       ],
     });
-    if (memberships.length === 0) {
-      await this.access.ensurePersonalWorkspace(userId);
-      memberships = await this.prisma.workspace_memberships.findMany({
-        where: {
-          user_id: userId,
-          workspace: { deleted_at: null },
-        },
-        include: { workspace: true },
-        orderBy: [
-          { workspace: { workspace_type: 'asc' } },
-          { workspace: { name: 'asc' } },
-        ],
-      });
-    }
     const activeWorkspaceId = await this.access.getActiveWorkspaceId(userId);
     return {
       activeWorkspaceId,
@@ -604,6 +594,11 @@ export class WorkspacesService {
           data: { role: invitation.role, updated_at: now },
         });
       }
+      // The invitee must keep (or get) their own PERSONAL workspace so they are
+      // never limited to read-only access to the workspace they were invited to.
+      await ensurePersonalWorkspaceInTx(tx, user.id, { activate: false });
+      // The invited workspace stays active for the immediate redirect; login and
+      // the workspace switcher let the user return to their personal workspace.
       await tx.users.update({
         where: { id: user.id },
         data: { active_workspace_id: invitation.workspace_id },

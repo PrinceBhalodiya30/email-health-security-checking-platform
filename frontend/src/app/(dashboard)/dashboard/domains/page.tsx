@@ -22,6 +22,7 @@ import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ViewerWorkspaceNotice } from "@/features/workspaces/components/viewer-workspace-notice";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
@@ -468,6 +469,12 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           </p>
         )}
       </Card>
+      )}
+      {!canEdit && (
+        <ViewerWorkspaceNotice
+          variant="inline"
+          hint="add domains, run scans or enable monitoring"
+        />
       )}
 
       <Card className="overflow-hidden" padding="none">

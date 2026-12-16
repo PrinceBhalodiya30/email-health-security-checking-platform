@@ -19,6 +19,7 @@ import {
   RotateRefreshInput,
 } from '../domain/auth.repository.port';
 import { MagicLinkPurpose, PlatformRole } from '../domain/auth.types';
+import { selectLoginWorkspaceInTx } from '../../workspaces/application/personal-workspace';
 
 const ADMIN_MAX_SESSION_MS = 12 * 60 * 60 * 1000;
 const ADMIN_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
@@ -74,59 +75,12 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       : requestedExpiry;
   }
 
+  /** Called on every sign-in; see selectLoginWorkspaceInTx. */
   private async ensurePersonalWorkspace(
     tx: Prisma.TransactionClient,
-    user: {
-      id: string;
-      name: string | null;
-      email: string;
-      active_workspace_id: string | null;
-    },
+    user: { id: string; active_workspace_id: string | null },
   ): Promise<void> {
-    if (user.active_workspace_id) return;
-
-    const existingMembership = await tx.workspace_memberships.findFirst({
-      where: {
-        user_id: user.id,
-        workspace: { deleted_at: null },
-      },
-      select: { workspace_id: true },
-    });
-    if (existingMembership) {
-      await tx.users.update({
-        where: { id: user.id },
-        data: { active_workspace_id: existingMembership.workspace_id },
-      });
-      return;
-    }
-
-    const pendingInvite = await tx.workspace_invitations.findFirst({
-      where: {
-        invited_email: user.email.trim().toLowerCase(),
-        status: 'PENDING',
-        expires_at: { gt: new Date() },
-      },
-      select: { id: true },
-    });
-    if (pendingInvite) return;
-
-    const workspace = await tx.workspaces.create({
-      data: {
-        name: user.name?.trim() || 'Personal workspace',
-        workspace_type: 'PERSONAL',
-        created_by_user_id: user.id,
-        members: {
-          create: {
-            user_id: user.id,
-            role: 'OWNER',
-          },
-        },
-      },
-    });
-    await tx.users.update({
-      where: { id: user.id },
-      data: { active_workspace_id: workspace.id },
-    });
+    await selectLoginWorkspaceInTx(tx, user);
   }
 
   async findUserIdByEmail(email: string): Promise<string | null> {

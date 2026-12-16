@@ -36,7 +36,7 @@ export function WorkspaceSwitcher() {
         htmlFor={selectId}
         className="hidden text-caption font-semibold uppercase text-on-surface-muted sm:block"
       >
-        Client
+        Workspace
       </label>
       <Select
         id={selectId}

@@ -20,6 +20,8 @@ import {
   getScanToken,
   removeScanToken,
 } from '@/lib/auth/scan-token-store';
+import { switchToPersonalIfReadOnly } from '@/features/workspaces/ensure-operable-workspace';
+import { ViewerWorkspaceNotice } from '@/features/workspaces/components/viewer-workspace-notice';
 import { WorkspaceSwitcher } from '@/features/workspaces/components/workspace-switcher';
 import { UserMenu } from './user-menu';
 import { DashboardSidebar } from './dashboard-sidebar';
@@ -98,6 +100,10 @@ export function DashboardShell({
           return;
         }
         try {
+          // A read-only (VIEWER) workspace cannot claim scans; use the user's own.
+          if (await switchToPersonalIfReadOnly().catch(() => false)) {
+            await queryClient.invalidateQueries();
+          }
           await apiRequest<{ scanId: string; alreadyClaimed: boolean }>(
             `/scans/${encodeURIComponent(pendingClaimScanId)}/claim`,
             {
@@ -200,6 +206,10 @@ export function DashboardShell({
         <div
           className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-8 sm:py-8"
         >
+          {/* Domains and scans show a page-specific version of this notice. */}
+          {isAuthenticated &&
+            pathname !== '/dashboard/domains' &&
+            pathname !== '/dashboard/scans' && <ViewerWorkspaceNotice />}
           {postAuthError && (
             <Alert
               variant="error"

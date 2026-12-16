@@ -22,6 +22,7 @@ import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ViewerWorkspaceNotice } from '@/features/workspaces/components/viewer-workspace-notice';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -456,6 +457,11 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
           <span>Quick Scan on Overview</span>
         </Link>
       </div>
+
+      <ViewerWorkspaceNotice
+        variant="inline"
+        hint="claim scans or link them to a domain"
+      />
 
       {claimErr && (
         <div

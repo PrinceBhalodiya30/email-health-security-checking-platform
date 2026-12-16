@@ -553,6 +553,8 @@ describe('Workspace P1 authorization', () => {
       },
       workspace_memberships: {
         findUnique: jest.fn().mockResolvedValue({ id: 'm-1', role: 'OWNER' }),
+        // The accepting user already owns a PERSONAL workspace.
+        findFirst: jest.fn().mockResolvedValue({ workspace_id: 'personal-1' }),
         create: jest.fn(),
         update: memberUpdate,
       },
