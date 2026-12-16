@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button, getButtonClassName } from "@/components/ui/button";
@@ -12,6 +13,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { useWorkspaces } from "@/features/workspaces/use-active-workspace";
 import { isSafeCheckoutUrl } from "../safe-url";
+import { ProtectActivationPanel } from "./protect-activation-panel";
+import { canStartProtectCheckout } from "../protect-selection";
 import { usePricing } from "../api/pricing.api";
 import { formatMoney, monthlyEstimateMinor } from "../money";
 import { SubscriptionManagement } from "./subscription-management";
@@ -28,7 +31,6 @@ import {
   useCancelProtect,
   useChangeQuantity,
   useEntitlements,
-  useStartCheckout,
 } from "../use-billing";
 
 const MAX_QUANTITY = 25; // backend ProtectedQuantityDto: 1..25
@@ -60,6 +62,7 @@ export function WorkspaceBilling({
   });
   const summaryQuery = useBillingSummary(workspaceId, canSeeSummary);
   const { pricing } = usePricing();
+
 
   if (workspaces.isLoading || entitlementsQuery.isLoading) {
     return (
@@ -99,12 +102,19 @@ export function WorkspaceBilling({
         protectedDomains={summary?.usage.protectedDomains ?? null}
         savedDomains={summary?.usage.savedDomains ?? null}
       />
+      {checkoutReturn === "success" && e.tier === "PROTECT" && (
+        <RefreshAfterConfirmation />
+      )}
       <CheckoutReturnNotice
         state={checkoutReturn}
         e={e}
         pollExpired={pollExpired}
+        unitMinor={pricing.protect.unitAmountMinor}
       />
       <SubscriptionNotices e={e} />
+      {permission !== "NONE" && (
+        <ProtectActivationPanel workspaceId={workspaceId} entitlements={e} />
+      )}
       {permission === "NONE" && (
         <Alert variant="info" title="Billing is managed by the workspace owner">
           You can see which plan this workspace is on. Payment methods, checkout
@@ -137,6 +147,24 @@ export function WorkspaceBilling({
   );
 }
 
+/**
+ * Mounted only after the BACKEND confirms Protect following a checkout return: refreshes the
+ * sidebar, overview, monitoring and payment data that depend on the new entitlement, once.
+ */
+function RefreshAfterConfirmation() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    for (const key of [
+      ["billing"],
+      ["monitoring"],
+      ["protection-monitoring"],
+      ["protected-domains-list"],
+    ])
+      void qc.invalidateQueries({ queryKey: key });
+  }, [qc]);
+  return null;
+}
+
 /** Reads ?checkout=success|canceled once (set by the payment provider return URL). */
 function useCheckoutReturn(): "success" | "canceled" | null {
   const [state, setState] = useState<"success" | "canceled" | null>(null);
@@ -152,10 +180,12 @@ export function CheckoutReturnNotice({
   state,
   e,
   pollExpired,
+  unitMinor,
 }: Readonly<{
   state: "success" | "canceled" | null;
   e: WorkspaceEntitlements;
   pollExpired: boolean;
+  unitMinor?: number;
 }>) {
   if (state === "canceled") {
     return (
@@ -165,20 +195,146 @@ export function CheckoutReturnNotice({
     );
   }
   if (state !== "success") return null;
+  const sub = e.subscription;
   if (e.tier === "PROTECT") {
     return (
-      <Alert variant="success" title="Protect is active">
-        Your payment was confirmed. Choose which domains to protect on the
-        Managed Domains page.
+      <div className="space-y-3">
+        <Alert variant="success" title="Protect is active">
+          Your payment was confirmed. Review your protected domains and set up
+          monitoring on the{" "}
+          <Link
+            href="/dashboard/protected-domains"
+            className="font-semibold underline"
+          >
+            Protected domains
+          </Link>{" "}
+          page.
+        </Alert>
+        <ProtectConfirmedCard e={e} unitMinor={unitMinor} />
+      </div>
+    );
+  }
+  if (
+    sub &&
+    (sub.status === "INCOMPLETE_EXPIRED" ||
+      sub.status === "PAST_DUE" ||
+      sub.status === "UNPAID")
+  ) {
+    return (
+      <Alert variant="error" title="Your payment did not go through">
+        Protect has not been switched on and nothing is monitored yet. Check
+        your card details, then start Protect again from{" "}
+        <Link
+          href="/dashboard/protected-domains"
+          className="font-semibold underline"
+        >
+          Protected domains
+        </Link>
+        . Your free scans and reports are unaffected.
       </Alert>
     );
   }
   return (
     <Alert variant="info" title="Payment pending">
-      {pollExpired
-        ? "We have not received confirmation from the payment provider yet. Protect turns on automatically once payment is confirmed; refresh this page later."
-        : "Waiting for the payment provider to confirm your payment. Protect turns on as soon as it does."}
+      {pollExpired ? (
+        <>
+          We have not received confirmation from the payment provider yet.
+          Protect turns on automatically once payment is confirmed; refresh this
+          page later. Nothing is monitored until then. If you were not charged,
+          you can{" "}
+          <Link
+            href="/dashboard/protected-domains"
+            className="font-semibold underline"
+          >
+            try again
+          </Link>
+          .
+        </>
+      ) : (
+        "Waiting for the payment provider to confirm your payment. Protect turns on as soon as it does."
+      )}
     </Alert>
+  );
+}
+
+/** Shown only after the backend reports tier PROTECT; every figure comes from entitlements. */
+export function ProtectConfirmedCard({
+  e,
+  unitMinor,
+}: Readonly<{ e: WorkspaceEntitlements; unitMinor?: number }>) {
+  const qty = e.subscription?.quantity ?? e.protectedDomainQuantity;
+  const features: Array<[boolean, string]> = [
+    [e.scheduledMonitoring, "Scheduled monitoring of your protected domains"],
+    [e.continuousDmarc, "Continuous DMARC report processing"],
+    [e.lookalikeMonitoring, "Lookalike-domain monitoring"],
+    [e.automatedAlerts, "Security alerts and score history"],
+  ];
+  const renewal = formatDate(e.subscription?.currentPeriodEnd);
+  return (
+    <Card aria-labelledby="protect-confirmed-title">
+      <h2
+        id="protect-confirmed-title"
+        className="text-h3 font-semibold text-on-surface"
+      >
+        What you now have
+      </h2>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div>
+          <dt className="text-caption text-on-surface-muted">Subscription</dt>
+          <dd className="text-body font-semibold text-on-surface">
+            {e.subscription
+              ? SUBSCRIPTION_STATUS_LABEL[e.subscription.status]
+              : "Active"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-caption text-on-surface-muted">
+            Protected-domain quantity
+          </dt>
+          <dd className="text-body font-semibold text-on-surface">{qty}</dd>
+        </div>
+        {unitMinor !== undefined && (
+          <div>
+            <dt className="text-caption text-on-surface-muted">
+              Monthly price
+            </dt>
+            <dd className="text-body font-semibold text-on-surface">
+              {formatMoney(monthlyEstimateMinor(unitMinor, qty))} ({qty} ×{" "}
+              {formatMoney(unitMinor)})
+            </dd>
+          </div>
+        )}
+      </dl>
+      {renewal && (
+        <p className="mt-2 text-body-sm text-on-surface-muted">
+          Next billing date: {renewal}
+        </p>
+      )}
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-body-sm text-on-surface">
+        {features
+          .filter(([on]) => on)
+          .map(([, label]) => (
+            <li key={label}>{label}</li>
+          ))}
+      </ul>
+      <p className="mt-3 text-body-sm text-on-surface-muted">
+        Monitoring runs only for domains you switch on, so choose and activate them next.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <Link
+          href="/dashboard/protected-domains"
+          className={getButtonClassName("primary", "md")}
+        >
+          Choose protected domains
+        </Link>
+        <Link
+          href="/dashboard/notifications"
+          className={getButtonClassName("secondary", "md")}
+        >
+          View security alerts
+        </Link>
+      </div>
+    </Card>
   );
 }
 
@@ -303,7 +459,7 @@ export function SubscriptionNotices({
   );
 }
 
-type Action = "checkout" | "quantity" | "cancel";
+type Action = "quantity" | "cancel";
 
 function OwnerActions({
   unitMinor,
@@ -330,7 +486,6 @@ function OwnerActions({
     kind: "success" | "error";
     text: string;
   } | null>(null);
-  const checkout = useStartCheckout(workspaceId);
   const changeQuantity = useChangeQuantity(workspaceId);
   const cancel = useCancelProtect(workspaceId);
 
@@ -338,7 +493,7 @@ function OwnerActions({
   const validQuantity =
     Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_QUANTITY;
   const busy =
-    checkout.isPending || changeQuantity.isPending || cancel.isPending;
+    changeQuantity.isPending || cancel.isPending;
   const quantityError = !validQuantity
     ? `Enter a whole number from 1 to ${MAX_QUANTITY}.`
     : isProtect && quantity < protectedDomains
@@ -352,22 +507,7 @@ function OwnerActions({
 
   const confirm = () => {
     if (busy) return;
-    if (confirming === "checkout") {
-      checkout.mutate(quantity, {
-        onSuccess: ({ checkoutUrl }) => {
-          if (isSafeCheckoutUrl(checkoutUrl)) {
-            window.location.assign(checkoutUrl);
-          } else {
-            fail(
-              new Error(
-                "The payment provider returned an invalid checkout address.",
-              ),
-            );
-          }
-        },
-        onError: fail,
-      });
-    } else if (confirming === "quantity") {
+    if (confirming === "quantity") {
       changeQuantity.mutate(quantity, {
         onSuccess: () => {
           setResult({
@@ -401,12 +541,6 @@ function OwnerActions({
       variant: "primary" | "danger";
     }
   > = {
-    checkout: {
-      title: "Continue to payment?",
-      text: `You will be redirected to Stripe to subscribe to Protect for ${quantity} protected domain${quantity === 1 ? "" : "s"}: ${quantity} × ${formatMoney(unitMinor)} = ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))} per month (GBP, before any applicable tax). Protect is not active until payment is confirmed.`,
-      label: "Continue to payment",
-      variant: "primary",
-    },
     quantity: {
       title: "Change protected-domain quantity?",
       text: `The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. Stripe prorates the change on your next invoice.`,
@@ -434,26 +568,20 @@ function OwnerActions({
           Nothing has been charged.
         </Alert>
       )}
-      {!isProtect && eligibleDomains < 1 && (
-        <Alert
-          variant="info"
-          title="No verified domains yet — you can still subscribe now"
-          className="mt-3"
-        >
-          <p>
-            You can start Protect now to reserve 1–25 protected-domain slots (
-            {formatMoney(unitMinor)}/month each), then add and verify your
-            domains afterward.
+      {canStartProtectCheckout(sub) && (
+        <div className="mt-3 space-y-3">
+          <p className="text-body-sm text-on-surface-subtle">
+            Protect is {formatMoney(unitMinor)} per protected domain per month.
+            Choose the domains you want to protect, review the price, then pay
+            securely on Stripe.
           </p>
-          <div className="mt-3">
-            <Link
-              href="/dashboard/domains"
-              className={getButtonClassName("secondary", "sm")}
-            >
-              Add &amp; verify a domain
-            </Link>
-          </div>
-        </Alert>
+          <Link
+            href="/dashboard/protected-domains"
+            className={getButtonClassName("primary", "md")}
+          >
+            Choose domains to protect
+          </Link>
+        </div>
       )}
       {result && (
         <Alert variant={result.kind} className="mt-3">
@@ -462,10 +590,7 @@ function OwnerActions({
       )}
 
       <div className="mt-4 flex flex-wrap items-end gap-3">
-        {!sub ||
-        sub.status === "CANCELED" ||
-        sub.status === "INCOMPLETE_EXPIRED" ||
-        isProtect ? (
+        {isProtect ? (
           <div>
             <label
               htmlFor="protect-quantity"
@@ -487,18 +612,6 @@ function OwnerActions({
             />
           </div>
         ) : null}
-        {!isProtect &&
-          (!sub ||
-            sub.status === "CANCELED" ||
-            sub.status === "INCOMPLETE_EXPIRED") && (
-            <Button
-              onClick={() => setConfirming("checkout")}
-              disabled={busy || !paymentsAvailable || !validQuantity}
-              loading={checkout.isPending}
-            >
-              Start Protect
-            </Button>
-          )}
         {isProtect && (
           <>
             <Button
@@ -527,19 +640,19 @@ function OwnerActions({
           </>
         )}
       </div>
-      <p
-        id="protect-quantity-help"
-        className={
-          quantityError
-            ? "mt-2 text-caption text-error"
-            : "mt-2 text-caption text-on-surface-muted"
-        }
-      >
-        {quantityError ??
-          (eligibleDomains < 1 && !isProtect
-            ? "You can subscribe now for 1–25 protected-domain slots and verify domains afterward."
-            : `You pay for protected domains, not saved domains. ${eligibleDomains} verified domain${eligibleDomains === 1 ? " is" : "s are"} eligible.`)}
-      </p>
+      {isProtect && (
+        <p
+          id="protect-quantity-help"
+          className={
+            quantityError
+              ? "mt-2 text-caption text-error"
+              : "mt-2 text-caption text-on-surface-muted"
+          }
+        >
+          {quantityError ??
+            `You pay for protected domains, not saved domains. ${eligibleDomains} verified domain${eligibleDomains === 1 ? " is" : "s are"} eligible.`}
+        </p>
+      )}
 
       {confirming && (
         <ConfirmDialog

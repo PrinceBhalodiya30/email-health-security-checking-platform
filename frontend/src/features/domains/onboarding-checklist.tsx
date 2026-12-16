@@ -27,30 +27,32 @@ export function OnboardingChecklist({
   scanCount: number;
   canManage: boolean;
 }>) {
+  // Scan first: it needs nothing set up and shows value straight away. Saving and verifying
+  // the domain come next because they unlock DNS fix tools and Protect.
   const steps: Step[] = [
-    {
-      key: 'add',
-      title: 'Add your store domain',
-      detail: 'Tell Sendora which domain sends your store email.',
-      done: domainCount > 0,
-      href: '/dashboard/domains',
-      cta: 'Add a domain',
-    },
-    {
-      key: 'verify',
-      title: 'Verify you own it',
-      detail: 'Verification unlocks DNS fix tools and lets you choose the domain for Protect monitoring.',
-      done: verifiedDomainCount > 0,
-      href: '/dashboard/domains',
-      cta: 'Verify domain',
-    },
     {
       key: 'scan',
       title: 'Run your first scan',
       detail: 'See your score and the fixes that matter most.',
       done: scanCount > 0,
       href: '/dashboard/domains',
-      cta: 'Open domains',
+      cta: 'Scan a domain',
+    },
+    {
+      key: 'add',
+      title: 'Save your store domain',
+      detail: 'Keep it in your workspace to re-scan it and track its score.',
+      done: domainCount > 0,
+      href: '/dashboard/domains',
+      cta: 'Add a domain',
+    },
+    {
+      key: 'verify',
+      title: 'Prove you own it',
+      detail: 'Verification unlocks the DNS fix tools and lets you choose the domain for Protect.',
+      done: verifiedDomainCount > 0,
+      href: '/dashboard/domains',
+      cta: 'Verify domain',
     },
   ];
   const completed = steps.filter((s) => s.done).length;
@@ -60,7 +62,7 @@ export function OnboardingChecklist({
   return (
     <Card aria-labelledby="onboarding-title">
       <CardHeader
-        title={<span id="onboarding-title">Get started</span>}
+        title={<span id="onboarding-title">Next steps</span>}
         description={`${completed} of ${steps.length} steps done`}
       />
       <ol className="space-y-3">

@@ -89,7 +89,7 @@ describe("PricingOffers", () => {
     ).toHaveAttribute("href", "/done-for-you");
     expect(
       screen.getByRole("link", { name: /select domains and subscribe/i }),
-    ).toHaveAttribute("href", "/dashboard/billing");
+    ).toHaveAttribute("href", "/dashboard/protected-domains");
   });
 
   it("keeps CTAs inside the dashboard when rendered with inDashboard", () => {
@@ -102,7 +102,7 @@ describe("PricingOffers", () => {
     ).toHaveAttribute("href", "/dashboard/orders/new");
     expect(
       screen.getByRole("link", { name: /select domains and subscribe/i }),
-    ).toHaveAttribute("href", "/dashboard/billing");
+    ).toHaveAttribute("href", "/dashboard/protected-domains");
   });
 });
 

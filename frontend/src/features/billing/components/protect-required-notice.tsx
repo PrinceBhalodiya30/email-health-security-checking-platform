@@ -25,7 +25,7 @@ export function ProtectRequiredNotice({
       action={
         workspaceId ? (
           <Link
-            href={`/dashboard/workspaces/${workspaceId}/billing`}
+            href="/dashboard/protected-domains"
             className={getButtonClassName("secondary", "sm")}
           >
             View Protect

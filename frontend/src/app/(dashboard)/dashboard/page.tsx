@@ -28,6 +28,8 @@ import {
 } from '@/features/live/polling';
 import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
 import { useCurrentUser } from '@/features/auth/current-user';
+import { OverviewPlanStatus } from '@/features/billing/components/overview-status';
+import { useEntitlements } from '@/features/billing/use-billing';
 import { StatusBadge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/ui/page-header';
 import { ServiceOptionsCard } from '@/features/billing/components/service-options-card';
@@ -79,133 +81,104 @@ function queryErrorMessage(error: unknown, fallback: string): string | null {
   return error instanceof Error ? error.message : fallback;
 }
 
-function getMetricValue(
-  isLoading: boolean,
-  hasError: boolean,
-  value: number | string | null,
-): number | string {
-  if (isLoading) return '...';
-  if (hasError || value === null) return '—';
-  return value;
+interface KpiCardData {
+  key: string;
+  label: string;
+  value: string | number;
+  note: string;
 }
 
-function getAverageScoreValue(
-  isLoading: boolean,
-  averageScore: number | null,
-): string {
-  if (isLoading) return '...';
-  if (averageScore === null) return '—';
-  return `${averageScore}/100`;
-}
-
-function DashboardKpiCards({
-  domainCount,
-  verifiedDomainCount,
-  domainIsLoading,
-  domainHasError,
-  averageScore,
-  scoredScanCount,
-  scanCount,
-  scansIsLoading,
-  scansHaveError,
-  alertCount,
-  alertsIsLoading,
-  alertsHaveError,
-}: Readonly<{
-  domainCount: number | undefined;
-  verifiedDomainCount: number;
-  domainIsLoading: boolean;
-  domainHasError: boolean;
-  averageScore: number | null;
-  scoredScanCount: number;
-  scanCount: number | undefined;
-  scansIsLoading: boolean;
-  scansHaveError: boolean;
-  alertCount: number | undefined;
-  alertsIsLoading: boolean;
-  alertsHaveError: boolean;
-}>) {
+/** Only cards that carry information are passed in; the grid adapts to however many there are. */
+function DashboardKpiCards({ cards }: Readonly<{ cards: KpiCardData[] }>) {
+  if (cards.length === 0) return null;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-      <Card>
-        <p className="text-caption font-semibold uppercase text-on-surface-muted">
-          Managed Domains
-        </p>
-        <p className="mt-2 text-[28px] font-bold text-on-surface">
-          {getMetricValue(domainIsLoading, domainHasError, domainCount ?? null)}
-        </p>
-        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
-          {domainHasError
-            ? 'Unable to load domains'
-            : `${verifiedDomainCount} DNS-verified`}
-        </p>
-      </Card>
-      <Card>
-        <p className="text-caption font-semibold uppercase text-on-surface-muted">
-          Avg Health Score
-        </p>
-        <p className="mt-2 text-[28px] font-bold text-on-surface">
-          {getAverageScoreValue(domainIsLoading, averageScore)}
-        </p>
-        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
-          {domainHasError
-            ? 'Unable to load domain scores'
-            : `Across ${scoredScanCount} scored domain${scoredScanCount === 1 ? '' : 's'}`}
-        </p>
-      </Card>
-      <Card>
-        <p className="text-caption font-semibold uppercase text-on-surface-muted">
-          Claimed Scans
-        </p>
-        <p className="mt-2 text-[28px] font-bold text-on-surface">
-          {getMetricValue(scansIsLoading, scansHaveError, scanCount ?? null)}
-        </p>
-        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
-          {scansHaveError
-            ? 'Unable to load scan count'
-            : 'Saved to your account'}
-        </p>
-      </Card>
-      <Card>
-        <p className="text-caption font-semibold uppercase text-on-surface-muted">
-          Pending Alerts
-        </p>
-        <p className="mt-2 text-[28px] font-bold text-on-surface">
-          {getMetricValue(alertsIsLoading, alertsHaveError, alertCount ?? null)}
-        </p>
-        <p className="mt-1 min-h-[2.5rem] text-caption text-on-surface-subtle">
-          {alertsHaveError
-            ? 'Unable to load alerts'
-            : 'From protected domains'}
-        </p>
-      </Card>
+    <div
+      className={`grid grid-cols-2 gap-3 sm:gap-4 ${
+        cards.length >= 4 ? 'lg:grid-cols-4' : cards.length === 3 ? 'lg:grid-cols-3' : ''
+      }`}
+    >
+      {cards.map((card) => (
+        <Card key={card.key}>
+          <p className="text-caption font-semibold uppercase text-on-surface-muted">{card.label}</p>
+          <p className="mt-2 text-[28px] font-bold text-on-surface">{card.value}</p>
+          <p className="mt-1 text-caption text-on-surface-subtle">{card.note}</p>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+/** The one place on the Overview to start a scan. */
+function QuickScanForm({
+  userId,
+  variant,
+}: Readonly<{ userId: string; variant: 'hero' | 'compact' }>) {
+  const router = useRouter();
+  const [domain, setDomain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const scan = useCreateUserScanMutation(userId);
+
+  const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const target = domain.trim();
+    if (!target) return;
+    setError(null);
+    try {
+      const res = await scan.mutateAsync(target);
+      router.push(`/scans/${res.scanId}`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to start scan.');
+    }
+  };
+
+  return (
+    <div className={variant === 'hero' ? 'w-full max-w-xl' : 'w-full sm:w-auto'}>
+      <form
+        onSubmit={(event) => {
+          void submit(event);
+        }}
+        className="flex w-full flex-col gap-2 sm:flex-row sm:items-center"
+      >
+        <label htmlFor={`overview-scan-${variant}`} className="sr-only">
+          Domain to scan
+        </label>
+        <Input
+          id={`overview-scan-${variant}`}
+          type="text"
+          required
+          value={domain}
+          onChange={(e) => {
+            setDomain(e.target.value);
+            if (error) setError(null);
+          }}
+          placeholder="Your domain, e.g. mystore.com"
+          className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-body-sm text-on-surface focus:border-primary focus:outline-none sm:w-72 xl:w-80"
+        />
+        <Button
+          type="submit"
+          size={variant === 'hero' ? 'md' : 'sm'}
+          disabled={scan.isPending}
+          className="w-full sm:w-auto"
+        >
+          <Radar className="h-4 w-4" aria-hidden="true" />
+          <span>{scan.isPending ? 'Starting...' : 'Scan domain'}</span>
+        </Button>
+      </form>
+      {error && (
+        <div
+          role="alert"
+          className="mt-2 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
+        >
+          {error}
+        </div>
+      )}
     </div>
   );
 }
 
 function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
-  const router = useRouter();
-  const { isViewer, activeWorkspace } = useActiveWorkspace();
-  const [quickDomain, setQuickDomain] = useState('');
-  const [quickScanErr, setQuickScanErr] = useState<string | null>(null);
-  const userScanMutation = useCreateUserScanMutation(userId);
-
-  const handleQuickScanSubmit = async (
-    event: SyntheticEvent<HTMLFormElement>,
-  ) => {
-    event.preventDefault();
-    const target = quickDomain.trim();
-    if (!target) return;
-    setQuickScanErr(null);
-    try {
-      const res = await userScanMutation.mutateAsync(target);
-      router.push(`/scans/${res.scanId}`);
-    } catch (err: unknown) {
-      setQuickScanErr(
-        err instanceof Error ? err.message : 'Unable to start scan.',
-      );
-    }
-  };
+  const { isViewer, activeWorkspace, canManageWorkspace } = useActiveWorkspace();
+  const entitlements = useEntitlements(activeWorkspace?.id).data;
 
   const recentScansQuery = useQuery({
     queryKey: ['scans', userId, 'recent-overview'],
@@ -284,7 +257,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           href={`/dashboard/domains/${dom.id}`}
           className={getButtonClassName('secondary', 'sm')}
         >
-          <span>{dom.isVerified ? 'Monitoring & Details' : 'Verify Ownership'}</span>
+          <span>{dom.isVerified ? 'View details' : 'Verify ownership'}</span>
         </Link>
       ),
     },
@@ -320,7 +293,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
             className={getButtonClassName('secondary', 'sm')}
           >
             <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>View Report</span>
+            <span>View report</span>
           </Link>
           <Link
             href={`/dashboard/fix-wizard/${scan.scanId}`}
@@ -334,103 +307,109 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     },
   ];
 
+  const loading = domainsQuery.isLoading || recentScansQuery.isLoading;
+  const loadFailed = Boolean(domainsQuery.error) || Boolean(recentScansQuery.error);
+  const domainTotal = domainsQuery.data?.total ?? 0;
+  const scanTotal = recentScansQuery.data?.total ?? 0;
+  const isFresh = !loading && !loadFailed && domainTotal === 0 && scanTotal === 0;
+  const showAlertsCard =
+    Boolean(entitlements?.automatedAlerts) || (alertsQuery.data?.unreadCount ?? 0) > 0;
+
+  const kpiCards: KpiCardData[] = [];
+  if (!isFresh && !loading) {
+    kpiCards.push({
+      key: 'domains',
+      label: 'Domains',
+      value: domainsQuery.error ? '—' : domainTotal,
+      note: domainsQuery.error ? 'Unable to load domains' : `${verifiedDomains} with ownership verified`,
+    });
+    if (scoredCount > 0) {
+      kpiCards.push({
+        key: 'score',
+        label: 'Average score',
+        value: `${avgScore}/100`,
+        note: `Across ${scoredCount} scored domain${scoredCount === 1 ? '' : 's'}`,
+      });
+    }
+    kpiCards.push({
+      key: 'scans',
+      label: 'Scans',
+      value: recentScansQuery.error ? '—' : scanTotal,
+      note: recentScansQuery.error ? 'Unable to load scan count' : 'In your scan history',
+    });
+    if (showAlertsCard) {
+      kpiCards.push({
+        key: 'alerts',
+        label: 'Unread alerts',
+        value: alertsQuery.error ? '—' : (alertsQuery.data?.unreadCount ?? 0),
+        note: alertsQuery.error ? 'Unable to load alerts' : 'From your protected domains',
+      });
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
         <PageHeader
-          title="Workspace overview"
-          description="Your domains' email security posture, urgent fixes and recent scans."
+          title="Overview"
+          description={
+            isFresh
+              ? "Check how well your store's email is set up."
+              : "How your domains are doing and what to fix next."
+          }
         />
-        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-          {isViewer ? (
-            <span className="inline-flex items-center rounded-full border border-outline-subtle bg-surface px-3 py-1 text-caption font-medium text-on-surface-muted">
-              View-only access in {activeWorkspace?.name ?? 'workspace'}
-            </span>
-          ) : (
-            <>
-              <form
-                onSubmit={(event) => {
-                  void handleQuickScanSubmit(event);
-                }}
-                className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center"
-              >
-                <label htmlFor="workspace-quick-scan-domain" className="sr-only">
-                  Scan domain in workspace
-                </label>
-                <Input
-                  id="workspace-quick-scan-domain"
-                  type="text"
-                  required
-                  value={quickDomain}
-                  onChange={(e) => {
-                    setQuickDomain(e.target.value);
-                    if (quickScanErr) setQuickScanErr(null);
-                  }}
-                  placeholder="Scan a domain (e.g. mystore.com)"
-                  className="w-full rounded-lg border border-outline bg-surface px-3 py-1.5 font-mono text-body-sm text-on-surface focus:border-primary focus:outline-none sm:w-72 xl:w-80"
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={userScanMutation.isPending}
-                  className="w-full sm:w-auto"
-                >
-                  <Radar className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {userScanMutation.isPending ? 'Starting...' : 'Run Scan'}
-                  </span>
-                </Button>
-              </form>
-              <Link
-                href="/dashboard/domains"
-                className={getButtonClassName('secondary', 'sm', 'w-full sm:w-auto')}
-              >
-                Manage Domains
-              </Link>
-            </>
-          )}
-        </div>
+        {isViewer ? (
+          <span className="inline-flex items-center rounded-full border border-outline-subtle bg-surface px-3 py-1 text-caption font-medium text-on-surface-muted">
+            View-only access in {activeWorkspace?.name ?? 'workspace'}
+          </span>
+        ) : (
+          !isFresh && <QuickScanForm userId={userId} variant="compact" />
+        )}
       </div>
 
-      {quickScanErr && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
-        >
-          {quickScanErr}
-        </div>
+      {isFresh && !isViewer && (
+        <Card aria-labelledby="first-scan-title" className="space-y-4">
+          <div>
+            <h2 id="first-scan-title" className="text-h2 font-bold text-on-surface">
+              Scan your first domain
+            </h2>
+            <p className="mt-1 max-w-2xl text-body text-on-surface-subtle">
+              Enter the domain you send your store emails from. In a minute you get a score and a
+              plain-English list of what to fix. Scanning and reports are free.
+            </p>
+          </div>
+          <QuickScanForm userId={userId} variant="hero" />
+        </Card>
+      )}
+      {isFresh && isViewer && (
+        <Card>
+          <EmptyState
+            title="No domains yet"
+            description="Ask the workspace owner to add a domain. You will see its scans and reports here."
+          />
+        </Card>
       )}
 
-      {!domainsQuery.isLoading && !domainsQuery.error && !recentScansQuery.isLoading && !recentScansQuery.error && (
+      {!isFresh && !loading && !loadFailed && (
         <OnboardingChecklist
-          domainCount={domainsQuery.data?.total ?? 0}
+          domainCount={domainTotal}
           verifiedDomainCount={verifiedDomains}
-          scanCount={recentScansQuery.data?.total ?? 0}
+          scanCount={scanTotal}
           canManage={!isViewer}
         />
       )}
 
-      <ServiceOptionsCard />
+      <OverviewPlanStatus />
 
-      {/* KPI Row */}
-      <DashboardKpiCards
-        domainCount={domainsQuery.data?.total}
-        verifiedDomainCount={verifiedDomains}
-        domainIsLoading={domainsQuery.isLoading}
-        domainHasError={Boolean(domainsQuery.error)}
-        averageScore={avgScore}
-        scoredScanCount={scoredCount}
-        scanCount={recentScansQuery.data?.total}
-        scansIsLoading={recentScansQuery.isLoading}
-        scansHaveError={Boolean(recentScansQuery.error)}
-        alertCount={alertsQuery.data?.unreadCount}
-        alertsIsLoading={alertsQuery.isLoading}
-        alertsHaveError={Boolean(alertsQuery.error)}
-      />
+      {/* Upgrade options appear only after the user has seen a first result. */}
+      {scanTotal > 0 && canManageWorkspace && <ServiceOptionsCard />}
 
-      {/* Urgent fixes + trend */}
+      <DashboardKpiCards cards={kpiCards} />
+
+      {/* Urgent fixes (+ trend once there is a history to show) */}
+      {(domainsQuery.isLoading || domains.length > 0) && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+        <Card className={aggregate.length >= 2 ? 'lg:col-span-2' : 'lg:col-span-3'}>
           <h2 className="text-h3 font-semibold text-on-surface">
             Urgent fixes
           </h2>
@@ -482,33 +461,22 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
             </ul>
           )}
         </Card>
-        <Card>
-          <h2 className="text-h3 font-semibold text-on-surface">
-            Score trend
-          </h2>
-          <p className="text-caption text-on-surface-muted">
-            Average of your domains across their recent scans.
-          </p>
-          <div className="mt-4 text-primary">
-            {domainsQuery.isLoading ? (
-              <SkeletonRows rows={1} label="Loading score trend" />
-            ) : aggregate.length >= 2 ? (
-              <ScoreSparkline
-                scores={aggregate}
-                fluid
-                height={96}
-                label="Average score trend"
-              />
-            ) : (
-              <p className="text-body-sm text-on-surface-muted">
-                Not enough scan history yet. Run at least two scans to see a trend.
-              </p>
-            )}
-          </div>
-        </Card>
+        {aggregate.length >= 2 && (
+          <Card>
+            <h2 className="text-h3 font-semibold text-on-surface">Score trend</h2>
+            <p className="text-caption text-on-surface-muted">
+              Average of your domains across their recent scans.
+            </p>
+            <div className="mt-4 text-primary">
+              <ScoreSparkline scores={aggregate} fluid height={96} label="Average score trend" />
+            </div>
+          </Card>
+        )}
       </div>
+      )}
 
       {/* Domain list with search / sort / filter */}
+      {(domainsQuery.isLoading || domains.length > 0) && (
       <Card className="overflow-hidden" padding="none">
         <div className="space-y-3 border-b border-outline-subtle px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -546,19 +514,10 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
               : 'No domains match your filters.'
           }
           emptyDescription={
-            domains.length === 0 ? 'Add one from Manage Domains.' : undefined
+            domains.length === 0 ? 'Add one from the Domains page.' : undefined
           }
           emptyAction={
-            domains.length === 0 ? (
-              !isViewer && (
-                <Link
-                  href="/dashboard/domains"
-                  className={getButtonClassName('secondary', 'sm')}
-                >
-                  Add a domain
-                </Link>
-              )
-            ) : (
+            domains.length === 0 ? undefined : (
               <button
                 type="button"
                 onClick={() => setFilters(DEFAULT_DOMAIN_FILTERS)}
@@ -570,8 +529,10 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           }
         />
       </Card>
+      )}
 
       {/* Recent Scans Preview */}
+      {(recentScansQuery.isLoading || scanTotal > 0) && (
       <Card className="overflow-hidden" padding="none">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle px-5 py-4">
           <div>
@@ -579,14 +540,14 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
               Recent Scans
             </h2>
             <p className="text-caption text-on-surface-muted">
-              Latest 5 scans across your workspace.
+              Your five most recent scans.
             </p>
           </div>
           <Link
             href="/dashboard/scans"
             className={getButtonClassName('secondary', 'sm')}
           >
-            <span>View All &amp; Compare Scans</span>
+            <span>All scans</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -600,20 +561,11 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           error={queryErrorMessage(recentScansQuery.error, 'Unable to load recent scans.')}
           onRetry={() => void recentScansQuery.refetch()}
           loadingLabel="Loading recent scans"
-          emptyTitle="No claimed scans yet"
-          emptyDescription="Run a scan above to get started."
-          emptyAction={
-            isViewer ? undefined : (
-              <Link
-                href="/dashboard/domains"
-                className={getButtonClassName('secondary', 'sm')}
-              >
-                Add a domain to scan
-              </Link>
-            )
-          }
+          emptyTitle="No scans yet"
+          emptyDescription="Scan a domain to see it here."
         />
       </Card>
+      )}
     </div>
   );
 }

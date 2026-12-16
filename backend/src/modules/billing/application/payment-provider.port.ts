@@ -21,7 +21,13 @@ export interface PaymentProviderPort {
     quantity: number;
     /** The authenticated workspace OWNER starting the checkout (recorded as the purchaser). */
     purchaserUserId: string;
+    /** Optional pre-payment domain choice, kept as a hint on the provider subscription. */
+    domainIds?: string[];
   }): Promise<{ checkoutUrl: string }>;
+  /** Domain ids the owner chose at checkout (hint only; callers must re-validate them). */
+  getSelectedDomainIds(input: {
+    providerSubscriptionId: string;
+  }): Promise<string[]>;
   /**
    * One-time Done for You checkout for an existing PENDING order. The provider verifies the
    * configured price (amount, currency, one-time) before any session is created.

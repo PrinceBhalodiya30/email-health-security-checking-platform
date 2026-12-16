@@ -30,6 +30,13 @@ export interface NavRule {
   feature?: 'scheduledMonitoring' | 'continuousDmarc';
   /** Hide until the workspace has at least one saved domain. */
   needsDomains?: boolean;
+  /**
+   * 'protect': only for workspaces the backend confirms are on Protect (hidden while unknown).
+   * 'upgrade': the upgrade entry, shown only while the backend confirms the Free tier.
+   */
+  plan?: 'protect' | 'upgrade';
+  /** Hide until alerts are part of the plan or the workspace already has unread alerts. */
+  needsAlertActivity?: boolean;
 }
 
 export interface NavContext {
@@ -40,6 +47,7 @@ export interface NavContext {
         tier: 'FREE' | 'PROTECT';
         scheduledMonitoring: boolean;
         continuousDmarc: boolean;
+        automatedAlerts?: boolean;
         subscription: {
           status: string;
           inGracePeriod: boolean;
@@ -48,12 +56,23 @@ export interface NavContext {
     | undefined;
   /** undefined while loading or when the request failed. */
   domainCount: number | undefined;
+  /** Unread alert count, when known. */
+  unreadAlerts?: number;
 }
 
 export function resolveNavAvailability(rule: NavRule, ctx: NavContext): NavAvailability {
   if (!canSeeNavItem(rule.access, ctx.role)) return 'hidden';
   // Unknown counts fail closed: do not advertise domain-dependent tools before we know.
   if (rule.needsDomains && !ctx.domainCount) return 'hidden';
+  if (rule.plan === 'protect' && ctx.entitlements?.tier !== 'PROTECT') return 'hidden';
+  if (rule.plan === 'upgrade' && ctx.entitlements?.tier !== 'FREE') return 'hidden';
+  if (
+    rule.needsAlertActivity &&
+    !ctx.entitlements?.automatedAlerts &&
+    !(ctx.unreadAlerts && ctx.unreadAlerts > 0)
+  ) {
+    return 'hidden';
+  }
   if (rule.feature && ctx.entitlements && !ctx.entitlements[rule.feature]) return 'locked';
   return 'visible';
 }

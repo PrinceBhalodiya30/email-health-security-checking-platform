@@ -163,8 +163,17 @@ describe('OnboardingChecklist', () => {
   it('reflects real counts and points to the first incomplete step', () => {
     render(<OnboardingChecklist domainCount={1} verifiedDomainCount={0} scanCount={0} canManage />);
     expect(screen.getByText('1 of 3 steps done')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Verify domain' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Scan a domain' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Add a domain' })).toBeNull();
+  });
+
+  it('puts the first scan before saving and verifying the domain', () => {
+    const { rerender } = render(
+      <OnboardingChecklist domainCount={0} verifiedDomainCount={0} scanCount={1} canManage />,
+    );
+    expect(screen.getByRole('link', { name: 'Add a domain' })).toBeInTheDocument();
+    rerender(<OnboardingChecklist domainCount={1} verifiedDomainCount={0} scanCount={1} canManage />);
+    expect(screen.getByRole('link', { name: 'Verify domain' })).toBeInTheDocument();
   });
 
   it('hides actions for view-only roles', () => {

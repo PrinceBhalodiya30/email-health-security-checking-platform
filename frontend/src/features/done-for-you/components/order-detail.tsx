@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -71,13 +72,41 @@ export function CheckoutReturnNotice({
       </Alert>
     );
   }
-  if (order.status === "CANCELLED" || order.status === "PAYMENT_FAILED")
-    return null;
+  if (order.status === "PAYMENT_FAILED") {
+    return (
+      <Alert variant="error" title="Your payment did not go through">
+        Work has not started and this order is not active. You can place a new
+        Done for You order from the Orders page, or contact our team if you
+        think you were charged.
+      </Alert>
+    );
+  }
+  if (order.status === "CANCELLED") return null;
   return (
     <Alert variant="success" title="Payment confirmed">
-      Thank you. Your order is confirmed and our team will start work.
+      Thank you
+      {order.domainName ? (
+        <>
+          {" "}
+          for ordering Done for You for{" "}
+          <span className="font-mono">{order.domainName}</span>
+        </>
+      ) : null}
+      . We received {formatMoney(order.amountMinor, order.currency)} (one-time)
+      and our team will agree the fixes with you and start work. Progress is
+      shown below; you do not need Protect for this order.
     </Alert>
   );
+}
+
+/** Mounted once the backend reports the order paid: refreshes orders, billing and payments. */
+function RefreshAfterPayment() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: ["done-for-you"] });
+    void qc.invalidateQueries({ queryKey: ["billing"] });
+  }, [qc]);
+  return null;
 }
 
 export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
@@ -95,6 +124,11 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
   const query = useOrder(allowed ? workspaceId : null, orderId, {
     waitingForPayment: checkoutReturn === "success" && !pollExpired,
   });
+  const paid =
+    query.data !== undefined &&
+    query.data.status !== "PENDING_PAYMENT" &&
+    query.data.status !== "PAYMENT_FAILED" &&
+    query.data.status !== "CANCELLED";
 
   const header = (
     <PageHeader
@@ -161,6 +195,7 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
         }
         description={`Ordered ${formatDate(o.createdAt)} · ${formatMoney(o.amountMinor, o.currency)} one-time`}
       />
+      {checkoutReturn === "success" && paid && <RefreshAfterPayment />}
       <CheckoutReturnNotice
         state={checkoutReturn}
         order={o}

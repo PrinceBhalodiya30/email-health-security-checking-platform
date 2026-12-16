@@ -4,7 +4,12 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import Stripe from 'stripe';
+import {
+  decodeDomainSelection,
+  encodeDomainSelection,
+} from './domain-selection-metadata';
 import {
   PaymentProviderPort,
   ProviderInvoice,
@@ -135,12 +140,18 @@ export class StripePaymentProvider implements PaymentProviderPort {
     customerId: string;
     quantity: number;
     purchaserUserId: string;
+    domainIds?: string[];
   }): Promise<{ checkoutUrl: string }> {
     const base = `${this.appBaseUrl.replace(/\/+$/, '')}/dashboard/workspaces/${input.workspaceId}/billing`;
     const metadata = {
       workspaceId: input.workspaceId,
       purchaserUserId: input.purchaserUserId,
     };
+    const selection = encodeDomainSelection(input.domainIds ?? []);
+    const selectionKey = createHash('sha256')
+      .update([...(input.domainIds ?? [])].sort().join(','))
+      .digest('hex')
+      .slice(0, 12);
     try {
       const priceId = await this.assertProtectPrice();
       const session = await this.stripe.checkout.sessions.create(
@@ -150,13 +161,14 @@ export class StripePaymentProvider implements PaymentProviderPort {
           line_items: [{ price: priceId, quantity: input.quantity }],
           client_reference_id: input.workspaceId,
           metadata,
-          subscription_data: { metadata },
+          // The chosen domains live on the subscription only; the session metadata is unchanged.
+          subscription_data: { metadata: { ...metadata, ...selection } },
           success_url: `${base}?checkout=success`,
           cancel_url: `${base}?checkout=canceled`,
         },
         {
           // A double click within the same minute reuses the same Checkout Session.
-          idempotencyKey: `protect-checkout-${input.workspaceId}-${input.purchaserUserId}-${input.quantity}-${Math.floor(Date.now() / 60_000)}`,
+          idempotencyKey: `protect-checkout-${input.workspaceId}-${input.purchaserUserId}-${input.quantity}-${selectionKey}-${Math.floor(Date.now() / 60_000)}`,
         },
       );
       if (!session.url) {
@@ -167,6 +179,19 @@ export class StripePaymentProvider implements PaymentProviderPort {
       return { checkoutUrl: session.url };
     } catch (error) {
       throw this.translate(error, 'create checkout');
+    }
+  }
+
+  async getSelectedDomainIds(input: {
+    providerSubscriptionId: string;
+  }): Promise<string[]> {
+    try {
+      const sub = await this.stripe.subscriptions.retrieve(
+        input.providerSubscriptionId,
+      );
+      return decodeDomainSelection(sub.metadata);
+    } catch (error) {
+      throw this.translate(error, 'read selected domains');
     }
   }
 

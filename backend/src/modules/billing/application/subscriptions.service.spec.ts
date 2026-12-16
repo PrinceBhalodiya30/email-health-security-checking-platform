@@ -14,6 +14,8 @@ import { SubscriptionsService } from './subscriptions.service';
 
 function build(
   over: {
+    verifiedDomainIds?: string[];
+    chosenAtCheckout?: string[];
     role?: 'OWNER' | 'ADMIN' | 'MEMBER';
     tier?: 'FREE' | 'PROTECT';
     eligible?: number;
@@ -57,7 +59,14 @@ function build(
       findFirst: jest.fn().mockResolvedValue(sub),
       update: jest.fn().mockResolvedValue({}),
     },
-    domains: { count: jest.fn().mockResolvedValue(over.eligible ?? 5) },
+    domains: {
+      count: jest.fn().mockResolvedValue(over.eligible ?? 5),
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (over.verifiedDomainIds ?? []).map((id) => ({ id })),
+        ),
+    },
     monitoring_domains: {
       count: jest.fn().mockResolvedValue(over.protectedNow ?? 1),
     },
@@ -108,6 +117,9 @@ function build(
       .fn()
       .mockResolvedValue({ url: 'https://portal.example.test/s/1' }),
     listInvoices: jest.fn().mockResolvedValue([]),
+    getSelectedDomainIds: jest
+      .fn()
+      .mockResolvedValue(over.chosenAtCheckout ?? []),
   };
   return {
     service: new SubscriptionsService(
@@ -286,6 +298,47 @@ describe('SubscriptionsService', () => {
     await expect(
       build({ tier: 'PROTECT' }).service.startCheckout('u', 'ws-1', 1),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('checkout with chosen domains: passes verified workspace domains to the provider', async () => {
+    const t = build({ tier: 'FREE', verifiedDomainIds: ['d1', 'd2'] });
+    await t.service.startCheckout('u', 'ws-1', 2, ['d1', 'd2']);
+    expect(t.provider.createSubscriptionCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ quantity: 2, domainIds: ['d1', 'd2'] }),
+    );
+  });
+
+  it('checkout with chosen domains: rejects a count mismatch or any unverified / foreign domain', async () => {
+    const mismatch = build({ tier: 'FREE', verifiedDomainIds: ['d1', 'd2'] });
+    await expect(
+      mismatch.service.startCheckout('u', 'ws-1', 3, ['d1', 'd2']),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const foreign = build({ tier: 'FREE', verifiedDomainIds: ['d1'] });
+    await expect(
+      foreign.service.startCheckout('u', 'ws-1', 2, ['d1', 'other']),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(foreign.provider.createSubscriptionCheckout).not.toHaveBeenCalled();
+  });
+
+  it('checkout without a domain choice behaves as before', async () => {
+    const t = build({ tier: 'FREE' });
+    await t.service.startCheckout('u', 'ws-1', 2);
+    expect(t.provider.createSubscriptionCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ quantity: 2, domainIds: undefined }),
+    );
+  });
+
+  it('getSelectedDomains: returns only chosen domains that are still verified in this workspace', async () => {
+    const t = build({
+      chosenAtCheckout: ['d1', 'gone'],
+      verifiedDomainIds: ['d1'],
+    });
+    await expect(t.service.getSelectedDomains('u', 'ws-1')).resolves.toEqual({
+      domainIds: ['d1'],
+    });
+    expect(t.provider.getSelectedDomainIds).toHaveBeenCalledWith({
+      providerSubscriptionId: 'ps_1',
+    });
   });
 
   it('changeQuantity: cannot go below protected domains; provider first, then database', async () => {

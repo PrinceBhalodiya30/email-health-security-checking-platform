@@ -253,7 +253,7 @@ export function WorkspaceProtectionPanel({
             </p>
           </div>
           <Link
-            href={`/dashboard/workspaces/${workspaceId}/billing`}
+            href="/dashboard/billing"
             className={getButtonClassName("secondary", "sm")}
           >
             {e.tier === "PROTECT" ? "Manage Protect" : "About Protect"}

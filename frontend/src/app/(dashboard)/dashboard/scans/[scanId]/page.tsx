@@ -9,6 +9,7 @@ import { useParams } from 'next/navigation';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ShareReportControl } from '@/features/reports/components/share-report-control';
+import { ReportPlanPanel } from '@/features/reports/components/report-plan-panel';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
@@ -66,6 +67,7 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
     <ScanReportBody
       report={reportQuery.data}
       pdfPath={`/scans/${encodeURIComponent(scanId)}/report.pdf`}
+      planPanel={<ReportPlanPanel report={reportQuery.data} />}
       actions={
         <>
           <Link

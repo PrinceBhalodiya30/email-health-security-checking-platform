@@ -79,3 +79,42 @@ describe('billingNavStatus', () => {
     expect(billingNavStatus(sub('INCOMPLETE'))).toBe('Pending');
   });
 });
+
+describe('plan-aware navigation (Phase 4)', () => {
+  const protectedDomains = { access: 'admin', plan: 'protect' } as const;
+  const upgrade = { access: 'admin', plan: 'upgrade' } as const;
+  const alerts = { access: 'any', needsAlertActivity: true } as const;
+  const owner = (entitlements: NavContext['entitlements'], extra: Partial<NavContext> = {}): NavContext => ({
+    role: 'OWNER',
+    entitlements,
+    domainCount: 1,
+    ...extra,
+  });
+
+  it('shows Protected domains only once the backend confirms Protect', () => {
+    expect(resolveNavAvailability(protectedDomains, owner(protect))).toBe('visible');
+    expect(resolveNavAvailability(protectedDomains, owner(free))).toBe('hidden');
+    expect(resolveNavAvailability(protectedDomains, owner(undefined))).toBe('hidden');
+  });
+
+  it('shows the Protect upgrade entry only on the confirmed Free tier, never as locked', () => {
+    expect(resolveNavAvailability(upgrade, owner(free))).toBe('visible');
+    expect(resolveNavAvailability(upgrade, owner(protect))).toBe('hidden');
+    expect(resolveNavAvailability(upgrade, owner(undefined))).toBe('hidden');
+  });
+
+  it('keeps both Protect entries away from members and viewers', () => {
+    for (const role of ['MEMBER', 'VIEWER'] as const) {
+      expect(resolveNavAvailability(upgrade, owner(free, { role }))).toBe('hidden');
+      expect(resolveNavAvailability(protectedDomains, owner(protect, { role }))).toBe('hidden');
+    }
+  });
+
+  it('hides Alerts for Free workspaces without alerts, but keeps existing alerts reachable', () => {
+    expect(resolveNavAvailability(alerts, owner(free, { unreadAlerts: 0 }))).toBe('hidden');
+    expect(resolveNavAvailability(alerts, owner(free, { unreadAlerts: 2 }))).toBe('visible');
+    expect(
+      resolveNavAvailability(alerts, owner({ ...protect!, automatedAlerts: true }, { unreadAlerts: 0 })),
+    ).toBe('visible');
+  });
+});

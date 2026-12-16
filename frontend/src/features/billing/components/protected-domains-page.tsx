@@ -11,7 +11,8 @@ import { apiRequest } from "@/lib/api/client";
 import { usePricing } from "../api/pricing.api";
 import { formatMoney, monthlyEstimateMinor } from "../money";
 import { useEntitlements } from "../use-billing";
-import { WorkspaceProtectionPanel } from "./workspace-protection-panel";
+import { ProtectSetup } from "./protect-setup";
+import { WorkspaceProtectionPanel, type PanelDomain } from "./workspace-protection-panel";
 
 interface DomainRow {
   id: string;
@@ -39,6 +40,7 @@ export function ProtectedDomainsPage() {
   const e = entitlements.data;
   const unit = pricing.protect.unitAmountMinor;
   const quantity = e?.tier === "PROTECT" ? e.protectedDomainQuantity : 0;
+  const isProtect = e?.tier === "PROTECT";
 
   return (
     <div className="space-y-6">
@@ -46,7 +48,7 @@ export function ProtectedDomainsPage() {
         title="Protected domains"
         description={`Choose which saved domains are monitored and billed. Protect is ${formatMoney(unit)} per protected domain per month, up to ${pricing.protect.maxDomains} per workspace.`}
       />
-      {e && (
+      {e && isProtect && (
         <Card>
           <p className="text-body text-on-surface">
             <span className="font-semibold">
@@ -72,7 +74,9 @@ export function ProtectedDomainsPage() {
           We could not load your domains. Please try again.
         </Alert>
       ) : (
-        <WorkspaceProtectionPanel
+        <ProtectionBody
+          loaded={Boolean(e)}
+          isProtect={isProtect}
           domains={(domains.data?.items ?? []).map((d) => ({
             id: d.id,
             name: d.name,
@@ -82,5 +86,28 @@ export function ProtectedDomainsPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Free workspaces choose domains first, then pay (ProtectSetup). Once the backend confirms Protect,
+ * the management panel takes over. Unknown entitlements fall through to the panel, which shows its
+ * own loading/error states.
+ */
+function ProtectionBody({
+  loaded,
+  isProtect,
+  domains,
+  savedTotal,
+}: Readonly<{
+  loaded: boolean;
+  isProtect: boolean;
+  domains: PanelDomain[];
+  savedTotal: number;
+}>) {
+  return loaded && !isProtect ? (
+    <ProtectSetup domains={domains} savedTotal={savedTotal} />
+  ) : (
+    <WorkspaceProtectionPanel domains={domains} savedTotal={savedTotal} />
   );
 }

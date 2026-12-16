@@ -182,13 +182,13 @@ export function PricingOffers({
         </OfferCard>
 
         <OfferCard offer={PROTECT}>
-          <Link href="/dashboard/billing" className={getButtonClassName('primary', 'md', 'w-full')}>
+          <Link href="/dashboard/protected-domains" className={getButtonClassName('primary', 'md', 'w-full')}>
             Select domains and subscribe
           </Link>
           <p className="mt-2 text-center text-caption text-on-surface-muted">
             {inDashboard
-              ? 'Confirm quantity and price on Billing; Protect starts once payment is confirmed.'
-              : 'Sign-in required. You confirm the quantity and price before paying, and Protect starts only once payment is confirmed.'}
+              ? 'Pick your domains and confirm the price; Protect starts once payment is confirmed.'
+              : 'Sign-in required. You choose the domains and confirm the price before paying, and Protect starts only once payment is confirmed.'}
           </p>
         </OfferCard>
       </div>

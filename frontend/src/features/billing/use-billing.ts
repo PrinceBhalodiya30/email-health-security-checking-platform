@@ -11,6 +11,7 @@ import {
   changeProtectedQuantity,
   fetchBillingSummary,
   fetchEntitlements,
+  fetchSelectedDomains,
   startProtectCheckout,
 } from "./api/billing.api";
 
@@ -69,8 +70,22 @@ export function useCancelProtect(workspaceId: string) {
 
 export function useStartCheckout(workspaceId: string) {
   return useMutation({
-    mutationFn: (quantity: number) =>
-      startProtectCheckout(workspaceId, quantity),
+    mutationFn: (input: { quantity: number; domainIds?: string[] }) =>
+      startProtectCheckout(workspaceId, input.quantity, input.domainIds),
+  });
+}
+
+/** Server-remembered pre-payment domain choice. Only asked for once Protect is confirmed. */
+export function useSelectedDomains(
+  workspaceId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["billing", workspaceId ?? "", "selected-domains"],
+    queryFn: () => fetchSelectedDomains(workspaceId as string),
+    enabled: Boolean(workspaceId) && enabled,
+    retry: false,
+    staleTime: 30_000,
   });
 }
 

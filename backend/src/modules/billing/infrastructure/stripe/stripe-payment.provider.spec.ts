@@ -207,6 +207,35 @@ describe('StripePaymentProvider', () => {
     expect(opts.idempotencyKey).toContain('ws-1');
   });
 
+  it('stores chosen domains on the subscription metadata only, and reads them back', async () => {
+    const { provider, create, retrieve } = make();
+    await provider.createSubscriptionCheckout({
+      workspaceId: 'ws-1',
+      customerId: 'cus_1',
+      quantity: 2,
+      purchaserUserId: 'u-1',
+      domainIds: ['d-1', 'd-2'],
+    });
+    const [params] = create.mock.calls[0] as [
+      Stripe.Checkout.SessionCreateParams,
+    ];
+    expect(params.metadata).toEqual({
+      workspaceId: 'ws-1',
+      purchaserUserId: 'u-1',
+    });
+    expect(params.subscription_data?.metadata).toEqual({
+      workspaceId: 'ws-1',
+      purchaserUserId: 'u-1',
+      protectDomainIds_0: 'd-1,d-2',
+    });
+    retrieve.mockResolvedValueOnce({
+      metadata: { protectDomainIds_0: 'd-1,d-2' },
+    });
+    await expect(
+      provider.getSelectedDomainIds({ providerSubscriptionId: 'sub_1' }),
+    ).resolves.toEqual(['d-1', 'd-2']);
+  });
+
   it('updates the quantity on the first subscription item with prorations', async () => {
     const { provider, update } = make();
     await provider.updateSubscriptionQuantity({

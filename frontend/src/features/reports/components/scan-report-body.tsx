@@ -159,6 +159,7 @@ export function ScanReportBody({
   enteredDomain,
   scanToken,
   actions,
+  planPanel,
   readOnly = false,
   pdfPath,
 }: Readonly<{
@@ -168,6 +169,8 @@ export function ScanReportBody({
   enteredDomain?: string | null;
   scanToken?: string | null;
   actions?: ReactNode;
+  /** Plan options shown right after the recommended fixes (signed-in dashboard view only). */
+  planPanel?: ReactNode;
   /** Shared-link view: no re-checks or selector tests (they need an owner session). */
   readOnly?: boolean;
 }>) {
@@ -638,6 +641,8 @@ export function ScanReportBody({
           void handleRecheckFix(checkType);
         }}
       />
+
+      {planPanel}
 
       {/* 3b. Who Sends As You & Sender Rules */}
       {report.detectedPlatforms && report.detectedPlatforms.length > 0 && (

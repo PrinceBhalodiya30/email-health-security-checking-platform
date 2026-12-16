@@ -23,6 +23,10 @@ export class UnconfiguredPaymentProvider implements PaymentProviderPort {
     return this.unavailable();
   }
 
+  getSelectedDomainIds(): Promise<string[]> {
+    return this.unavailable();
+  }
+
   createOneTimeCheckout(): Promise<{ checkoutUrl: string; sessionId: string }> {
     return this.unavailable();
   }

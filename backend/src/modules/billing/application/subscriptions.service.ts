@@ -93,7 +93,12 @@ export class SubscriptionsService {
     };
   }
 
-  async startCheckout(userId: string, workspaceId: string, quantity: number) {
+  async startCheckout(
+    userId: string,
+    workspaceId: string,
+    quantity: number,
+    domainIds?: string[],
+  ) {
     await this.entitlements.assertWorkspaceBillingPermission(
       userId,
       workspaceId,
@@ -110,13 +115,72 @@ export class SubscriptionsService {
       );
     }
     this.assertQuantityWithinCap(quantity, e.maxSavedDomains);
+    if (domainIds && domainIds.length > 0) {
+      if (domainIds.length !== quantity) {
+        throw new ConflictException(
+          'The number of selected domains must match the quantity.',
+        );
+      }
+      const eligible = await this.verifiedWorkspaceDomainIds(
+        workspaceId,
+        domainIds,
+      );
+      if (eligible.length !== new Set(domainIds).size) {
+        throw new ConflictException(
+          'Every selected domain must be a verified domain in this workspace.',
+        );
+      }
+    }
     const customerId = await this.customers.getOrCreate(workspaceId, userId);
     return this.provider.createSubscriptionCheckout({
       workspaceId,
       customerId,
       quantity,
       purchaserUserId: userId,
+      domainIds: domainIds && domainIds.length > 0 ? domainIds : undefined,
     });
+  }
+
+  /**
+   * Domains the owner chose before paying, for the "activate your chosen domains" step. A hint
+   * only: it is read from the provider, re-validated against this workspace, and never enables
+   * protection by itself (enabling still goes through the monitoring entitlement checks).
+   */
+  async getSelectedDomains(userId: string, workspaceId: string) {
+    await this.entitlements.assertWorkspaceBillingView(userId, workspaceId);
+    const sub = await this.prisma.subscriptions.findFirst({
+      where: {
+        workspace_id: workspaceId,
+        status: { in: ['TRIALING', 'ACTIVE', 'PAST_DUE'] },
+      },
+      orderBy: { created_at: 'desc' },
+    });
+    const providerId =
+      sub?.provider_subscription_id ?? sub?.stripe_subscription_id ?? null;
+    if (!sub || !providerId) return { domainIds: [] as string[] };
+    const chosen = await this.provider.getSelectedDomainIds({
+      providerSubscriptionId: providerId,
+    });
+    return {
+      domainIds: await this.verifiedWorkspaceDomainIds(workspaceId, chosen),
+    };
+  }
+
+  private async verifiedWorkspaceDomainIds(
+    workspaceId: string,
+    domainIds: string[],
+  ): Promise<string[]> {
+    if (domainIds.length === 0) return [];
+    const rows = await this.prisma.domains.findMany({
+      where: {
+        id: { in: [...new Set(domainIds)] },
+        workspace_id: workspaceId,
+        deleted_at: null,
+        verified_at: { not: null },
+      },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
   }
 
   /** OWNER changes the protected-domain quantity; the provider is updated first, then the database. */

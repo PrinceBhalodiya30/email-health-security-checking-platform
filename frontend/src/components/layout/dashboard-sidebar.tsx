@@ -8,13 +8,13 @@ import {
   CreditCard,
   Globe,
   History,
+  Wrench,
   LayoutDashboard,
   MailCheck,
   Menu,
   Radar,
   Settings,
   ShieldCheck,
-  Users,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -43,7 +43,8 @@ interface GroupDef {
 }
 
 // Grouped by job. Visibility comes from role + backend entitlements (see resolveNavAvailability);
-// the API remains the real authorisation boundary.
+// the API remains the real authorisation boundary. Entries are not duplicated: Clients, Team and
+// Branding are reached from Settings, and Plan/Payments/Pricing from Billing & plans.
 const NAV_GROUPS: ReadonlyArray<GroupDef> = [
   {
     label: 'Get started',
@@ -56,53 +57,56 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     items: [
       { href: '/dashboard/domains', label: 'Domains', icon: Globe, access: 'any' },
       { href: '/dashboard/scans', label: 'Scans & reports', icon: History, access: 'any' },
-      // Also the page where Protect is purchased, so it stays reachable (marked Upgrade) on Free.
+      // Fixes are per scan; this lists each domain's latest scan with Fix Wizard links.
+      { href: '/dashboard/fix-recommendations', label: 'Fix recommendations', icon: Wrench, access: 'any' },
+      // Manual report upload is free, so this is never shown as locked; the page explains Protect.
+      { href: '/dashboard/dmarc', label: 'DMARC', icon: MailCheck, access: 'any' },
+      // Alerts come from monitoring: shown once the plan includes them or alerts already exist.
+      {
+        href: '/dashboard/notifications',
+        label: 'Security alerts',
+        icon: Bell,
+        access: 'any',
+        needsAlertActivity: true,
+      },
+      // One entry for the same page: management for Protect, the upgrade path for Free owners.
       {
         href: '/dashboard/protected-domains',
-        label: 'Monitoring',
+        label: 'Protected domains',
         icon: ShieldCheck,
         access: 'admin',
-        feature: 'scheduledMonitoring',
+        plan: 'protect',
       },
-      // Manual report upload stays free; the page explains that continuous processing needs Protect.
       {
-        href: '/dashboard/dmarc',
-        label: 'DMARC',
-        icon: MailCheck,
-        access: 'any',
-        feature: 'continuousDmarc',
+        href: '/dashboard/protected-domains',
+        label: 'Protect',
+        icon: ShieldCheck,
+        access: 'admin',
+        plan: 'upgrade',
       },
-      { href: '/dashboard/notifications', label: 'Alerts', icon: Bell, access: 'any' },
-      { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any' },
     ],
   },
   {
-    label: 'Services',
+    label: 'Services and billing',
     items: [
       // Independent of Protect. The API allows OWNER/ADMIN to read orders.
       { href: '/dashboard/orders', label: 'Done for You', icon: ClipboardList, access: 'admin' },
+      // One entry; Plan, Protected domains, Payments and Pricing are tabs inside (BillingTabs).
+      { href: '/dashboard/billing', label: 'Billing & plans', icon: CreditCard, access: 'admin' },
     ],
   },
   {
-    label: 'Billing',
+    // Extras that only make sense once a domain exists. Still one click away, not front and centre.
+    label: 'Tools',
     items: [
-      // One entry; Plan, Payments and Pricing are tabs inside (BillingTabs).
-      { href: '/dashboard/billing', label: 'Billing', icon: CreditCard, access: 'admin' },
-    ],
-  },
-  {
-    label: 'Integrations',
-    items: [
-      // Connecting Cloudflare needs OWNER/ADMIN and at least one domain to apply DNS changes to.
+      { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any', needsDomains: true },
       { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud, access: 'admin', needsDomains: true },
     ],
   },
   {
-    label: 'Workspace',
-    items: [
-      { href: '/dashboard/clients', label: 'Clients', icon: Users, access: 'any' },
-      { href: '/dashboard/settings', label: 'Settings', icon: Settings, access: 'any' },
-    ],
+    // Account, client workspaces, team and branding live inside Settings.
+    label: 'Account',
+    items: [{ href: '/dashboard/settings', label: 'Settings', icon: Settings, access: 'any' }],
   },
 ];
 
@@ -134,7 +138,7 @@ function useDashboardNavGroups(): NavGroup[] {
   }).data?.total;
 
   return useMemo(() => {
-    const ctx: NavContext = { role, entitlements, domainCount };
+    const ctx: NavContext = { role, entitlements, domainCount, unreadAlerts: unread };
     const billingStatus = billingNavStatus(ctx);
     return NAV_GROUPS.map((group) => ({
       label: group.label,
@@ -150,6 +154,12 @@ function useDashboardNavGroups(): NavGroup[] {
             >
               <span aria-hidden="true">{alertBadge}</span>
             </output>
+          );
+        } else if (item.href === '/dashboard/protected-domains' && item.label === 'Protect') {
+          badge = (
+            <span className="rounded-full bg-primary-container px-2 text-caption font-semibold text-on-primary-container">
+              Upgrade
+            </span>
           );
         } else if (item.href === '/dashboard/billing' && billingStatus) {
           badge = (

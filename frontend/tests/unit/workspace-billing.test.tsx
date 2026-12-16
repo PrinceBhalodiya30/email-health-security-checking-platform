@@ -17,12 +17,14 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/features/workspaces/use-active-workspace", () => ({
   useWorkspaces: () => mockUseWorkspaces(),
+  useActiveWorkspace: () => ({ canManageWorkspace: true }),
 }));
 jest.mock("@/features/billing/use-billing", () => ({
   useEntitlements: () => mockEntitlements(),
   useBillingSummary: () => mockSummary(),
   useChangeQuantity: () => ({ isPending: false, mutate: jest.fn() }),
   useCancelProtect: () => ({ isPending: false, mutate: jest.fn() }),
+  useSelectedDomains: () => ({ data: undefined }),
   useStartCheckout: () => ({ isPending: false, mutate: jest.fn() }),
   usePortalSession: () => ({ isPending: false, mutate: jest.fn() }),
   useReactivateProtect: () => ({ isPending: false, mutate: jest.fn() }),
@@ -102,22 +104,24 @@ function setup(
 }
 
 describe("WorkspaceBilling permissions", () => {
-  it("OWNER on Free sees Start Protect, enabled when payments are available", () => {
+  it("OWNER on Free is sent to the domain picker, with no quantity box or direct checkout", () => {
     setup("OWNER", ent());
     render(<WorkspaceBilling />);
-    expect(screen.getByRole("button", { name: "Start Protect" })).toBeEnabled();
+    expect(
+      screen.getByRole("link", { name: "Choose domains to protect" }),
+    ).toHaveAttribute("href", "/dashboard/protected-domains");
+    expect(screen.queryByRole("button", { name: "Start Protect" })).toBeNull();
+    expect(screen.queryByLabelText("Protected domains")).toBeNull();
     expect(screen.getByText("Free Check")).toBeInTheDocument();
   });
 
-  it("OWNER cannot start Protect while payments are unavailable and sees no fake success path", () => {
+  it("shows the payments-unavailable notice to the OWNER and no fake success path", () => {
     setup("OWNER", ent(), { paymentsAvailable: false });
     render(<WorkspaceBilling />);
     expect(
-      screen.getByRole("button", { name: "Start Protect" }),
-    ).toBeDisabled();
-    expect(
       screen.getByText(/Payments are not available yet/),
     ).toBeInTheDocument();
+    expect(screen.queryByText("Protect is active")).toBeNull();
   });
 
   it("shows the monthly amount, payment status and subscription management to the OWNER", () => {
@@ -304,6 +308,31 @@ describe("CheckoutReturnNotice", () => {
     expect(screen.getByText(/Nothing was charged/)).toBeInTheDocument();
     rerender(<CheckoutReturnNotice state="success" e={ent()} pollExpired />);
     expect(screen.getByText(/not received confirmation/i)).toBeInTheDocument();
+  });
+  it("shows quantity, monthly price and next actions once Protect is confirmed", () => {
+    render(
+      <CheckoutReturnNotice
+        state="success"
+        e={ent({ tier: "PROTECT", subscription: activeSub })}
+        pollExpired={false}
+        unitMinor={900}
+      />,
+    );
+    expect(screen.getByText("What you now have")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Choose protected domains" }),
+    ).toHaveAttribute("href", "/dashboard/protected-domains");
+  });
+  it("explains a failed payment without claiming protection", () => {
+    render(
+      <CheckoutReturnNotice
+        state="success"
+        e={ent({ subscription: { ...activeSub, status: "INCOMPLETE_EXPIRED" } })}
+        pollExpired={false}
+      />,
+    );
+    expect(screen.getByText("Your payment did not go through")).toBeInTheDocument();
+    expect(screen.queryByText("Protect is active")).toBeNull();
   });
   it("renders nothing without a return state", () => {
     const { container } = render(

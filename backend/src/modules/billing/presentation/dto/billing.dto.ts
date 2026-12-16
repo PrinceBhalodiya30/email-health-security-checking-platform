@@ -1,6 +1,17 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class ProtectedQuantityDto {
   @ApiProperty({
@@ -13,6 +24,23 @@ export class ProtectedQuantityDto {
   @Min(1)
   @Max(25)
   quantity!: number;
+}
+
+export class StartProtectCheckoutDto extends ProtectedQuantityDto {
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description:
+      'Domains the owner chose to protect. Optional; when sent, its length must equal quantity. ' +
+      'Remembered with the subscription so they can be switched on after payment is confirmed.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(25)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  domainIds?: string[];
 }
 
 export class PaymentHistoryQueryDto {

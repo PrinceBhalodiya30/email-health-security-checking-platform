@@ -21,6 +21,7 @@ import { SubscriptionsService } from '../application/subscriptions.service';
 import {
   PaymentHistoryQueryDto,
   ProtectedQuantityDto,
+  StartProtectCheckoutDto,
 } from './dto/billing.dto';
 
 @ApiTags('billing')
@@ -59,13 +60,26 @@ export class BillingController {
   checkout(
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
-    @Body() dto: ProtectedQuantityDto,
+    @Body() dto: StartProtectCheckoutDto,
   ) {
     return this.subscriptions.startCheckout(
       ctx.userId,
       workspaceId,
       dto.quantity,
+      dto.domainIds,
     );
+  }
+
+  @Get('selected-domains')
+  @ApiOperation({
+    summary:
+      'Domains the owner chose before paying (OWNER or ADMIN). A hint only; never grants protection.',
+  })
+  selectedDomains(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.getSelectedDomains(ctx.userId, workspaceId);
   }
 
   @Put('quantity')

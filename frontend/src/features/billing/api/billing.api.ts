@@ -63,11 +63,20 @@ export const fetchEntitlements = (workspaceId: string) =>
 export const fetchBillingSummary = (workspaceId: string) =>
   apiRequest<BillingSummary>(base(workspaceId));
 
-export const startProtectCheckout = (workspaceId: string, quantity: number) =>
+/** `domainIds` (optional) is remembered server-side so the choice survives a device switch. */
+export const startProtectCheckout = (
+  workspaceId: string,
+  quantity: number,
+  domainIds?: string[],
+) =>
   apiRequest<{ checkoutUrl: string }>(`${base(workspaceId)}/checkout`, {
     method: "POST",
-    body: { quantity },
+    body: domainIds && domainIds.length > 0 ? { quantity, domainIds } : { quantity },
   });
+
+/** Domains chosen before paying; a hint only (OWNER/ADMIN). */
+export const fetchSelectedDomains = (workspaceId: string) =>
+  apiRequest<{ domainIds: string[] }>(`${base(workspaceId)}/selected-domains`);
 
 export const changeProtectedQuantity = (
   workspaceId: string,
