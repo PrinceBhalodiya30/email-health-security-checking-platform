@@ -417,6 +417,7 @@ export class FixPlanService {
           ttl: generated?.ttl ?? null,
           copyValue:
             generated?.copyValue ?? generated?.recordText ?? s.record_text,
+          instructions: generated?.instructions ?? [],
           providerInstructions: generated?.providerInstructions ?? [],
           userConfirmed: s.unlocked,
           technicallyVerified:

@@ -30,6 +30,21 @@ const OAUTH_NOTICE = {
   error: ['error', 'We could not complete the Cloudflare sign-in. Please try again.'],
 } as const;
 
+const OAUTH_ERROR_REASON: Record<string, string> = {
+  invalid_scope:
+    'Cloudflare rejected the requested OAuth scopes (zone.read / dns.read / dns.write are not enabled on this Cloudflare OAuth app). Use an API Token instead, or enable those scopes in Cloudflare.',
+  session_expired:
+    'Your session expired while signing in with Cloudflare. Please sign in and try connecting again.',
+  no_zones:
+    'Cloudflare sign-in succeeded, but no DNS zones were returned for that account.',
+  oauth_rejected:
+    'Cloudflare rejected the OAuth authorization code. Please try connecting again.',
+  oauth_unavailable:
+    'Could not reach Cloudflare to complete sign-in. Please try again shortly.',
+  invalid_state:
+    'The Cloudflare sign-in session expired or did not match your account. Please try again.',
+};
+
 export default function CloudflarePage() {
   return (
     <Suspense fallback={<SkeletonRows rows={1} label="Loading" />}>
@@ -44,9 +59,15 @@ function CloudflarePageContent() {
   const params = useSearchParams();
   const [selected, setSelected] = useState(params.get('domainId') ?? '');
   const oauth = params.get('oauth');
+  const reason = params.get('reason');
   const notice =
     oauth && oauth in OAUTH_NOTICE
-      ? OAUTH_NOTICE[oauth as keyof typeof OAUTH_NOTICE]
+      ? ([
+          OAUTH_NOTICE[oauth as keyof typeof OAUTH_NOTICE][0],
+          oauth === 'error' && reason && reason in OAUTH_ERROR_REASON
+            ? OAUTH_ERROR_REASON[reason]
+            : OAUTH_NOTICE[oauth as keyof typeof OAUTH_NOTICE][1],
+        ] as const)
       : null;
 
   const domains = useQuery({

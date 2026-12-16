@@ -10,10 +10,12 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Transform } from 'class-transformer';
 import type { Response } from 'express';
 import {
   ApiOperation,
@@ -31,8 +33,11 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import { AuthService } from '../../auth/application/auth.service';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
+  ACCESS_COOKIE_NAME,
+  AuthenticatedRequest,
   AuthGuard,
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
@@ -46,6 +51,11 @@ import { FixParamsDto, toFixRequest } from './fix-params.dto';
 
 export class ConnectCloudflareDto {
   @ApiProperty({ description: 'Cloudflare API token with Zone:DNS:Edit' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string'
+      ? value.trim().replace(/^Bearer\s+/i, '')
+      : value,
+  )
   @IsString()
   @Length(20, 200)
   @Matches(/^[A-Za-z0-9_-]+$/)
@@ -98,6 +108,21 @@ export class OAuthCallbackQuery {
   @IsString()
   @MaxLength(500)
   error_uri?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  scope?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  iss?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  session_state?: string;
 }
 
 export class SelectZoneDto {
@@ -191,29 +216,63 @@ export class CloudflareConnectionController {
  */
 @ApiTags('cloudflare')
 @Controller('cloudflare/oauth')
-@UseGuards(AuthGuard)
 export class CloudflareOAuthCallbackController {
   constructor(
     private readonly cf: CloudflareService,
+    private readonly authService: AuthService,
     private readonly config: ConfigService,
   ) {}
 
   @Get('callback')
   @ApiOperation({ summary: 'Sign in with Cloudflare redirect target' })
   async callback(
-    @CurrentUser() ctx: AuthenticatedContext,
+    @Req() req: AuthenticatedRequest,
     @Query() q: OAuthCallbackQuery,
     @Res() res: Response,
   ) {
-    const result = await this.cf.oauthCallback(ctx.userId, q);
-    const base = this.config
-      .get<string>('APP_PUBLIC_URL', 'http://localhost:3001')
-      .replace(/\/+$/, '');
+    let base = this.config.get<string>(
+      'APP_PUBLIC_URL',
+      'http://localhost:3001',
+    );
+    while (base.endsWith('/')) {
+      base = base.slice(0, -1);
+    }
     const url = new URL(`${base}/dashboard/cloudflare`);
+
+    const rawToken = this.extractCallbackToken(req);
+
+    const session = rawToken
+      ? await this.authService.authenticateAccessToken(rawToken)
+      : null;
+
+    if (!session) {
+      url.searchParams.set('oauth', 'error');
+      url.searchParams.set('reason', 'session_expired');
+      res.redirect(302, url.toString());
+      return;
+    }
+
+    const result = await this.cf.oauthCallback(session.user.id, q);
     url.searchParams.set('oauth', result.status);
-    if (result.workspaceId)
+    if (result.workspaceId) {
       url.searchParams.set('workspaceId', result.workspaceId);
+    }
+    if (result.reason) {
+      url.searchParams.set('reason', result.reason);
+    }
     res.redirect(302, url.toString());
+  }
+
+  private extractCallbackToken(req: AuthenticatedRequest): string | null {
+    const cookieToken = req.cookies?.[ACCESS_COOKIE_NAME];
+    if (typeof cookieToken === 'string' && cookieToken.length > 0) {
+      return cookieToken;
+    }
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      return authHeader.slice('Bearer '.length).trim();
+    }
+    return null;
   }
 }
 

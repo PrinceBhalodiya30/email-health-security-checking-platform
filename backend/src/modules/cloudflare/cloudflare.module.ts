@@ -67,7 +67,7 @@ import {
           ),
           scopes: config.get<string>(
             'CLOUDFLARE_OAUTH_SCOPES',
-            'zone:read dns_records:read dns_records:edit offline_access',
+            'zone.read dns.read dns.write offline_access',
           ),
         });
       },

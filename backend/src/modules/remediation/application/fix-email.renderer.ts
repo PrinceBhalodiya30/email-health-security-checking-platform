@@ -10,6 +10,7 @@ export interface FixEmailStep {
   ttl: string | null;
   copyValue: string | null;
   recordText: string | null;
+  instructions?: string[];
 }
 
 export interface FixEmailInput {
@@ -50,6 +51,81 @@ const TIMING_LABEL: Record<string, string> = {
   LATER: 'Later',
 };
 
+function appendDnsRecordTable(
+  step: FixEmailInput['steps'][number],
+  newValue: string,
+  text: string[],
+  html: string[],
+): void {
+  const rows: Array<[string, string]> = [
+    ['Type', step.recordType ?? ''],
+    ['Host / Name', step.host ?? ''],
+    ['Current value', step.currentValue ?? '(none - no existing record)'],
+    ['New value', newValue],
+    ['TTL', step.ttl ?? '3600'],
+  ];
+  for (const [label, value] of rows) text.push(`   ${label}: ${value}`);
+  html.push(
+    `<table style="border-collapse:collapse;font-size:13px">${rows
+      .map(
+        ([label, value]) =>
+          `<tr><td style="padding:2px 12px 2px 0;color:#555">${escapeHtml(label)}</td><td style="font-family:monospace;word-break:break-all">${escapeHtml(value)}</td></tr>`,
+      )
+      .join('')}</table>`,
+  );
+}
+
+function appendFallbackRecordMeta(
+  step: FixEmailInput['steps'][number],
+  newValue: string | null,
+  text: string[],
+  html: string[],
+): void {
+  const meta: string[] = [];
+  if (step.recordType) {
+    text.push(`   Type: ${step.recordType}`);
+    meta.push(`Type: ${escapeHtml(step.recordType)}`);
+  }
+  if (step.host) {
+    text.push(`   Host / Name: ${step.host}`);
+    meta.push(`Host / Name: ${escapeHtml(step.host)}`);
+  }
+  if (meta.length > 0) {
+    html.push(`<p style="margin:4px 0;color:#444">${meta.join(' · ')}</p>`);
+  }
+  if (newValue) {
+    text.push(`   Value: ${newValue}`);
+    html.push(
+      `<p style="font-family:monospace;word-break:break-all">${escapeHtml(newValue)}</p>`,
+    );
+  }
+}
+
+function appendGuidanceList(
+  step: FixEmailInput['steps'][number],
+  hasDnsRecord: boolean,
+  text: string[],
+  html: string[],
+): void {
+  const guidance = (step.instructions ?? []).filter(
+    (line) =>
+      line.trim().length > 0 &&
+      !line.includes('never modifies your DNS records automatically'),
+  );
+  if (guidance.length === 0) return;
+  const needsExtraNote = guidance.some((g) => g.includes('mta-sts.txt'));
+  if (hasDnsRecord && !needsExtraNote) return;
+
+  for (const line of guidance) {
+    text.push(`   Action: ${line}`);
+  }
+  html.push(
+    `<ul style="margin:4px 0;padding-left:18px;color:#333">${guidance
+      .map((line) => `<li>${escapeHtml(line)}</li>`)
+      .join('')}</ul>`,
+  );
+}
+
 /**
  * Builds the "send these fixes to my developer" email. It contains the exact DNS
  * values (type, host, current value, new value, TTL) for each fix and never
@@ -73,29 +149,12 @@ function appendFixStep(
   html.push(
     `<h3 style="font-size:14px;margin-bottom:4px">${step.stepOrder}. ${escapeHtml(step.title)}${timingHtml}</h3>`,
   );
-  if (hasDnsRecord) {
-    const rows: Array<[string, string]> = [
-      ['Type', step.recordType ?? ''],
-      ['Host / Name', step.host ?? ''],
-      ['Current value', step.currentValue ?? '(none - no existing record)'],
-      ['New value', newValue ?? ''],
-      ['TTL', step.ttl ?? '3600'],
-    ];
-    for (const [label, value] of rows) text.push(`   ${label}: ${value}`);
-    html.push(
-      `<table style="border-collapse:collapse;font-size:13px">${rows
-        .map(
-          ([label, value]) =>
-            `<tr><td style="padding:2px 12px 2px 0;color:#555">${escapeHtml(label)}</td><td style="font-family:monospace;word-break:break-all">${escapeHtml(value)}</td></tr>`,
-        )
-        .join('')}</table>`,
-    );
-  } else if (newValue) {
-    text.push(`   Value: ${newValue}`);
-    html.push(
-      `<p style="font-family:monospace;word-break:break-all">${escapeHtml(newValue)}</p>`,
-    );
+  if (hasDnsRecord && newValue) {
+    appendDnsRecordTable(step, newValue, text, html);
+  } else {
+    appendFallbackRecordMeta(step, newValue, text, html);
   }
+  appendGuidanceList(step, hasDnsRecord, text, html);
   if (step.location) {
     text.push(`   Where: ${step.location}`);
     html.push(

@@ -178,8 +178,8 @@ function ConnectForm({
       {useToken && (
         <div className="space-y-2">
           <p className="text-body-sm text-on-surface-muted">
-            Create an API token in Cloudflare with only these permissions,
-            limited to the one zone you want to fix:{' '}
+            Create a User or Account API token in Cloudflare with only these
+            permissions, limited to the one zone you want to fix:{' '}
             <strong>Zone → DNS → Edit</strong> and{' '}
             <strong>Zone → Zone → Read</strong>. We encrypt it and never show it
             again. Connecting does not change any DNS record.

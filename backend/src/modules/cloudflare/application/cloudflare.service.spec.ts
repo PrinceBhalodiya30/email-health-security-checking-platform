@@ -469,7 +469,7 @@ describe('Cloudflare integration (4.12)', () => {
       ).rejects.toThrow(/could not be decrypted/);
     });
     it('rejects tokens Cloudflare says are invalid', async () => {
-      const t = build([]);
+      const t = build([], { listZonesStatus: 401 });
       await expect(
         t.service.connect('owner', 'ws-a', 'wrong_token_wrong_token_x'),
       ).rejects.toThrow(BadRequestException);
@@ -547,6 +547,13 @@ describe('Cloudflare integration (4.12)', () => {
         HttpException,
       );
       expect(t.api.verifyToken).not.toHaveBeenCalled();
+    });
+    it('accepts an account-scoped API token when /user/tokens/verify returns false but listZones succeeds', async () => {
+      const t = build([]);
+      (t.api.verifyToken as jest.Mock).mockResolvedValueOnce(false);
+      const res = await t.service.connect('owner', 'ws-a', 'acct-token-1234567890');
+      expect(res.connected).toBe(true);
+      expect(res.accessibleZones).toBe(1);
     });
   });
 
@@ -1732,6 +1739,7 @@ describe('Cloudflare upgrade: new actions, rollback, OAuth, background verificat
       ).toEqual({
         status: 'error',
         workspaceId: null,
+        reason: 'invalid_state',
       });
       // the state was consumed by the attempt above: a replay by the owner fails too
       expect(
@@ -1754,6 +1762,17 @@ describe('Cloudflare upgrade: new actions, rollback, OAuth, background verificat
           })
         ).status,
       ).toBe('denied');
+      const scopeErr = await t.service.oauthStart('owner', 'ws-a');
+      expect(
+        await t.service.oauthCallback('owner', {
+          error: 'invalid_scope',
+          state: stateOf(scopeErr.url),
+        }),
+      ).toEqual({
+        status: 'error',
+        workspaceId: 'ws-a',
+        reason: 'invalid_scope',
+      });
       expect(t.getConn()).toBeNull();
     });
 

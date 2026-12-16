@@ -117,6 +117,80 @@ export class FixWizardGeneratorService {
     };
   }
 
+  private resolveTiming(check: BasicRecommendationCheckInput): FixTiming {
+    if (check.status === 'FAIL') return 'NOW';
+    if (check.checkType === 'SPF' || check.checkType === 'DMARC') {
+      return 'THIS_WEEK';
+    }
+    return 'LATER';
+  }
+
+  private defaultCheckMetadata(
+    checkType: string,
+    domain: string,
+  ): Partial<
+    Pick<
+      FixPlanStepDomain,
+      | 'location'
+      | 'recordType'
+      | 'host'
+      | 'recommendedValue'
+      | 'ttl'
+      | 'copyValue'
+      | 'recordText'
+    >
+  > {
+    switch (checkType) {
+      case 'MTA_STS':
+        return {
+          location: `DNS (TXT at _mta-sts.${domain})`,
+          recordType: 'TXT',
+          host: `_mta-sts.${domain}`,
+          recommendedValue: 'v=STSv1; id=20260101000000',
+          ttl: '3600',
+          copyValue: 'v=STSv1; id=20260101000000',
+          recordText: 'v=STSv1; id=20260101000000',
+        };
+      case 'TLS_RPT': {
+        const value = `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`;
+        return {
+          location: `DNS (TXT at _smtp._tls.${domain})`,
+          recordType: 'TXT',
+          host: `_smtp._tls.${domain}`,
+          recommendedValue: value,
+          ttl: '3600',
+          copyValue: value,
+          recordText: value,
+        };
+      }
+      case 'CAA':
+        return {
+          location: `DNS (CAA at ${domain})`,
+          recordType: 'CAA',
+          host: domain,
+          recommendedValue: '0 issue "letsencrypt.org"',
+          ttl: '3600',
+          copyValue: '0 issue "letsencrypt.org"',
+          recordText: '0 issue "letsencrypt.org"',
+        };
+      case 'MX':
+        return {
+          location: `DNS (MX at ${domain})`,
+          recordType: 'MX',
+          host: domain,
+          ttl: '3600',
+        };
+      case 'DNSSEC':
+        return {
+          location: `DNS & Registrar (DS at ${domain})`,
+          recordType: 'DS',
+          host: domain,
+        };
+      default:
+        return {};
+    }
+  }
+
   private buildStep(
     stepOrder: number,
     domain: string,
@@ -124,12 +198,7 @@ export class FixWizardGeneratorService {
     findingId: string | null,
     knownSenders: string[],
   ): FixPlanStepDomain {
-    const timing: FixTiming =
-      check.status === 'FAIL'
-        ? 'NOW'
-        : check.checkType === 'SPF' || check.checkType === 'DMARC'
-          ? 'THIS_WEEK'
-          : 'LATER';
+    const timing = this.resolveTiming(check);
 
     if (check.checkType === 'SPF') {
       return this.buildSpfStep(
@@ -150,12 +219,15 @@ export class FixWizardGeneratorService {
       return this.buildDkimStep(stepOrder, domain, check, findingId, timing);
     }
 
+    const label = check.checkType.replaceAll('_', '-');
+    const defaults = this.defaultCheckMetadata(check.checkType, domain);
+
     return {
       stepOrder,
       checkType: check.checkType,
       findingId,
-      title: `Remediate ${check.checkType} configuration`,
-      location: `DNS (${domain})`,
+      title: `Remediate ${label} configuration`,
+      location: defaults.location ?? `DNS (${domain})`,
       timing,
       status: 'PENDING',
       prerequisites: [
@@ -165,17 +237,28 @@ export class FixWizardGeneratorService {
         check.status === 'FAIL'
           ? 'High impact on mail security or deliverability if left unresolved.'
           : 'Moderate improvement opportunity; review existing records before editing.',
-      expectedImpact: `Brings ${check.checkType} into alignment with email security best practices.`,
+      expectedImpact: `Brings ${label} into alignment with email security best practices.`,
       instructions: [
         check.summary ??
-          `Review the current ${check.checkType} record for ${domain} and update it manually in your DNS host.`,
+          `Review the current ${label} record for ${domain} and update it manually in your DNS host.`,
+        ...(check.checkType === 'MTA_STS'
+          ? [
+              `Also host an HTTPS policy file at https://mta-sts.${domain}/.well-known/mta-sts.txt.`,
+            ]
+          : []),
         'This platform never modifies your DNS records automatically.',
       ],
       verificationSteps: [
         'Wait for DNS TTL propagation.',
         'Trigger a verification re-scan to confirm the updated record is observed.',
       ],
-      recordText: null,
+      recordText: defaults.recordText ?? null,
+      recordType: defaults.recordType ?? null,
+      host: defaults.host ?? null,
+      currentValue: null,
+      recommendedValue: defaults.recommendedValue ?? null,
+      ttl: defaults.ttl ?? null,
+      copyValue: defaults.copyValue ?? null,
       userConfirmedAt: null,
       verifiedResolvedAt: null,
       verificationScanId: null,
@@ -259,15 +342,22 @@ export class FixWizardGeneratorService {
         : null;
     // null = the record already enforces; never downgrade or invent a value.
     const replacementRecord = proposeDmarcFix(check.observedValue, tags);
+    let dmarcTitle = 'Publish a monitoring DMARC record (p=none)';
+    let dmarcInstruction = `Publish a TXT record at _dmarc.${domain} starting with p=none and an aggregate reporting address (rua=).`;
+    if (isPartialEnforcement) {
+      dmarcTitle = 'Raise your DMARC pct to 100';
+      dmarcInstruction =
+        'Your policy only applies to part of your mail (pct below 100). If your aggregate reports are clean, raise pct to 100 (or remove the pct tag, which defaults to 100).';
+    } else if (isMonitoring) {
+      dmarcTitle = 'Review aggregate reports before enforcing DMARC';
+      dmarcInstruction =
+        'Review DMARC aggregate reports (rua) to confirm all legitimate senders pass SPF or DKIM alignment before changing p=none to p=quarantine or p=reject.';
+    }
     return {
       stepOrder,
       checkType: 'DMARC',
       findingId,
-      title: isPartialEnforcement
-        ? 'Raise your DMARC pct to 100'
-        : isMonitoring
-          ? 'Review aggregate reports before enforcing DMARC'
-          : 'Publish a monitoring DMARC record (p=none)',
+      title: dmarcTitle,
       location: `TXT _dmarc.${domain}`,
       timing,
       status: 'PENDING',
@@ -279,11 +369,7 @@ export class FixWizardGeneratorService {
       expectedImpact:
         'Enables visibility into domain-spoofing attempts and prepares safe progression from p=none -> p=quarantine -> p=reject.',
       instructions: [
-        isPartialEnforcement
-          ? 'Your policy only applies to part of your mail (pct below 100). If your aggregate reports are clean, raise pct to 100 (or remove the pct tag, which defaults to 100).'
-          : isMonitoring
-            ? 'Review DMARC aggregate reports (rua) to confirm all legitimate senders pass SPF or DKIM alignment before changing p=none to p=quarantine or p=reject.'
-            : `Publish a TXT record at _dmarc.${domain} starting with p=none and an aggregate reporting address (rua=).`,
+        dmarcInstruction,
         'Wait 2–4 weeks of aggregate reporting before moving to p=quarantine, then p=reject.',
       ],
       verificationSteps: [

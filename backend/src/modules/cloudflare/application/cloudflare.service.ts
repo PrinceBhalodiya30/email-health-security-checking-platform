@@ -121,6 +121,7 @@ interface OAuthStatePayload {
 export interface OAuthCallbackResult {
   status: 'connected' | 'denied' | 'error';
   workspaceId: string | null;
+  reason?: string;
 }
 
 type ConnectionRow = cloudflare_connections;
@@ -354,18 +355,21 @@ export class CloudflareService {
     const key = this.key();
     const name = cleanLabel(label, DEFAULT_LABEL);
     const zones = await this.wrap(async () => {
-      if (!(await this.api.verifyToken(token))) {
-        throw new BadRequestException(
-          'Cloudflare rejected this API token. Check it is active and copied in full.',
-        );
-      }
+      const verified = await this.api.verifyToken(token);
       try {
         return await this.api.listZones(token);
       } catch (e) {
-        if (
-          e instanceof CloudflareApiError &&
-          (e.status === 401 || e.status === 403)
-        ) {
+        if (e instanceof CloudflareApiError && e.status === 401) {
+          throw new BadRequestException(
+            'Cloudflare rejected this API token. Check it is active and copied in full.',
+          );
+        }
+        if (e instanceof CloudflareApiError && e.status === 403) {
+          if (!verified) {
+            throw new BadRequestException(
+              'Cloudflare rejected this API token. Check it is active and copied in full.',
+            );
+          }
           throw new UnprocessableEntityException(
             'The token is valid but cannot list zones. Add Zone → Zone → Read for the zone you want to fix.',
           );
@@ -691,20 +695,41 @@ export class CloudflareService {
   ): Promise<OAuthCallbackResult> {
     let workspaceId: string | null = null;
     try {
-      if (!q.state || !this.redis) return { status: 'error', workspaceId };
+      if (!q.state || !this.redis) {
+        return { status: 'error', workspaceId, reason: 'invalid_state' };
+      }
       const raw = await this.redis.getClient().getdel(oauthStateKey(q.state));
-      if (!raw) return { status: 'error', workspaceId };
+      if (!raw) {
+        return { status: 'error', workspaceId, reason: 'invalid_state' };
+      }
       const st = JSON.parse(raw) as OAuthStatePayload;
-      if (st.userId !== userId) return { status: 'error', workspaceId };
+      if (st.userId !== userId) {
+        return { status: 'error', workspaceId, reason: 'invalid_state' };
+      }
       workspaceId = st.workspaceId;
-      if (q.error) return { status: 'denied', workspaceId };
-      if (!q.code) return { status: 'error', workspaceId };
+      if (q.error) {
+        if (q.error === 'access_denied') {
+          return { status: 'denied', workspaceId };
+        }
+        const safeReason = q.error.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+        this.logger.warn(`Cloudflare OAuth error returned: ${safeReason || 'unknown'}`);
+        return {
+          status: 'error',
+          workspaceId,
+          reason: safeReason || 'oauth_error',
+        };
+      }
+      if (!q.code) {
+        return { status: 'error', workspaceId, reason: 'missing_code' };
+      }
       await this.adminOf(userId, st.workspaceId);
       const oauth = this.oauthClient();
       const key = this.key();
       const tokens = await oauth.exchangeCode(q.code, st.verifier);
       const zones = await this.api.listZones(tokens.accessToken);
-      if (zones.length === 0) return { status: 'error', workspaceId };
+      if (zones.length === 0) {
+        return { status: 'error', workspaceId, reason: 'no_zones' };
+      }
       const access = sealSecret(tokens.accessToken, key);
       const refresh = tokens.refreshToken
         ? sealSecret(tokens.refreshToken, key)
@@ -739,7 +764,13 @@ export class CloudflareService {
       this.logger.warn(
         `Cloudflare OAuth callback failed (${e instanceof Error ? e.name : 'error'})`,
       );
-      return { status: 'error', workspaceId };
+      const reason =
+        e instanceof CloudflareOAuthError
+          ? e.kind === 'REJECTED'
+            ? 'oauth_rejected'
+            : 'oauth_unavailable'
+          : 'oauth_error';
+      return { status: 'error', workspaceId, reason };
     }
   }
 

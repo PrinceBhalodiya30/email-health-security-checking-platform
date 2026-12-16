@@ -85,6 +85,7 @@ export class FixEmailService {
         ttl: s.ttl,
         copyValue: s.copyValue,
         recordText: s.recordText,
+        instructions: s.instructions,
       })),
     });
 
@@ -151,11 +152,10 @@ export class FixEmailService {
       3,
       86_400,
     );
-    const blocked = !perUser.allowed
-      ? perUser
-      : !perRecipient.allowed
-        ? perRecipient
-        : null;
+    let blocked = perUser.allowed ? null : perUser;
+    if (!blocked && !perRecipient.allowed) {
+      blocked = perRecipient;
+    }
     if (blocked) {
       throw new HttpException(
         {

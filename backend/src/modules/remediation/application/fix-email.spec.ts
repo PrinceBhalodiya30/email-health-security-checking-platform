@@ -94,6 +94,39 @@ describe('renderFixEmail', () => {
       'Nothing has been changed automatically',
     );
   });
+
+  it('renders actionable instructions for checks without a single copy-paste record value (e.g. MX/DNSSEC)', () => {
+    const out = renderFixEmail({
+      domain: 'shop.co.uk',
+      senderName: 'Sam',
+      senderEmail: 'sam@shop.co.uk',
+      note: null,
+      dnsHost: null,
+      steps: [
+        {
+          stepOrder: 1,
+          title: 'Remediate MX configuration',
+          location: 'DNS (MX at shop.co.uk)',
+          timing: 'NOW',
+          recordType: 'MX',
+          host: 'shop.co.uk',
+          currentValue: null,
+          recommendedValue: null,
+          ttl: '3600',
+          copyValue: null,
+          recordText: null,
+          instructions: [
+            'No MX records were found for shop.co.uk.',
+            'This platform never modifies your DNS records automatically.',
+          ],
+        },
+      ],
+    });
+    expect(out.textBody).toContain('Type: MX');
+    expect(out.textBody).toContain('Host / Name: shop.co.uk');
+    expect(out.textBody).toContain('Action: No MX records were found for shop.co.uk.');
+    expect(out.htmlBody).toContain('No MX records were found for shop.co.uk.');
+  });
 });
 
 describe('FixEmailService', () => {
