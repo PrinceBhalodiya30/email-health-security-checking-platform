@@ -14,6 +14,8 @@ import { AdminService } from '../application/admin.service';
 import { AdminOperationsService } from '../application/admin-operations.service';
 import { AdminOperationsController } from './admin-operations.controller';
 import { AdminController } from './admin.controller';
+import { AdminBillingController } from './admin-billing.controller';
+import { AdminBillingService } from '../application/admin-billing.service';
 
 describe('AdminController authorization boundary (401 / 403)', () => {
   let app: INestApplication;
@@ -35,10 +37,15 @@ describe('AdminController authorization boundary (401 / 403)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [AdminController, AdminOperationsController],
+      controllers: [
+        AdminController,
+        AdminOperationsController,
+        AdminBillingController,
+      ],
       providers: [
         { provide: AdminService, useValue: adminServiceMock },
         { provide: AdminOperationsService, useValue: {} },
+        { provide: AdminBillingService, useValue: {} },
         { provide: AuthService, useValue: authServiceMock },
         AuthGuard,
         CsrfGuard,
@@ -66,6 +73,10 @@ describe('AdminController authorization boundary (401 / 403)', () => {
     body?: Record<string, unknown>;
   }> = [
     { method: 'get', path: '/admin/overview' },
+    { method: 'get', path: '/admin/billing/overview' },
+    { method: 'get', path: '/admin/billing/subscriptions' },
+    { method: 'get', path: '/admin/billing/payments' },
+    { method: 'get', path: '/admin/billing/orders' },
     { method: 'get', path: '/admin/users' },
     { method: 'get', path: `/admin/users/${sampleUuid}` },
     {

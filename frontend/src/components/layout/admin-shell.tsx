@@ -5,6 +5,7 @@ import {
   BellRing,
   Cloud,
   Cpu,
+  CreditCard,
   Globe,
   Mail,
   ShieldQuestion,
@@ -41,6 +42,7 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
       { href: '/admin/users', label: 'Users & Roles', icon: Users },
       { href: '/admin/domains', label: 'Domains', icon: Globe },
       { href: '/admin/scans', label: 'Domain Scans', icon: Radar },
+      { href: '/admin/billing', label: 'Billing & Payments', icon: CreditCard },
     ],
   },
   {
@@ -73,6 +75,7 @@ const ADMIN_TITLES: Record<string, string> = {
   '/admin/scans': 'Domain Scans',
   '/admin/system': 'System & Queue Health',
   '/admin/users': 'Users & Platform Roles',
+  '/admin/billing': 'Billing & Payments',
   '/admin/domains': 'Domains',
   '/admin/notifications': 'Notification Delivery',
   '/admin/dmarc': 'DMARC Reports',

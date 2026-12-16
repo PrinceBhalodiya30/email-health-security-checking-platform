@@ -1,5 +1,6 @@
 "use client";
 
+import { BillingTabs } from "@/features/billing/components/billing-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { PricingOffers } from "@/features/marketing/components/pricing-offers";
 
@@ -7,6 +8,7 @@ import { PricingOffers } from "@/features/marketing/components/pricing-offers";
 export default function DashboardPricingPage() {
   return (
     <div className="space-y-6">
+      <BillingTabs />
       <PageHeader
         title="Plans and pricing"
         description="Compare Free Check, Done for You, and Sendora Protect for your active workspace."

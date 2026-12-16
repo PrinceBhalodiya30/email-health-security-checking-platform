@@ -30,6 +30,7 @@ import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts'
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/ui/page-header';
+import { ServiceOptionsCard } from '@/features/billing/components/service-options-card';
 import { OnboardingChecklist } from '@/features/domains/onboarding-checklist';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Alert } from '@/components/ui/alert';
@@ -408,6 +409,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           canManage={!isViewer}
         />
       )}
+
+      <ServiceOptionsCard />
 
       {/* KPI Row */}
       <DashboardKpiCards

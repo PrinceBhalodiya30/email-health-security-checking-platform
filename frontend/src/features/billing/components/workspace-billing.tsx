@@ -133,7 +133,6 @@ export function WorkspaceBilling({
           <SubscriptionManagement workspaceId={workspaceId} e={e} />
         </>
       )}
-      <QuickLinks canSeeHistory={canSeeSummary} />
     </div>
   );
 }
@@ -555,35 +554,5 @@ function OwnerActions({
         />
       )}
     </Card>
-  );
-}
-
-function QuickLinks({ canSeeHistory }: Readonly<{ canSeeHistory: boolean }>) {
-  return (
-    <nav aria-label="Related billing pages" className="flex flex-wrap gap-3">
-      <Link
-        href="/dashboard/protected-domains"
-        className={getButtonClassName("secondary", "sm")}
-      >
-        Protected domains
-      </Link>
-      {canSeeHistory && (
-        <Link
-          href="/dashboard/billing/payments"
-          className={getButtonClassName("secondary", "sm")}
-        >
-          Payment history
-        </Link>
-      )}
-      <Link
-        href="/dashboard/orders"
-        className={getButtonClassName("secondary", "sm")}
-      >
-        Done for You orders
-      </Link>
-      <Link href="/pricing" className={getButtonClassName("ghost", "sm")}>
-        Plans and pricing
-      </Link>
-    </nav>
   );
 }

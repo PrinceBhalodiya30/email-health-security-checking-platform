@@ -18,3 +18,64 @@ describe('canSeeNavItem', () => {
     expect(canSeeNavItem('admin', role)).toBe(expected);
   });
 });
+
+import {
+  billingNavStatus,
+  resolveNavAvailability,
+  type NavContext,
+} from '@/features/workspaces/nav-access';
+
+const free: NavContext['entitlements'] = { tier: 'FREE', scheduledMonitoring: false, continuousDmarc: false, subscription: null };
+const protect: NavContext['entitlements'] = {
+  tier: 'PROTECT',
+  scheduledMonitoring: true,
+  continuousDmarc: true,
+  subscription: { status: 'ACTIVE', inGracePeriod: false },
+};
+const monitoring = { access: 'admin', feature: 'scheduledMonitoring' } as const;
+const cloudflare = { access: 'admin', needsDomains: true } as const;
+
+describe('resolveNavAvailability', () => {
+  it('locks Monitoring for a Free owner but keeps it reachable for upgrade', () => {
+    expect(resolveNavAvailability(monitoring, { role: 'OWNER', entitlements: free, domainCount: 1 })).toBe('locked');
+  });
+  it('unlocks Monitoring for an entitled Protect owner', () => {
+    expect(resolveNavAvailability(monitoring, { role: 'OWNER', entitlements: protect, domainCount: 1 })).toBe('visible');
+  });
+  it('follows the backend for past-due-in-grace (flag still true) and expired (flag false)', () => {
+    const grace = { ...protect!, subscription: { status: 'PAST_DUE', inGracePeriod: true } };
+    const expired = { tier: 'FREE', scheduledMonitoring: false, continuousDmarc: false, subscription: { status: 'CANCELED', inGracePeriod: false } } as const;
+    expect(resolveNavAvailability(monitoring, { role: 'OWNER', entitlements: grace, domainCount: 1 })).toBe('visible');
+    expect(resolveNavAvailability(monitoring, { role: 'OWNER', entitlements: expired, domainCount: 1 })).toBe('locked');
+  });
+  it('locks DMARC without continuous processing but never hides it from members', () => {
+    const dmarc = { access: 'any', feature: 'continuousDmarc' } as const;
+    expect(resolveNavAvailability(dmarc, { role: 'MEMBER', entitlements: free, domainCount: 1 })).toBe('locked');
+    expect(resolveNavAvailability(dmarc, { role: 'MEMBER', entitlements: protect, domainCount: 1 })).toBe('visible');
+  });
+  it('does not mark an item locked while entitlements are unknown', () => {
+    expect(resolveNavAvailability(monitoring, { role: 'OWNER', entitlements: undefined, domainCount: 1 })).toBe('visible');
+  });
+  it.each(['MEMBER', 'VIEWER', null] as const)('hides admin-only items from %s', (role) => {
+    expect(resolveNavAvailability(monitoring, { role, entitlements: protect, domainCount: 1 })).toBe('hidden');
+  });
+  it('hides domain-dependent items for a fresh user and while the count is unknown', () => {
+    expect(resolveNavAvailability(cloudflare, { role: 'OWNER', entitlements: free, domainCount: 0 })).toBe('hidden');
+    expect(resolveNavAvailability(cloudflare, { role: 'OWNER', entitlements: free, domainCount: undefined })).toBe('hidden');
+    expect(resolveNavAvailability(cloudflare, { role: 'OWNER', entitlements: free, domainCount: 2 })).toBe('visible');
+  });
+});
+
+describe('billingNavStatus', () => {
+  const sub = (status: string, inGracePeriod = false) => ({ entitlements: { ...protect!, subscription: { status, inGracePeriod } } });
+  it('reports nothing for free or healthy subscriptions', () => {
+    expect(billingNavStatus({ entitlements: free })).toBeNull();
+    expect(billingNavStatus(sub('ACTIVE'))).toBeNull();
+    expect(billingNavStatus(sub('CANCELED'))).toBeNull();
+  });
+  it('flags past-due, unpaid and pending payments', () => {
+    expect(billingNavStatus(sub('PAST_DUE', true))).toBe('Payment due');
+    expect(billingNavStatus(sub('UNPAID'))).toBe('Payment due');
+    expect(billingNavStatus(sub('INCOMPLETE'))).toBe('Pending');
+  });
+});

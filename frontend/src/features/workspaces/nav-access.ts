@@ -27,7 +27,7 @@ export type NavAvailability = 'visible' | 'locked' | 'hidden';
 export interface NavRule {
   access: NavAccess;
   /** Entitlement flag that must be true for the entry to be unlocked. */
-  feature?: 'scheduledMonitoring';
+  feature?: 'scheduledMonitoring' | 'continuousDmarc';
   /** Hide until the workspace has at least one saved domain. */
   needsDomains?: boolean;
 }
@@ -39,6 +39,7 @@ export interface NavContext {
     | {
         tier: 'FREE' | 'PROTECT';
         scheduledMonitoring: boolean;
+        continuousDmarc: boolean;
         subscription: {
           status: string;
           inGracePeriod: boolean;

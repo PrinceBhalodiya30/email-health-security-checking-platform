@@ -9,14 +9,14 @@ import {
   Globe,
   History,
   LayoutDashboard,
+  MailCheck,
   Menu,
   Radar,
-  Receipt,
   Settings,
   ShieldCheck,
-  Tag,
   Users,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -25,43 +25,76 @@ import { Dialog } from '@/components/ui/dialog';
 import { useAuthSession } from '@/features/auth/use-auth';
 import { formatBadgeCount } from '@/features/live/polling';
 import { useUnreadAlertCount } from '@/features/notifications/use-unread-alerts';
-import { canSeeNavItem, type NavAccess } from '@/features/workspaces/nav-access';
+import {
+  billingNavStatus,
+  resolveNavAvailability,
+  type NavContext,
+  type NavRule,
+} from '@/features/workspaces/nav-access';
+import { useEntitlements } from '@/features/billing/use-billing';
+import { apiRequest } from '@/lib/api/client';
+import type { PaginatedResponse } from '@/components/ui/pagination';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { NavList, type NavEntry, type NavGroup } from './nav-list';
 
 interface GroupDef {
   label: string;
-  items: ReadonlyArray<NavEntry & { access: NavAccess }>;
+  items: ReadonlyArray<NavEntry & NavRule>;
 }
 
-// Grouped by job: what protects the domain, what connects to it, and workspace admin.
+// Grouped by job. Visibility comes from role + backend entitlements (see resolveNavAvailability);
+// the API remains the real authorisation boundary.
 const NAV_GROUPS: ReadonlyArray<GroupDef> = [
   {
-    label: 'Protect',
+    label: 'Get started',
     items: [
       { href: '/dashboard', label: 'Overview', icon: LayoutDashboard, exact: true, access: 'any' },
+    ],
+  },
+  {
+    label: 'Email security',
+    items: [
       { href: '/dashboard/domains', label: 'Domains', icon: Globe, access: 'any' },
-      { href: '/dashboard/scans', label: 'Scans', icon: History, access: 'any' },
+      { href: '/dashboard/scans', label: 'Scans & reports', icon: History, access: 'any' },
+      // Also the page where Protect is purchased, so it stays reachable (marked Upgrade) on Free.
+      {
+        href: '/dashboard/protected-domains',
+        label: 'Monitoring',
+        icon: ShieldCheck,
+        access: 'admin',
+        feature: 'scheduledMonitoring',
+      },
+      // Manual report upload stays free; the page explains that continuous processing needs Protect.
+      {
+        href: '/dashboard/dmarc',
+        label: 'DMARC',
+        icon: MailCheck,
+        access: 'any',
+        feature: 'continuousDmarc',
+      },
       { href: '/dashboard/notifications', label: 'Alerts', icon: Bell, access: 'any' },
       { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any' },
     ],
   },
   {
-    label: 'Plans & billing',
+    label: 'Services',
     items: [
-      // Plans, billing, protected domains, payment history and orders are visible to OWNER/ADMIN.
-      { href: '/dashboard/billing', label: 'Billing & Plans', icon: CreditCard, exact: true, access: 'admin' },
-      { href: '/dashboard/pricing', label: 'Plans & pricing', icon: Tag, access: 'admin' },
-      { href: '/dashboard/protected-domains', label: 'Protected domains', icon: ShieldCheck, access: 'admin' },
-      { href: '/dashboard/billing/payments', label: 'Payment history', icon: Receipt, access: 'admin' },
-      { href: '/dashboard/orders', label: 'Done for You orders', icon: ClipboardList, access: 'admin' },
+      // Independent of Protect. The API allows OWNER/ADMIN to read orders.
+      { href: '/dashboard/orders', label: 'Done for You', icon: ClipboardList, access: 'admin' },
+    ],
+  },
+  {
+    label: 'Billing',
+    items: [
+      // One entry; Plan, Payments and Pricing are tabs inside (BillingTabs).
+      { href: '/dashboard/billing', label: 'Billing', icon: CreditCard, access: 'admin' },
     ],
   },
   {
     label: 'Integrations',
     items: [
-      // Connecting Cloudflare and applying DNS changes need OWNER/ADMIN.
-      { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud, access: 'admin' },
+      // Connecting Cloudflare needs OWNER/ADMIN and at least one domain to apply DNS changes to.
+      { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud, access: 'admin', needsDomains: true },
     ],
   },
   {
@@ -89,34 +122,55 @@ function Brand() {
 
 function useDashboardNavGroups(): NavGroup[] {
   const { data: user } = useAuthSession();
-  const { role } = useActiveWorkspace();
+  const { role, activeWorkspace } = useActiveWorkspace();
   const unread = useUnreadAlertCount(user?.id).data?.unreadCount ?? 0;
   const alertBadge = formatBadgeCount(unread);
+  const entitlements = useEntitlements(activeWorkspace?.id).data;
+  // Same key and request as the overview page, so this is one shared call, not a duplicate.
+  const domainCount = useQuery({
+    queryKey: ['domains', user?.id],
+    queryFn: () => apiRequest<PaginatedResponse<{ id: string }>>('/domains?page=1&limit=100'),
+    enabled: Boolean(user?.id),
+  }).data?.total;
 
-  return useMemo(
-    () =>
-      NAV_GROUPS.map((group) => ({
-        label: group.label,
-        items: group.items
-          .filter((item) => canSeeNavItem(item.access, role))
-          .map((item) => ({
+  return useMemo(() => {
+    const ctx: NavContext = { role, entitlements, domainCount };
+    const billingStatus = billingNavStatus(ctx);
+    return NAV_GROUPS.map((group) => ({
+      label: group.label,
+      items: group.items.flatMap((item) => {
+        const availability = resolveNavAvailability(item, ctx);
+        if (availability === 'hidden') return [];
+        let badge: ReactNode;
+        if (item.href === '/dashboard/notifications' && alertBadge) {
+          badge = (
+            <output
+              aria-label={`${unread} unread alert${unread === 1 ? '' : 's'}`}
+              className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-error px-1.5 text-caption font-bold leading-5 text-on-error"
+            >
+              <span aria-hidden="true">{alertBadge}</span>
+            </output>
+          );
+        } else if (item.href === '/dashboard/billing' && billingStatus) {
+          badge = (
+            <span className="rounded-full bg-warn-container px-2 text-caption font-semibold text-on-warn-container">
+              {billingStatus}
+            </span>
+          );
+        }
+        return [
+          {
             href: item.href,
             label: item.label,
             icon: item.icon,
             exact: item.exact,
-            badge:
-              item.href === '/dashboard/notifications' && alertBadge ? (
-                <output
-                  aria-label={`${unread} unread alert${unread === 1 ? '' : 's'}`}
-                  className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-error px-1.5 text-caption font-bold leading-5 text-on-error"
-                >
-                  <span aria-hidden="true">{alertBadge}</span>
-                </output>
-              ) : undefined,
-          })),
-      })).filter((group) => group.items.length > 0),
-    [role, alertBadge, unread],
-  );
+            locked: availability === 'locked',
+            badge,
+          },
+        ];
+      }),
+    })).filter((group) => group.items.length > 0);
+  }, [role, entitlements, domainCount, alertBadge, unread]);
 }
 
 function ScannerLink() {

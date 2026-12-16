@@ -1,5 +1,6 @@
 "use client";
 
+import { BillingTabs } from "@/features/billing/components/billing-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { Card } from "@/components/ui/card";
@@ -12,6 +13,7 @@ export default function BillingPage() {
   if (isLoading || !activeWorkspace) {
     return (
       <div className="space-y-4">
+        <BillingTabs />
         <PageHeader title="Plan and billing" />
         <Card>
           <SkeletonRows rows={4} label="Loading billing" />
@@ -19,5 +21,10 @@ export default function BillingPage() {
       </div>
     );
   }
-  return <WorkspaceBilling workspaceId={activeWorkspace.id} />;
+  return (
+    <div className="space-y-6">
+      <BillingTabs />
+      <WorkspaceBilling workspaceId={activeWorkspace.id} />
+    </div>
+  );
 }
