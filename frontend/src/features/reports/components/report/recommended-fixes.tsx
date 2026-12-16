@@ -32,6 +32,7 @@ export function RecommendedFixesSection({
   recheckErrors,
   onRecheckCheck,
   readOnly = false,
+  domain,
 }: Readonly<{
   recommendations: ReportFixItem[];
   checks: PublicScanCheck[];
@@ -47,6 +48,7 @@ export function RecommendedFixesSection({
   recheckErrors: Record<string, string>;
   onRecheckCheck: (checkType: string) => void;
   readOnly?: boolean;
+  domain?: string;
 }>) {
   if (recommendations.length === 0) return null;
 
@@ -98,7 +100,7 @@ export function RecommendedFixesSection({
         {recommendations.map((rec, index) => {
           const fixKey = `${rec.affectedCheck}-${rec.title}`;
           const isOpen = expandedFixes.has(fixKey);
-          const dnsRecord = getSuggestedDnsRecord(rec.affectedCheck, checks);
+          const dnsRecord = getSuggestedDnsRecord(rec.affectedCheck, checks, domain);
           const needsProviderValue =
             ['MX', 'DKIM', 'SPF', 'TLS_RPT', 'MTA_STS', 'CAA', 'FORGOTTEN_SERVICES'].includes(
               rec.affectedCheck,

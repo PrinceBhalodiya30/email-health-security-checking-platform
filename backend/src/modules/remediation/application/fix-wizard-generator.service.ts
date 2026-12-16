@@ -8,6 +8,10 @@ import {
   buildProviderInstructions,
   DnsProviderId,
 } from './dns-provider-guides';
+import {
+  caaIdentifierForIssuer,
+  mxRecordForSenders,
+} from './derived-dns-values';
 import { proposeDmarcFix, proposeSpfFix } from './record-generators';
 import {
   assertValidFixStepTransition,
@@ -45,6 +49,16 @@ export class FixWizardGeneratorService {
       (c) => c.status === 'FAIL' || c.status === 'WARN',
     );
 
+    const spfEvidence = input.checks.find((c) => c.checkType === 'SPF')?.evidence;
+    const detectedSenders = Array.isArray(spfEvidence?.detectedSenders)
+      ? spfEvidence.detectedSenders.filter(
+          (v): v is string => typeof v === 'string',
+        )
+      : [];
+    const certIssuer = this.websiteCertificateIssuer(
+      input.checks.find((c) => c.checkType === 'TLS_CERTIFICATE')?.evidence,
+    );
+
     const steps: FixPlanStepDomain[] = [];
     let order = 1;
     for (const check of actionableChecks) {
@@ -55,6 +69,7 @@ export class FixWizardGeneratorService {
         check,
         finding?.id ?? null,
         input.knownSenders ?? [],
+        { detectedSenders, certIssuer },
       );
       if (input.providerId && step.recordType) {
         step.providerInstructions = buildProviderInstructions(
@@ -125,9 +140,22 @@ export class FixWizardGeneratorService {
     return 'LATER';
   }
 
+  private websiteCertificateIssuer(
+    evidence: Record<string, unknown> | null | undefined,
+  ): unknown {
+    const website = evidence?.website as
+      | { certificate?: { issuer?: unknown } }
+      | undefined;
+    return website?.certificate?.issuer ?? null;
+  }
+
   private defaultCheckMetadata(
     checkType: string,
     domain: string,
+    derived: { detectedSenders: string[]; certIssuer: unknown } = {
+      detectedSenders: [],
+      certIssuer: null,
+    },
   ): Partial<
     Pick<
       FixPlanStepDomain,
@@ -141,16 +169,24 @@ export class FixWizardGeneratorService {
     >
   > {
     switch (checkType) {
-      case 'MTA_STS':
+      case 'MTA_STS': {
+        // The id must change whenever the policy file changes, so derive it
+        // from the generation time (UTC, YYYYMMDDHHMMSS) rather than a constant.
+        const id = new Date()
+          .toISOString()
+          .replaceAll(/\D/g, '')
+          .slice(0, 14);
+        const value = `v=STSv1; id=${id}`;
         return {
           location: `DNS (TXT at _mta-sts.${domain})`,
           recordType: 'TXT',
           host: `_mta-sts.${domain}`,
-          recommendedValue: 'v=STSv1; id=20260101000000',
+          recommendedValue: value,
           ttl: '3600',
-          copyValue: 'v=STSv1; id=20260101000000',
-          recordText: 'v=STSv1; id=20260101000000',
+          copyValue: value,
+          recordText: value,
         };
+      }
       case 'TLS_RPT': {
         const value = `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`;
         return {
@@ -163,23 +199,34 @@ export class FixWizardGeneratorService {
           recordText: value,
         };
       }
-      case 'CAA':
+      case 'CAA': {
+        // Only suggest an issuer when the site's own certificate tells us which
+        // CA is in use; guessing one could block the owner's real issuance.
+        const identifier = caaIdentifierForIssuer(derived.certIssuer);
+        const value = identifier ? `0 issue "${identifier}"` : undefined;
         return {
           location: `DNS (CAA at ${domain})`,
           recordType: 'CAA',
           host: domain,
-          recommendedValue: '0 issue "letsencrypt.org"',
           ttl: '3600',
-          copyValue: '0 issue "letsencrypt.org"',
-          recordText: '0 issue "letsencrypt.org"',
+          ...(value
+            ? { recommendedValue: value, copyValue: value, recordText: value }
+            : {}),
         };
-      case 'MX':
+      }
+      case 'MX': {
+        const mx = mxRecordForSenders(domain, derived.detectedSenders);
+        const value = mx ? `${mx.priority} ${mx.value}` : undefined;
         return {
           location: `DNS (MX at ${domain})`,
           recordType: 'MX',
           host: domain,
           ttl: '3600',
+          ...(value
+            ? { recommendedValue: value, copyValue: value, recordText: value }
+            : {}),
         };
+      }
       case 'DNSSEC':
         return {
           location: `DNS & Registrar (DS at ${domain})`,
@@ -197,6 +244,10 @@ export class FixWizardGeneratorService {
     check: BasicRecommendationCheckInput,
     findingId: string | null,
     knownSenders: string[],
+    derived: { detectedSenders: string[]; certIssuer: unknown } = {
+      detectedSenders: [],
+      certIssuer: null,
+    },
   ): FixPlanStepDomain {
     const timing = this.resolveTiming(check);
 
@@ -220,7 +271,11 @@ export class FixWizardGeneratorService {
     }
 
     const label = check.checkType.replaceAll('_', '-');
-    const defaults = this.defaultCheckMetadata(check.checkType, domain);
+    const defaults = this.defaultCheckMetadata(
+      check.checkType,
+      domain,
+      derived,
+    );
 
     return {
       stepOrder,
@@ -244,6 +299,19 @@ export class FixWizardGeneratorService {
         ...(check.checkType === 'MTA_STS'
           ? [
               `Also host an HTTPS policy file at https://mta-sts.${domain}/.well-known/mta-sts.txt.`,
+            ]
+          : []),
+        ...(check.checkType === 'DNSSEC'
+          ? [
+              'Enable DNSSEC at your DNS host: it generates the DS record (key tag, algorithm, digest type and digest). Add exactly those values at your domain registrar. They are created by your DNS host, so they cannot be pre-filled here.',
+            ]
+          : []),
+        ...(!defaults.recommendedValue &&
+        (check.checkType === 'MX' || check.checkType === 'CAA')
+          ? [
+              check.checkType === 'MX'
+                ? 'The correct MX target depends on your mail provider (shown in its setup page), so no value is pre-filled.'
+                : 'The correct CAA value depends on which Certificate Authority issues your certificates, so no value is pre-filled. List every CA you use.',
             ]
           : []),
         'This platform never modifies your DNS records automatically.',

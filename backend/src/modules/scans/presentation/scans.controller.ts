@@ -217,6 +217,20 @@ export class ScansController {
       report.domain,
       dto.selector,
       ctx.userId,
+      {
+        rulesVersion: report.rulesVersion ?? 'v1.1.1',
+        previousScoreTotal: report.scores.total,
+        previousChecks: report.checks.map((c) => ({
+          checkType: c.checkType,
+          category: c.category,
+          status: c.status,
+          observedValue: c.observedValue,
+          expectedCondition: c.expectedCondition,
+          recommendationCode: c.recommendationCode,
+          errorReason: c.errorReason,
+          evidenceSummary: c.evidenceSummary,
+        })),
+      },
     );
   }
 

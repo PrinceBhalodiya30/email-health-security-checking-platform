@@ -191,6 +191,18 @@ export function CustomDkimSelectorBox({
               CNAME target: <code className="font-mono">{result.cnameTarget}</code>
             </p>
           )}
+          {result.validKey && result.keyType && (
+            <p className="mt-1">
+              Key: {result.keyType.toUpperCase()}
+              {result.keyBits ? ` ${result.keyBits}-bit` : ''}
+            </p>
+          )}
+          {result.newScore != null && result.previousScore != null && (
+            <p className="mt-1 font-semibold" data-testid="dkim-selector-score">
+              Score {result.previousScore} → {result.newScore}
+              {result.scoreDelta ? ` (${result.scoreDelta > 0 ? '+' : ''}${result.scoreDelta})` : ''}
+            </p>
+          )}
         </div>
       )}
     </div>

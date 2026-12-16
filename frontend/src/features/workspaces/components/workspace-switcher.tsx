@@ -1,6 +1,7 @@
 'use client';
 
 import { Eye } from 'lucide-react';
+import { useId } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useActivateWorkspace, useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { Select } from '@/components/ui/field';
@@ -10,6 +11,8 @@ import { Select } from '@/components/ui/field';
  * domains, scans, alerts and metrics are refetched for the chosen client only.
  */
 export function WorkspaceSwitcher() {
+  // The switcher is rendered in both the mobile and desktop headers, so the id must be unique per instance.
+  const selectId = useId();
   const router = useRouter();
   const pathname = usePathname();
   const { data, isViewer } = useActiveWorkspace();
@@ -30,13 +33,13 @@ export function WorkspaceSwitcher() {
   return (
     <div className="flex min-w-0 items-center gap-3">
       <label
-        htmlFor="workspace-switcher"
+        htmlFor={selectId}
         className="hidden text-caption font-semibold uppercase text-on-surface-muted sm:block"
       >
         Client
       </label>
       <Select
-        id="workspace-switcher"
+        id={selectId}
         aria-label="Switch client workspace"
         value={data.activeWorkspaceId ?? ''}
         disabled={activate.isPending}

@@ -1,3 +1,4 @@
+import { check_type } from '@prisma/client';
 import {
   BadRequestException,
   Injectable,
@@ -86,6 +87,7 @@ export class FixPlanService {
           data: generated.steps.map((s) => ({
             fix_plan_id: plan.id,
             step_order: s.stepOrder,
+            check_type: s.checkType as check_type,
             title: s.title,
             location: s.location,
             timing: s.timing,
@@ -211,16 +213,28 @@ export class FixPlanService {
         detail: finding.detail,
       })),
     });
-    const generatedStep = generated.steps.find(
-      (candidate) => candidate.stepOrder === step.step_order,
-    );
-    if (!generatedStep) {
+    // Prefer the persisted check type. Plans created before it was stored fall
+    // back to the generated step with the same step_order, then backfill it.
+    let stepCheckType: string | null = step.check_type;
+    if (!stepCheckType) {
+      stepCheckType =
+        generated.steps.find(
+          (candidate) => candidate.stepOrder === step.step_order,
+        )?.checkType ?? null;
+      if (stepCheckType) {
+        await this.prisma.fix_plan_steps.updateMany({
+          where: { id: step.id, check_type: null },
+          data: { check_type: stepCheckType as check_type },
+        });
+      }
+    }
+    if (!stepCheckType) {
       throw new BadRequestException(
         'This fix step has no check that can be verified automatically.',
       );
     }
     const check = checks.find(
-      (candidate) => candidate.checkType === generatedStep.checkType,
+      (candidate) => candidate.checkType === stepCheckType,
     );
     if (!check) {
       throw new BadRequestException(
@@ -379,6 +393,9 @@ export class FixPlanService {
           outcome: string;
           summary: string | null;
           observed_value: string | null;
+          previous_score: number | null;
+          new_score: number | null;
+          score_delta: number | null;
           checked_at: Date;
         }>;
       }>;
@@ -433,6 +450,9 @@ export class FixPlanService {
               outcome: result.outcome,
               summary: result.summary,
               observedValue: result.observed_value,
+              previousScore: result.previous_score,
+              newScore: result.new_score,
+              scoreDelta: result.score_delta,
               checkedAt: result.checked_at.toISOString(),
             })),
         };

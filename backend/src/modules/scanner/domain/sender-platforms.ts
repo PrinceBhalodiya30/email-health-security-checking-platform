@@ -59,7 +59,7 @@ export const SENDER_PLATFORMS: SenderPlatformEntry[] = [
   {
     platform: 'Mailgun',
     pattern: /mailgun\.org/i,
-    selectors: [],
+    selectors: ['mailo', 'smtp', 'k1'],
   },
   {
     platform: 'Amazon SES',
@@ -69,7 +69,7 @@ export const SENDER_PLATFORMS: SenderPlatformEntry[] = [
   {
     platform: 'Zendesk',
     pattern: /zendesk\.com/i,
-    selectors: [],
+    selectors: ['zendesk1', 'zendesk2'],
   },
   {
     platform: 'Postmark',
@@ -89,7 +89,7 @@ export const SENDER_PLATFORMS: SenderPlatformEntry[] = [
   {
     platform: 'HubSpot',
     pattern: /hubspotemail\.net|hubspot\.net/i,
-    selectors: [],
+    selectors: ['hs1', 'hs2', 'hubspot'],
   },
   {
     platform: 'Freshdesk',

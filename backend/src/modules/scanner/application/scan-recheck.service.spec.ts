@@ -360,6 +360,85 @@ describe('ScanRecheckService', () => {
   });
 });
 
+describe('ScanRecheckService custom DKIM selector scoring', () => {
+  const chk = (
+    checkType: string,
+    status: string,
+    evidenceSummary: Record<string, unknown> = {},
+  ) => ({
+    checkType,
+    category: 'SECURITY',
+    status,
+    observedValue: 'v=x',
+    expectedCondition: 'ok',
+    recommendationCode: null,
+    errorReason: null,
+    evidenceSummary,
+  });
+  const previousChecks = [
+    chk('MX', 'PASS'),
+    chk('SPF', 'PASS'),
+    chk('DMARC', 'PASS', { policy: 'reject', pct: 100 }),
+    chk('DKIM', 'NOT_ASSESSED'),
+  ];
+  const build = (status: string, validKey: boolean) => {
+    const { prisma, create } = createPrismaMock();
+    const dkimChecker = {
+      checkCustomSelector: jest.fn().mockResolvedValue({
+        selector: 'sel1',
+        fqdn: 'sel1._domainkey.example.com',
+        status,
+        validKey,
+        keyType: validKey ? 'rsa' : null,
+        keyBits: validKey ? 2048 : null,
+        record: validKey ? 'v=DKIM1; p=abc' : null,
+        cnameTarget: null,
+        detail: 'detail',
+      }),
+    } as unknown as DkimChecker;
+    return {
+      create,
+      service: new ScanRecheckService(
+        [],
+        dkimChecker,
+        new ScoringService(),
+        prisma,
+        allowAllRateLimit,
+      ),
+    };
+  };
+
+  it('lifts the DKIM-unverified cap and records the score effect for a VALID selector', async () => {
+    const { service, create } = build('VALID', true);
+    const result = await service.checkCustomDkimSelector(
+      'scan-1',
+      'example.com',
+      'sel1',
+      null,
+      { rulesVersion: 'v1.3.0', previousScoreTotal: 89, previousChecks },
+    );
+    expect(result.newScore).toBeGreaterThan(89);
+    expect(result.scoreDelta).toBe((result.newScore ?? 0) - 89);
+    const saved = create.mock.calls[0]?.[0].data;
+    expect(saved?.current_status).toBe('PASS');
+    expect(saved?.new_score).toBe(result.newScore);
+    expect(saved?.previous_score).toBe(89);
+  });
+
+  it('records no score change for a selector that is not valid', async () => {
+    const { service, create } = build('NOT_FOUND', false);
+    const result = await service.checkCustomDkimSelector(
+      'scan-1',
+      'example.com',
+      'sel1',
+      null,
+      { rulesVersion: 'v1.3.0', previousScoreTotal: 89, previousChecks },
+    );
+    expect(result.newScore).toBeNull();
+    expect(create.mock.calls[0]?.[0].data.current_status).toBe('NOT_FOUND');
+  });
+});
+
 describe('ScanRecheckService rate limiting', () => {
   const build = (allowed: boolean) => {
     const consume = jest.fn().mockResolvedValue({

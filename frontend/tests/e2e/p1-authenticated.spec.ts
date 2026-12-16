@@ -71,7 +71,7 @@ test.afterAll(async () => {
 test('workspace creation, switching and invitations via the real UI', async () => {
   const page = await owner.ctx.newPage();
   await page.goto('/dashboard/clients');
-  await page.getByPlaceholder('Client name').fill(`PW Client ${stamp}`);
+  await page.getByLabel('Client name').fill(`PW Client ${stamp}`);
   await page.getByRole('button', { name: 'Create client' }).click();
   await expect
     .poll(async () => {
@@ -85,12 +85,12 @@ test('workspace creation, switching and invitations via the real UI', async () =
 
   // switch workspaces through the sidebar switcher
   await page.goto('/dashboard');
-  const switcher = page.locator('#workspace-switcher');
+  const switcher = page.locator('select[aria-label="Switch client workspace"]:visible');
   await expect(switcher).toBeVisible();
   await switcher.selectOption(wsId);
   await expect(switcher).toHaveValue(wsId);
   await page.reload();
-  await expect(page.locator('#workspace-switcher')).toHaveValue(wsId);
+  await expect(page.locator('select[aria-label="Switch client workspace"]:visible')).toHaveValue(wsId);
 
   // invite admin/member/viewer through the team page
   await page.goto(`/dashboard/workspaces/${wsId}/team`);

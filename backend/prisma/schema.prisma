@@ -391,6 +391,7 @@ model fix_plan_steps {
   recommendation_id    String?
   rule_id              String?
   step_order           Int
+  check_type           check_type?
   title                String
   location             String?
   timing               fix_timing?

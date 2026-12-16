@@ -56,7 +56,7 @@ const SECURITY_ROWS: WeightRow[] = [
     name: 'DMARC',
     maxPoints: 20,
     countsToward: 'Both',
-    rule: '20 for quarantine or reject; 10 for monitoring only (p=none); about 11 to 19 if an enforcing policy applies to only part of your mail (pct below 100); 0 if missing, invalid or duplicated. Missing DMARC caps the overall score at 49 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C); a pct below 100 caps it at 89 (Grade B).',
+    rule: '20 for quarantine or reject; 10 for monitoring only (p=none); about 11 to 19 if an enforcing policy applies to only part of your mail (pct below 100); 0 if missing, invalid or duplicated. Missing DMARC caps the overall score at 59 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C); a pct below 100 caps it at 89 (Grade B).',
   },
   {
     name: 'SPF',
@@ -402,7 +402,7 @@ export default function HowScoringWorksPage() {
               </div>
               <p className="text-body-sm leading-[18px] text-on-surface-subtle">
                 <strong>DMARC caps:</strong> Domains without a DMARC record are
-                capped at <span className="font-mono">49</span> (Grade{' '}
+                capped at <span className="font-mono">59</span> (Grade{' '}
                 <span className="font-mono">F</span>). Domains in monitoring mode
                 (<span className="font-mono">p=none</span>) are capped at{' '}
                 <span className="font-mono">79</span> (Grade{' '}

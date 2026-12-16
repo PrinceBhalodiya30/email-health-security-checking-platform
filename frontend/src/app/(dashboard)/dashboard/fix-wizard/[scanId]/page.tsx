@@ -41,8 +41,21 @@ interface FixPlanStep {
     outcome: string;
     summary: string | null;
     observedValue: string | null;
+    previousScore?: number | null;
+    newScore?: number | null;
+    scoreDelta?: number | null;
     checkedAt: string;
   }>;
+}
+
+function formatScoreChange(
+  previous: number | null | undefined,
+  next: number | null | undefined,
+  delta: number | null | undefined,
+): string | null {
+  if (previous == null || next == null) return null;
+  const sign = delta != null && delta > 0 ? '+' : '';
+  return `Score ${previous} → ${next}${delta != null ? ` (${sign}${delta})` : ''}`;
 }
 
 interface DnsProviderInfo {
@@ -124,6 +137,9 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         outcome: 'FIXED' | 'ALREADY_OK' | 'NOT_YET' | 'REGRESSED' | 'UNKNOWN';
         currentStatus: string;
         summary: string;
+        previousScore: number | null;
+        newScore: number | null;
+        scoreDelta: number | null;
       }>(`/fix-plans/by-scan/${scanId}/steps/${stepId}/verify`, {
         method: 'POST',
       }),
@@ -140,10 +156,15 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         REGRESSED:
           'This check passed in the original scan but is now failing or warning. A recent DNS change may have broken it.',
       };
-      setStepStatusMsg(
-        outcomeMessages[result.outcome] ??
-          'We could not confirm the change. See the verification details.',
+      const scoreChange = formatScoreChange(
+        result.previousScore,
+        result.newScore,
+        result.scoreDelta,
       );
+      const base =
+        outcomeMessages[result.outcome] ??
+        'We could not confirm the change. See the verification details.';
+      setStepStatusMsg(scoreChange ? `${base} ${scoreChange}.` : base);
       void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
     },
     onError: (err: unknown) => {
@@ -270,6 +291,11 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                           {new Date(result.checkedAt).toLocaleString()}
                         </time>
                       </p>
+                      {formatScoreChange(result.previousScore, result.newScore, result.scoreDelta) && (
+                        <p className="mt-1 font-semibold text-on-surface">
+                          {formatScoreChange(result.previousScore, result.newScore, result.scoreDelta)}
+                        </p>
+                      )}
                       {result.summary && (
                         <p className="mt-1 text-on-surface-subtle">{result.summary}</p>
                       )}

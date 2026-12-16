@@ -15,6 +15,10 @@ export type DnsProviderId =
   | 'squarespace'
   | 'ionos'
   | 'reg123'
+  | 'wix'
+  | 'hostinger'
+  | 'fasthosts'
+  | 'shopify'
   | 'azure'
   | 'generic';
 
@@ -31,6 +35,10 @@ export const DNS_PROVIDER_OPTIONS: readonly DnsProviderOption[] = [
   { id: 'squarespace', label: 'Squarespace / Google Domains' },
   { id: 'ionos', label: 'IONOS' },
   { id: 'reg123', label: '123-reg' },
+  { id: 'wix', label: 'Wix' },
+  { id: 'hostinger', label: 'Hostinger' },
+  { id: 'fasthosts', label: 'Fasthosts' },
+  { id: 'shopify', label: 'Shopify' },
   { id: 'azure', label: 'Azure DNS' },
   { id: 'generic', label: 'Other / not sure' },
 ];
@@ -94,6 +102,26 @@ const MATCHERS: readonly ProviderMatcher[] = [
     id: 'reg123',
     name: /123\s*-?\s*reg/i,
     ns: /(^|\.)123-reg\.co\.uk$/,
+  },
+  {
+    id: 'wix',
+    name: /\bwix\b/i,
+    ns: /(^|\.)wixdns\.net$/,
+  },
+  {
+    id: 'hostinger',
+    name: /hostinger/i,
+    ns: /(^|\.)dns-parking\.com$/,
+  },
+  {
+    id: 'fasthosts',
+    name: /fasthosts/i,
+    ns: /(^|\.)(fasthosts\.(net\.uk|co\.uk)|livedns\.co\.uk)$/,
+  },
+  {
+    id: 'shopify',
+    name: /shopify/i,
+    ns: /(^|\.)shopify\.com$/,
   },
   {
     id: 'azure',
@@ -298,6 +326,50 @@ const GUIDES: Record<DnsProviderId, ProviderGuide> = {
       all: [
         'Use "@" for the root domain and enter only the relative part for subdomains. The domain is appended automatically.',
         "Only edit DNS here if your nameservers are 123-reg's own. Otherwise change the records at the provider your nameservers point to.",
+      ],
+    },
+  },
+  wix: {
+    navigation: [
+      'Sign in to Wix, open Account Settings > Domains, and use the three-dot menu next to your domain to choose Manage DNS Records (the DNS zone).',
+      'Add a record under the matching record type, and fill in host name, value and TTL.',
+    ],
+    gotchas: {
+      all: [
+        'Use "@" for the root domain and enter only the relative part for subdomains. This only works if the domain uses Wix nameservers.',
+      ],
+    },
+  },
+  hostinger: {
+    navigation: [
+      'Sign in to Hostinger hPanel, open Domains, select your domain, and open DNS / Nameservers (the DNS zone).',
+      'Add a record, choose the type, and fill in name, value and TTL.',
+    ],
+    gotchas: {
+      all: [
+        'Use "@" for the root domain and enter only the relative part for subdomains. This only works if the domain uses Hostinger nameservers.',
+      ],
+    },
+  },
+  fasthosts: {
+    navigation: [
+      'Sign in to Fasthosts, open Domains, select your domain, and choose Configure Advanced DNS (the DNS zone).',
+      'Add a record, choose the type, and fill in hostname, value and TTL.',
+    ],
+    gotchas: {
+      all: [
+        'Enter only the relative hostname for subdomains. The domain is appended automatically.',
+      ],
+    },
+  },
+  shopify: {
+    navigation: [
+      'Sign in to Shopify admin, open Settings > Domains, select your Shopify-managed domain, and edit its DNS settings (the DNS zone).',
+      'Add a custom record, choose the type, and fill in name and value.',
+    ],
+    gotchas: {
+      all: [
+        'This only works if DNS is managed by Shopify. If your nameservers point elsewhere, change the records at that provider instead.',
       ],
     },
   },

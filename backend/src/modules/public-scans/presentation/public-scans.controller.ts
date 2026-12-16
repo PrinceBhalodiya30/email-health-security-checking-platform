@@ -248,6 +248,20 @@ export class PublicScansController {
         verified.normalizedDomain,
         dto.selector,
         null,
+        {
+          rulesVersion: verified.rulesVersion ?? 'v1.1.1',
+          previousScoreTotal: verified.scoreTotal,
+          previousChecks: (record?.checks ?? []).map((c) => ({
+            checkType: c.checkType,
+            category: c.category,
+            status: c.status,
+            observedValue: c.observedValue,
+            expectedCondition: c.expectedCondition,
+            recommendationCode: c.recommendationCode,
+            errorReason: c.errorReason,
+            evidenceSummary: c.evidenceSummary,
+          })),
+        },
       );
     } catch (error) {
       if (error instanceof ScanAccessDeniedError) {

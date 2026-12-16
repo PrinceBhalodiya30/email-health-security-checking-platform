@@ -18,15 +18,19 @@ import {
  *  - v1.2.0  DMARC pct partial enforcement (partial credit + cap 89), DKIM
  *            "could not be verified" cap 89, DMARC-failure cap lowered to 49 so
  *            the capped grade is F by gradeForScore() without an override.
+ *  - v1.3.0  missing/failed DMARC cap restored to the agreed 59, with the
+ *            grade still forced to F (a missing DMARC record is an F
+ *            regardless of the numeric score).
  * Stored scans keep the rules version they were produced with; rechecks of
  * those scans are re-scored with that same version (see rulesAtLeast).
  */
-export const CURRENT_SCORING_RULES_VERSION = 'v1.2.0';
+export const CURRENT_SCORING_RULES_VERSION = 'v1.3.0';
 export const DKIM_UNVERIFIED_SCORE_CAP = 89;
-export const DMARC_MISSING_SCORE_CAP = 49;
+export const DMARC_MISSING_SCORE_CAP = 59;
+/** Cap used by v1.2.x rules (kept so stored v1.2 scans re-score identically). */
+const V12_DMARC_MISSING_SCORE_CAP = 49;
 export const DMARC_PARTIAL_ENFORCEMENT_SCORE_CAP = 89;
 export const DMARC_MONITORING_SCORE_CAP = 79;
-const LEGACY_DMARC_FAIL_SCORE_CAP = 59;
 
 /** True when `version` (vMAJOR.MINOR.PATCH) is at least major.minor. */
 export function rulesAtLeast(
@@ -540,44 +544,34 @@ export class ScoringService {
       const effectiveDmarcPolicy = rawPolicy ?? tagsPolicy;
 
       const capsV12 = rulesAtLeast(effectiveRulesVersion, 1, 2);
+      const capsV13 = rulesAtLeast(effectiveRulesVersion, 1, 3);
+      // v1.3+: 59, v1.2.x: 49 (grade F via gradeForScore), < v1.2: 59.
+      const dmarcFailCap =
+        capsV12 && !capsV13
+          ? V12_DMARC_MISSING_SCORE_CAP
+          : DMARC_MISSING_SCORE_CAP;
       const capTo = (cap: number): void => {
         if (scoreTotal !== null && scoreTotal > cap) {
           scoreTotal = cap;
         }
       };
 
+      // A missing/failed/undeterminable DMARC record is always Grade F. The
+      // grade is forced because 59 would otherwise map to E.
       if (dmarcResult?.logicalStatus === 'FAIL') {
         const failReason = describeDmarcFailure(dmarcResult);
-        if (capsV12) {
-          // 49 so that gradeForScore() itself yields F: the stored grade and
-          // the stored score always agree.
-          capTo(DMARC_MISSING_SCORE_CAP);
-          grade = gradeForScore(scoreTotal);
-          limitations.push(
-            `Score capped at ${DMARC_MISSING_SCORE_CAP} (Grade F) because ${failReason}.`,
-          );
-        } else {
-          // Rules before v1.2.0 forced grade F on a score capped at 59 (which
-          // gradeForScore() would call E). Kept so stored scans re-score as
-          // they were originally reported.
-          capTo(LEGACY_DMARC_FAIL_SCORE_CAP);
-          grade = 'F';
-          limitations.push(
-            `Score capped at ${LEGACY_DMARC_FAIL_SCORE_CAP} (Grade F) because ${failReason}.`,
-          );
-        }
+        capTo(dmarcFailCap);
+        grade = 'F';
+        limitations.push(
+          `Score capped at ${dmarcFailCap} (Grade F) because ${failReason}.`,
+        );
       } else if (dmarcResult?.logicalStatus === 'NOT_ASSESSED') {
         // (An ERROR DMARC result never reaches here: it is a core error, so the
         // overall score is already withheld above.)
-        if (capsV12) {
-          capTo(DMARC_MISSING_SCORE_CAP);
-          grade = gradeForScore(scoreTotal);
-        } else {
-          capTo(LEGACY_DMARC_FAIL_SCORE_CAP);
-          grade = 'F';
-        }
+        capTo(dmarcFailCap);
+        grade = 'F';
         limitations.push(
-          `Score is conservatively capped at ${capsV12 ? DMARC_MISSING_SCORE_CAP : LEGACY_DMARC_FAIL_SCORE_CAP} (Grade F) because DMARC could not be determined. The result is UNKNOWN, not proof that no DMARC record exists.`,
+          `Score is conservatively capped at ${dmarcFailCap} (Grade F) because DMARC could not be determined. The result is UNKNOWN, not proof that no DMARC record exists.`,
         );
       } else if (effectiveDmarcPolicy === 'none') {
         capTo(DMARC_MONITORING_SCORE_CAP);

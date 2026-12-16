@@ -130,14 +130,24 @@ export function extractSavedRecheckState(
       fqdn: `${selector}._domainkey.${domain}`,
       status: latestSelector.outcome,
       validKey: latestSelector.outcome === 'VALID',
-      keyType: null,
-      keyBits: null,
+      keyType:
+        typeof latestSelector.evidence.keyType === 'string'
+          ? latestSelector.evidence.keyType
+          : null,
+      keyBits:
+        typeof latestSelector.evidence.keyBits === 'number'
+          ? latestSelector.evidence.keyBits
+          : null,
       record: latestSelector.observedValue,
       cnameTarget:
         typeof latestSelector.evidence.cnameTarget === 'string'
           ? latestSelector.evidence.cnameTarget
           : null,
       detail: latestSelector.summary ?? 'Saved DKIM selector result.',
+      previousScore: latestSelector.previousScore,
+      newScore: latestSelector.newScore,
+      scoreDelta: latestSelector.scoreDelta,
+      newGrade: latestSelector.newGrade,
     };
   }
 
@@ -612,6 +622,7 @@ export function ScanReportBody({
       <RecommendedFixesSection
         recommendations={mainRecommendations}
         checks={report.checks}
+        domain={report.domain}
         dnsHostGuide={dnsHostGuide}
         selectedProvider={selectedDnsProvider}
         detectedProvider={detectedGuide.provider}

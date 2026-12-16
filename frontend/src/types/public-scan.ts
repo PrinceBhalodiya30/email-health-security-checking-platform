@@ -113,6 +113,11 @@ export interface CustomDkimSelectorResult {
   record: string | null;
   cnameTarget: string | null;
   detail: string;
+  /** Score effect of a verified selector; null when the selector is not valid. */
+  previousScore?: number | null;
+  newScore?: number | null;
+  scoreDelta?: number | null;
+  newGrade?: string | null;
 }
 
 export interface RecheckCheckResult {

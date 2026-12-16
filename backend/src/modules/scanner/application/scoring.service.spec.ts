@@ -803,6 +803,18 @@ describe('ScoringService v1.2.0 audit regressions', () => {
     expect(gradeForScore(report.scoreTotal)).toBe('F');
   });
 
+  it('caps a DMARC failure at 59 with forced grade F under v1.3.0 and the current version', () => {
+    for (const version of ['v1.3.0', CURRENT_SCORING_RULES_VERSION]) {
+      const report = service.calculate(
+        [...core(), makeResult('DMARC', 'FAIL')],
+        version,
+      );
+      expect(report.scoreTotal).toBe(59);
+      expect(report.grade).toBe('F');
+      expect(report.limitations.join(' ')).toContain('Score capped at 59');
+    }
+  });
+
   it('keeps legacy forced-F behaviour for scans stored under pre-1.2 rules', () => {
     const report = service.calculate(
       [...core(), makeResult('DMARC', 'FAIL')],

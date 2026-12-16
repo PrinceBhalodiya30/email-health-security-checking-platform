@@ -564,6 +564,59 @@ describe('mapCheckEvidence contract tests (real scan fixtures + edge cases)', ()
     expect(getSuggestedDnsRecord('SPF', checks)).toBeNull();
   });
 
+  it('suggests exact DMARC pct, TLS-RPT and MTA-STS records', () => {
+    const pct = getSuggestedDnsRecord('DMARC', [
+      {
+        checkType: 'DMARC',
+        status: 'WARNING',
+        observedValue: 'v=DMARC1; p=reject; pct=25; rua=mailto:a@x.com',
+        evidenceSummary: { tags: { p: 'reject', pct: '25' } },
+      },
+    ]);
+    expect(pct?.value).toBe('v=DMARC1; p=reject; pct=100; rua=mailto:a@x.com');
+
+    const rpt = getSuggestedDnsRecord(
+      'TLS_RPT',
+      [{ checkType: 'TLS_RPT', status: 'WARNING', evidenceSummary: null }],
+      'shop.example',
+    );
+    expect(rpt).toMatchObject({
+      host: '_smtp._tls',
+      value: 'v=TLSRPTv1; rua=mailto:tls-reports@shop.example',
+    });
+
+    const sts = getSuggestedDnsRecord('MTA_STS', [
+      { checkType: 'MTA_STS', status: 'FAIL', evidenceSummary: null },
+    ]);
+    expect(sts?.host).toBe('_mta-sts');
+    expect(sts?.value).toMatch(/^v=STSv1; id=\d{14}$/);
+  });
+
+  it('derives CAA from the certificate issuer and MX from one detected provider only', () => {
+    const checks = [
+      {
+        checkType: 'TLS_CERTIFICATE',
+        status: 'PASS',
+        evidenceSummary: { website: { certificate: { issuer: "Let's Encrypt" } } },
+      },
+      { checkType: 'SPF', status: 'PASS', evidenceSummary: { detectedSenders: ['Microsoft 365'] } },
+      { checkType: 'CAA', status: 'WARN', evidenceSummary: null },
+      { checkType: 'MX', status: 'FAIL', evidenceSummary: null },
+    ];
+    expect(getSuggestedDnsRecord('CAA', checks, 'shop.example')?.value).toBe('0 issue "letsencrypt.org"');
+    expect(getSuggestedDnsRecord('MX', checks, 'shop.example')?.value).toBe(
+      '0 shop-example.mail.protection.outlook.com.',
+    );
+    const unknown = [
+      { checkType: 'TLS_CERTIFICATE', status: 'PASS', evidenceSummary: { website: { certificate: { issuer: 'Private CA' } } } },
+      { checkType: 'SPF', status: 'PASS', evidenceSummary: { detectedSenders: ['Google Workspace', 'Microsoft 365'] } },
+      { checkType: 'CAA', status: 'WARN', evidenceSummary: null },
+      { checkType: 'MX', status: 'FAIL', evidenceSummary: null },
+    ];
+    expect(getSuggestedDnsRecord('CAA', unknown, 'shop.example')).toBeNull();
+    expect(getSuggestedDnsRecord('MX', unknown, 'shop.example')).toBeNull();
+  });
+
   it('renders real discovered subdomains and suspected dangling details without dumping static probes', () => {
     const cleanRows = mapCheckEvidence('FORGOTTEN_SERVICES', {
       checkedCount: 18,

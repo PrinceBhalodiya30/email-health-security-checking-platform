@@ -169,30 +169,8 @@ export class BlocklistsChecker implements DomainChecker {
       }
     }
 
-    if (!hasMxRecords && targetSources.size === 0) {
-      return {
-        checkType: this.checkType,
-        category: 'DELIVERY',
-        logicalStatus: 'NOT_ASSESSED',
-        severity: 'LOW',
-        observedValue: null,
-        expectedCondition: 'Mail-host IPs not listed on configured blocklists',
-        evidence: {
-          checkedIps: [],
-          limitation:
-            'No MX records exist for this domain; mail-host blocklist check not applicable.',
-        },
-        source: 'blocklist-provider',
-        observedAt: new Date(),
-        explanation:
-          'No MX records exist for this domain; mail-host blocklist check skipped.',
-        recommendationCode: null,
-        errorReason: 'No MX records exist for this domain',
-        checkerVersion: DOMAIN_CHECKER_VERSION,
-        dnsRecords: [],
-      };
-    }
-
+    // Domain-based blocklists do not depend on mail-host IPs, so they are
+    // still queried when the domain has no MX records or SPF IPs.
     const uniqueIps = [...targetSources.keys()].slice(0, MAX_BLOCKLIST_TARGETS);
     const chunks: string[][] = [];
     if (uniqueIps.length <= PROVIDER_BATCH_SIZE) {
@@ -213,12 +191,21 @@ export class BlocklistsChecker implements DomainChecker {
       configuredProviders: [
         ...new Set(lookups.flatMap((l) => l.configuredProviders)),
       ],
-      results: lookups.flatMap((l) =>
-        l.results.map((r) => {
-          const source = targetSources.get(r.target);
-          return source ? { ...r, source } : r;
-        }),
-      ),
+      // checkDomain() also queries domain blocklists on every call, so the
+      // same provider/target pair can come back once per IP batch.
+      results: [
+        ...new Map(
+          lookups
+            .flatMap((l) => l.results)
+            .map((r) => {
+              const source = targetSources.get(r.target);
+              return [
+                `${r.provider}|${r.target}`,
+                source ? { ...r, source } : r,
+              ] as const;
+            }),
+        ).values(),
+      ],
       observedAt: primaryLookup.observedAt,
       limitationNote: primaryLookup.limitationNote,
     };

@@ -17,6 +17,50 @@ import {
 import { DkimChecker } from '../infrastructure/checkers/dkim.checker';
 import { ScoringService } from './scoring.service';
 
+export type RecheckPreviousCheck = {
+  checkType: string;
+  category: string;
+  status: string;
+  observedValue: string | null;
+  expectedCondition: string | null;
+  recommendationCode: string | null;
+  errorReason: string | null;
+  /**
+   * Must be the FULL stored check evidence: scoring reads keys such as
+   * policy, pct, partialEnforcement, nullMx, intentionalNoEmailDomain,
+   * mxMismatch and policyFetched from it.
+   */
+  evidenceSummary: Record<string, unknown> | null;
+  /** Stored check summary text; optional. */
+  summary?: string | null;
+};
+
+/** Stored scan context needed to show the score effect of a DKIM selector. */
+export interface DkimSelectorScoreContext {
+  rulesVersion: string;
+  previousScoreTotal: number | null;
+  previousChecks: RecheckPreviousCheck[];
+}
+
+function cachedCheckToResult(c: RecheckPreviousCheck): CheckerResult {
+  return {
+    checkType: c.checkType as ScannerCheckType,
+    category: c.category === 'DELIVERY' ? 'DELIVERY' : 'SECURITY',
+    logicalStatus: mapDbStatusToLogical(c.status),
+    severity: 'LOW',
+    observedValue: c.observedValue,
+    expectedCondition: c.expectedCondition ?? '',
+    evidence: c.evidenceSummary ?? {},
+    source: 'cached-scan-check',
+    observedAt: new Date(),
+    explanation: c.summary ?? '',
+    recommendationCode: c.recommendationCode,
+    errorReason: c.errorReason,
+    checkerVersion: '1.0.0',
+    dnsRecords: [],
+  };
+}
+
 export interface RecheckCheckInput {
   scanId: string;
   domain: string;
@@ -25,23 +69,7 @@ export interface RecheckCheckInput {
   previousScoreTotal: number | null;
   actorUserId?: string | null;
   fixPlanStepId?: string | null;
-  previousChecks: Array<{
-    checkType: string;
-    category: string;
-    status: string;
-    observedValue: string | null;
-    expectedCondition: string | null;
-    recommendationCode: string | null;
-    errorReason: string | null;
-    /**
-     * Must be the FULL stored check evidence: scoring reads keys such as
-     * policy, pct, partialEnforcement, nullMx, intentionalNoEmailDomain,
-     * mxMismatch and policyFetched from it.
-     */
-    evidenceSummary: Record<string, unknown> | null;
-    /** Stored check summary text; optional. */
-    summary?: string | null;
-  }>;
+  previousChecks: RecheckPreviousCheck[];
 }
 
 export interface RecheckCheckResult {
@@ -170,15 +198,74 @@ export class ScanRecheckService {
     }
   }
 
+  /**
+   * Verifies a custom DKIM selector. The original scan and its stored checks are
+   * never modified (history stays intact); instead the effect of a verified
+   * selector is recorded on the recheck row: when the selector is VALID the DKIM
+   * check is re-scored as PASS on top of the stored scan, which lifts the
+   * "DKIM could not be verified" score cap.
+   */
   async checkCustomDkimSelector(
     scanId: string,
     domain: string,
     selector: string,
     actorUserId?: string | null,
+    scoreContext?: DkimSelectorScoreContext,
   ) {
     await this.enforceRecheckLimits(scanId, actorUserId);
     const result = await this.dkimChecker.checkCustomSelector(domain, selector);
     const checkedAt = new Date();
+
+    let previousScore: number | null = null;
+    let newScore: number | null = null;
+    let scoreDelta: number | null = null;
+    let newGrade: string | null = null;
+    let previousStatus: string | null = null;
+    let currentStatus: string = result.status;
+    const previousDkim = scoreContext?.previousChecks.find(
+      (c) => c.checkType === 'DKIM',
+    );
+    if (scoreContext && previousDkim && result.validKey) {
+      previousStatus = previousDkim.status;
+      const dkimPass: CheckerResult = {
+        ...cachedCheckToResult(previousDkim),
+        logicalStatus: 'PASS',
+        observedValue: result.record ?? result.fqdn,
+        evidence: {
+          verifiedSelector: result.selector,
+          selector: result.selector,
+          keyType: result.keyType,
+          keyBits: result.keyBits,
+          source: 'customer-supplied-selector',
+        },
+        source: 'custom-dkim-selector',
+        explanation: result.detail,
+        errorReason: null,
+        recommendationCode: null,
+        observedAt: checkedAt,
+      };
+      const base = scoreContext.previousChecks.map(cachedCheckToResult);
+      const baseline = this.scoringService.calculate(
+        base,
+        scoreContext.rulesVersion,
+      );
+      const updated = this.scoringService.calculate(
+        base.map((r) => (r.checkType === 'DKIM' ? dkimPass : r)),
+        scoreContext.rulesVersion,
+      );
+      previousScore = scoreContext.previousScoreTotal;
+      newScore = updated.scoreTotal;
+      newGrade = updated.grade;
+      scoreDelta =
+        updated.scoreTotal !== null && baseline.scoreTotal !== null
+          ? updated.scoreTotal - baseline.scoreTotal
+          : null;
+      if (previousScore !== null && scoreDelta !== null) {
+        newScore = previousScore + scoreDelta;
+      }
+      currentStatus = 'PASS';
+    }
+
     await this.prisma.scan_recheck_results.create({
       data: {
         scan_id: scanId,
@@ -186,8 +273,13 @@ export class ScanRecheckService {
         check_type: 'DKIM',
         result_kind: 'CUSTOM_DKIM_SELECTOR',
         selector: result.selector,
-        current_status: result.status,
+        previous_status: previousStatus,
+        current_status: currentStatus,
         outcome: result.status,
+        previous_score: previousScore,
+        new_score: newScore,
+        score_delta: scoreDelta,
+        new_grade: newGrade,
         summary: result.detail,
         observed_value: result.record,
         evidence: toInputJson(result),
@@ -195,7 +287,14 @@ export class ScanRecheckService {
         checked_at: checkedAt,
       },
     });
-    return { ...result, checkedAt: checkedAt.toISOString() };
+    return {
+      ...result,
+      previousScore,
+      newScore,
+      scoreDelta,
+      newGrade,
+      checkedAt: checkedAt.toISOString(),
+    };
   }
 
   async getResults(scanId: string): Promise<ScanRecheckHistoryItem[]> {
@@ -256,24 +355,7 @@ export class ScanRecheckService {
       rulesVersion: input.rulesVersion,
     });
 
-    const toCachedResult = (
-      c: RecheckCheckInput['previousChecks'][number],
-    ): CheckerResult => ({
-      checkType: c.checkType as ScannerCheckType,
-      category: c.category === 'DELIVERY' ? 'DELIVERY' : 'SECURITY',
-      logicalStatus: mapDbStatusToLogical(c.status),
-      severity: 'LOW',
-      observedValue: c.observedValue,
-      expectedCondition: c.expectedCondition ?? '',
-      evidence: c.evidenceSummary ?? {},
-      source: 'cached-scan-check',
-      observedAt: new Date(),
-      explanation: c.summary ?? '',
-      recommendationCode: c.recommendationCode,
-      errorReason: c.errorReason,
-      checkerVersion: '1.0.0',
-      dnsRecords: [],
-    });
+    const toCachedResult = cachedCheckToResult;
 
     const combinedResults: CheckerResult[] = input.previousChecks.map((c) =>
       c.checkType === input.checkType ? freshResult : toCachedResult(c),

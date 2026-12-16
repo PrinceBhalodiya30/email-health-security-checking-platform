@@ -1359,6 +1359,20 @@ function suggestDmarcRecord(
       ttl: "3600 (1 hour)",
     };
   }
+  const pct = typeof tags?.pct === "string" ? Number(tags.pct.trim()) : null;
+  if ((policy === "quarantine" || policy === "reject") && pct !== null && pct < 100) {
+    // Enforcing policy that only applies to part of the mail: raise to 100.
+    const raised = currentRaw
+      ? currentRaw.replace(/\bpct\s*=\s*\d+/i, "pct=100")
+      : `v=DMARC1; p=${policy}; pct=100`;
+    return {
+      recordType: "TXT",
+      host: "_dmarc",
+      currentValue: currentRaw,
+      value: raised,
+      ttl: "3600 (1 hour)",
+    };
+  }
   if (policy === "none") {
     const upgraded = currentRaw
       ? currentRaw.replace(/\bp\s*=\s*none\b/i, "p=quarantine")
@@ -1428,6 +1442,61 @@ function suggestSpfRecord(
   };
 }
 
+const CA_IDENTIFIERS: ReadonlyArray<{ match: RegExp; identifier: string }> = [
+  { match: /let'?s\s*encrypt|letsencrypt/i, identifier: "letsencrypt.org" },
+  { match: /digicert/i, identifier: "digicert.com" },
+  { match: /sectigo|comodo|zerossl/i, identifier: "sectigo.com" },
+  { match: /globalsign/i, identifier: "globalsign.com" },
+  { match: /google\s*trust/i, identifier: "pki.goog" },
+  { match: /amazon/i, identifier: "amazon.com" },
+  { match: /go\s*daddy/i, identifier: "godaddy.com" },
+];
+
+/**
+ * CAA is only suggested when the site's own certificate names a CA we can
+ * identify; guessing an issuer could block the owner's real issuance.
+ */
+function suggestCaaRecord(
+  checks: Array<{ checkType: string; evidenceSummary: Record<string, unknown> | null }>,
+  domain: string,
+): SuggestedDnsRecord | null {
+  const website = checks.find((c) => c.checkType === "TLS_CERTIFICATE")?.evidenceSummary
+    ?.website as { certificate?: { issuer?: unknown } } | undefined;
+  const issuer = website?.certificate?.issuer;
+  if (typeof issuer !== "string") return null;
+  const identifier = CA_IDENTIFIERS.find((ca) => ca.match.test(issuer))?.identifier;
+  if (!identifier) return null;
+  return {
+    recordType: "CAA",
+    host: domain,
+    currentValue: null,
+    value: `0 issue "${identifier}"`,
+    ttl: "3600 (1 hour)",
+  };
+}
+
+/** MX is only suggested when SPF shows exactly one hosted-mail provider with a domain-derivable target. */
+function suggestMxRecord(
+  checks: Array<{ checkType: string; evidenceSummary: Record<string, unknown> | null }>,
+  domain: string,
+): SuggestedDnsRecord | null {
+  const raw = checks.find((c) => c.checkType === "SPF")?.evidenceSummary?.detectedSenders;
+  const senders = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+  const options: string[] = [];
+  if (senders.includes("Google Workspace")) options.push("1 smtp.google.com.");
+  if (senders.includes("Microsoft 365")) {
+    options.push(`0 ${domain.replaceAll(".", "-")}.mail.protection.outlook.com.`);
+  }
+  if (options.length !== 1) return null;
+  return {
+    recordType: "MX",
+    host: "@",
+    currentValue: null,
+    value: options[0],
+    ttl: "3600 (1 hour)",
+  };
+}
+
 export function getSuggestedDnsRecord(
   affectedCheck: string,
   checks: Array<{
@@ -1436,6 +1505,7 @@ export function getSuggestedDnsRecord(
     observedValue?: string | null;
     evidenceSummary: Record<string, unknown> | null;
   }>,
+  domain?: string | null,
 ): SuggestedDnsRecord | null {
   const check = checks.find((c) => c.checkType === affectedCheck);
   if (!check) return null;
@@ -1443,6 +1513,28 @@ export function getSuggestedDnsRecord(
   if (affectedCheck === "DMARC") return suggestDmarcRecord(check);
   if (affectedCheck === "SPF") return suggestSpfRecord(check.evidenceSummary);
   if (check.status === "PASS") return null;
+  if (affectedCheck === "TLS_RPT" && domain) {
+    return {
+      recordType: "TXT",
+      host: "_smtp._tls",
+      currentValue: check.observedValue ?? null,
+      value: `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`,
+      ttl: "3600 (1 hour)",
+    };
+  }
+  if (affectedCheck === "CAA" && domain) return suggestCaaRecord(checks, domain);
+  if (affectedCheck === "MX" && domain) return suggestMxRecord(checks, domain);
+  if (affectedCheck === "MTA_STS") {
+    // The id must change whenever the policy file changes: use the UTC time.
+    const id = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+    return {
+      recordType: "TXT",
+      host: "_mta-sts",
+      currentValue: check.observedValue ?? null,
+      value: `v=STSv1; id=${id}`,
+      ttl: "3600 (1 hour)",
+    };
+  }
 
   return null;
 }

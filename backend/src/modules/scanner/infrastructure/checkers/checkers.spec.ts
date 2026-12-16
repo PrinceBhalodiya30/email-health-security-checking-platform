@@ -1419,21 +1419,65 @@ describe('Scanner Checkers', () => {
     expect(redirectedPass.evidence.allQualifier).toBe('-');
   });
 
-  it('BlocklistsChecker returns NOT_ASSESSED when no MX records exist', async () => {
+  it('BlocklistsChecker still queries domain blocklists when no MX records or SPF IPs exist', async () => {
+    const checkDomain = jest.fn().mockResolvedValue({
+      configuredProviders: ['dbl.spamhaus.org'],
+      results: [
+        {
+          provider: 'dbl.spamhaus.org',
+          target: 'example.com',
+          query: 'example.com.dbl.spamhaus.org',
+          status: 'NOT_LISTED',
+          observedAt: new Date(),
+        },
+      ],
+      observedAt: new Date(),
+      limitationNote: 'note',
+    });
     const noMx = await new BlocklistsChecker(
       makeDns({
         resolveMx: jest
           .fn()
           .mockRejectedValue(new DnsLookupError('NODATA', 'no mx')),
-        resolveA: jest.fn().mockResolvedValue(['93.184.216.34']),
       }),
-      {
-        checkDomain: jest.fn(),
-      },
+      { checkDomain },
     ).execute(ctx);
 
-    expect(noMx.logicalStatus).toBe('NOT_ASSESSED');
-    expect(noMx.errorReason).toContain('No MX records');
+    expect(checkDomain).toHaveBeenCalledWith('example.com', []);
+    expect(noMx.logicalStatus).toBe('PASS');
+  });
+
+  it('BlocklistsChecker does not duplicate domain blocklist results across IP batches', async () => {
+    const domainResult = {
+      provider: 'dbl.spamhaus.org',
+      target: 'example.com',
+      query: 'example.com.dbl.spamhaus.org',
+      status: 'NOT_LISTED',
+      observedAt: new Date(),
+    };
+    const checkDomain = jest.fn().mockResolvedValue({
+      configuredProviders: ['dbl.spamhaus.org'],
+      results: [domainResult],
+      observedAt: new Date(),
+      limitationNote: 'note',
+    });
+    const result = await new BlocklistsChecker(
+      makeDns({
+        resolveMx: jest
+          .fn()
+          .mockResolvedValue([{ exchange: 'mx.example.com', priority: 10 }]),
+        resolveA: jest
+          .fn()
+          .mockResolvedValue(['192.0.2.1', '192.0.2.2', '192.0.2.3', '192.0.2.4']),
+      }),
+      { checkDomain },
+    ).execute(ctx);
+
+    expect(checkDomain.mock.calls.length).toBeGreaterThan(1);
+    const rows = (result.evidence.results as { target: string }[]).filter(
+      (r) => r.target === 'example.com',
+    );
+    expect(rows).toHaveLength(1);
   });
 
   it('DkimChecker derives platform selectors from SPF includes', async () => {
