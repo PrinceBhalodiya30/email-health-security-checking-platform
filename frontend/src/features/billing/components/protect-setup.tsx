@@ -2,7 +2,7 @@
 
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -41,6 +41,22 @@ export function ProtectSetup({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preselected, setPreselected] = useState<string | null>(null);
+  const appliedPreselect = useRef(false);
+
+  // A report links here with ?domainId=. Preselect that domain once, only if it is one of this
+  // workspace's verified domains. It is a convenience: the owner still reviews and confirms, and the
+  // backend re-checks verification and entitlement at checkout.
+  useEffect(() => {
+    if (!isOwner || appliedPreselect.current || domains.length === 0) return;
+    const wanted = new URLSearchParams(window.location.search).get("domainId");
+    appliedPreselect.current = true;
+    const match = wanted ? domains.find((d) => d.id === wanted && d.isVerified) : undefined;
+    if (match) {
+      setSelected(new Set([match.id]));
+      setPreselected(match.name);
+    }
+  }, [domains, isOwner]);
 
   const unit = pricing.protect.unitAmountMinor;
   const max = Math.min(25, pricing.protect.maxDomains);
@@ -127,6 +143,12 @@ export function ProtectSetup({
         the Fix Wizard stay free for every saved domain.
       </p>
 
+      {preselected && (
+        <Alert variant="info" className="mt-4">
+          {preselected} is selected from your report. Review the selection below, change it if you like,
+          then continue to payment.
+        </Alert>
+      )}
       {!paymentsAvailable && (
         <Alert variant="info" title="Payments are not available yet" className="mt-4">
           Subscriptions cannot be started until payments are enabled. Nothing

@@ -4,6 +4,10 @@ import { ClipboardList, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { getButtonClassName } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import {
+  DONE_FOR_YOU_SUMMARY,
+  PROTECT_SUMMARY,
+} from "@/features/reports/utils/plan-copy";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { usePricing } from "../api/pricing.api";
 import { formatMoney } from "../money";
@@ -32,7 +36,7 @@ export function ServiceOptionsCard() {
           <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
           <h3 className="mt-2 text-body font-semibold text-on-surface">Protect</h3>
           <p className="text-body-sm text-on-surface-muted">
-            Scheduled monitoring, continuous DMARC processing and alerts.{" "}
+            {PROTECT_SUMMARY}{" "}
             {formatMoney(pricing.protect.unitAmountMinor)} per protected domain per month.
           </p>
           <Link
@@ -46,7 +50,7 @@ export function ServiceOptionsCard() {
           <ClipboardList className="h-5 w-5 text-primary" aria-hidden="true" />
           <h3 className="mt-2 text-body font-semibold text-on-surface">Done for You</h3>
           <p className="text-body-sm text-on-surface-muted">
-            We implement and verify your email authentication fixes. {formatMoney(pricing.doneForYou.amountMinor)} one-time, no
+            {DONE_FOR_YOU_SUMMARY} {formatMoney(pricing.doneForYou.amountMinor)} one-time per domain, no
             subscription needed.
           </p>
           <Link href="/dashboard/orders" className={getButtonClassName("secondary", "sm", "mt-3")}>

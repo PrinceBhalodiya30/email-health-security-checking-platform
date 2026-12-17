@@ -381,6 +381,7 @@ export class FixPlanService {
       fix_plan_steps: Array<{
         id: string;
         step_order: number;
+        check_type?: string | null;
         title: string;
         location: string | null;
         timing: string | null;
@@ -423,6 +424,8 @@ export class FixPlanService {
         return {
           id: s.id,
           stepOrder: s.step_order,
+          // Additive: lets the UI deep-link a report finding to its wizard step.
+          checkType: s.check_type ?? generated?.checkType ?? null,
           title: s.title,
           location: s.location,
           timing: s.timing,

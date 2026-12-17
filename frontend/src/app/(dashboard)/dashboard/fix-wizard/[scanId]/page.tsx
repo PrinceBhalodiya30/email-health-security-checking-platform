@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Loader2, Radar, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
@@ -17,10 +17,13 @@ import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { Select } from '@/components/ui/field';
+import { stepIdForCheck } from '@/features/reports/utils/wizard-link';
 
 interface FixPlanStep {
   id: string;
   stepOrder: number;
+  /** Which scan check this step fixes; used for deep links from the report (?check=SPF). */
+  checkType?: string | null;
   title: string;
   location: string | null;
   timing: string | null;
@@ -186,6 +189,19 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
     }
   };
   const steps = plan?.steps ?? [];
+  const [focusedStepId, setFocusedStepId] = useState<string | null>(null);
+  const stepCount = steps.length;
+
+  // A report finding links here with ?check=SPF: bring that step into view once and highlight it.
+  useEffect(() => {
+    if (stepCount === 0) return;
+    const wanted = new URLSearchParams(window.location.search).get('check');
+    const id = stepIdForCheck(plan?.steps ?? [], wanted);
+    if (!id) return;
+    setFocusedStepId(id);
+    document.getElementById(`fix-step-${id}`)?.scrollIntoView({ block: 'start' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when steps first load
+  }, [stepCount]);
   const confirmedCount = steps.filter((s) => s.userConfirmed).length;
 
   let planContent: ReactNode;
@@ -224,7 +240,11 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             stepBadgeStatus = 'INFO';
           }
           return (
-            <Card key={step.id} id={`fix-step-${step.id}`} className="scroll-mt-24">
+            <Card
+              key={step.id}
+              id={`fix-step-${step.id}`}
+              className={`scroll-mt-24 ${focusedStepId === step.id ? 'ring-2 ring-primary' : ''}`}
+            >
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">

@@ -323,7 +323,7 @@ describe('CloudflareCard', () => {
       expect(m.applyCloudflareFix).toHaveBeenCalledTimes(1);
       expect(m.applyCloudflareFix).toHaveBeenCalledWith('dom-1', { action: 'SPF_ADD_SERVICE', service: 'mailgun' });
       await waitFor(() => expect(rescanMock).toHaveBeenCalledWith('shop.example'));
-      expect(await within(done).findByRole('link', { name: 'View scan results' })).toHaveAttribute('href', '/scans/scan-9');
+      expect(await within(done).findByRole('link', { name: 'View scan results' })).toHaveAttribute('href', '/dashboard/scans/scan-9');
       expect(screen.queryByTestId('cloudflare-plan')).toBeNull();
     });
 

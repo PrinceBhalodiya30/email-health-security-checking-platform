@@ -9,7 +9,10 @@ import { useParams } from 'next/navigation';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ShareReportControl } from '@/features/reports/components/share-report-control';
+import { FindingRowActions } from '@/features/reports/components/finding-row-actions';
 import { ReportPlanPanel } from '@/features/reports/components/report-plan-panel';
+import { ReopenNextStepsButton, ScanCompletePopup } from '@/features/reports/components/scan-complete-popup';
+import { useScanPopupVisibility } from '@/features/reports/use-scan-popup-visibility';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
@@ -22,6 +25,8 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
     queryFn: () =>
       apiRequest<PublicScanReportResponse>(`/scans/${scanId}/report`),
   });
+
+  const popup = useScanPopupVisibility(scanId, Boolean(reportQuery.data));
 
   if (reportQuery.isLoading) {
     return (
@@ -68,6 +73,7 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
       report={reportQuery.data}
       pdfPath={`/scans/${encodeURIComponent(scanId)}/report.pdf`}
       planPanel={<ReportPlanPanel report={reportQuery.data} />}
+      fixActions={(checkType) => <FindingRowActions report={reportQuery.data} checkType={checkType} />}
       actions={
         <>
           <Link
@@ -85,9 +91,11 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
             <span>Guided Fix Wizard</span>
           </Link>
           {canEdit && <ShareReportControl scanId={scanId} />}
+          <ReopenNextStepsButton controls={popup} />
         </>
       }
     />
+    <ScanCompletePopup report={reportQuery.data} controls={popup} />
     </div>
   );
 }

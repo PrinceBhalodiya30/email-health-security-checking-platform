@@ -160,6 +160,7 @@ export function ScanReportBody({
   scanToken,
   actions,
   planPanel,
+  fixActions,
   readOnly = false,
   pdfPath,
 }: Readonly<{
@@ -171,6 +172,8 @@ export function ScanReportBody({
   actions?: ReactNode;
   /** Plan options shown right after the recommended fixes (signed-in dashboard view only). */
   planPanel?: ReactNode;
+  /** Next-step links under each recommended fix (signed-in dashboard view only). */
+  fixActions?: (checkType: string) => ReactNode;
   /** Shared-link view: no re-checks or selector tests (they need an owner session). */
   readOnly?: boolean;
 }>) {
@@ -637,6 +640,7 @@ export function ScanReportBody({
         recheckingCheck={recheckingCheck}
         recheckErrors={recheckErrors}
         readOnly={readOnly}
+        rowActions={fixActions}
         onRecheckCheck={(checkType) => {
           void handleRecheckFix(checkType);
         }}

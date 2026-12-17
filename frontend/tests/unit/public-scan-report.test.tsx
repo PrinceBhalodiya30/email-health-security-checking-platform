@@ -109,6 +109,9 @@ describe('PublicScanReportView', () => {
     expect(screen.getByText('84/100')).toBeInTheDocument();
     expect(screen.getByText('75/100')).toBeInTheDocument();
     expect(screen.getByText('96/100')).toBeInTheDocument();
+    // Signed-out visitors see a compact plan overview with approved prices (from the API/defaults).
+    expect(screen.getByRole('heading', { name: 'What you can do next' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create a free account to get started' })).toBeInTheDocument();
     expect(
       screen.getByText(/DNSSEC was not assessed/i),
     ).toBeInTheDocument();

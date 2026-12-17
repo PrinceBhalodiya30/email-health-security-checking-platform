@@ -571,7 +571,7 @@ function FixWorkflow({
           {scanId && (
             <p className="mt-2">
               A new scan has started.{' '}
-              <Link className="text-primary underline" href={`/scans/${scanId}`}>
+              <Link className="text-primary underline" href={`/dashboard/scans/${scanId}`}>
                 View scan results
               </Link>
               . DNS caches can take a little while to show the new value.

@@ -44,7 +44,7 @@ import { LookalikeWatchCard,MonitorAction,MonitoringControlCard,MonitoringHistor
 import { ChallengeResponse,DomainAlertItem,DomainDetail,MonitoringHistoryItem,MonitoringStatus,RelatedScanItem,VerifyResponse } from "@/features/domains/detail/types";
 import { VerificationCard } from "@/features/domains/detail/verification-panels";
 import { Input } from '@/components/ui/field';
-import { SkeletonRows } from '@/components/ui/skeleton';
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton';
 import { Alert } from "@/components/ui/alert";
 
 type DomainDetailTab = "overview" | "dmarc" | "history" | "alerts";
@@ -521,7 +521,17 @@ function DomainDetailContent({
           { label: "Domains", href: "/dashboard/domains" },
           { label: dom?.name ?? "Domain" },
         ]}
-        title={dom?.name ?? (domainQuery.error ? "Domain Unavailable" : "Loading...")}
+        title={
+          dom?.name ??
+          (domainQuery.error ? (
+            "Domain Unavailable"
+          ) : (
+            <span role="status">
+              <span className="sr-only">Loading domain…</span>
+              <Skeleton className="h-8 w-56" />
+            </span>
+          ))
+        }
         mono
         status={dom && <StatusBadge status={dom.isVerified ? "VERIFIED" : "UNVERIFIED"} />}
         actions={

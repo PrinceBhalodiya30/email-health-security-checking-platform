@@ -83,4 +83,37 @@ describe("ProtectSetup", () => {
     render(<ProtectSetup domains={[domains[2]]} savedTotal={1} />);
     expect(screen.getByText("No verified domains yet")).toBeInTheDocument();
   });
+
+  describe("preselect from a report (?domainId=)", () => {
+    const setSearch = (q: string) => window.history.replaceState({}, "", `/dashboard/protected-domains${q}`);
+    afterEach(() => setSearch(""));
+
+    it("preselects the verified domain from the link and still requires review before checkout", () => {
+      setSearch("?domainId=d2");
+      render(<ProtectSetup domains={domains} savedTotal={3} />);
+      expect(screen.getByLabelText(/b\.com/)).toBeChecked();
+      expect(screen.getByLabelText(/a\.com/)).not.toBeChecked();
+      expect(screen.getByText(/b\.com is selected from your report/)).toBeInTheDocument();
+      expect(screen.getByText(/1 domain selected/)).toBeInTheDocument();
+      expect(mockCheckout).not.toHaveBeenCalled();
+    });
+
+    it("ignores an unverified or unknown domain id", () => {
+      setSearch("?domainId=d3");
+      const first = render(<ProtectSetup domains={domains} savedTotal={3} />);
+      expect(screen.getByText(/0 domains selected/)).toBeInTheDocument();
+      first.unmount();
+      setSearch("?domainId=other-workspace-domain");
+      render(<ProtectSetup domains={domains} savedTotal={3} />);
+      expect(screen.getByText(/0 domains selected/)).toBeInTheDocument();
+      expect(screen.queryByText(/selected from your report/)).toBeNull();
+    });
+
+    it("does not preselect for a non-owner", () => {
+      setSearch("?domainId=d1");
+      mockRole.current = "MEMBER";
+      render(<ProtectSetup domains={domains} savedTotal={3} />);
+      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    });
+  });
 });

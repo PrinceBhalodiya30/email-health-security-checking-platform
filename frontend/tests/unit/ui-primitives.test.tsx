@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Field, Input } from '@/components/ui/field';
 import { Breadcrumbs, PageHeader } from '@/components/ui/page-header';
 import { Tabs } from '@/components/ui/tabs';
+import { ToastProvider, useToast } from '@/components/ui/toast';
 import { OnboardingChecklist } from '@/features/domains/onboarding-checklist';
 import { FreeVsAccount } from '@/features/marketing/components/free-vs-account';
 import { isNavActive } from '@/components/layout/nav-list';
@@ -196,5 +197,42 @@ describe('FreeVsAccount', () => {
     expect(screen.getByRole('heading', { name: 'With an account' })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/£|\$|per month/i);
     expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/login');
+  });
+});
+
+describe('ToastProvider live region', () => {
+  function Trigger({ variant }: Readonly<{ variant: 'error' | 'success' }>) {
+    const { showToast } = useToast();
+    return <button onClick={() => showToast('Saved it', variant)}>go</button>;
+  }
+
+  it('keeps the live region mounted before any toast and announces errors with role=alert', () => {
+    render(
+      <ToastProvider>
+        <Trigger variant="error" />
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId('toast-region')).toHaveAttribute('aria-live', 'polite');
+    fireEvent.click(screen.getByText('go'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Saved it');
+  });
+
+  it('keeps error toasts longer than success toasts', () => {
+    jest.useFakeTimers();
+    try {
+      const { unmount } = render(
+        <ToastProvider>
+          <Trigger variant="error" />
+        </ToastProvider>,
+      );
+      fireEvent.click(screen.getByText('go'));
+      act(() => { jest.advanceTimersByTime(5000); });
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      act(() => { jest.advanceTimersByTime(6000); });
+      expect(screen.queryByRole('alert')).toBeNull();
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

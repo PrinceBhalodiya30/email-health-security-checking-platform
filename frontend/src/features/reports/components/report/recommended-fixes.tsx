@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
 SELECTABLE_DNS_PROVIDERS,
@@ -33,6 +34,7 @@ export function RecommendedFixesSection({
   onRecheckCheck,
   readOnly = false,
   domain,
+  rowActions,
 }: Readonly<{
   recommendations: ReportFixItem[];
   checks: PublicScanCheck[];
@@ -49,6 +51,8 @@ export function RecommendedFixesSection({
   onRecheckCheck: (checkType: string) => void;
   readOnly?: boolean;
   domain?: string;
+  /** Optional next-step links under each fix (signed-in report only). */
+  rowActions?: (checkType: string) => ReactNode;
 }>) {
   if (recommendations.length === 0) return null;
 
@@ -171,6 +175,8 @@ export function RecommendedFixesSection({
                     </Button>
                   )}
                 </div>
+
+                {rowActions?.(rec.affectedCheck)}
 
                 {recheckErr && (
                   <div

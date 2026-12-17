@@ -41,9 +41,10 @@ export function ToastProvider({ children }: Readonly<{ children: ReactNode }>) {
     (message: string, variant: ToastVariant = 'info') => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setToasts((prev) => [...prev.slice(-3), { id, variant, message }]);
+      // Errors stay longer so they can be read; success/info are brief.
       setTimeout(() => {
         dismiss(id);
-      }, 4500);
+      }, variant === 'error' ? 10000 : 4500);
     },
     [dismiss],
   );
@@ -53,11 +54,14 @@ export function ToastProvider({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {toasts.length > 0 && (
-        <div
-          aria-live="polite"
-          className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
-        >
+      {/* The live region is always mounted so assistive tech registers it before content arrives. */}
+      <div
+        aria-live="polite"
+        data-testid="toast-region"
+        className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
+      >
+        {toasts.length > 0 && (
+          <>
           {toasts.map((toast) => {
             const style = {
               success:
@@ -92,8 +96,9 @@ export function ToastProvider({ children }: Readonly<{ children: ReactNode }>) {
               </div>
             );
           })}
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </ToastContext.Provider>
   );
 }

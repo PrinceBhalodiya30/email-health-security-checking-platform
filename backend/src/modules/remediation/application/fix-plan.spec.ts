@@ -339,4 +339,61 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       unknown.steps.find((x) => x.checkType === 'MX')?.recommendedValue ?? null,
     ).toBeNull();
   });
+
+  it("exposes each step's checkType so the UI can deep-link a finding to its step", async () => {
+    const prisma = {
+      scans: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'scan-1',
+          user_id: 'owner-user',
+          normalized_domain: 'example.com',
+          scan_checks: [],
+          findings: [],
+        }),
+      },
+      fix_plans: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'plan-1',
+          scan_id: 'scan-1',
+          dns_host: null,
+          platforms: [],
+          headline: null,
+          created_at: new Date('2026-12-01T00:00:00Z'),
+          fix_plan_steps: [
+            {
+              id: 'step-1',
+              step_order: 1,
+              check_type: 'SPF',
+              title: 'Fix SPF',
+              location: null,
+              timing: null,
+              record_text: null,
+              unlocked: false,
+              scan_recheck_results: [],
+            },
+            {
+              id: 'step-2',
+              step_order: 2,
+              check_type: null,
+              title: 'Legacy step',
+              location: null,
+              timing: null,
+              record_text: null,
+              unlocked: false,
+              scan_recheck_results: [],
+            },
+          ],
+        }),
+      },
+    } as unknown as PrismaService;
+    const service = new FixPlanService(
+      prisma,
+      new FixWizardGeneratorService(),
+      scanRecheckService,
+      new WorkspaceAccessService(prisma),
+    );
+    const plan = await service.getFixPlan('scan-1', 'owner-user');
+    expect(plan.steps[0]).toMatchObject({ id: 'step-1', checkType: 'SPF' });
+    expect(plan.steps[1]).toMatchObject({ id: 'step-2', checkType: null });
+  });
 });

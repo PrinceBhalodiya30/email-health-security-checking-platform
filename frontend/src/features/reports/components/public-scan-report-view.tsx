@@ -14,6 +14,9 @@ import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { Alert } from '@/components/ui/alert';
+import { PublicScanCompletePopup, ReopenNextStepsButton } from '@/features/reports/components/scan-complete-popup';
+import { useScanPopupVisibility } from '@/features/reports/use-scan-popup-visibility';
+import { PublicPlanSummary } from '@/features/reports/components/public-plan-summary';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { usePublicScanReportQuery } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -70,6 +73,7 @@ export function PublicScanReportView({
   }, [scanId]);
 
   const reportQuery = usePublicScanReportQuery(scanId, token ?? null);
+  const popup = useScanPopupVisibility(scanId, Boolean(reportQuery.data));
 
   const claimMutation = useMutation({
     mutationFn: () =>
@@ -195,6 +199,15 @@ export function PublicScanReportView({
         report={report}
         enteredDomain={enteredDomain}
         scanToken={token ?? null}
+        planPanel={
+          <PublicPlanSummary
+            footer={
+              <Button variant="secondary" size="sm" disabled={claimMutation.isPending} onClick={handleSaveAndClaim}>
+                Create a free account to get started
+              </Button>
+            }
+          />
+        }
         pdfPath={`/public/scans/${encodeURIComponent(report.scanId)}/report.pdf`}
         actions={
           <>
@@ -215,9 +228,12 @@ export function PublicScanReportView({
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>Run New Scan</span>
             </Link>
+            <ReopenNextStepsButton controls={popup} />
           </>
         }
       />
+
+      <PublicScanCompletePopup report={report} controls={popup} onSave={handleSaveAndClaim} />
 
       {/* Phones: the in-page banner scrolls away, so keep one persistent action in reach. */}
       <div

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Alert } from '@/components/ui/alert';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import {
   ACTION_LABEL,
   decideFixProposal,
@@ -260,7 +261,9 @@ export function FixProposalsCard({
     <Card data-testid="fix-proposals-card" id="fix-proposals">
       <h2 className="text-h3 font-semibold">Help requests and proposed fixes</h2>
       {list.isLoading && (
-        <p className="mt-2 text-body-sm text-on-surface-muted">Loading…</p>
+        <div className="mt-3">
+          <SkeletonRows rows={2} label="Loading requests" />
+        </div>
       )}
       {!list.isLoading && items.length === 0 && (
         <p className="mt-2 text-body-sm text-on-surface-muted">

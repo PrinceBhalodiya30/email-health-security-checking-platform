@@ -4,109 +4,138 @@ import { useQuery } from '@tanstack/react-query';
 import { ClipboardList, ShieldCheck, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { getButtonClassName } from '@/components/ui/button';
+import { Alert } from '@/components/ui/alert';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import type { PaginatedResponse } from '@/components/ui/pagination';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { usePricing } from '@/features/billing/api/pricing.api';
-import { billingPermission } from '@/features/billing/billing-state';
+import {
+  deriveProtectionState,
+  PROTECTION_LABEL,
+  SUBSCRIPTION_STATUS_LABEL,
+} from '@/features/billing/billing-state';
 import { formatMoney } from '@/features/billing/money';
 import { useEntitlements } from '@/features/billing/use-billing';
-import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
+import { ORDER_STATUS_LABEL } from '@/features/done-for-you/order-labels';
 import { apiRequest } from '@/lib/api/client';
 import type { PublicScanReportResponse } from '@/types/public-scan';
 import {
-  checksNeedingAttention,
-  domainOrderReadiness,
+  DONE_FOR_YOU_POINTS,
+  freePoints,
+  protectPoints,
+} from '../utils/plan-copy';
+import {
+  findingActions,
+  findingSeverity,
+  reportCondition,
+  summariseChecks,
   topRecommendationTitles,
 } from '../utils/plan-panel';
+import { wizardHref } from '../utils/wizard-link';
+import { useDomainPlanState } from '../use-domain-plan-state';
+import { PlanOption } from './plan-option';
 
-interface DomainRow {
-  id: string;
-  name: string;
-  isVerified: boolean;
+interface MonitoringFacts {
+  enabled: boolean;
+  active: boolean;
 }
 
-function Option({
-  icon,
-  name,
-  price,
-  priceNote,
-  points,
-  footer,
-  tone,
-}: Readonly<{
-  icon: ReactNode;
-  name: string;
-  price: string;
-  priceNote: string;
-  points: string[];
-  footer: ReactNode;
-  tone: 'free' | 'paid';
-}>) {
-  return (
-    <section
-      aria-label={name}
-      className={`flex flex-col rounded-lg border p-4 ${
-        tone === 'free' ? 'border-pass/30 bg-pass-container/30' : 'border-outline-subtle bg-surface'
-      }`}
-    >
-      <div className="flex items-center gap-2 text-primary">{icon}</div>
-      <h3 className="mt-2 text-body font-semibold text-on-surface">{name}</h3>
-      <p className="mt-0.5 text-body-sm text-on-surface">
-        <span className="font-bold">{price}</span>{' '}
-        <span className="text-on-surface-muted">{priceNote}</span>
-      </p>
-      <ul className="mt-3 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
-        {points.map((p) => (
-          <li key={p}>{p}</li>
-        ))}
-      </ul>
-      <div className="mt-auto pt-4">{footer}</div>
-    </section>
-  );
-}
+const CHECK_LABEL: Record<string, string> = {
+  MTA_STS: 'MTA-STS',
+  TLS_RPT: 'TLS-RPT',
+  DNSSEC: 'DNSSEC',
+};
+const checkLabel = (t: string) => CHECK_LABEL[t] ?? t;
 
 /**
- * Shows the three plans next to the report, in context: what you can fix yourself for free, what
- * Done for You covers, and what Protect adds. Entitlement-aware (nothing is claimed as active
- * unless the backend says so) and role-aware (only the workspace owner can buy).
+ * Shows the three plans next to the report, in context. Entitlement-aware (nothing is claimed as
+ * active unless the backend says so), role-aware (only the workspace owner can buy), and honest about
+ * what each plan does: Done for You is suggested for serious failed findings (never for warnings
+ * alone) and Protect is described as monitoring, not repair.
  */
 export function ReportPlanPanel({
   report,
 }: Readonly<{ report: PublicScanReportResponse }>) {
-  const { activeWorkspace, role } = useActiveWorkspace();
-  const workspaceId = activeWorkspace?.id ?? null;
-  const { pricing } = usePricing();
-  const entitlements = useEntitlements(workspaceId).data;
-  const domains = useQuery({
-    queryKey: ['protected-domains-list', workspaceId],
-    queryFn: () => apiRequest<PaginatedResponse<DomainRow>>('/domains?page=1&limit=100'),
-    enabled: Boolean(workspaceId),
+  const { workspaceId, isOwner, readiness, matchedDomain, openOrder } = useDomainPlanState(report.domain);
+  const { pricing, loaded: pricingLoaded, isError: pricingError } = usePricing();
+  const entitlementsQuery = useEntitlements(workspaceId);
+  const entitlements = entitlementsQuery.data;
+
+  const hasProtect = entitlements?.tier === 'PROTECT';
+  const monitoring = useQuery({
+    queryKey: ['protection-monitoring', workspaceId, matchedDomain?.id],
+    queryFn: () => apiRequest<MonitoringFacts>(`/domains/${matchedDomain?.id}/monitoring`),
+    enabled: Boolean(workspaceId && matchedDomain?.isVerified && hasProtect),
+    staleTime: 15_000,
   });
 
-  if (report.status === 'FAILED' || !entitlements) return null;
+  if (report.status === 'FAILED') return null;
 
-  const isOwner = billingPermission(role) === 'MANAGE';
-  const attention = checksNeedingAttention(report.checks);
-  const hasIssues = attention.length > 0;
-  const hasProtect = entitlements.tier === 'PROTECT';
-  const readiness = domainOrderReadiness(report.domain, domains.data?.items ?? []);
+  const summary = summariseChecks(report.checks);
+  const condition = reportCondition(summary);
+  const severity = findingSeverity(summary, report.recommendations);
+  const actions = findingActions(report.checks, report.recommendations);
+  const findingCount = summary.failed + summary.warnings;
   const topFixes = topRecommendationTitles(report.recommendations);
-  const dfyPrice = formatMoney(pricing.doneForYou.amountMinor);
-  const protectPrice = formatMoney(pricing.protect.unitAmountMinor);
+
+  const priceLabel = (minor: number) =>
+    pricingLoaded ? formatMoney(minor) : pricingError ? 'Price unavailable' : '…';
+  const dfyPrice = priceLabel(pricing.doneForYou.amountMinor);
+  const protectPrice = priceLabel(pricing.protect.unitAmountMinor);
+  const dfyAvailable = pricingLoaded && pricing.doneForYou.available !== false;
+  const protectAvailable = pricingLoaded && pricing.protect.available !== false;
+  const pricingNote = !pricingLoaded
+    ? pricingError
+      ? 'Current prices could not be loaded, so purchase links are hidden for now.'
+      : 'Loading current prices…'
+    : null;
+
+  if (!workspaceId || entitlementsQuery.isLoading) {
+    return (
+      <Card aria-labelledby="report-plans-title" className="print:hidden">
+        <h2 id="report-plans-title" className="text-h3 font-semibold text-on-surface">
+          Your options
+        </h2>
+        <div className="mt-3">
+          <SkeletonRows rows={3} label="Loading your plan options" />
+        </div>
+      </Card>
+    );
+  }
+
+  const entitlementsFailed = !entitlements;
+
   const ownerOnly = (
     <p className="text-caption text-on-surface-muted">
       Billing is handled by the workspace owner. Ask them to set this up.
     </p>
   );
+  const unavailableNote = (text: string) => <p className="text-caption text-on-surface-muted">{text}</p>;
 
+  // Done for You footer.
   let dfyFooter: ReactNode = ownerOnly;
-  if (isOwner) {
-    if (readiness.kind === 'ready') {
+  if (openOrder) {
+    dfyFooter = (
+      <div className="space-y-2">
+        <p className="text-caption text-on-surface-muted">
+          You already have an order for this domain:{' '}
+          <span className="font-semibold">{ORDER_STATUS_LABEL[openOrder.status as keyof typeof ORDER_STATUS_LABEL] ?? openOrder.status}</span>.
+        </p>
+        <Link href={`/dashboard/orders/${openOrder.id}`} className={getButtonClassName('secondary', 'sm', 'w-full')}>
+          View your order
+        </Link>
+      </div>
+    );
+  } else if (isOwner) {
+    if (!dfyAvailable) {
+      dfyFooter = unavailableNote(
+        pricingLoaded ? 'Done for You is not available yet.' : 'Ordering opens once prices load.',
+      );
+    } else if (readiness.kind === 'ready') {
       dfyFooter = (
         <Link
           href={`/dashboard/orders/new?domainId=${encodeURIComponent(readiness.domainId)}`}
-          className={getButtonClassName('secondary', 'sm', 'w-full')}
+          className={getButtonClassName(severity === 'serious' || severity === 'multiple' ? 'primary' : 'secondary', 'sm', 'w-full')}
         >
           Order for {report.domain}
         </Link>
@@ -130,61 +159,214 @@ export function ReportPlanPanel({
     }
   }
 
+  // Protect footer.
   let protectFooter: ReactNode = ownerOnly;
-  if (hasProtect) {
+  if (entitlementsFailed) {
+    protectFooter = (
+      <div className="space-y-2">
+        {unavailableNote('We could not load your plan status, so we cannot tell what is active.')}
+        <Button size="sm" variant="secondary" className="w-full" onClick={() => void entitlementsQuery.refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  } else if (entitlements && hasProtect) {
+    const sub = entitlements.subscription;
+    const subNote =
+      sub && sub.status !== 'ACTIVE' ? `Subscription status: ${SUBSCRIPTION_STATUS_LABEL[sub.status]}. ` : '';
+    let status: string;
+    if (!matchedDomain) {
+      status = 'Save and verify this domain to protect it.';
+    } else if (!matchedDomain.isVerified) {
+      status = 'Verify this domain to protect it.';
+    } else if (monitoring.isLoading) {
+      status = 'Checking protection status…';
+    } else if (monitoring.isError) {
+      status = 'We could not check whether this domain is protected.';
+    } else {
+      const state = deriveProtectionState(entitlements, { isVerified: true, monitoring: monitoring.data });
+      status =
+        state === 'PROTECTED'
+          ? `${report.domain} is protected and monitored.`
+          : state === 'MANUAL_ONLY'
+            ? `Protect is active for this workspace, but ${report.domain} is not one of its protected domains.`
+            : `${report.domain}: ${PROTECTION_LABEL[state].toLowerCase()}.`;
+    }
     protectFooter = (
       <div className="space-y-2">
         <p className="text-caption text-on-surface-muted">
-          Protect is active for this workspace. Check that this domain is one of your protected domains.
+          {subNote}
+          {status}
         </p>
-        <Link
-          href="/dashboard/protected-domains"
-          className={getButtonClassName('secondary', 'sm', 'w-full')}
-        >
+        <Link href="/dashboard/protected-domains" className={getButtonClassName('secondary', 'sm', 'w-full')}>
           Manage protected domains
         </Link>
       </div>
     );
   } else if (isOwner) {
-    protectFooter = (
-      <Link
-        href="/dashboard/protected-domains"
-        className={getButtonClassName('secondary', 'sm', 'w-full')}
-      >
-        Choose domains to protect
-      </Link>
-    );
+    if (!protectAvailable) {
+      protectFooter = unavailableNote(
+        pricingLoaded ? 'Protect is not available yet.' : 'Subscribing opens once prices load.',
+      );
+    } else if (readiness.kind === 'ready') {
+      protectFooter = (
+        <Link
+          href={`/dashboard/protected-domains?domainId=${encodeURIComponent(readiness.domainId)}`}
+          className={getButtonClassName('secondary', 'sm', 'w-full')}
+        >
+          Protect {report.domain}
+        </Link>
+      );
+    } else {
+      protectFooter = (
+        <div className="space-y-2">
+          <p className="text-caption text-on-surface-muted">
+            {readiness.kind === 'unverified'
+              ? 'Verify that you own this domain before protecting it.'
+              : 'Save and verify this domain in your workspace before protecting it.'}
+          </p>
+          <Link
+            href={readiness.kind === 'unverified' ? `/dashboard/domains/${readiness.domainId}` : '/dashboard/domains'}
+            className={getButtonClassName('secondary', 'sm', 'w-full')}
+          >
+            {readiness.kind === 'unverified' ? 'Verify ownership' : 'Go to domains'}
+          </Link>
+        </div>
+      );
+    }
   }
 
-  return (
-    <Card aria-labelledby="report-plans-title" className="print:hidden">
+  const protectCard = (
+    <PlanOption
+      tone="paid"
+      icon={<ShieldCheck className="h-5 w-5" aria-hidden="true" />}
+      name="Protect"
+      price={protectPrice}
+      priceNote="per protected domain, per month"
+      points={protectPoints(pricing.protect.maxDomains)}
+      footer={protectFooter}
+    />
+  );
+
+  const failedHeader = (
+    <>
       <h2 id="report-plans-title" className="text-h3 font-semibold text-on-surface">
-        {hasIssues ? `Your options for these ${attention.length} finding${attention.length === 1 ? '' : 's'}` : 'Keep this domain healthy'}
+        {`Your options for ${findingCount === 1 ? 'this finding' : `these ${findingCount} findings`}`}
       </h2>
       <p className="mt-1 text-body-sm text-on-surface-muted">
-        {hasIssues
-          ? 'You can fix everything yourself for free. Paid options add hands-on help or ongoing checks.'
-          : 'Nothing needs fixing right now. Protect re-checks on a schedule and alerts you if something changes.'}
+        You can fix everything yourself for free.{' '}
+        {severity === 'multiple'
+          ? 'Because several findings are serious, hands-on help may save you time.'
+          : severity === 'serious'
+            ? 'One finding is serious; hands-on help is available if you would rather not edit DNS.'
+            : severity === 'minor'
+              ? 'These are warnings only, so there is no urgency. Fixing them yourself is usually enough.'
+              : 'Paid options add hands-on help or ongoing checks.'}
       </p>
-      {hasIssues && topFixes.length > 0 && (
-        <p className="mt-2 text-body-sm text-on-surface-subtle">
-          Start with: {topFixes.join('; ')}.
-        </p>
+      {topFixes.length > 0 && (
+        <p className="mt-2 text-body-sm text-on-surface-subtle">Start with: {topFixes.join('; ')}.</p>
       )}
+    </>
+  );
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        {hasIssues && (
-          <Option
+  let body: ReactNode;
+  if (condition === 'unassessed') {
+    body = (
+      <>
+        <h2 id="report-plans-title" className="text-h3 font-semibold text-on-surface">
+          We could not assess these checks
+        </h2>
+        <p className="mt-1 text-body-sm text-on-surface-muted">
+          {summary.unassessed} check{summary.unassessed === 1 ? ' was' : 's were'} not assessed, so this report
+          cannot confirm that your domain is healthy. Scan again in a few minutes; if it keeps happening, the
+          domain&apos;s DNS may be unreachable.
+        </p>
+        <div className="mt-3">
+          <Link
+            href={matchedDomain ? `/dashboard/domains/${matchedDomain.id}` : '/dashboard/domains'}
+            className={getButtonClassName('secondary', 'sm')}
+          >
+            {matchedDomain ? 'Open this domain to scan again' : 'Go to domains'}
+          </Link>
+        </div>
+      </>
+    );
+  } else if (condition === 'clean') {
+    body = (
+      <>
+        <h2 id="report-plans-title" className="text-h3 font-semibold text-on-surface">
+          Keep this domain healthy
+        </h2>
+        <p className="mt-1 text-body-sm text-on-surface-muted">
+          No checks failed or raised warnings.
+          {summary.unassessed > 0
+            ? ` ${summary.unassessed} check${summary.unassessed === 1 ? ' was' : 's were'} not assessed, so they are not counted as passed.`
+            : ''}{' '}
+          Protect re-checks on a schedule and alerts you if something changes. It is optional.
+        </p>
+        {pricingNote && <p className="mt-2 text-caption text-on-surface-muted">{pricingNote}</p>}
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">{protectCard}</div>
+      </>
+    );
+  } else {
+    const showDfyCard = severity !== 'minor';
+    body = (
+      <>
+        {failedHeader}
+        {summary.unassessed > 0 && (
+          <p className="mt-2 text-caption text-on-surface-muted">
+            {summary.unassessed} other check{summary.unassessed === 1 ? ' was' : 's were'} not assessed and
+            {summary.unassessed === 1 ? ' is' : ' are'} not counted as passed.
+          </p>
+        )}
+        {pricingNote && <p className="mt-2 text-caption text-on-surface-muted">{pricingNote}</p>}
+
+        {actions.length > 0 && (
+          <ul aria-label="Next step for each finding" className="mt-4 divide-y divide-outline-subtle rounded-lg border border-outline-subtle">
+            {actions.map((a) => (
+              <li key={a.checkType} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body-sm">
+                <span className="font-semibold text-on-surface">
+                  {checkLabel(a.checkType)}{' '}
+                  <span className="font-normal text-on-surface-muted">
+                    {a.status === 'FAIL' ? 'failed' : 'warning'}
+                  </span>
+                </span>
+                <span className="flex flex-wrap items-center gap-3">
+                  {a.wizardSupported ? (
+                    <Link
+                      href={wizardHref(report.scanId, a.checkType)}
+                      className="text-primary underline-offset-2 hover:underline"
+                    >
+                      Fix it yourself in the Fix Wizard
+                    </Link>
+                  ) : (
+                    <span className="text-on-surface-muted">See the recommended fix above</span>
+                  )}
+                  {a.offerDoneForYou && openOrder === null && isOwner && readiness.kind === 'ready' && dfyAvailable && (
+                    <Link
+                      href={`/dashboard/orders/new?domainId=${encodeURIComponent(readiness.domainId)}`}
+                      className="text-primary underline-offset-2 hover:underline"
+                    >
+                      Or ask us to do it
+                    </Link>
+                  )}
+                </span>
+                {a.scopeNote && a.offerDoneForYou && (
+                  <span className="w-full text-caption text-on-surface-muted">{a.scopeNote}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <PlanOption
             tone="free"
             icon={<Wrench className="h-5 w-5" aria-hidden="true" />}
             name="Free Check: fix it yourself"
             price={formatMoney(0)}
             priceNote="always free"
-            points={[
-              'Most failed DNS checks (SPF, DKIM, DMARC) are fixed by adding or editing a DNS record.',
-              'The Fix Wizard gives you the exact record and where to put it.',
-              'Re-scan as often as you like to confirm each fix.',
-            ]}
+            points={freePoints(entitlements?.maxSavedDomains)}
             footer={
               <Link
                 href={`/dashboard/fix-wizard/${encodeURIComponent(report.scanId)}`}
@@ -194,39 +376,42 @@ export function ReportPlanPanel({
               </Link>
             }
           />
+          {showDfyCard && (
+            <PlanOption
+              tone={severity === 'serious' || severity === 'multiple' ? 'recommended' : 'paid'}
+              badge={severity === 'serious' || severity === 'multiple' ? 'Worth considering' : undefined}
+              icon={<ClipboardList className="h-5 w-5" aria-hidden="true" />}
+              name="Done for You"
+              price={dfyPrice}
+              priceNote="one-time, per domain"
+              points={DONE_FOR_YOU_POINTS}
+              footer={dfyFooter}
+            />
+          )}
+          {protectCard}
+        </div>
+        {!showDfyCard && (
+          <div className="mt-4 rounded-lg border border-outline-subtle p-3 text-body-sm text-on-surface-muted">
+            <p>
+              Prefer not to edit DNS yourself? Done for You ({dfyPrice} one-time, per domain) is available. It
+              covers only the fixes we agree with you, and some depend on your registrar or email provider.
+            </p>
+            <div className="mt-2 max-w-xs">{dfyFooter}</div>
+          </div>
         )}
-        {hasIssues && (
-          <Option
-            tone="paid"
-            icon={<ClipboardList className="h-5 w-5" aria-hidden="true" />}
-            name="Done for You"
-            price={dfyPrice}
-            priceNote="one-time, per domain"
-            points={[
-              'We review this scan with you and agree which fixes to make.',
-              'We implement the agreed email security DNS fixes.',
-              'You follow progress and get a before and after report.',
-              'Some findings depend on your email or hosting provider and may be outside the agreed scope.',
-            ]}
-            footer={dfyFooter}
-          />
-        )}
-        <Option
-          tone="paid"
-          icon={<ShieldCheck className="h-5 w-5" aria-hidden="true" />}
-          name="Protect"
-          price={protectPrice}
-          priceNote="per protected domain, per month"
-          points={[
-            'Scheduled monitoring of the domains you choose.',
-            'Continuous DMARC report processing.',
-            'Lookalike-domain monitoring and security alerts.',
-            'Score history and reports.',
-            'Starts only after your payment is confirmed.',
-          ]}
-          footer={protectFooter}
-        />
-      </div>
+      </>
+    );
+  }
+
+  return (
+    <Card aria-labelledby="report-plans-title" className="print:hidden">
+      {entitlementsFailed && (
+        <Alert variant="warning" title="Plan status unavailable" className="mb-4">
+          We could not load your workspace plan, so some options below may not reflect what is active. Free
+          fixes still work.
+        </Alert>
+      )}
+      {body}
     </Card>
   );
 }

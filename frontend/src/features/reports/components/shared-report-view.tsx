@@ -5,6 +5,7 @@ import { AlertTriangle, Clock, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { PublicPlanSummary } from '@/features/reports/components/public-plan-summary';
 import { ScanReportBody } from '@/features/reports/components/scan-report-body';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { PublicScanReportResponse } from '@/types/public-scan';
@@ -83,6 +84,15 @@ export function SharedReportView({ token }: Readonly<{ token: string }>) {
       <ScanReportBody
         report={query.data}
         readOnly
+        planPanel={
+          <PublicPlanSummary
+            footer={
+              <Link href="/" className={getButtonClassName('secondary', 'sm')}>
+                Scan your own domain for free
+              </Link>
+            }
+          />
+        }
         pdfPath={`/public/shared-reports/${encodeURIComponent(token)}/pdf`}
       />
     </>
