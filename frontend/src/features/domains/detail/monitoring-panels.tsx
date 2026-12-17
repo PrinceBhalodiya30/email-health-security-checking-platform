@@ -1,6 +1,7 @@
 "use client";
 
 import { StatusBadge } from "@/components/ui/badge";
+import { humanizeEnum } from "@/features/notifications/alert-labels";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
@@ -420,7 +421,7 @@ export function MonitoringHistoryCard({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono font-semibold text-on-surface">
-                {item.state} · {item.score ?? "—"}/100 ({item.grade})
+                {humanizeEnum(item.state)} · {item.score ?? "—"}/100 ({item.grade})
               </span>
               <span className="text-caption text-on-surface-muted">
                 {new Date(item.createdAt).toLocaleString()}
@@ -430,7 +431,7 @@ export function MonitoringHistoryCard({
               <ul className="mt-2 space-y-1 text-caption text-on-surface-subtle">
                 {item.changes.map((change, index) => (
                   <li key={`${item.id}-${index}`}>
-                    <strong>{change.checkType}</strong> ({change.kind}):{" "}
+                    <strong>{humanizeEnum(change.checkType)}</strong> ({humanizeEnum(change.kind)}):{" "}
                     {change.previousStatus ?? "—"} → {change.newStatus}
                   </li>
                 ))}
@@ -525,7 +526,7 @@ export function LookalikeWatchCard({
                 </span>
                 <StatusBadge status={getLookalikeBadge(item.status)} />
                 <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-caption text-on-surface-muted">
-                  {item.kind}
+                  {humanizeEnum(item.kind)}
                 </span>
               </div>
               <p className="text-caption text-on-surface-subtle">

@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Circle, CircleDot } from 'lucide-react';
 import { Card } from '@/components/ui/card';
-import { fetchCloudflareDomainState } from '@/features/pro/api/pro.api';
+import { fetchCloudflareDomainState, fetchCloudflareHistory } from '@/features/pro/api/pro.api';
 
 type StepState = 'done' | 'current' | 'todo';
 
@@ -22,18 +22,27 @@ export function CloudflareSetupSteps({ domainId }: Readonly<{ domainId: string }
     queryKey: ['cloudflare-domain', domainId],
     queryFn: () => fetchCloudflareDomainState(domainId),
   });
+  // Same query key as CloudflareHistory, so this shares its cache.
+  const history = useQuery({
+    queryKey: ['cloudflare-history', domainId],
+    queryFn: () => fetchCloudflareHistory(domainId),
+    enabled: Boolean(state.data?.connected),
+  });
   const d = state.data;
   if (!d || !d.configured) return null;
 
   const connected = d.connected;
   const zoneChosen = Boolean(d.zone);
   const verified = d.domainVerified;
+  const changeApplied = (history.data ?? []).some(
+    (h) => !h.isRollback && (h.status === 'VERIFIED' || h.status === 'VERIFICATION_PENDING'),
+  );
 
   const order: Array<[string, string, boolean]> = [
     ['Verify domain ownership', 'DNS changes are limited to domains you have proven you own.', verified],
     ['Connect Cloudflare', 'Paste an API token with Zone → DNS → Edit, limited to one zone if you can.', connected],
     ['Choose the zone', `Pick the zone that contains ${d.domainName}.`, zoneChosen],
-    ['Review and apply proposals', 'Preview the exact record change, confirm, then verify with DNS.', false],
+    ['Review and apply proposals', 'Preview the exact record change, confirm, then verify with DNS.', changeApplied],
   ];
   const firstOpen = order.findIndex(([, , done]) => !done);
   const steps: SetupStep[] = order.map(([title, hint, done], i) => ({

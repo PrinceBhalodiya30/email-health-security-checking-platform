@@ -10,6 +10,8 @@ export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: string;
+  /** Optional extra content (e.g. a link) shown under the description. */
+  children?: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'primary';
@@ -22,6 +24,7 @@ export function ConfirmDialog({
   open,
   title,
   description,
+  children,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   variant = 'danger',
@@ -85,6 +88,7 @@ export function ConfirmDialog({
               >
                 {description}
               </p>
+              {children}
             </div>
           </div>
           <button

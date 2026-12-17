@@ -9,11 +9,12 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useActivateWorkspace } from '@/features/workspaces/use-active-workspace';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { roleLabel } from '@/features/workspaces/role-labels';
 import { apiRequest } from '@/lib/api/client';
 import { SkeletonRows } from '@/components/ui/skeleton';
 
@@ -55,11 +56,6 @@ function ClientsContent() {
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
-  useEffect(() => {
-    if (!error) return;
-    const timer = setTimeout(() => setError(null), 5000);
-    return () => clearTimeout(timer);
-  }, [error]);
   const workspacesQuery = useQuery({
     queryKey: ['workspaces'],
     queryFn: () =>
@@ -88,6 +84,19 @@ function ClientsContent() {
       onError: (switchError) =>
         setError(switchError instanceof Error ? switchError.message : 'Could not switch client.'),
     });
+  // Wait for the server-side switch to finish before opening the team page, so the page never
+  // loads against the previous workspace. A failed switch keeps the user here with an error.
+  const openTeam = async (client: WorkspaceItem) => {
+    if (!client.isActive) {
+      try {
+        await switchMutation.mutateAsync(client.id);
+      } catch (switchError) {
+        setError(switchError instanceof Error ? switchError.message : 'Could not switch client.');
+        return;
+      }
+    }
+    window.location.assign(`/dashboard/workspaces/${client.id}/team`);
+  };
 
   const deleteMutation = useMutation({
     mutationFn: (workspaceId: string) =>
@@ -146,7 +155,19 @@ function ClientsContent() {
               {createMutation.isPending ? 'Creating...' : 'Create client'}
             </Button>
           </form>
-          {error && <Alert variant="error" className="mt-3">{error}</Alert>}
+          {error && (
+            <Alert
+              variant="error"
+              className="mt-3"
+              action={
+                <Button size="sm" variant="ghost" onClick={() => setError(null)}>
+                  Dismiss
+                </Button>
+              }
+            >
+              {error}
+            </Alert>
+          )}
         </Card>
 
       {workspacesQuery.isLoading ? (
@@ -160,12 +181,13 @@ function ClientsContent() {
           {clients.map((client, index) => {
             const overview = overviewQueries[index]?.data;
             const isLoading = overviewQueries[index]?.isLoading;
+            const overviewFailed = overviewQueries[index]?.isError;
             return (
               <Card key={client.id}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-h3 font-semibold text-on-surface">{client.name}</h2>
-                    <p className="mt-1 text-caption text-on-surface-muted">{client.role}</p>
+                    <p className="mt-1 text-caption text-on-surface-muted">{roleLabel(client.role)}</p>
                   </div>
                   {client.isActive && (
                     <span className="rounded-full bg-pass-container px-2 py-1 text-caption font-semibold text-on-pass-container">Active</span>
@@ -173,6 +195,10 @@ function ClientsContent() {
                 </div>
                 {isLoading ? (
                   <div className="mt-4"><SkeletonRows rows={2} label="Loading metrics" /></div>
+                ) : overviewFailed ? (
+                  <Alert variant="error" className="mt-4">
+                    Could not load this client&apos;s metrics. Please refresh and try again.
+                  </Alert>
                 ) : (
                   <dl className="mt-4 grid grid-cols-2 gap-3 text-caption">
                     <div><dt className="text-on-surface-muted">Domains</dt><dd className="mt-1 font-semibold text-on-surface">{overview?.domainCount ?? '—'}</dd></div>
@@ -213,28 +239,33 @@ function ClientsContent() {
                       Switch to this client
                     </Button>
                   )}
+                  {(client.role === 'OWNER' || client.role === 'ADMIN') &&
+                    (client.isActive ? (
+                      <Link
+                        href={`/dashboard/workspaces/${client.id}/team`}
+                        className="inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-muted"
+                      >
+                        Manage team
+                      </Link>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        disabled={switchMutation.isPending}
+                        onClick={() => void openTeam(client)}
+                      >
+                        Manage team
+                      </Button>
+                    ))}
                   {client.role === 'OWNER' && (
                     <Button
-                      variant="secondary"
+                      variant="danger"
                       disabled={deleteMutation.isPending}
                       aria-label={`Delete client ${client.name}`}
                       onClick={() => setPendingDelete({ id: client.id, name: client.name })}
-                      className="text-error hover:bg-error-container hover:text-on-error-container"
+                      className="ml-auto"
                     >
                       Delete client
                     </Button>
-                  )}
-                  {(client.role === 'OWNER' || client.role === 'ADMIN') && (
-                    <Link
-                      href={`/dashboard/workspaces/${client.id}/team`}
-                      onClick={() => {
-                        // Keep the server-side active workspace in step with the page being opened.
-                        if (!client.isActive) switchTo(client.id);
-                      }}
-                      className="inline-flex min-h-11 items-center rounded-lg border border-outline px-3 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-muted"
-                    >
-                      Manage team
-                    </Link>
                   )}
                 </div>
               </Card>

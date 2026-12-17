@@ -60,8 +60,8 @@ export function ProtectedDomainsPage() {
             </span>
           </p>
           <p className="mt-1 text-caption text-on-surface-muted">
-            An estimate for display. Your Stripe invoice is the authoritative
-            amount, and changes are prorated.
+            This is an estimate. Your invoice shows the exact amount, and
+            mid-month changes are charged only for the days they apply.
           </p>
         </Card>
       )}

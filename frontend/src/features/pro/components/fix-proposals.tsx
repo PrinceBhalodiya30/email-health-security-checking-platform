@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Textarea } from '@/components/ui/field';
 import { Alert } from '@/components/ui/alert';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import {
@@ -204,9 +205,15 @@ export function RequestHelpCard({
         change. Unless you tick the box below, nothing is changed until a
         workspace owner or admin approves it.
       </p>
-      <textarea
-        aria-label="What do you need help with?"
-        className="mt-3 w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-sm"
+      <label
+        htmlFor={`help-note-${domainId}`}
+        className="mt-3 block text-body-sm font-medium text-on-surface"
+      >
+        What do you need help with?
+      </label>
+      <Textarea
+        id={`help-note-${domainId}`}
+        className="mt-1 w-full text-body-sm"
         rows={2}
         maxLength={500}
         placeholder="Optional: what is going wrong?"

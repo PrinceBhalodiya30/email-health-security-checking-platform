@@ -23,6 +23,9 @@ import {
 import { useEntitlements } from "../use-billing";
 import { ProtectRequiredNotice } from "./protect-required-notice";
 
+/** The domain list is fetched with limit=100; the page shows a note when this cap is reached. */
+export const DOMAIN_LIST_CAP = 100;
+
 export interface PanelDomain {
   id: string;
   name: string;
@@ -135,6 +138,7 @@ export function WorkspaceProtectionPanel({
     text: string;
   } | null>(null);
 
+  const cappedAt = DOMAIN_LIST_CAP;
   const monitoringQueries = useQueries({
     queries: domains.map((d) => ({
       queryKey: ["protection-monitoring", workspaceId, d.id],
@@ -299,6 +303,12 @@ export function WorkspaceProtectionPanel({
         />
       )}
       {message && <Alert variant={message.kind}>{message.text}</Alert>}
+      {savedTotal > domains.length && (
+        <Alert variant="info" title="Showing the first domains only">
+          This list shows {domains.length} of your {savedTotal} saved domains.
+          Domains beyond the first {cappedAt} are not listed here yet.
+        </Alert>
+      )}
 
       <Card padding="none">
         <ul className="divide-y divide-outline-subtle">
@@ -388,7 +398,18 @@ export function WorkspaceProtectionPanel({
             increaseTo: description.needsQuantityIncrease ? quantity + 1 : null,
           });
         }}
-      />
+      >
+        {pending?.kind === "remove" && (
+          <p className="mt-2 text-body-sm">
+            <Link
+              href="/dashboard/billing"
+              className="font-medium text-primary underline"
+            >
+              Go to billing to change the subscription quantity
+            </Link>
+          </p>
+        )}
+      </ConfirmDialog>
     </section>
   );
 }

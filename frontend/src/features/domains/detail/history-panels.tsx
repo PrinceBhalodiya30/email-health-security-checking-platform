@@ -1,6 +1,7 @@
 "use client";
 
 import { StatusBadge } from "@/components/ui/badge";
+import { humanizeEnum } from "@/features/notifications/alert-labels";
 import { Button,getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SkeletonRows } from "@/components/ui/skeleton";
@@ -79,7 +80,7 @@ export function FindingsCard({
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={getFindingBadgeStatus(f.classification)} />
                 <span className="font-mono text-caption font-semibold text-on-surface-muted">
-                  {f.checkType} · {f.classification} · {f.severity}
+                  {humanizeEnum(f.checkType)} · {humanizeEnum(f.classification)} · {humanizeEnum(f.severity)}
                 </span>
               </div>
               <span className="text-caption text-on-surface-muted">

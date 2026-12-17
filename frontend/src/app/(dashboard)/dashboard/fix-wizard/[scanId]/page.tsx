@@ -493,6 +493,20 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         </span>
       </div>
 
+      {plan && plan.steps.length > 0 && (
+        <FixWizardProgress steps={plan.steps} />
+      )}
+
+      {planContent}
+
+      {plan && plan.steps.length > 0 && (
+        <FixWizardOutcome
+            steps={plan.steps}
+            onRescan={() => void startRescan()}
+            rescanPending={rescanMutation.isPending}
+        />
+      )}
+
       {plan?.dnsProvider && plan.steps.length > 0 && (
         <Card>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -545,21 +559,15 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       {plan && plan.steps.length > 0 && <EmailFixesCard scanId={scanId} />}
 
       {plan && plan.steps.length > 0 && (
-        <WizardCloudflareSection domainName={plan.domain} />
+        <details className="rounded-xl border border-outline-subtle bg-surface p-4">
+          <summary className="cursor-pointer text-body font-semibold text-on-surface">
+            Apply DNS changes with Cloudflare (optional)
+          </summary>
+          <div className="mt-4">
+            <WizardCloudflareSection domainName={plan.domain} />
+          </div>
+        </details>
       )}
-
-      {plan && plan.steps.length > 0 && (
-        <>
-          <FixWizardProgress steps={plan.steps} />
-          <FixWizardOutcome
-            steps={plan.steps}
-            onRescan={() => void startRescan()}
-            rescanPending={rescanMutation.isPending}
-          />
-        </>
-      )}
-
-      {planContent}
 
       {plan && plan.steps.length > 0 && <PlanChoiceStrip />}
     </div>

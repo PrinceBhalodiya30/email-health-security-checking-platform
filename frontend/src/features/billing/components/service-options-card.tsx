@@ -3,7 +3,7 @@
 import { ClipboardList, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { getButtonClassName } from "@/components/ui/button";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import {
   DONE_FOR_YOU_SUMMARY,
   PROTECT_SUMMARY,
@@ -38,10 +38,13 @@ export function ServiceOptionsCard() {
 
   return (
     <Card aria-labelledby="service-options-title">
-      <CardHeader
-        title={<span id="service-options-title">Go further when you are ready</span>}
-        description="Manual scans, reports and the Fix Wizard stay free. These add ongoing protection or hands-on help."
-      />
+      <details>
+      <summary className="cursor-pointer text-body font-semibold text-on-surface">
+        <span id="service-options-title">Go further when you are ready</span>
+      </summary>
+      <p className="mb-4 mt-1 text-body-sm text-on-surface-muted">
+        Manual scans, reports and the Fix Wizard stay free. These add ongoing protection or hands-on help.
+      </p>
       <div className={hasDoneForYou ? "grid gap-4" : "grid gap-4 sm:grid-cols-2"}>
         <div className="rounded-lg border border-outline-subtle p-4">
           <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
@@ -71,6 +74,7 @@ export function ServiceOptionsCard() {
         </div>
         )}
       </div>
+      </details>
     </Card>
   );
 }

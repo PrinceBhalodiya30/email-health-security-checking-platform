@@ -4,17 +4,21 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, FileText, Radar } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useMemo, useState, type SyntheticEvent } from "react";
+import { Suspense, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { DomainFilterBar } from "@/features/domains/domain-filter-bar";
 import {
   DEFAULT_DOMAIN_FILTERS,
-  aggregateTrend,
+  aggregateMultiScanTrend,
   averageDomainScore,
   collectUrgentFixes,
   filterAndSortDomains,
   type UrgentFindingSummary,
 } from "@/features/domains/domain-list-utils";
-import { ScoreSparkline } from "@/features/domains/score-sparkline";
+import {
+  ScoreSparkline,
+  ScoreTrendChart,
+  type ScoreTrendPoint,
+} from "@/features/domains/score-sparkline";
 import { useDomainFilters } from "@/features/domains/use-domain-filters";
 import {
   LIST_POLL_MS,
@@ -40,7 +44,7 @@ import { PaginatedResponse } from "@/components/ui/pagination";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
-import { Input } from "@/components/ui/field";
+import { Input, Select } from "@/components/ui/field";
 import { domainScanSchema } from "@/lib/validations/scan";
 
 interface ScanHistoryItem {
@@ -230,7 +234,34 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     [domains, filters],
   );
   const urgentFixes = useMemo(() => collectUrgentFixes(domains), [domains]);
-  const aggregate = useMemo(() => aggregateTrend(domains), [domains]);
+  const aggregate = useMemo(() => aggregateMultiScanTrend(domains), [domains]);
+  const [selectedTrendDomainId, setSelectedTrendDomainId] = useState<string>("all");
+  const trendCardRef = useRef<HTMLDivElement>(null);
+
+  const selectedTrendDomain = useMemo(
+    () =>
+      selectedTrendDomainId === "all"
+        ? null
+        : (domains.find((d) => d.id === selectedTrendDomainId) ?? null),
+    [domains, selectedTrendDomainId],
+  );
+
+  const trendPoints = useMemo<ScoreTrendPoint[]>(() => {
+    if (selectedTrendDomain) {
+      return (selectedTrendDomain.scoreTrend ?? []).map((pt) => ({
+        score: pt.score,
+        dateLabel: new Date(pt.scannedAt).toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+        }),
+      }));
+    }
+    return aggregate.map((score) => ({ score }));
+  }, [aggregate, selectedTrendDomain]);
+
+  const showTrendCard =
+    aggregate.length >= 2 ||
+    domains.some((d) => (d.scoreTrend?.length ?? 0) >= 1);
 
   const domainColumns: DataTableColumn<ManagedDomainSummary>[] = [
     {
@@ -262,9 +293,17 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     {
       id: "trend",
       header: "Trend",
-      className: "text-primary",
       cell: (dom) => (
-        <ScoreSparkline scores={(dom.scoreTrend ?? []).map((p) => p.score)} />
+        <ScoreSparkline
+          scores={(dom.scoreTrend ?? []).map((p) => p.score)}
+          onInspect={() => {
+            setSelectedTrendDomainId(dom.id);
+            trendCardRef.current?.scrollIntoView({
+              behavior: "smooth",
+              block: "nearest",
+            });
+          }}
+        />
       ),
     },
     {
@@ -437,12 +476,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
 
       {/* Urgent fixes (+ trend once there is a history to show) */}
       {(domainsQuery.isLoading || domains.length > 0) && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <Card
-            className={
-              aggregate.length >= 2 ? "lg:col-span-2" : "lg:col-span-3"
-            }
-          >
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card className={showTrendCard ? undefined : "lg:col-span-2"}>
             <h2 className="text-h3 font-semibold text-on-surface">
               Urgent fixes
             </h2>
@@ -494,23 +529,50 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
               </ul>
             )}
           </Card>
-          {aggregate.length >= 2 && (
-            <Card>
-              <h2 className="text-h3 font-semibold text-on-surface">
-                Score trend
-              </h2>
-              <p className="text-caption text-on-surface-muted">
-                Average of your domains across their recent scans.
-              </p>
-              <div className="mt-4 text-primary">
-                <ScoreSparkline
-                  scores={aggregate}
-                  fluid
-                  height={96}
-                  label="Average score trend"
-                />
-              </div>
-            </Card>
+          {showTrendCard && (
+            <div ref={trendCardRef}>
+              <Card className="h-full">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-h3 font-semibold text-on-surface">
+                      Score trend
+                    </h2>
+                    <p className="text-caption text-on-surface-muted">
+                      {selectedTrendDomain
+                        ? `Recent scan history for ${selectedTrendDomain.name}.`
+                        : aggregate.length >= 2
+                          ? "Average across domains with multiple scans."
+                          : "Select a domain or run a second scan to track changes."}
+                    </p>
+                  </div>
+                  {domains.length > 0 && (
+                    <Select
+                      aria-label="Filter score trend by domain"
+                      value={selectedTrendDomain ? selectedTrendDomain.id : "all"}
+                      onChange={(e) => setSelectedTrendDomainId(e.target.value)}
+                      className="h-8 w-auto max-w-[220px] rounded-lg border border-outline bg-surface px-2.5 text-caption font-medium text-on-surface focus:border-primary focus:outline-none"
+                    >
+                      <option value="all">All domains (avg)</option>
+                      {domains.map((dom) => (
+                        <option key={dom.id} value={dom.id}>
+                          {dom.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </div>
+                <div className="mt-4">
+                  <ScoreTrendChart
+                    points={trendPoints}
+                    label={
+                      selectedTrendDomain
+                        ? `Score trend for ${selectedTrendDomain.name}`
+                        : "Average score trend"
+                    }
+                  />
+                </div>
+              </Card>
+            </div>
           )}
         </div>
       )}

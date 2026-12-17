@@ -176,3 +176,14 @@ export function aggregateTrend(
   }
   return out;
 }
+
+/**
+ * Multi-scan aggregate trend: averages only domains with at least two scans so
+ * newly added single-scan domains do not create artificial drops.
+ */
+export function aggregateMultiScanTrend(
+  domains: ReadonlyArray<{ scoreTrend?: Array<{ score: number }> }>,
+): number[] {
+  const multiScanDomains = domains.filter((d) => (d.scoreTrend?.length ?? 0) >= 2);
+  return aggregateTrend(multiScanDomains);
+}

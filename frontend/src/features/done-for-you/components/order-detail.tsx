@@ -685,7 +685,7 @@ function HandoverForm({
         </div>
         {msg && <Alert variant={msg.kind}>{msg.text}</Alert>}
         <div className="flex flex-wrap gap-3">
-          <Button type="submit" variant="secondary" loading={save.isPending}>
+          <Button type="submit" variant="primary" loading={save.isPending}>
             Save details
           </Button>
           {savedHost !== "" && (

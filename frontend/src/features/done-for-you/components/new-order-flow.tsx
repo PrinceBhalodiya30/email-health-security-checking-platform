@@ -171,7 +171,7 @@ export function NewOrderFlow() {
                 return (
                   <label
                     key={p.id}
-                    className="flex items-center gap-2 text-body-sm text-on-surface-subtle"
+                    className="flex min-h-11 items-center gap-2 text-body-sm text-on-surface-subtle"
                   >
                     <input
                       type="checkbox"
@@ -240,7 +240,7 @@ export function NewOrderFlow() {
             </p>
           </section>
 
-          <div className="mt-5 flex items-start gap-2">
+          <div className="mt-5 flex min-h-11 items-start gap-2">
             <input
               id="dfy-confirm"
               type="checkbox"
@@ -257,7 +257,7 @@ export function NewOrderFlow() {
               will not share passwords or API keys with the team.
             </label>
           </div>
-          <div className="mt-3 flex items-start gap-2">
+          <div className="mt-3 flex min-h-11 items-start gap-2">
             <input
               id="dfy-authorise"
               type="checkbox"

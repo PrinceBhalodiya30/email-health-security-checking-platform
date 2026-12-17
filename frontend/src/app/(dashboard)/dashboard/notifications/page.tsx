@@ -10,6 +10,7 @@ import {
   alertCategoryLabel,
   alertLifecycleLabel,
   alertSeverityLabel,
+  humanizeEnum,
   alertTypeLabel,
 } from "@/features/notifications/alert-labels";
 import { Tabs } from "@/components/ui/tabs";
@@ -103,11 +104,11 @@ function AlertDetailsBox({
           <span className="font-semibold text-on-surface-muted">
             Severity:{" "}
           </span>
-          <span className="font-mono text-on-surface">{detail.severity}</span>
+          <span className="text-on-surface">{alertSeverityLabel(detail.severity)}</span>
         </div>
         <div>
           <span className="font-semibold text-on-surface-muted">Type: </span>
-          <span className="font-mono text-on-surface">{detail.type}</span>
+          <span className="text-on-surface">{alertTypeLabel(detail.type)}</span>
         </div>
         <div>
           <span className="font-semibold text-on-surface-muted">Status: </span>
@@ -322,7 +323,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
             {l.subject}
             {l.channel && (
               <span className="ml-2 font-mono text-caption font-normal text-on-surface-muted">
-                {l.channel}
+                {humanizeEnum(l.channel)}
               </span>
             )}
           </p>

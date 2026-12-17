@@ -92,9 +92,10 @@ function CloudflarePageContent() {
       />
 
       <Card>
-        <h2 className="text-body font-semibold text-on-surface">
+        <details>
+        <summary className="cursor-pointer text-body font-semibold text-on-surface">
           How it stays safe
-        </h2>
+        </summary>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-muted">
           <li>Your Cloudflare credentials are encrypted and never shown again.</li>
           <li>Only verified domains in this workspace can be changed.</li>
@@ -109,6 +110,7 @@ function CloudflarePageContent() {
           Prefer an API token? Create one with <strong>Zone → DNS → Edit</strong>{' '}
           permission for your zones.
         </p>
+        </details>
       </Card>
 
       {notice && (
