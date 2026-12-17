@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -280,6 +281,13 @@ export class MonitoringService {
     if (!domain) {
       throw new NotFoundException('Managed domain not found.');
     }
+    // Changing a schedule is a Protect feature, same as enable/run-now.
+    if (this.entitlements) {
+      await this.entitlements.assertCanProtectDomain(
+        domain.workspace_id,
+        domain.id,
+      );
+    }
 
     const existing = await this.prisma.monitoring_domains.findFirst({
       where: { domain_id: domain.id },
@@ -471,6 +479,73 @@ export class MonitoringService {
     return {
       enabled: existing.status !== 'INACTIVE',
       ...this.mapMonitoringRecord(existing),
+    };
+  }
+
+  /**
+   * Workspace-wide monitoring overview for the dashboard: how many domains are being watched, when the
+   * next scheduled check is due and which monitors need attention. Read-only; any workspace member
+   * can see it (same visibility as the per-domain status). Only live (non-deleted) domains count.
+   */
+  async getWorkspaceMonitoringSummary(userId: string, workspaceId: string) {
+    if (!this.workspaceAccess) {
+      throw new ForbiddenException('Workspace access is unavailable.');
+    }
+    const membership = await this.workspaceAccess.assertMembership(
+      userId,
+      workspaceId,
+    );
+    this.workspaceAccess.assertCanView(membership);
+
+    const rows = await this.prisma.monitoring_domains.findMany({
+      where: {
+        status: { not: 'INACTIVE' },
+        domains_monitoring_domains_domain_idTodomains: {
+          workspace_id: workspaceId,
+          deleted_at: null,
+        },
+      },
+      select: {
+        domain_id: true,
+        name: true,
+        status: true,
+        active: true,
+        current_grade: true,
+        last_scanned_at: true,
+        next_scan_at: true,
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const running = rows.filter((r) => r.status === 'ACTIVE' && r.active);
+    const needsAttention = rows.filter(
+      (r) => r.status === 'SUSPENDED' || r.status === 'FAILED',
+    );
+    const nextDue = running
+      .map((r) => r.next_scan_at)
+      .filter((d): d is Date => d !== null)
+      .sort((a, b) => a.getTime() - b.getTime())[0];
+    const lastChecked = rows
+      .map((r) => r.last_scanned_at)
+      .filter((d): d is Date => d !== null)
+      .sort((a, b) => b.getTime() - a.getTime())[0];
+
+    return {
+      monitoredDomains: rows.length,
+      activeDomains: running.length,
+      pausedDomains: rows.filter((r) => r.status === 'PAUSED' || !r.active)
+        .length,
+      needsAttentionDomains: needsAttention.length,
+      nextCheckAt: nextDue ? nextDue.toISOString() : null,
+      lastCheckedAt: lastChecked ? lastChecked.toISOString() : null,
+      domains: rows.slice(0, 10).map((r) => ({
+        domainId: r.domain_id,
+        name: r.name,
+        status: r.status,
+        grade: r.current_grade,
+        lastCheckedAt: r.last_scanned_at?.toISOString() ?? null,
+        nextCheckAt: r.next_scan_at?.toISOString() ?? null,
+      })),
     };
   }
 
@@ -1736,7 +1811,7 @@ export class MonitoringService {
     status:
       'NEW' | 'REVIEWED' | 'DISMISSED' | 'REPORTED' | 'TAKEN_DOWN' | 'OWNED',
   ) {
-    await this.assertManagedDomain(domainId, userId, true);
+    const managed = await this.assertManagedDomain(domainId, userId, true);
     const domainRow = await this.prisma.domains.findFirst({
       where: {
         id: domainId,
@@ -1744,8 +1819,15 @@ export class MonitoringService {
       },
       select: { id: true },
     });
-    if (!domainRow) {
+    if (!domainRow || !managed) {
       throw new NotFoundException('Managed domain not found.');
+    }
+    // Lookalike triage is part of Protect.
+    if (this.entitlements) {
+      await this.entitlements.assertCanProtectDomain(
+        managed.workspace_id,
+        domainRow.id,
+      );
     }
 
     const existing = await this.prisma.lookalike_domains.findFirst({

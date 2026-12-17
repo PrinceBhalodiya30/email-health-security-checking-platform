@@ -87,6 +87,13 @@ export const changeProtectedQuantity = (
     body: { quantity },
   });
 
+/** Sync-on-return: the backend reads the session from Stripe (OWNER only) and returns entitlements. */
+export const confirmProtectCheckout = (workspaceId: string, sessionId: string) =>
+  apiRequest<WorkspaceEntitlements>(`${base(workspaceId)}/confirm-checkout`, {
+    method: "POST",
+    body: { sessionId },
+  });
+
 export const cancelProtect = (workspaceId: string) =>
   apiRequest<WorkspaceEntitlements>(`${base(workspaceId)}/cancel`, {
     method: "POST",

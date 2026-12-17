@@ -199,3 +199,24 @@ export class MonitoringController {
     );
   }
 }
+
+@ApiTags('monitoring')
+@Controller('workspaces/:workspaceId/monitoring')
+@UseGuards(AuthGuard, CsrfGuard)
+export class WorkspaceMonitoringController {
+  constructor(private readonly monitoringService: MonitoringService) {}
+
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Monitoring overview for every protected domain in a workspace',
+  })
+  async getSummary(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.monitoringService.getWorkspaceMonitoringSummary(
+      ctx.userId,
+      workspaceId,
+    );
+  }
+}

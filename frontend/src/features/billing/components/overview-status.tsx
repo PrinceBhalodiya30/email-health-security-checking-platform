@@ -7,6 +7,10 @@ import { Card } from "@/components/ui/card";
 import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE } from "@/features/done-for-you/order-labels";
 import { useOrders } from "@/features/done-for-you/use-done-for-you";
 import type { CustomerOrderStatus, OrderSummary } from "@/features/done-for-you/api/done-for-you.api";
+import { useAuthSession } from "@/features/auth/use-auth";
+import { useMonitoringSummary } from "@/features/domains/use-monitoring-summary";
+import { formatNextScan } from "@/lib/monitoring/format-next-scan";
+import { useUnreadAlertCount } from "@/features/notifications/use-unread-alerts";
 import { billingNavStatus } from "@/features/workspaces/nav-access";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { billingPermission } from "../billing-state";
@@ -47,6 +51,10 @@ export function OverviewPlanStatus() {
   const allowed = billingPermission(role) !== "NONE";
   const entitlements = useEntitlements(allowed ? activeWorkspace?.id : null).data;
   const orders = useOrders(activeWorkspace?.id, allowed);
+  const { data: user } = useAuthSession();
+  const unreadAlerts = useUnreadAlertCount(allowed ? user?.id : undefined).data?.unreadCount ?? 0;
+  const protectOn = entitlements?.tier === "PROTECT";
+  const monitoring = useMonitoringSummary(activeWorkspace?.id, allowed && protectOn).data;
   if (!allowed) return null;
 
   const open = (orders.data ?? []).filter((o) => OPEN_ORDER_STATUSES.has(o.status));
@@ -87,9 +95,29 @@ export function OverviewPlanStatus() {
               {sub.quantity === 1 ? "" : "s"}.
             </span>
           </p>
-          <Link href="/dashboard/protected-domains" className="text-body-sm font-semibold text-primary hover:underline">
-            Manage protected domains
-          </Link>
+          {monitoring && (
+            <span className="w-full text-body-sm text-on-surface-muted">
+              {monitoring.activeDomains} of {monitoring.monitoredDomains} monitored domain
+              {monitoring.monitoredDomains === 1 ? " is" : "s are"} being checked
+              {monitoring.nextCheckAt ? ` · Next check ${formatNextScan(monitoring.nextCheckAt)}` : ""}
+              {monitoring.needsAttentionDomains > 0
+                ? ` · ${monitoring.needsAttentionDomains} need${monitoring.needsAttentionDomains === 1 ? "s" : ""} attention`
+                : ""}
+            </span>
+          )}
+          <span className="text-body-sm text-on-surface-muted">
+            {unreadAlerts > 0
+              ? `${unreadAlerts} unread security alert${unreadAlerts === 1 ? "" : "s"}`
+              : "No unread security alerts"}
+          </span>
+          <span className="flex gap-4 text-body-sm font-semibold">
+            <Link href="/dashboard/notifications" className="text-primary hover:underline">
+              View alerts
+            </Link>
+            <Link href="/dashboard/protected-domains" className="text-primary hover:underline">
+              Manage protected domains
+            </Link>
+          </span>
         </Card>
       )}
       {waiting > 0 && (

@@ -35,6 +35,10 @@ jest.mock("@/features/done-for-you/use-done-for-you", () => {
     useOrder: jest.fn(),
     useCancelOrder: jest.fn(() => ({ isPending: false, mutate: jest.fn() })),
     useResumeCheckout: jest.fn(() => ({ isPending: false, mutate: jest.fn() })),
+    useConfirmOrderCheckout: jest.fn(() => ({
+      isPending: false,
+      mutate: jest.fn(),
+    })),
     useUpdateJobDetails: jest.fn(() => ({
       isPending: false,
       mutate: jest.fn(),

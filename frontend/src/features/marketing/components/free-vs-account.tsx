@@ -15,7 +15,8 @@ const ACCOUNT = [
   'Step-by-step Fix Wizard for DNS problems',
   'Manual DMARC report upload and sender review',
   'Optional Cloudflare connection to apply fixes with your approval',
-  'Scheduled monitoring and alerts are available with Protect',
+  'Done for You: our team fixes your DNS for you (one-time, per domain)',
+  'Protect: ongoing monitoring and alerts (monthly, per domain)',
 ];
 
 function List({ items }: Readonly<{ items: string[] }>) {
@@ -31,7 +32,7 @@ function List({ items }: Readonly<{ items: string[] }>) {
   );
 }
 
-/** Explains what a visitor gets without an account and what signing in adds. No pricing (billing is deferred). */
+/** Explains what a visitor gets without an account and what signing in adds. Prices live on /pricing so they stay in one place. */
 export function FreeVsAccount() {
   return (
     <section aria-labelledby="free-vs-account-heading" className="bg-surface px-4 py-16 sm:px-8">

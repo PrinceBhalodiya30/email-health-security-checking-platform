@@ -540,7 +540,7 @@ function DomainDetailContent({
             size="sm"
             onClick={() =>
               scanNowMutation.mutate(dom.name, {
-                onSuccess: (scan) => router.push(`/scans/${scan.scanId}`),
+                onSuccess: (scan) => router.push(`/dashboard/scans/${scan.scanId}/progress`),
                 onError: (error) =>
                   setActionErr(
                     error instanceof Error

@@ -125,7 +125,7 @@ function QuickScanForm({
     setError(null);
     try {
       const res = await scan.mutateAsync(target);
-      router.push(`/scans/${res.scanId}`);
+      router.push(`/dashboard/scans/${res.scanId}/progress`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to start scan.');
     }

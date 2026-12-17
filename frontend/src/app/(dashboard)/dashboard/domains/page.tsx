@@ -29,7 +29,6 @@ import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-s
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 import { Input } from '@/components/ui/field';
-import { WorkspaceProtectionPanel } from '@/features/billing/components/workspace-protection-panel';
 
 interface ManagedDomain {
   id: string;
@@ -206,7 +205,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     setErrorMsg(null);
     try {
       const res = await orgScanMutation.mutateAsync(name);
-      router.push(`/scans/${res.scanId}`);
+      router.push(`/dashboard/scans/${res.scanId}/progress`);
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error ? err.message : "Unable to start scan.",
@@ -478,10 +477,13 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         />
       )}
 
-      <WorkspaceProtectionPanel
-        domains={domains.map((d) => ({ id: d.id, name: d.name, isVerified: d.isVerified }))}
-        savedTotal={domainsQuery.data?.total ?? domains.length}
-      />
+      <p className="text-body-sm text-on-surface-muted">
+        Want ongoing monitoring and alerts?{' '}
+        <Link href="/dashboard/protected-domains" className="font-semibold text-primary hover:underline">
+          Choose which domains to protect
+        </Link>
+        .
+      </p>
 
       <Card className="overflow-hidden" padding="none">
         <div className="border-b border-outline-subtle p-4">

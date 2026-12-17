@@ -101,6 +101,17 @@ export const resumeOrderCheckout = (workspaceId: string, orderId: string) =>
     { method: "POST" },
   );
 
+/** Sync-on-return: the backend reads the session from Stripe (OWNER only) and returns the order. */
+export const confirmOrderCheckout = (
+  workspaceId: string,
+  orderId: string,
+  sessionId: string,
+) =>
+  apiRequest<OrderDetail>(
+    `${base(workspaceId)}/orders/${orderId}/confirm-checkout`,
+    { method: "POST", body: { sessionId } },
+  );
+
 export const cancelOrder = (workspaceId: string, orderId: string) =>
   apiRequest<OrderDetail>(`${base(workspaceId)}/orders/${orderId}/cancel`, {
     method: "POST",

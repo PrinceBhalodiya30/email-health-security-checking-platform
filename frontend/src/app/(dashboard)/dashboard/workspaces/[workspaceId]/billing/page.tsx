@@ -18,6 +18,9 @@ export default function WorkspaceBillingRedirectPage() {
     target.set('workspace', params.workspaceId);
     const checkout = query.get('checkout');
     if (checkout === 'success' || checkout === 'canceled') target.set('checkout', checkout);
+    // Keep the Checkout Session id so the billing page can confirm the payment with the backend.
+    const sessionId = query.get('session_id');
+    if (checkout === 'success' && sessionId) target.set('session_id', sessionId);
     router.replace(`/dashboard/billing?${target.toString()}`);
   }, [params.workspaceId, router]);
 

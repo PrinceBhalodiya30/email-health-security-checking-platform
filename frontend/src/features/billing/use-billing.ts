@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   cancelProtect,
   cancelProtectNow,
+  confirmProtectCheckout,
   createPortalSession,
   fetchInvoices,
   fetchPayments,
@@ -65,6 +66,26 @@ export function useCancelProtect(workspaceId: string) {
   return useMutation({
     mutationFn: () => cancelProtect(workspaceId),
     onSettled: invalidate,
+  });
+}
+
+/** Confirms a Protect checkout on return from Stripe, then refreshes everything that depends on it. */
+export function useConfirmProtectCheckout(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      confirmProtectCheckout(workspaceId, sessionId),
+    onSuccess: (entitlements) => {
+      qc.setQueryData(entitlementsKey(workspaceId), entitlements);
+      // ["billing", ws] covers entitlements, summary and selected-domains.
+      for (const key of [
+        ["billing", workspaceId],
+        ["monitoring"],
+        ["protection-monitoring"],
+        ["protected-domains-list"],
+      ])
+        void qc.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

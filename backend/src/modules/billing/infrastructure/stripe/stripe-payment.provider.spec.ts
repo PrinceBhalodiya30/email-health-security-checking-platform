@@ -202,7 +202,7 @@ describe('StripePaymentProvider', () => {
       purchaserUserId: 'u-1',
     });
     expect(params.success_url).toBe(
-      'https://app.example.test/dashboard/workspaces/ws-1/billing?checkout=success',
+      'https://app.example.test/dashboard/workspaces/ws-1/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}',
     );
     expect(opts.idempotencyKey).toContain('ws-1');
   });

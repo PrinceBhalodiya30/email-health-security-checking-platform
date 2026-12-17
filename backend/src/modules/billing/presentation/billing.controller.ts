@@ -17,8 +17,10 @@ import {
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
+import { ProtectCheckoutConfirmationService } from '../application/protect-checkout-confirmation.service';
 import { SubscriptionsService } from '../application/subscriptions.service';
 import {
+  ConfirmCheckoutDto,
   PaymentHistoryQueryDto,
   ProtectedQuantityDto,
   StartProtectCheckoutDto,
@@ -28,7 +30,10 @@ import {
 @Controller('workspaces/:workspaceId/billing')
 @UseGuards(AuthGuard, CsrfGuard)
 export class BillingController {
-  constructor(private readonly subscriptions: SubscriptionsService) {}
+  constructor(
+    private readonly subscriptions: SubscriptionsService,
+    private readonly checkoutConfirmation: ProtectCheckoutConfirmationService,
+  ) {}
 
   @Get('entitlements')
   @ApiOperation({
@@ -67,6 +72,24 @@ export class BillingController {
       workspaceId,
       dto.quantity,
       dto.domainIds,
+    );
+  }
+
+  @Post('confirm-checkout')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Confirm a Protect checkout on return from Stripe (OWNER). Reads the session from Stripe and syncs idempotently; returns entitlements.',
+  })
+  confirmCheckout(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Body() dto: ConfirmCheckoutDto,
+  ) {
+    return this.checkoutConfirmation.confirm(
+      ctx.userId,
+      workspaceId,
+      dto.sessionId,
     );
   }
 

@@ -17,6 +17,7 @@ import {
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { DoneForYouOrdersService } from '../application/done-for-you-orders.service';
+import { ConfirmCheckoutDto } from '../../billing/presentation/dto/billing.dto';
 import { CreateOrderDto, JobDetailsDto } from './dto/done-for-you.dto';
 
 /** Customer-facing Done for You. Purchases are OWNER-only; reading is OWNER/ADMIN. */
@@ -70,6 +71,26 @@ export class DoneForYouController {
     @Param('orderId', new ParseUUIDPipe()) orderId: string,
   ) {
     return this.orders.resumeCheckout(ctx.userId, workspaceId, orderId);
+  }
+
+  @Post('orders/:orderId/confirm-checkout')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Confirm payment on return from Stripe Checkout (OWNER). Reads the session from Stripe; idempotent.',
+  })
+  confirmCheckout(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+    @Body() dto: ConfirmCheckoutDto,
+  ) {
+    return this.orders.confirmCheckout(
+      ctx.userId,
+      workspaceId,
+      orderId,
+      dto.sessionId,
+    );
   }
 
   @Post('orders/:orderId/cancel')

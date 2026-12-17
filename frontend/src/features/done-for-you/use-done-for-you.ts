@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   cancelOrder,
+  confirmOrderCheckout,
   createOrder,
   fetchOrder,
   fetchOrders,
@@ -66,6 +67,19 @@ export function useCreateOrder(workspaceId: string) {
 export function useResumeCheckout(workspaceId: string) {
   return useMutation({
     mutationFn: (orderId: string) => resumeOrderCheckout(workspaceId, orderId),
+  });
+}
+
+export function useConfirmOrderCheckout(workspaceId: string, orderId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      confirmOrderCheckout(workspaceId, orderId, sessionId),
+    onSuccess: (order) => {
+      qc.setQueryData([...key(workspaceId), "order", orderId], order);
+      void qc.invalidateQueries({ queryKey: key(workspaceId) });
+      void qc.invalidateQueries({ queryKey: ["billing", workspaceId] });
+    },
   });
 }
 

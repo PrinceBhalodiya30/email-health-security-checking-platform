@@ -8,6 +8,7 @@ import {
   DONE_FOR_YOU_SUMMARY,
   PROTECT_SUMMARY,
 } from "@/features/reports/utils/plan-copy";
+import { useOrders } from "@/features/done-for-you/use-done-for-you";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { usePricing } from "../api/pricing.api";
 import { formatMoney } from "../money";
@@ -22,8 +23,18 @@ export function ServiceOptionsCard() {
   const { activeWorkspace, canManageWorkspace } = useActiveWorkspace();
   const entitlements = useEntitlements(activeWorkspace?.id);
   const { pricing } = usePricing();
+  const orders = useOrders(activeWorkspace?.id, canManageWorkspace);
 
-  if (!canManageWorkspace || entitlements.data?.tier !== "FREE") return null;
+  // Customers who already bought Done for You (paid, in progress or finished) are not upsold again.
+  const hasDoneForYou = (orders.data ?? []).some(
+    (order) =>
+      order.status === "PAID" ||
+      order.status === "IN_PROGRESS" ||
+      order.status === "COMPLETED",
+  );
+
+  // Wait for the orders lookup so the Done for You card does not flash for existing customers.
+  if (!canManageWorkspace || entitlements.data?.tier !== "FREE" || orders.isPending) return null;
 
   return (
     <Card aria-labelledby="service-options-title">
@@ -31,7 +42,7 @@ export function ServiceOptionsCard() {
         title={<span id="service-options-title">Go further when you are ready</span>}
         description="Manual scans, reports and the Fix Wizard stay free. These add ongoing protection or hands-on help."
       />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={hasDoneForYou ? "grid gap-4" : "grid gap-4 sm:grid-cols-2"}>
         <div className="rounded-lg border border-outline-subtle p-4">
           <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
           <h3 className="mt-2 text-body font-semibold text-on-surface">Protect</h3>
@@ -46,6 +57,7 @@ export function ServiceOptionsCard() {
             Choose domains to protect
           </Link>
         </div>
+        {!hasDoneForYou && (
         <div className="rounded-lg border border-outline-subtle p-4">
           <ClipboardList className="h-5 w-5 text-primary" aria-hidden="true" />
           <h3 className="mt-2 text-body font-semibold text-on-surface">Done for You</h3>
@@ -57,6 +69,7 @@ export function ServiceOptionsCard() {
             See Done for You
           </Link>
         </div>
+        )}
       </div>
     </Card>
   );

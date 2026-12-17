@@ -183,7 +183,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
     setRescanErr(null);
     try {
       const res = await rescanMutation.mutateAsync(plan.domain);
-      router.push(`/scans/${res.scanId}`);
+      router.push(`/dashboard/scans/${res.scanId}/progress`);
     } catch (err: unknown) {
       setRescanErr(err instanceof Error ? err.message : 'Unable to start verification rescan.');
     }

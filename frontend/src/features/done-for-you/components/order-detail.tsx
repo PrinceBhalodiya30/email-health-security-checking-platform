@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,6 +30,7 @@ import {
 } from "../order-labels";
 import {
   useCancelOrder,
+  useConfirmOrderCheckout,
   useOrder,
   useResumeCheckout,
   useUpdateJobDetails,
@@ -44,6 +45,15 @@ function useCheckoutReturn(): Return {
     setState(v === "success" || v === "canceled" ? v : null);
   }, []);
   return state;
+}
+
+function useCheckoutSessionId(): string | null {
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("session_id");
+    setId(v && /^cs_[A-Za-z0-9_]+$/.test(v) ? v : null);
+  }, []);
+  return id;
 }
 
 /**
@@ -115,6 +125,18 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
   const isOwner = billingPermission(activeWorkspace?.role ?? null) === "MANAGE";
   const allowed = billingPermission(activeWorkspace?.role ?? null) !== "NONE";
   const checkoutReturn = useCheckoutReturn();
+  const sessionId = useCheckoutSessionId();
+  // Sync-on-return: confirm once with the backend (which reads Stripe); polling stays as fallback.
+  const confirmCheckout = useConfirmOrderCheckout(workspaceId ?? "", orderId);
+  const confirmedSession = useRef<string | null>(null);
+  useEffect(() => {
+    if (checkoutReturn !== "success" || !sessionId || !workspaceId || !isOwner)
+      return;
+    if (confirmedSession.current === sessionId) return;
+    confirmedSession.current = sessionId;
+    confirmCheckout.mutate(sessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per session id
+  }, [checkoutReturn, sessionId, workspaceId, isOwner]);
   const [pollExpired, setPollExpired] = useState(false);
   useEffect(() => {
     if (checkoutReturn !== "success") return;

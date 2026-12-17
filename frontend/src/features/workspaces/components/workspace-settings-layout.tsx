@@ -28,7 +28,11 @@ export function WorkspaceSettingsLayout({ children }: Readonly<{ children: React
     { label: 'Profile & notifications', href: '/dashboard/settings', access: 'any' },
   ];
   const workspace: SettingsNavItem[] = [
-    { label: 'Client workspaces', href: '/dashboard/clients', access: 'any' },
+    // Agency feature: hidden for single-workspace sellers (still reachable by URL, and shown once
+    // there is more than one workspace or while on the page itself).
+    ...(workspaces.length > 1 || pathname === '/dashboard/clients'
+      ? [{ label: 'Client workspaces', href: '/dashboard/clients', access: 'any' as const }]
+      : []),
     ...(current
       ? [
           { label: 'Team', href: `/dashboard/workspaces/${current.id}/team`, access: 'any' as const },

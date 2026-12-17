@@ -4,6 +4,19 @@ import { OverviewPlanStatus, recentlyCompleted } from "@/features/billing/compon
 const mockRole = { current: "OWNER" };
 const mockEnt = { current: null as unknown };
 const mockOrders = { current: [] as unknown[] };
+const mockUnread = { current: 0 };
+const mockMonitoring = { current: undefined as unknown };
+
+jest.mock("@/features/domains/use-monitoring-summary", () => ({
+  useMonitoringSummary: () => ({ data: mockMonitoring.current }),
+}));
+
+jest.mock("@/features/auth/use-auth", () => ({
+  useAuthSession: () => ({ data: { id: "u1" } }),
+}));
+jest.mock("@/features/notifications/use-unread-alerts", () => ({
+  useUnreadAlertCount: () => ({ data: { unreadCount: mockUnread.current } }),
+}));
 
 jest.mock("@/features/workspaces/use-active-workspace", () => ({
   useActiveWorkspace: () => ({ activeWorkspace: { id: "w1" }, role: mockRole.current }),
@@ -27,6 +40,8 @@ beforeEach(() => {
   mockRole.current = "OWNER";
   mockEnt.current = { tier: "FREE", subscription: null };
   mockOrders.current = [];
+  mockUnread.current = 0;
+  mockMonitoring.current = undefined;
 });
 
 describe("OverviewPlanStatus", () => {
@@ -87,6 +102,30 @@ describe("OverviewPlanStatus", () => {
     render(<OverviewPlanStatus />);
     expect(screen.getByText("Protect is active")).toBeInTheDocument();
     expect(screen.getByText(/for 3 domains/)).toBeInTheDocument();
+    expect(screen.getByText("No unread security alerts")).toBeInTheDocument();
+  });
+
+  it("shows how many protected domains are being checked and what needs attention", () => {
+    mockEnt.current = { tier: "PROTECT", subscription: { status: "ACTIVE", inGracePeriod: false, quantity: 3 } };
+    mockMonitoring.current = {
+      monitoredDomains: 3,
+      activeDomains: 2,
+      pausedDomains: 0,
+      needsAttentionDomains: 1,
+      nextCheckAt: null,
+      lastCheckedAt: null,
+    };
+    render(<OverviewPlanStatus />);
+    expect(screen.getByText(/2 of 3 monitored domains are being checked/)).toBeInTheDocument();
+    expect(screen.getByText(/1 needs attention/)).toBeInTheDocument();
+  });
+
+  it("summarises unread security alerts for Protect workspaces", () => {
+    mockEnt.current = { tier: "PROTECT", subscription: { status: "ACTIVE", inGracePeriod: false, quantity: 1 } };
+    mockUnread.current = 2;
+    render(<OverviewPlanStatus />);
+    expect(screen.getByText("2 unread security alerts")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View alerts" })).toHaveAttribute("href", "/dashboard/notifications");
   });
 
   it("warns about a payment problem and a pending payment, and never claims Protect then", () => {

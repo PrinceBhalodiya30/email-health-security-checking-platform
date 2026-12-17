@@ -119,7 +119,7 @@ function OfferCard({
           Not included: {offer.notIncluded.join('; ')}.
         </p>
       ) : null}
-      <div className="mt-auto pt-6">{children}</div>
+      <div className="mt-auto h-32 pt-6">{children}</div>
     </section>
   );
 }

@@ -13,8 +13,11 @@ import {
   StripeConfig,
 } from '../infrastructure/stripe/stripe-config';
 import { STRIPE_CLIENT } from '../infrastructure/stripe/stripe.constants';
-import { mapStripeSubscription } from '../infrastructure/stripe/stripe-mapping';
-import { DoneForYouOrdersService } from '../../done-for-you/application/done-for-you-orders.service';
+import {
+  DoneForYouOrdersService,
+  paidCheckoutInputFromSession,
+} from '../../done-for-you/application/done-for-you-orders.service';
+import { syncStripeSubscription } from './stripe-subscription-sync';
 import { SubscriptionsService } from './subscriptions.service';
 
 export interface WebhookOutcome {
@@ -219,29 +222,9 @@ export class StripeWebhookService {
     if (!orderId || !workspaceId || product !== 'DONE_FOR_YOU') {
       return { handled: false, reason: 'not a Done for You checkout' };
     }
-    const intent =
-      session.payment_intent && typeof session.payment_intent !== 'string'
-        ? session.payment_intent
-        : null;
-    const charge =
-      intent?.latest_charge && typeof intent.latest_charge !== 'string'
-        ? intent.latest_charge
-        : null;
-    return this.doneForYou.markPaid({
-      eventId: event.id,
-      sessionId: session.id,
-      orderId,
-      workspaceId,
-      paymentIntentId:
-        intent?.id ??
-        (typeof session.payment_intent === 'string'
-          ? session.payment_intent
-          : null),
-      paymentStatus: session.payment_status,
-      amountTotal: session.amount_total,
-      currency: session.currency,
-      receiptUrl: charge?.receipt_url ?? null,
-    });
+    return this.doneForYou.markPaid(
+      paidCheckoutInputFromSession(session, event.id),
+    );
   }
 
   /**
@@ -367,37 +350,13 @@ export class StripeWebhookService {
     return null;
   }
 
-  private async syncSubscription(
-    subscriptionId: string,
-  ): Promise<WebhookOutcome> {
-    if (!this.stripe) {
-      throw new ServiceUnavailableException('Stripe is not configured.');
-    }
+  private syncSubscription(subscriptionId: string): Promise<WebhookOutcome> {
     // Current state from Stripe, not the event payload (ordering safety).
-    const remote = await this.stripe.subscriptions.retrieve(subscriptionId);
-    const mapped = mapStripeSubscription(remote);
-    if (!mapped.workspaceId) {
-      // Not created by this application (no workspace metadata): never guess.
-      this.logger.warn(
-        `Ignoring Stripe subscription ${subscriptionId}: no workspace metadata`,
-      );
-      return { handled: false, reason: 'no workspace metadata' };
-    }
-    await this.subscriptions.applyProviderState({
-      workspaceId: mapped.workspaceId,
-      provider: 'STRIPE',
-      providerSubscriptionId: mapped.providerSubscriptionId,
-      providerCustomerId: mapped.providerCustomerId,
-      providerPriceId: mapped.providerPriceId,
-      status: mapped.status,
-      quantity: mapped.quantity,
-      currentPeriodStart: mapped.currentPeriodStart,
-      currentPeriodEnd: mapped.currentPeriodEnd,
-      cancelAtPeriodEnd: mapped.cancelAtPeriodEnd,
-      canceledAt: mapped.canceledAt,
-      purchaserUserId: mapped.purchaserUserId ?? undefined,
-    });
-    return { handled: true };
+    return syncStripeSubscription(
+      this.stripe,
+      this.subscriptions,
+      subscriptionId,
+    );
   }
 
   private async recordInvoicePayment(

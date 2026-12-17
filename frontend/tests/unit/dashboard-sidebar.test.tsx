@@ -52,8 +52,6 @@ describe("dashboard sidebar by role and plan", () => {
       "Overview",
       "Domains",
       "Scans & reports",
-      "Fix recommendations",
-      "DMARC",
       "Protect",
       "Done for You",
       "Billing & plans",
@@ -61,9 +59,10 @@ describe("dashboard sidebar by role and plan", () => {
     ]);
   });
 
-  it("Free owner with a domain also gets the tools, and DMARC is never locked", () => {
+  it("Free owner with a domain also gets the Trust badge, and nothing is locked", () => {
     const l = labels();
-    expect(l).toEqual(expect.arrayContaining(["Trust badge", "Cloudflare"]));
+    expect(l).toContain("Trust badge");
+    for (const gone of ["Cloudflare", "DMARC", "Fix recommendations"]) expect(l).not.toContain(gone);
     expect(screen.queryByText(/Requires Protect/)).toBeNull();
   });
 
@@ -84,7 +83,7 @@ describe("dashboard sidebar by role and plan", () => {
     state.role = "MEMBER";
     state.ent = PROTECT;
     const l = labels();
-    expect(l).toEqual(expect.arrayContaining(["Overview", "Domains", "Scans & reports", "DMARC", "Security alerts", "Settings"]));
+    expect(l).toEqual(expect.arrayContaining(["Overview", "Domains", "Scans & reports", "Security alerts", "Settings"]));
     for (const hidden of ["Billing & plans", "Done for You", "Protect", "Protected domains", "Cloudflare"]) {
       expect(l).not.toContain(hidden);
     }

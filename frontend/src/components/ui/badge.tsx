@@ -64,15 +64,25 @@ const STATUS_STYLE: Record<
     dot: 'bg-info',
     label: 'INFO',
   },
+  OPEN: {
+    container: 'bg-warn-container text-on-warn-container',
+    dot: 'bg-warn',
+    label: 'NEW',
+  },
+  ACKNOWLEDGED: {
+    container: 'bg-info-container text-on-info-container',
+    dot: 'bg-info',
+    label: 'SEEN',
+  },
   QUEUED: {
     container: 'bg-primary-container text-on-primary-container',
     dot: 'bg-primary',
-    label: 'QUEUED',
+    label: 'WAITING TO START',
   },
   RUNNING: {
     container: 'bg-primary-container text-on-primary-container',
     dot: 'bg-primary',
-    label: 'RUNNING',
+    label: 'CHECKING NOW',
   },
 };
 
@@ -87,7 +97,7 @@ export function StatusBadge({
   const style = STATUS_STYLE[normalized] ?? {
     container: 'bg-unassessed-container text-on-unassessed-container',
     dot: 'bg-unassessed',
-    label: normalized,
+    label: normalized.replaceAll('_', ' '),
   };
 
   return (

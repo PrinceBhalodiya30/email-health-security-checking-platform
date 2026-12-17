@@ -255,34 +255,51 @@ export function AgencyToolsSection({
   domainId,
 }: Readonly<{ domainId: string }>) {
   const { activeWorkspace, canEdit, canManageWorkspace } = useActiveWorkspace();
+  const [open, setOpen] = useState(false);
+  // Advanced DNS and sharing tools stay out of the way until asked for; nothing is fetched while closed.
   return (
-    <section aria-label="Agency tools" className="mt-6 space-y-4">
-      <h2 className="text-[18px] font-semibold text-on-surface">
-        Agency tools
-      </h2>
+    <section aria-label="Advanced tools" className="mt-6 space-y-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-outline-subtle px-4 py-3 text-left hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <span>
+          <span className="block text-[18px] font-semibold text-on-surface">Advanced tools</span>
+          <span className="block text-body-sm text-on-surface-muted">
+            Report links, hosted DMARC &amp; SPF and Cloudflare. Most stores do not need these.
+          </span>
+        </span>
+        <span className="text-body-sm font-semibold text-primary">{open ? "Hide" : "Show"}</span>
+      </button>
+      {open && (
+        <div className="space-y-4">
       <ReportLinksCard domainId={domainId} canEdit={canEdit} />
-      <HostedDnsCard domainId={domainId} canEdit={canEdit} />
-      {activeWorkspace && (
-        <DnsFixPanel
-          workspaceId={activeWorkspace.id}
-          domainId={domainId}
-          canManage={canManageWorkspace}
-          canRequest={canEdit}
-        />
-      )}
-      {activeWorkspace && (
-        <CloudflareCard
-          workspaceId={activeWorkspace.id}
-          domainId={domainId}
-          canManage={canManageWorkspace}
-        />
-      )}
-      {activeWorkspace && (
-        <FixProposalsCard
-          workspaceId={activeWorkspace.id}
-          canDecide={canManageWorkspace}
-          hideProposed
-        />
+        <HostedDnsCard domainId={domainId} canEdit={canEdit} />
+        {activeWorkspace && (
+          <DnsFixPanel
+            workspaceId={activeWorkspace.id}
+            domainId={domainId}
+            canManage={canManageWorkspace}
+            canRequest={canEdit}
+          />
+        )}
+        {activeWorkspace && (
+          <CloudflareCard
+            workspaceId={activeWorkspace.id}
+            domainId={domainId}
+            canManage={canManageWorkspace}
+          />
+        )}
+        {activeWorkspace && (
+          <FixProposalsCard
+            workspaceId={activeWorkspace.id}
+            canDecide={canManageWorkspace}
+            hideProposed
+          />
+        )}
+        </div>
       )}
     </section>
   );

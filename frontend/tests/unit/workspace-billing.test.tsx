@@ -29,6 +29,7 @@ jest.mock("@/features/billing/use-billing", () => ({
   usePortalSession: () => ({ isPending: false, mutate: jest.fn() }),
   useReactivateProtect: () => ({ isPending: false, mutate: jest.fn() }),
   useCancelProtectNow: () => ({ isPending: false, mutate: jest.fn() }),
+  useConfirmProtectCheckout: () => ({ isPending: false, mutate: jest.fn() }),
 }));
 jest.mock("@/features/billing/api/pricing.api", () => ({
   usePricing: () => ({

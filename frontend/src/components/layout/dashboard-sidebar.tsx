@@ -4,13 +4,10 @@ import {
   BadgeCheck,
   Bell,
   ClipboardList,
-  Cloud,
   CreditCard,
   Globe,
   History,
-  Wrench,
   LayoutDashboard,
-  MailCheck,
   Menu,
   Radar,
   Settings,
@@ -57,10 +54,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     items: [
       { href: '/dashboard/domains', label: 'Domains', icon: Globe, access: 'any' },
       { href: '/dashboard/scans', label: 'Scans & reports', icon: History, access: 'any' },
-      // Fixes are per scan; this lists each domain's latest scan with Fix Wizard links.
-      { href: '/dashboard/fix-recommendations', label: 'Fix recommendations', icon: Wrench, access: 'any' },
-      // Manual report upload is free, so this is never shown as locked; the page explains Protect.
-      { href: '/dashboard/dmarc', label: 'DMARC', icon: MailCheck, access: 'any' },
+      // Fix Wizard is reached from each scan report; DMARC from the domain's DMARC tab.
       // Alerts come from monitoring: shown once the plan includes them or alerts already exist.
       {
         href: '/dashboard/notifications',
@@ -100,7 +94,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     label: 'Tools',
     items: [
       { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any', needsDomains: true },
-      { href: '/dashboard/cloudflare', label: 'Cloudflare', icon: Cloud, access: 'admin', needsDomains: true },
+      // Cloudflare is reached from the Fix Wizard and the domain page, not the main menu.
     ],
   },
   {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,7 +30,9 @@ import {
   useBillingSummary,
   useCancelProtect,
   useChangeQuantity,
+  useConfirmProtectCheckout,
   useEntitlements,
+  usePortalSession,
 } from "../use-billing";
 
 const MAX_QUANTITY = 25; // backend ProtectedQuantityDto: 1..25
@@ -50,6 +52,18 @@ export function WorkspaceBilling({
   const canSeeSummary = permission !== "NONE";
 
   const checkoutReturn = useCheckoutReturn();
+  const sessionId = useCheckoutSessionId();
+  // Sync-on-return: confirm once with the backend (which reads Stripe). The polling below stays as
+  // the fallback when session_id is absent, the call fails or payment is still pending.
+  const confirmCheckout = useConfirmProtectCheckout(workspaceId);
+  const confirmedSession = useRef<string | null>(null);
+  useEffect(() => {
+    if (checkoutReturn !== "success" || !sessionId || !workspaceId) return;
+    if (confirmedSession.current === sessionId) return;
+    confirmedSession.current = sessionId;
+    confirmCheckout.mutate(sessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per session id
+  }, [checkoutReturn, sessionId, workspaceId]);
   const [pollExpired, setPollExpired] = useState(false);
   useEffect(() => {
     if (checkoutReturn !== "success") return;
@@ -111,7 +125,12 @@ export function WorkspaceBilling({
         pollExpired={pollExpired}
         unitMinor={pricing.protect.unitAmountMinor}
       />
-      <SubscriptionNotices e={e} />
+      <SubscriptionNotices
+        e={e}
+        paymentAction={
+          permission === "MANAGE" ? <UpdatePaymentButton workspaceId={workspaceId} /> : undefined
+        }
+      />
       {permission !== "NONE" && (
         <ProtectActivationPanel workspaceId={workspaceId} entitlements={e} />
       )}
@@ -163,6 +182,16 @@ function RefreshAfterConfirmation() {
       void qc.invalidateQueries({ queryKey: key });
   }, [qc]);
   return null;
+}
+
+/** Reads ?session_id=cs_… (Stripe Checkout Session id appended to the success URL). */
+function useCheckoutSessionId(): string | null {
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("session_id");
+    setId(v && /^cs_[A-Za-z0-9_]+$/.test(v) ? v : null);
+  }, []);
+  return id;
 }
 
 /** Reads ?checkout=success|canceled once (set by the payment provider return URL). */
@@ -409,9 +438,41 @@ function StatusCard({
   );
 }
 
+/** One-click route to the payment provider's page for updating the card, shown inside payment warnings. */
+export function UpdatePaymentButton({ workspaceId }: Readonly<{ workspaceId: string }>) {
+  const portal = usePortalSession(workspaceId);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={portal.isPending}
+        onClick={() =>
+          portal.mutate(undefined, {
+            onSuccess: ({ url }) => {
+              if (isSafeCheckoutUrl(url)) window.location.assign(url);
+              else setError("The payment provider returned an invalid address.");
+            },
+            onError: (err) => setError(billingErrorMessage(err)),
+          })
+        }
+      >
+        {portal.isPending ? "Opening…" : "Update payment method"}
+      </Button>
+      {error && (
+        <span role="alert" className="text-caption text-error">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function SubscriptionNotices({
   e,
-}: Readonly<{ e: WorkspaceEntitlements }>) {
+  paymentAction,
+}: Readonly<{ e: WorkspaceEntitlements; paymentAction?: ReactNode }>) {
   const sub = e.subscription;
   if (!sub) return null;
   const end = formatDate(sub.accessEndsAt);
@@ -424,7 +485,7 @@ export function SubscriptionNotices({
         </Alert>
       )}
       {sub.inGracePeriod && (
-        <Alert variant="warning" title="Payment past due">
+        <Alert variant="warning" title="Payment past due" action={paymentAction}>
           Protect features stay on during the grace period
           {end ? ` that ends on ${end}` : ""}. Update the payment to avoid
           losing them.
@@ -437,6 +498,7 @@ export function SubscriptionNotices({
           <Alert
             variant="error"
             title="Protect is paused because of a payment problem"
+            action={paymentAction}
           >
             Monitoring, continuous DMARC processing and alerts are not running.
             Your reports and history are unaffected.

@@ -163,7 +163,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
           metadata,
           // The chosen domains live on the subscription only; the session metadata is unchanged.
           subscription_data: { metadata: { ...metadata, ...selection } },
-          success_url: `${base}?checkout=success`,
+          success_url: `${base}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${base}?checkout=canceled`,
         },
         {
@@ -250,7 +250,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
           client_reference_id: input.orderId,
           metadata,
           payment_intent_data: { metadata },
-          success_url: `${base}?checkout=success`,
+          success_url: `${base}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${base}?checkout=canceled`,
         },
         {

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import type Stripe from 'stripe';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { BillingCustomerService } from '../../billing/application/billing-customer.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
@@ -38,6 +39,7 @@ function build(
     providerCreate?: jest.Mock;
     customerError?: Error;
     txError?: unknown;
+    stripe?: unknown;
   } = {},
 ) {
   const role = over.role ?? 'OWNER';
@@ -128,6 +130,7 @@ function build(
     customers,
     config,
     provider,
+    (over.stripe ?? null) as unknown as Stripe | null,
   );
   return {
     service,
@@ -420,5 +423,99 @@ describe('DoneForYouOrdersService access', () => {
     await expect(
       service.updateJobDetails('u', 'ws-1', 'ord-1', { dnsHost: 'x' }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+describe('DoneForYouOrdersService.confirmCheckout (sync-on-return)', () => {
+  const session = (over: Record<string, unknown> = {}) => ({
+    id: 'cs_1',
+    mode: 'payment',
+    payment_status: 'paid',
+    amount_total: 14900,
+    currency: 'gbp',
+    payment_intent: 'pi_1',
+    metadata: {
+      orderId: 'ord-1',
+      workspaceId: 'ws-1',
+      product: 'DONE_FOR_YOU',
+    },
+    ...over,
+  });
+  const withSession = (s: Record<string, unknown>, extra = {}) => {
+    const retrieve = jest.fn().mockResolvedValue(s);
+    const built = build({
+      order: ORDER,
+      stripe: { checkout: { sessions: { retrieve } } },
+      ...extra,
+    });
+    // getOrder needs a fully shaped row; stub it, markPaid is the unit under test here.
+    const getOrder = jest
+      .spyOn(built.service, 'getOrder')
+      .mockResolvedValue({ id: 'ord-1' } as never);
+    return { ...built, retrieve, getOrder };
+  };
+
+  it('marks the order paid from a paid session read from Stripe', async () => {
+    const { service, prisma, retrieve } = withSession(session());
+    await expect(
+      service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1'),
+    ).resolves.toEqual({ id: 'ord-1' });
+    expect(retrieve).toHaveBeenCalledWith('cs_1', {
+      expand: ['payment_intent.latest_charge'],
+    });
+    expect(prisma.orders.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'PAID' }) as unknown,
+      }),
+    );
+    expect(prisma.payments.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('is idempotent: a repeat call on an already-paid order adds no payment or job', async () => {
+    const { service, prisma } = withSession(session(), {
+      claimed: 0,
+      order: { ...ORDER, status: 'PAID', provider_payment_id: 'pi_1' },
+    });
+    await service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1');
+    expect(prisma.payments.create).not.toHaveBeenCalled();
+  });
+
+  it('does not mark paid when the session is unpaid', async () => {
+    const { service, prisma } = withSession(
+      session({ payment_status: 'unpaid' }),
+    );
+    await service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1');
+    expect(prisma.orders.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another order', { metadata: { orderId: 'ord-2', workspaceId: 'ws-1' } }],
+    [
+      'another workspace',
+      { metadata: { orderId: 'ord-1', workspaceId: 'ws-other' } },
+    ],
+    ['a subscription session', { mode: 'subscription' }],
+  ])('rejects a session for %s', async (_n, over) => {
+    const { service, prisma } = withSession(session(over));
+    await expect(
+      service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.orders.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('is owner-only', async () => {
+    const { service, retrieve } = withSession(session(), { role: 'ADMIN' });
+    await expect(
+      service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('404s when the order is not in the workspace', async () => {
+    const { service, retrieve } = withSession(session(), { order: null });
+    await expect(
+      service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(retrieve).not.toHaveBeenCalled();
   });
 });

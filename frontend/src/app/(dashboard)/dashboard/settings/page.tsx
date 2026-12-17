@@ -1,5 +1,6 @@
 'use client';
 
+import { describeUserAgent } from '@/lib/utils/user-agent';
 import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -163,7 +164,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
       >
         <div>
           <p className="font-medium text-on-surface">
-            {s.userAgent || 'Browser Session'}{' '}
+            {describeUserAgent(s.userAgent)}{' '}
             {s.isCurrent && (
               <span className="ml-1 rounded bg-primary-container px-2 py-0.5 text-caption font-semibold text-on-primary-container">
                 Current

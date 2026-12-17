@@ -17,6 +17,8 @@ MonitoringScheduleEditor,
 ScheduleDraft,
 describeSchedule
 } from "@/features/protection/components/monitoring-schedule-editor";
+import { useEntitlements } from "@/features/billing/use-billing";
+import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { MonitoringProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { formatNextScan } from "@/lib/monitoring/format-next-scan";
 import {
@@ -228,6 +230,29 @@ export function MonitoringControlCard({
   onPreflight: () => void;
   onMonitorAction: (action: MonitorAction) => void;
 }>) {
+  const { activeWorkspace } = useActiveWorkspace();
+  const entitlements = useEntitlements(activeWorkspace?.id).data;
+  // Locked preview: the plan is confirmed Free and nothing was ever set up, so show the benefit
+  // and the upgrade path instead of controls that can only fail.
+  const locked =
+    entitlements !== undefined &&
+    !entitlements.scheduledMonitoring &&
+    !mon?.enabled &&
+    !mon?.monitoringDomainId;
+  if (locked) {
+    return (
+      <Card>
+        <div className="flex flex-col items-start gap-3">
+          <div className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-primary" aria-hidden="true" />
+            <h2 className="text-h3 font-semibold text-on-surface">Continuous Domain Monitoring</h2>
+          </div>
+          <MonitoringProtectNotice className="w-full" />
+        </div>
+      </Card>
+    );
+  }
+
   let statusMessage: React.ReactNode = null;
   if (error) {
     statusMessage = (

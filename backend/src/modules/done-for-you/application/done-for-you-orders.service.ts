@@ -1,12 +1,16 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import Stripe from 'stripe';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { BillingCustomerService } from '../../billing/application/billing-customer.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
@@ -14,6 +18,7 @@ import {
   PAYMENT_PROVIDER,
   PaymentProviderPort,
 } from '../../billing/application/payment-provider.port';
+import { STRIPE_CLIENT } from '../../billing/infrastructure/stripe/stripe.constants';
 import { CompletionReport } from '../domain/completion-report';
 import {
   deriveOrderStatus,
@@ -42,6 +47,41 @@ export interface OrderOutcome {
   reason?: string;
 }
 
+/**
+ * Builds the markPaid input from a Checkout Session retrieved from Stripe (with
+ * payment_intent.latest_charge expanded). Shared by the webhook and the sync-on-return
+ * confirmation so both apply identical facts.
+ */
+export function paidCheckoutInputFromSession(
+  session: Stripe.Checkout.Session,
+  eventId: string,
+): PaidCheckoutInput {
+  const { orderId = '', workspaceId = '' } = session.metadata ?? {};
+  const intent =
+    session.payment_intent && typeof session.payment_intent !== 'string'
+      ? session.payment_intent
+      : null;
+  const charge =
+    intent?.latest_charge && typeof intent.latest_charge !== 'string'
+      ? intent.latest_charge
+      : null;
+  return {
+    eventId,
+    sessionId: session.id,
+    orderId,
+    workspaceId,
+    paymentIntentId:
+      intent?.id ??
+      (typeof session.payment_intent === 'string'
+        ? session.payment_intent
+        : null),
+    paymentStatus: session.payment_status,
+    amountTotal: session.amount_total,
+    currency: session.currency,
+    receiptUrl: charge?.receipt_url ?? null,
+  };
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -57,8 +97,9 @@ function metadataOf(value: Prisma.JsonValue | null): Record<string, unknown> {
 
 /**
  * Done for You orders: one-time Stripe payment per domain, independent of Protect.
- * Trust model matches subscriptions: an order becomes PAID only from a verified webhook
- * (markPaid), never from the browser returning from Checkout.
+ * Trust model matches subscriptions: an order becomes PAID only via markPaid from Stripe-read
+ * state: a verified webhook, or confirmCheckout, which re-reads the session from Stripe.
+ * Never from client-supplied status.
  */
 @Injectable()
 export class DoneForYouOrdersService {
@@ -70,6 +111,7 @@ export class DoneForYouOrdersService {
     private readonly customers: BillingCustomerService,
     private readonly config: ConfigService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProviderPort,
+    @Inject(STRIPE_CLIENT) private readonly stripe: Stripe | null,
   ) {}
 
   private get amountMinor(): number {
@@ -311,10 +353,58 @@ export class DoneForYouOrdersService {
     };
   }
 
+  /**
+   * Sync-on-return: the customer came back from Checkout with a session id. The session is read
+   * from Stripe (never client state), must belong to this exact order and workspace and be paid,
+   * and is then applied through the same idempotent markPaid as the webhook. Safe to repeat and
+   * safe to race the webhook (one PAID order, one payment row, one job).
+   */
+  async confirmCheckout(
+    userId: string,
+    workspaceId: string,
+    orderId: string,
+    sessionId: string,
+  ) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    await this.requireOrder(workspaceId, orderId);
+    if (!this.stripe) {
+      throw new ServiceUnavailableException('Stripe is not configured.');
+    }
+    let session: Stripe.Checkout.Session;
+    try {
+      session = await this.stripe.checkout.sessions.retrieve(sessionId, {
+        expand: ['payment_intent.latest_charge'],
+      });
+    } catch (error) {
+      if (error instanceof Stripe.errors.StripeInvalidRequestError) {
+        throw new BadRequestException('Unknown checkout session.');
+      }
+      throw error;
+    }
+    if (
+      session.mode !== 'payment' ||
+      session.metadata?.orderId !== orderId ||
+      session.metadata?.workspaceId !== workspaceId
+    ) {
+      throw new ForbiddenException(
+        'This checkout session does not belong to this order.',
+      );
+    }
+    if (session.payment_status === 'paid') {
+      await this.markPaid(
+        paidCheckoutInputFromSession(session, `confirm:${session.id}`),
+      );
+    }
+    return this.getOrder(userId, workspaceId, orderId);
+  }
+
   // ----------------------------------------------------------------- webhooks
 
   /**
-   * Called from the verified webhook only. Idempotent: replays, retries and two simultaneous
+   * Called from the verified webhook and from confirmCheckout. Idempotent: replays, retries and two simultaneous
    * deliveries converge on one PAID order, one payment row and one service job.
    */
   async markPaid(input: PaidCheckoutInput): Promise<OrderOutcome> {

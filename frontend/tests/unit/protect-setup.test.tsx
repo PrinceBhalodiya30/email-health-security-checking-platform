@@ -56,7 +56,7 @@ describe("ProtectSetup", () => {
     fireEvent.click(screen.getByLabelText(/b\.com/));
     fireEvent.click(screen.getByRole("button", { name: "Review and continue" }));
     expect(mockCheckout).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Continue to payment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Stripe" }));
     expect(mockCheckout).toHaveBeenCalledTimes(1);
     expect(mockCheckout.mock.calls[0][0]).toEqual({
       quantity: 2,

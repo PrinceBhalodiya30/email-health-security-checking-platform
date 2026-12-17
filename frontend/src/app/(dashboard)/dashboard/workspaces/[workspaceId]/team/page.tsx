@@ -1,5 +1,6 @@
 'use client';
 
+import { roleLabel } from '@/features/workspaces/role-labels';
 import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
 import { Field, Input, Select } from '@/components/ui/field';
 
@@ -130,7 +131,7 @@ function WorkspaceTeamContent() {
     onSuccess: async (res) => {
       setPendingRoleChange(null);
       setMemberError(null);
-      setMemberNotice(`Member role updated to ${res.role}.`);
+      setMemberNotice(`Member role updated to ${roleLabel(res.role)}.`);
       await queryClient.invalidateQueries({ queryKey: ['workspace-members', workspaceId] });
     },
     onError: (err) => {
@@ -191,7 +192,7 @@ function WorkspaceTeamContent() {
                 <option value="VIEWER">Viewer</option>
               </Select>
             ) : (
-              <span className="text-caption font-semibold text-on-surface">{member.role}</span>
+              <span className="text-caption font-semibold text-on-surface">{roleLabel(member.role)}</span>
             )}
           </div>
         ))}
@@ -215,7 +216,7 @@ function WorkspaceTeamContent() {
           <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
             <div>
               <p className="text-body-sm font-medium text-on-surface">{invitation.email}</p>
-              <p className="text-caption text-on-surface-muted">{invitation.role} · {invitation.status}</p>
+              <p className="text-caption text-on-surface-muted">{roleLabel(invitation.role)} · {invitation.status.toLowerCase()}</p>
             </div>
             {invitation.status === 'PENDING' && (
               <Button

@@ -6,10 +6,12 @@ import {
   ArrayUnique,
   IsArray,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -60,4 +62,14 @@ export class PaymentHistoryQueryDto {
   @IsString()
   @IsUUID()
   cursor?: string;
+}
+
+export class ConfirmCheckoutDto {
+  @ApiProperty({
+    description: 'Stripe Checkout Session id from the return URL',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  sessionId!: string;
 }

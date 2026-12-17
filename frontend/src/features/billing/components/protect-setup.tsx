@@ -242,9 +242,9 @@ export function ProtectSetup({
       {confirming && (
         <ConfirmDialog
           open
-          title="Review your Protect subscription"
-          description={`You are subscribing to Protect for ${summary.count} domain${summary.count === 1 ? "" : "s"} (${chosenNames.join(", ")}): ${summary.count} × ${formatMoney(unit)} = ${formatMoney(summary.monthlyMinor)} per month (GBP, before any applicable tax). You will be sent to Stripe to pay. Protect is not active until the payment is confirmed; then you can switch these domains on with one click.`}
-          confirmLabel="Continue to payment"
+          title="Confirm Protect subscription"
+          description={`${summary.count} domain${summary.count === 1 ? "" : "s"} (${chosenNames.join(", ")}) · ${formatMoney(summary.monthlyMinor)}/month (${summary.count} × ${formatMoney(unit)}, excl. tax) — billed monthly via Stripe. Cancel anytime.`}
+          confirmLabel="Continue to Stripe"
           variant="primary"
           isPending={checkout.isPending}
           onConfirm={proceed}

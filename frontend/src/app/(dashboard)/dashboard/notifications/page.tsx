@@ -17,6 +17,8 @@ import { Card } from "@/components/ui/card";
 import { ClearFiltersButton } from "@/components/ui/clear-filters-button";
 import { Pagination, PaginatedResponse } from "@/components/ui/pagination";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
+import { useEntitlements } from "@/features/billing/use-billing";
+import { ProtectRequiredNotice } from "@/features/billing/components/protect-required-notice";
 import { apiRequest } from "@/lib/api/client";
 import { Select } from '@/components/ui/field';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -118,7 +120,8 @@ function AlertDetailsBox({
 
 function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
-  const { isViewer } = useActiveWorkspace();
+  const { isViewer, activeWorkspace } = useActiveWorkspace();
+  const entitlements = useEntitlements(activeWorkspace?.id).data;
   const [tab, setTab] = useState<"alerts" | "logs">("alerts");
   const [alertStatus, setAlertStatus] = useState("");
   const [alertSeverity, setAlertSeverity] = useState("");
@@ -309,6 +312,29 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
       cell: (l) => <DateCell value={l.sentAt ?? l.createdAt} />,
     },
   ];
+
+  // Free workspaces with no alerts reach this page only by URL: explain what Protect adds instead
+  // of showing an empty feed.
+  const noAlertsYet =
+    alertsQuery.data !== undefined &&
+    (alertsQuery.data.total ?? alertsQuery.data.items.length) === 0 &&
+    !alertStatus &&
+    !alertSeverity;
+  if (entitlements && !entitlements.automatedAlerts && noAlertsYet) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Alerts"
+          description="Security change alerts for your workspace."
+        />
+        <ProtectRequiredNotice
+          workspaceId={activeWorkspace?.id}
+          feature="Automated security alerts"
+          benefit="Protect watches your domains and emails you when SPF, DKIM, DMARC or other records change."
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
