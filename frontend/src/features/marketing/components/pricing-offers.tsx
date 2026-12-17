@@ -1,11 +1,11 @@
-'use client';
+"use client";
 
-import { Check } from 'lucide-react';
-import Link from 'next/link';
-import { getButtonClassName } from '@/components/ui/button';
-import { QuoteContactLink } from '@/features/done-for-you/components/quote-contact';
-import { usePricing } from '@/features/billing/api/pricing.api';
-import { formatMoney } from '@/features/billing/money';
+import { Check } from "lucide-react";
+import Link from "next/link";
+import { getButtonClassName } from "@/components/ui/button";
+import { QuoteContactLink } from "@/features/done-for-you/components/quote-contact";
+import { usePricing } from "@/features/billing/api/pricing.api";
+import { formatMoney } from "@/features/billing/money";
 
 interface Offer {
   id: string;
@@ -25,62 +25,61 @@ interface Offer {
  * Feature lists mirror the backend entitlements (billing/domain/entitlements.ts). Prices come from
  * the backend price list (GBP, configurable); the approved launch prices are only a fallback.
  */
-function buildOffers(unitMinor: number, dfyMinor: number, maxDomains: number): Record<'free' | 'doneForYou' | 'protect', Offer> {
+function buildOffers(
+  unitMinor: number,
+  dfyMinor: number,
+  maxDomains: number,
+): Record<"free" | "doneForYou" | "protect", Offer> {
   return {
     free: {
-      id: 'free',
-      name: 'Free Check',
-      tagline: 'Self-service diagnosis and fixing for your email domains.',
+      id: "free",
+      name: "Free Check",
+      tagline: "Self-service diagnosis and fixing for your email domains.",
       price: formatMoney(0),
-      priceNote: 'always free',
-      billing: 'No payment needed',
+      priceNote: "always free",
+      billing: "No payment needed",
       features: [
         `Save up to ${maxDomains} domains per workspace`,
-        'Run manual scans whenever you need',
-        'Scores, scan results and reports',
-        'PDF export and basic report sharing',
-        'Fix recommendations and the Fix Wizard',
-        'DNS instructions and record generators',
-        'Customer-authorised Cloudflare self-service',
-        'Manual DMARC report upload',
+        "Manual scans, scores and shareable reports",
+        "Fix Wizard, DNS instructions and record generators",
+        "Cloudflare self-service and manual DMARC upload",
       ],
-      notIncluded: ['Recurring monitoring or continuous DMARC processing'],
+      notIncluded: ["Recurring monitoring or continuous DMARC processing"],
     },
     doneForYou: {
-      id: 'done-for-you',
-      name: 'Done for You',
-      tagline: 'A one-time service where we implement the fixes for a domain you choose.',
+      id: "done-for-you",
+      name: "Done for You",
+      tagline:
+        "A one-time service where we implement the fixes for a domain you choose.",
       price: formatMoney(dfyMinor),
-      priceNote: 'one-time, per domain',
-      billing: 'Paid once per domain. Does not need a Protect subscription.',
+      priceNote: "one-time, per domain",
+      billing: "Paid once per domain. Does not need a Protect subscription.",
       features: [
-        'You choose the workspace and domain',
-        'Up to 2 sending platforms and DMARC set up safely at p=none',
-        'We agree the fixes with you and implement them',
-        'Typically 2 to 3 business days of our working time once we have DNS access and platform details',
-        'Track implementation progress',
-        'Receive a completion report with before and after results',
+        "You choose the domain; we agree the fixes with you",
+        "Up to 2 sending platforms, DMARC set up safely at p=none",
+        "Typically 2 to 3 business days of our working time",
+        "Completion report with before and after results",
       ],
       notIncluded: [
-        'A third or further sending platform (we quote a fixed price first)',
-        'Email hosting changes, templates, campaigns or blocklist removal',
-        'Ongoing monitoring. That is Protect',
+        "A third or further sending platform (we quote a fixed price first)",
+        "Email hosting changes, templates, campaigns or blocklist removal",
+        "Ongoing monitoring. That is Protect",
       ],
     },
     protect: {
-      id: 'protect',
-      name: 'Protect',
-      tagline: 'Ongoing protection for the domains you choose to protect.',
+      id: "protect",
+      name: "Protect",
+      tagline: "Ongoing protection for the domains you choose to protect.",
       price: formatMoney(unitMinor),
-      priceNote: 'per protected domain, per month',
+      priceNote: "per protected domain, per month",
       billing: `One subscription per workspace. The quantity matches your protected domains (up to ${maxDomains}).`,
       highlight: true,
       features: [
-        'Scheduled monitoring',
-        'Continuous DMARC report processing',
-        'Ongoing lookalike-domain monitoring',
-        'Security alerts',
-        'Score history and reports',
+        "Scheduled monitoring",
+        "Continuous DMARC report processing",
+        "Ongoing lookalike-domain monitoring",
+        "Security alerts",
+        "Score history and reports",
       ],
     },
   };
@@ -90,8 +89,14 @@ function FeatureList({ items }: Readonly<{ items: string[] }>) {
   return (
     <ul className="mt-5 space-y-2.5">
       {items.map((item) => (
-        <li key={item} className="flex items-start gap-2.5 text-body text-on-surface-subtle">
-          <Check className="mt-0.5 h-4 w-4 shrink-0 text-pass" aria-hidden="true" />
+        <li
+          key={item}
+          className="flex items-start gap-2.5 text-body text-on-surface-subtle"
+        >
+          <Check
+            className="mt-0.5 h-4 w-4 shrink-0 text-pass"
+            aria-hidden="true"
+          />
           <span>{item}</span>
         </li>
       ))}
@@ -108,31 +113,40 @@ function OfferCard({
       aria-labelledby={`offer-${offer.id}`}
       className={`flex flex-col rounded-xl border p-6 ${
         offer.highlight
-          ? 'border-primary/40 bg-primary-container/40'
-          : 'border-outline-subtle bg-surface'
+          ? "border-primary/40 bg-primary-container/40"
+          : "border-outline-subtle bg-surface"
       }`}
     >
-      <h2 id={`offer-${offer.id}`} className="text-h3 font-semibold text-on-surface">
+      <h2
+        id={`offer-${offer.id}`}
+        className="text-h3 font-semibold text-on-surface"
+      >
         {offer.name}
       </h2>
       <p className="mt-1 text-body text-on-surface-muted">{offer.tagline}</p>
       <p className="mt-4 flex flex-wrap items-baseline gap-x-2">
-        <span className="text-[32px] font-bold leading-none text-on-surface">{offer.price}</span>
-        <span className="text-body-sm text-on-surface-muted">{offer.priceNote}</span>
+        <span className="text-[32px] font-bold leading-none text-on-surface">
+          {offer.price}
+        </span>
+        <span className="text-body-sm text-on-surface-muted">
+          {offer.priceNote}
+        </span>
       </p>
-      <p className="mt-3 text-body-sm font-semibold text-on-surface">{offer.billing}</p>
+      <p className="mt-3 text-body-sm font-semibold text-on-surface">
+        {offer.billing}
+      </p>
       <FeatureList items={offer.features} />
       {offer.notIncluded ? (
         <p className="mt-4 text-body-sm text-on-surface-muted">
-          Not included: {offer.notIncluded.join('; ')}.
+          Not included: {offer.notIncluded.join("; ")}.
         </p>
       ) : null}
-      {offer.id === 'done-for-you' ? (
+      {offer.id === "done-for-you" ? (
         <p className="mt-2 text-body-sm text-on-surface-muted">
           More than 2 sending platforms? <QuoteContactLink />
         </p>
       ) : null}
-      <div className="mt-auto min-h-[8rem] pt-6">{children}</div>
+      <div className="mt-auto pt-6">{children}</div>
     </section>
   );
 }
@@ -140,7 +154,9 @@ function OfferCard({
 export function PricingOffers({
   inDashboard = false,
 }: Readonly<{ inDashboard?: boolean }> = {}) {
-  const { pricing } = usePricing();
+  const { pricing, loaded } = usePricing();
+  const dfyUnavailable = loaded && !pricing.doneForYou.available;
+  const protectUnavailable = loaded && !pricing.protect.available;
   const offers = buildOffers(
     pricing.protect.unitAmountMinor,
     pricing.doneForYou.amountMinor,
@@ -162,66 +178,95 @@ export function PricingOffers({
           </h1>
         )}
         <p className="mt-3 text-body text-on-surface-subtle">
-          Start free and fix your records yourself, or add ongoing protection for the domains
-          that matter most.
+          Start free and fix your records yourself, or add ongoing protection
+          for the domains that matter most.
         </p>
       </header>
 
       <div className="mt-10 grid gap-6 lg:grid-cols-3">
         <OfferCard offer={FREE}>
           <Link
-            href={inDashboard ? '/dashboard/domains' : '/#hero-scanner'}
-            className={getButtonClassName('secondary', 'md', 'w-full')}
+            href={inDashboard ? "/dashboard/domains" : "/#hero-scanner"}
+            className={getButtonClassName("secondary", "md", "w-full")}
           >
-            {inDashboard ? 'Manage domains' : 'Scan a domain'}
+            {inDashboard ? "Manage domains" : "Scan a domain"}
           </Link>
           {!inDashboard && (
             <p className="mt-2 text-center text-caption text-on-surface-muted">
-              or{' '}
-              <Link href="/dashboard/domains" className="text-primary underline-offset-2 hover:underline">
+              or{" "}
+              <Link
+                href="/dashboard/domains"
+                className="text-primary underline-offset-2 hover:underline"
+              >
                 save a domain
-              </Link>{' '}
+              </Link>{" "}
               to your workspace
             </p>
           )}
         </OfferCard>
 
         <OfferCard offer={DONE_FOR_YOU}>
-          <Link
-            href={inDashboard ? '/dashboard/orders/new' : '/done-for-you'}
-            className={getButtonClassName('secondary', 'md', 'w-full')}
-          >
-            {inDashboard ? 'Order Done for You' : 'Learn more and order'}
-          </Link>
-          <p className="mt-2 text-center text-caption text-on-surface-muted">
-            {inDashboard
-              ? 'Choose a verified domain and confirm price before paying.'
-              : 'Sign-in required. You confirm the domain and price before paying.'}
-          </p>
+          {dfyUnavailable ? (
+            <p className="text-center text-body-sm text-on-surface-muted">
+              Not open for orders yet.
+            </p>
+          ) : (
+            <Link
+              href={inDashboard ? "/dashboard/orders/new" : "/done-for-you"}
+              className={getButtonClassName("secondary", "md", "w-full")}
+            >
+              {inDashboard ? "Order Done for You" : "Learn more and order"}
+            </Link>
+          )}
+          {!dfyUnavailable && (
+            <p className="mt-2 text-center text-caption text-on-surface-muted">
+              {inDashboard
+                ? "Choose a verified domain and confirm price before paying."
+                : "Sign-in required. You confirm the domain and price before paying."}
+            </p>
+          )}
         </OfferCard>
 
         <OfferCard offer={PROTECT}>
-          <Link href="/dashboard/protected-domains" className={getButtonClassName('primary', 'md', 'w-full')}>
-            Select domains and subscribe
-          </Link>
-          <p className="mt-2 text-center text-caption text-on-surface-muted">
-            {inDashboard
-              ? 'Pick your domains and confirm the price; Protect starts once payment is confirmed.'
-              : 'Sign-in required. You choose the domains and confirm the price before paying, and Protect starts only once payment is confirmed.'}
-          </p>
+          {protectUnavailable ? (
+            <p className="text-center text-body-sm text-on-surface-muted">
+              Protect subscriptions are not open yet.
+            </p>
+          ) : (
+            <Link
+              href="/dashboard/protected-domains"
+              className={getButtonClassName("primary", "md", "w-full")}
+            >
+              Select domains and subscribe
+            </Link>
+          )}
+          {!protectUnavailable && (
+            <p className="mt-2 text-center text-caption text-on-surface-muted">
+              {inDashboard
+                ? "Pick your domains and confirm the price; Protect starts once payment is confirmed."
+                : "Sign-in required. You choose the domains and confirm the price before paying, and Protect starts only once payment is confirmed."}
+            </p>
+          )}
         </OfferCard>
       </div>
 
-      <section aria-labelledby="protected-domains-heading" className="mx-auto mt-12 max-w-3xl rounded-xl border border-outline-subtle bg-surface p-6">
-        <h2 id="protected-domains-heading" className="text-h3 font-semibold text-on-surface">
+      <section
+        aria-labelledby="protected-domains-heading"
+        className="mx-auto mt-12 max-w-3xl rounded-xl border border-outline-subtle bg-surface p-6"
+      >
+        <h2
+          id="protected-domains-heading"
+          className="text-h3 font-semibold text-on-surface"
+        >
           Saved domains and protected domains are different
         </h2>
         <p className="mt-2 text-body text-on-surface-subtle">
-          Saving a domain to your workspace is free, up to the workspace limit. Protect is billed
-          only for the domains you choose to protect, and only the Workspace Owner can start,
-          change or cancel the subscription. Free features, including your scan history and
-          reports, stay available if protection ends. Prices are in GBP; any applicable tax is
-          calculated at checkout.
+          Saving a domain to your workspace is free, up to the workspace limit.
+          Protect is billed only for the domains you choose to protect, and only
+          the Workspace Owner can start, change or cancel the subscription. Free
+          features, including your scan history and reports, stay available if
+          protection ends. Prices are in GBP; any applicable tax is calculated
+          at checkout.
         </p>
       </section>
     </div>

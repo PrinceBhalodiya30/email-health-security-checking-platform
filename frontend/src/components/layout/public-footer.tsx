@@ -1,6 +1,6 @@
-import { Lock } from 'lucide-react';
-import { SendoraLogoMark } from '@/components/brand/sendora-logo';
-import Link from 'next/link';
+import { Lock } from "lucide-react";
+import { SendoraLogoMark } from "@/components/brand/sendora-logo";
+import Link from "next/link";
 
 export function PublicFooter() {
   // Same env var the legal pages use; the link only renders when a real address is configured.
@@ -23,7 +23,10 @@ export function PublicFooter() {
               Email health and DNS security diagnostics for online sellers.
             </p>
             <div className="inline-flex items-center gap-2 text-caption text-on-surface-subtle">
-              <Lock className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <Lock
+                className="h-3.5 w-3.5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
               <span>
                 This check reads public DNS records only. It never changes your
                 DNS settings.
@@ -116,16 +119,23 @@ export function PublicFooter() {
                   Managed domains
                 </Link>
               </li>
-              {contactEmail && (
-                <li>
+              <li>
+                {contactEmail ? (
                   <a
                     href={`mailto:${contactEmail}`}
                     className="text-on-surface-subtle hover:text-primary hover:underline"
                   >
                     Contact support
                   </a>
-                </li>
-              )}
+                ) : (
+                  <Link
+                    href="/#faq"
+                    className="text-on-surface-subtle hover:text-primary hover:underline"
+                  >
+                    Help and FAQ
+                  </Link>
+                )}
+              </li>
             </ul>
           </div>
         </div>
@@ -133,13 +143,19 @@ export function PublicFooter() {
         <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-outline-subtle pt-6 text-caption text-on-surface-muted">
           <span>Sendora — Email Health &amp; Security Platform</span>
           <nav aria-label="Legal" className="flex flex-wrap gap-x-4 gap-y-1">
-            <Link href="/privacy" className="hover:text-primary hover:underline">
+            <Link
+              href="/privacy"
+              className="hover:text-primary hover:underline"
+            >
               Privacy
             </Link>
             <Link href="/terms" className="hover:text-primary hover:underline">
               Terms
             </Link>
-            <Link href="/cookies" className="hover:text-primary hover:underline">
+            <Link
+              href="/cookies"
+              className="hover:text-primary hover:underline"
+            >
               Cookies
             </Link>
           </nav>

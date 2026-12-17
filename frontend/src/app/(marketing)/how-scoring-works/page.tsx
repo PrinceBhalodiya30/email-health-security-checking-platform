@@ -5,16 +5,16 @@ import {
   CheckCircle2,
   History,
   Info,
-} from 'lucide-react';
-import type { Metadata } from 'next';
-import { PublicFooter } from '@/components/layout/public-footer';
-import { PublicNavbar } from '@/components/layout/public-navbar';
-import { DomainScanForm } from '@/features/scanner/components/domain-scan-form';
+} from "lucide-react";
+import type { Metadata } from "next";
+import { PublicFooter } from "@/components/layout/public-footer";
+import { PublicNavbar } from "@/components/layout/public-navbar";
+import { DomainScanForm } from "@/features/scanner/components/domain-scan-form";
 
 export const metadata: Metadata = {
-  title: 'How Domain Scoring Works — Sendora',
+  title: "How Domain Scoring Works — Sendora",
   description:
-    'Learn how Sendora separates check severity from points earned, handles unassessed checks, and weights email delivery and domain security.',
+    "Learn how Sendora separates check severity from points earned, handles unassessed checks, and weights email delivery and domain security.",
 };
 
 interface WeightRow {
@@ -26,95 +26,119 @@ interface WeightRow {
 
 const DELIVERY_ROWS: WeightRow[] = [
   {
-    name: 'MX',
+    name: "MX",
     maxPoints: 20,
-    countsToward: 'Delivery',
-    rule: '20 for valid mail servers that resolve; 12 if a checked mail host does not resolve, points to another name, or uses a private address; 0 if no MX records exist or none of the checked hosts resolve. A domain deliberately configured not to send or receive email with Null MX, SPF -all and DMARC reject gets full points.',
+    countsToward: "Delivery",
+    rule: "20 for valid mail servers that resolve; 12 if a checked mail host does not resolve, points to another name, or uses a private address; 0 if no MX records exist or none of the checked hosts resolve. A domain deliberately configured not to send or receive email with Null MX, SPF -all and DMARC reject gets full points.",
   },
   {
-    name: 'Blocklists',
+    name: "Blocklists",
     maxPoints: 8,
-    countsToward: 'Delivery',
+    countsToward: "Delivery",
     rule: "8 if not listed for abuse; 0 if listed. Addresses only in a range not meant to send mail directly, and provider outages or refused queries, don't reduce the score; if some providers are unavailable the check shows a warning and is left out of the score rather than shown as clean. Configured IPv4, IPv6, and domain-based blocklists are checked.",
   },
   {
-    name: 'MTA-STS',
+    name: "MTA-STS",
     maxPoints: 4,
-    countsToward: 'Delivery',
-    rule: '4 for a valid policy in enforce mode; 2 in testing mode or for a retrieved policy with a non-blocking warning; 0 if missing, switched off, invalid or listing different mail servers. Transient DNS/HTTP errors are not scored.',
+    countsToward: "Delivery",
+    rule: "4 for a valid policy in enforce mode; 2 in testing mode or for a retrieved policy with a non-blocking warning; 0 if missing, switched off, invalid or listing different mail servers. Transient DNS/HTTP errors are not scored.",
   },
   {
-    name: 'TLS-RPT',
+    name: "TLS-RPT",
     maxPoints: null,
-    countsToward: 'Not scored',
-    rule: 'Recommendation only.',
+    countsToward: "Not scored",
+    rule: "Recommendation only.",
   },
 ];
 
 const SECURITY_ROWS: WeightRow[] = [
   {
-    name: 'DMARC',
+    name: "DMARC",
     maxPoints: 20,
-    countsToward: 'Both',
-    rule: '20 for quarantine or reject; 10 for monitoring only (p=none); about 11 to 19 if an enforcing policy applies to only part of your mail (pct below 100); 0 if missing, invalid or duplicated. Missing DMARC caps the overall score at 59 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C); a pct below 100 caps it at 89 (Grade B).',
+    countsToward: "Both",
+    rule: "20 for quarantine or reject; 10 for monitoring only (p=none); about 11 to 19 if an enforcing policy applies to only part of your mail (pct below 100); 0 if missing, invalid or duplicated. Missing DMARC caps the overall score at 59 (Grade F); monitoring-only (p=none) caps the overall score at 79 (Grade C); a pct below 100 caps it at 89 (Grade B).",
   },
   {
-    name: 'SPF',
+    name: "SPF",
     maxPoints: 16,
-    countsToward: 'Both',
-    rule: '16 for one valid record that ends with ~all or -all and stays within 10 lookups; 10 if valid but with problems (no all rule or nested lookup trouble); 0 if missing, invalid, duplicated, over the limit or +all.',
+    countsToward: "Both",
+    rule: "16 for one valid record that ends with ~all or -all and stays within 10 lookups; 10 if valid but with problems (no all rule or nested lookup trouble); 0 if missing, invalid, duplicated, over the limit or +all.",
   },
   {
-    name: 'DKIM',
+    name: "DKIM",
     maxPoints: 14,
-    countsToward: 'Both',
-    rule: '14 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 7 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key (DKIM could not be verified, not failed), in which case the overall score is capped at 89 (Grade B) until you verify your selector.',
+    countsToward: "Both",
+    rule: "14 when a valid key is found (a 1024-bit key is accepted; 2048 is recommended); 7 for testing mode or revoked keys; not scored if none of the selector names we checked finds a key (DKIM could not be verified, not failed), in which case the overall score is capped at 89 (Grade B) until you verify your selector.",
   },
   {
-    name: 'Domain Expiry',
+    name: "Domain Expiry",
     maxPoints: 4,
-    countsToward: 'Security',
-    rule: '4 with more than 30 days left; 2 with 1 to 30 days; 0 if expired or less than one full day remains.',
+    countsToward: "Security",
+    rule: "4 with more than 30 days left; 2 with 1 to 30 days; 0 if expired or less than one full day remains.",
   },
   {
-    name: 'TLS Certificate',
+    name: "TLS Certificate",
     maxPoints: 4,
-    countsToward: 'Security',
-    rule: '4 when the website certificate is trusted with more than 30 days left, http:// redirects to https://, HSTS is sent, and every mail server we could test offers STARTTLS with TLS 1.2 or newer; 2 when any of those needs attention; 0 if the certificate is expired or untrusted. Mail-server tests that cannot run because port 25 is blocked are shown as Skipped and never lower the score.',
+    countsToward: "Security",
+    rule: "4 when the website certificate is trusted with more than 30 days left, http:// redirects to https://, HSTS is sent, and every mail server we could test offers STARTTLS with TLS 1.2 or newer; 2 when any of those needs attention; 0 if the certificate is expired or untrusted. Mail-server tests that cannot run because port 25 is blocked are shown as Skipped and never lower the score.",
   },
   {
-    name: 'Forgotten Services',
+    name: "Forgotten Services",
     maxPoints: 3,
-    countsToward: 'Security',
-    rule: '3 if no broken records are found in the sample of common and discovered subdomain names we check; 1 if one or more are suspected.',
+    countsToward: "Security",
+    rule: "3 if no broken records are found in the sample of common and discovered subdomain names we check; 1 if one or more are suspected.",
   },
   {
-    name: 'Lookalike Domains',
+    name: "Lookalike Domains",
     maxPoints: 3,
-    countsToward: 'Security',
-    rule: '3 if no active DNS signals are found in the bounded sample; not scored when similar domains show active signals.',
+    countsToward: "Security",
+    rule: "3 if no active DNS signals are found in the bounded sample; not scored when similar domains show active signals.",
   },
   {
-    name: 'DNSSEC',
+    name: "DNSSEC",
     maxPoints: 2,
-    countsToward: 'Security',
-    rule: '2 if signed and valid; 0 if unsigned or broken.',
+    countsToward: "Security",
+    rule: "2 if signed and valid; 0 if unsigned or broken.",
   },
   {
-    name: 'CAA',
+    name: "CAA",
     maxPoints: 2,
-    countsToward: 'Security',
-    rule: '2 if issue or issuewild records limit which companies can issue certificates; 0 otherwise.',
+    countsToward: "Security",
+    rule: "2 if issue or issuewild records limit which companies can issue certificates; 0 otherwise.",
   },
 ];
 
 const GRADE_SCALE = [
-  { grade: 'A', range: '90–100', tone: 'bg-pass-container text-on-pass-container' },
-  { grade: 'B', range: '80–89', tone: 'bg-pass-container text-on-pass-container' },
-  { grade: 'C', range: '70–79', tone: 'bg-warn-container text-on-warn-container' },
-  { grade: 'D', range: '60–69', tone: 'bg-warn-container text-on-warn-container' },
-  { grade: 'E', range: '50–59', tone: 'bg-error-container text-on-error-container' },
-  { grade: 'F', range: '<50', tone: 'bg-error-container text-on-error-container' },
+  {
+    grade: "A",
+    range: "90–100",
+    tone: "bg-pass-container text-on-pass-container",
+  },
+  {
+    grade: "B",
+    range: "80–89",
+    tone: "bg-pass-container text-on-pass-container",
+  },
+  {
+    grade: "C",
+    range: "70–79",
+    tone: "bg-warn-container text-on-warn-container",
+  },
+  {
+    grade: "D",
+    range: "60–69",
+    tone: "bg-warn-container text-on-warn-container",
+  },
+  {
+    grade: "E",
+    range: "50–59",
+    tone: "bg-error-container text-on-error-container",
+  },
+  {
+    grade: "F",
+    range: "<50",
+    tone: "bg-error-container text-on-error-container",
+  },
 ];
 
 export default function HowScoringWorksPage() {
@@ -122,7 +146,11 @@ export default function HowScoringWorksPage() {
     <div className="flex min-h-screen flex-col bg-surface-subtle text-on-surface">
       <PublicNavbar />
 
-      <main id="main-content" tabIndex={-1} className="outline-none flex-1 py-10 sm:py-14">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="outline-none flex-1 py-10 sm:py-14"
+      >
         <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 sm:px-6 md:px-8">
           {/* 1. Hero Header + Formula Callout */}
           <section
@@ -177,8 +205,8 @@ export default function HowScoringWorksPage() {
                 Status vs. Points Earned
               </h2>
               <p className="text-body leading-[22px] text-on-surface-muted">
-                Checks completed = checks that returned Pass, Warning or
-                Fail. TLS-RPT is completed but not scored.
+                Checks completed = checks that returned Pass, Warning or Fail.
+                TLS-RPT is completed but not scored.
               </p>
             </div>
 
@@ -268,7 +296,7 @@ export default function HowScoringWorksPage() {
 
             <div className="overflow-hidden rounded-xl border border-outline-subtle bg-surface">
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
+                <table className="w-full border-collapse text-left max-md:[&_tbody]:block max-md:[&_td]:block max-md:[&_td]:!px-4 max-md:[&_td]:!py-1 max-md:[&_thead]:sr-only max-md:[&_tr]:block max-md:[&_tr]:py-2 max-md:[&_td[data-label]]:before:block max-md:[&_td[data-label]]:before:text-caption max-md:[&_td[data-label]]:before:font-semibold max-md:[&_td[data-label]]:before:text-on-surface-muted max-md:[&_td[data-label]]:before:content-[attr(data-label)]">
                   <thead>
                     <tr className="border-b border-outline-subtle bg-surface-subtle">
                       <th
@@ -308,10 +336,13 @@ export default function HowScoringWorksPage() {
                     </tr>
                     {DELIVERY_ROWS.map((row) => (
                       <tr key={row.name}>
-                        <td className="px-6 py-3.5 text-body font-semibold text-on-surface">
+                        <td
+                          data-label="Check"
+                          className="px-6 py-3.5 text-body font-semibold text-on-surface"
+                        >
                           {row.name}
                         </td>
-                        <td className="px-6 py-3.5">
+                        <td data-label="Max points" className="px-6 py-3.5">
                           {row.maxPoints !== null ? (
                             <span className="font-mono text-body font-medium tabular-nums text-on-surface">
                               {row.maxPoints}
@@ -322,10 +353,16 @@ export default function HowScoringWorksPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-6 py-3.5 text-body-sm text-on-surface-subtle">
+                        <td
+                          data-label="Counts toward"
+                          className="px-6 py-3.5 text-body-sm text-on-surface-subtle"
+                        >
                           {row.countsToward}
                         </td>
-                        <td className="px-6 py-3.5 text-body-sm leading-[18px] text-on-surface-subtle">
+                        <td
+                          data-label="How points work"
+                          className="px-6 py-3.5 text-body-sm leading-[18px] text-on-surface-subtle"
+                        >
                           {row.rule}
                         </td>
                       </tr>
@@ -341,16 +378,28 @@ export default function HowScoringWorksPage() {
                     </tr>
                     {SECURITY_ROWS.map((row) => (
                       <tr key={row.name}>
-                        <td className="px-6 py-3.5 text-body font-semibold text-on-surface">
+                        <td
+                          data-label="Check"
+                          className="px-6 py-3.5 text-body font-semibold text-on-surface"
+                        >
                           {row.name}
                         </td>
-                        <td className="px-6 py-3.5 font-mono text-body font-medium tabular-nums text-on-surface">
+                        <td
+                          data-label="Max points"
+                          className="px-6 py-3.5 font-mono text-body font-medium tabular-nums text-on-surface"
+                        >
                           {row.maxPoints}
                         </td>
-                        <td className="px-6 py-3.5 text-body-sm text-on-surface-subtle">
+                        <td
+                          data-label="Counts toward"
+                          className="px-6 py-3.5 text-body-sm text-on-surface-subtle"
+                        >
                           {row.countsToward}
                         </td>
-                        <td className="px-6 py-3.5 text-body-sm leading-[18px] text-on-surface-subtle">
+                        <td
+                          data-label="How points work"
+                          className="px-6 py-3.5 text-body-sm leading-[18px] text-on-surface-subtle"
+                        >
                           {row.rule}
                         </td>
                       </tr>
@@ -402,13 +451,14 @@ export default function HowScoringWorksPage() {
               </div>
               <p className="text-body-sm leading-[18px] text-on-surface-subtle">
                 <strong>DMARC caps:</strong> Domains without a DMARC record are
-                capped at <span className="font-mono">59</span> (Grade{' '}
-                <span className="font-mono">F</span>). Domains in monitoring mode
-                (<span className="font-mono">p=none</span>) are capped at{' '}
-                <span className="font-mono">79</span> (Grade{' '}
+                capped at <span className="font-mono">59</span> (Grade{" "}
+                <span className="font-mono">F</span>). Domains in monitoring
+                mode (<span className="font-mono">p=none</span>) are capped at{" "}
+                <span className="font-mono">79</span> (Grade{" "}
                 <span className="font-mono">C</span>). An enforcing policy that
-                applies to only part of your mail (<span className="font-mono">pct</span> below 100) is capped at{' '}
-                <span className="font-mono">89</span> (Grade{' '}
+                applies to only part of your mail (
+                <span className="font-mono">pct</span> below 100) is capped at{" "}
+                <span className="font-mono">89</span> (Grade{" "}
                 <span className="font-mono">B</span>).
               </p>
               <p className="text-body-sm leading-[18px] text-on-surface-subtle">
@@ -416,7 +466,7 @@ export default function HowScoringWorksPage() {
                 selectors, so when we do not find a DKIM key among the common
                 selector names we report DKIM as not assessed (never as failed).
                 Because that check is then left out of the score, we cap the
-                overall score at <span className="font-mono">89</span> (Grade{' '}
+                overall score at <span className="font-mono">89</span> (Grade{" "}
                 <span className="font-mono">B</span>) until you verify your
                 selector with the DKIM selector tester. Intentional no-email
                 domains (null MX) are exempt.
@@ -425,17 +475,15 @@ export default function HowScoringWorksPage() {
 
             <div className="flex h-full flex-col gap-4 rounded-xl border border-outline-subtle bg-surface p-6">
               <div className="flex items-center gap-2">
-                <History
-                  className="h-5 w-5 text-primary"
-                  aria-hidden="true"
-                />
+                <History className="h-5 w-5 text-primary" aria-hidden="true" />
                 <h2 className="font-display text-[18px] font-semibold leading-[26px] text-on-surface">
                   Incomplete Assessments
                 </h2>
               </div>
               <p className="text-pretty text-body leading-[22px] text-on-surface-subtle">
-                If fewer than two core checks (<span className="font-mono">MX</span>,{' '}
-                <span className="font-mono">SPF</span> or{' '}
+                If fewer than two core checks (
+                <span className="font-mono">MX</span>,{" "}
+                <span className="font-mono">SPF</span> or{" "}
                 <span className="font-mono">DMARC</span>) can be scored, or any
                 core check returns an error, we hold back the overall score
                 instead of guessing. A score covers only the checks we could

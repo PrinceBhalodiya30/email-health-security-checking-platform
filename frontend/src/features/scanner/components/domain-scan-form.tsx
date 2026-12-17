@@ -74,7 +74,7 @@ export function DomainScanForm({
   if (mutation.error instanceof ApiError) {
     apiError = mutation.error.message;
   } else if (mutation.error) {
-    apiError = 'Unable to start scan. Check that the backend API is running.';
+    apiError = 'Unable to start the scan right now. Please check your connection and try again.';
   }
 
   return (

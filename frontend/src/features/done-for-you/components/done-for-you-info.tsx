@@ -51,7 +51,8 @@ const NOT_INCLUDED = [
 ];
 
 export function DoneForYouInfo() {
-  const { pricing } = usePricing();
+  const { pricing, loaded } = usePricing();
+  const unavailable = loaded && !pricing.doneForYou.available;
   const price = formatMoney(pricing.doneForYou.amountMinor);
   return (
     <div className="mx-auto max-w-4xl px-4 sm:px-8">
@@ -75,16 +76,25 @@ export function DoneForYouInfo() {
           Works on its own: you do not need a Protect subscription. Any
           applicable tax is calculated at checkout.
         </p>
-        <Link
-          href="/dashboard/orders/new"
-          className={getButtonClassName("primary", "lg", "mt-6")}
-        >
-          Order Done for You
-        </Link>
-        <p className="mt-2 text-caption text-on-surface-muted">
-          Sign-in required. You choose the domain and confirm the price before
-          you pay.
-        </p>
+        {unavailable ? (
+          <p className="mt-6 rounded-lg border border-outline-subtle bg-surface-subtle p-4 text-body-sm text-on-surface-subtle">
+            Done for You ordering is not open yet. Run a free scan to see what
+            needs fixing, and contact us if you would like us to handle it.
+          </p>
+        ) : (
+          <>
+            <Link
+              href="/dashboard/orders/new"
+              className={getButtonClassName("primary", "lg", "mt-6")}
+            >
+              Order Done for You
+            </Link>
+            <p className="mt-2 text-caption text-on-surface-muted">
+              Sign-in required. You choose the domain and confirm the price
+              before you pay.
+            </p>
+          </>
+        )}
         <p className="mt-2 text-body-sm text-on-surface-muted">
           Typically 2 to 3 business days of our working time once we have DNS
           access and your sending platform details. This excludes time spent

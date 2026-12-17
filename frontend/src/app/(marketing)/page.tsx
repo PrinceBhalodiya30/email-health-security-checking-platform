@@ -7,24 +7,24 @@ import {
   Server,
   ShieldAlert,
   Store,
-} from 'lucide-react';
-import Link from 'next/link';
-import { PublicFooter } from '@/components/layout/public-footer';
-import { PublicNavbar } from '@/components/layout/public-navbar';
-import { getButtonClassName } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { ChecksCoverageGrid } from '@/features/marketing/components/checks-coverage-grid';
-import { FreeVsAccount } from '@/features/marketing/components/free-vs-account';
-import { LandingFaq } from '@/features/marketing/components/landing-faq';
-import { DomainScanForm } from '@/features/scanner/components/domain-scan-form';
+} from "lucide-react";
+import Link from "next/link";
+import { PublicFooter } from "@/components/layout/public-footer";
+import { PublicNavbar } from "@/components/layout/public-navbar";
+import { getButtonClassName } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ChecksCoverageGrid } from "@/features/marketing/components/checks-coverage-grid";
+import { FreeVsAccount } from "@/features/marketing/components/free-vs-account";
+import { LandingFaq } from "@/features/marketing/components/landing-faq";
+import { DomainScanForm } from "@/features/scanner/components/domain-scan-form";
 
 const PLATFORM_GROUPS = [
-  { label: 'Storefronts', platforms: ['Shopify', 'WooCommerce'] },
+  { label: "Storefronts", platforms: ["Shopify", "WooCommerce"] },
   {
-    label: 'Email services',
-    platforms: ['Klaviyo', 'Mailchimp', 'Google Workspace', 'Microsoft 365'],
+    label: "Email services",
+    platforms: ["Klaviyo", "Mailchimp", "Google Workspace", "Microsoft 365"],
   },
-  { label: 'DNS providers', platforms: ['Cloudflare', 'GoDaddy', '123 Reg'] },
+  { label: "DNS providers", platforms: ["Cloudflare", "GoDaddy", "123 Reg"] },
 ];
 
 export default function LandingPage() {
@@ -44,8 +44,9 @@ export default function LandingPage() {
             </h1>
 
             <p className="max-w-prose text-pretty text-h3 leading-[24px] text-on-surface-subtle sm:text-h3 sm:leading-[26px]">
-              See how your domain is set up for store email, delivery, and
-              security. No account required.
+              A free, read-only check for online sellers. See whether order
+              confirmations risk landing in spam, whether scammers can fake
+              emails from your domain, and how to fix it. No account required.
             </p>
 
             <div className="w-full">
@@ -70,13 +71,20 @@ export default function LandingPage() {
                 Free UK seller check
               </span>
             </div>
+
+            <Link
+              href="/done-for-you"
+              className="text-body-sm font-medium text-primary underline-offset-2 hover:underline"
+            >
+              Don&apos;t want to edit DNS yourself? See Done for You &rarr;
+            </Link>
           </div>
         </section>
 
         {/* 5. 3-Step Journey Strip */}
         <section
           id="how-it-works"
-          className="scroll-mt-[65px] border-y border-outline-subtle bg-surface-subtle px-4 py-16 sm:px-8"
+          className="scroll-mt-[65px] border-y border-outline-subtle bg-surface px-4 py-16 sm:px-8"
         >
           <div className="mx-auto flex max-w-6xl flex-col gap-8">
             <h2 className="text-balance text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
@@ -93,8 +101,8 @@ export default function LandingPage() {
                     1. SCAN
                   </h3>
                   <p className="text-pretty text-body text-on-surface-subtle">
-                    13 checks across email deliverability, domain security,
-                    and HTTPS.
+                    13 checks across email deliverability, domain security, and
+                    HTTPS.
                   </p>
                 </div>
                 <span className="text-caption font-semibold text-primary">
@@ -188,7 +196,7 @@ export default function LandingPage() {
               <div>
                 <a
                   href="#hero-scanner"
-                  className={getButtonClassName('secondary', 'sm')}
+                  className={getButtonClassName("secondary", "sm")}
                 >
                   Run a live scan above →
                 </a>
@@ -209,7 +217,7 @@ export default function LandingPage() {
                   </span>
                 </div>
                 <span className="text-body-sm font-semibold tabular-nums text-on-surface">
-                  Grade B • 82/100{' '}
+                  Grade B • 82/100{" "}
                   <span className="font-normal text-on-surface-muted">
                     (illustrative)
                   </span>
@@ -245,7 +253,8 @@ export default function LandingPage() {
                     </span>
                   </div>
                   <span className="truncate text-body-sm text-on-surface-muted">
-                    Managed by Red Sift OnDMARC (7/10 lookups)
+                    Shopify and Google Workspace authorised (7 of 10 lookups
+                    used)
                   </span>
                 </div>
 
@@ -327,7 +336,7 @@ export default function LandingPage() {
         {/* 4. Why Store Owners Check Their Domain */}
         <section
           aria-label="Benefits for online sellers"
-          className="bg-surface px-4 py-16 sm:px-8"
+          className="bg-surface-subtle px-4 py-16 sm:px-8"
         >
           <div className="mx-auto flex max-w-6xl flex-col gap-10">
             <h2 className="text-balance mx-auto max-w-2xl text-center text-[28px] font-bold leading-[36px] tracking-[-0.25px] text-on-surface sm:text-[32px] sm:leading-[40px]">
@@ -361,9 +370,9 @@ export default function LandingPage() {
                   </h3>
                 </div>
                 <p className="text-pretty text-body text-on-surface-subtle">
-                  Check sender-authentication and mail-routing records that
-                  help reveal domain setup issues. The scan checks records; it
-                  does not test inbox placement.
+                  Check sender-authentication and mail-routing records that help
+                  reveal domain setup issues. The scan checks records; it does
+                  not test inbox placement.
                 </p>
               </div>
 
@@ -394,7 +403,8 @@ export default function LandingPage() {
           <div className="mx-auto flex max-w-6xl flex-col gap-8">
             <div className="max-w-2xl">
               <h2 className="text-balance text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
-                Everything We Check for Your Store&apos;s Email &amp; Domain Health
+                Everything We Check for Your Store&apos;s Email &amp; Domain
+                Health
               </h2>
               <p className="mt-2 text-pretty text-body text-on-surface-subtle">
                 Every check reports real observed records and distinguishes
@@ -405,10 +415,10 @@ export default function LandingPage() {
             <ChecksCoverageGrid />
 
             <p className="text-pretty text-body-sm text-on-surface-muted">
-              Every report also includes{' '}
+              Every report also includes{" "}
               <strong className="font-medium text-on-surface-subtle">
                 Domain Basics
-              </strong>{' '}
+              </strong>{" "}
               (web IPv4/IPv6 and nameserver hosting details) for quick context.
             </p>
           </div>
@@ -420,7 +430,7 @@ export default function LandingPage() {
         <section
           id="faq"
           aria-label="Frequently asked questions"
-          className="scroll-mt-[65px] border-t border-outline-subtle bg-surface-subtle px-4 py-16 sm:px-8"
+          className="scroll-mt-[65px] border-t border-outline-subtle bg-surface px-4 py-16 sm:px-8"
         >
           <div className="mx-auto flex max-w-3xl flex-col gap-8">
             <h2 className="text-balance text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
@@ -433,7 +443,7 @@ export default function LandingPage() {
         {/* 8. Bottom CTA Band */}
         <section
           aria-label="Call to action"
-          className="border-t border-outline-subtle bg-surface-subtle px-4 py-12 sm:px-8 sm:py-16"
+          className="border-t border-outline-subtle bg-primary-container/30 px-4 py-12 sm:px-8 sm:py-16"
         >
           <div className="mx-auto flex max-w-3xl flex-col items-center gap-5 text-center">
             <div>
@@ -453,7 +463,7 @@ export default function LandingPage() {
             <div className="flex flex-wrap items-center justify-center gap-3">
               <Link
                 href="/login"
-                className={getButtonClassName('secondary', 'md')}
+                className={getButtonClassName("secondary", "md")}
               >
                 Sign in or create an account
               </Link>
