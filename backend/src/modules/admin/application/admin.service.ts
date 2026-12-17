@@ -269,6 +269,7 @@ export class AdminService {
     role?: 'USER' | 'ADMIN',
     options: {
       emailVerified?: BoolString;
+      accountStatus?: 'ACTIVE' | 'SUSPENDED';
       sort?: 'created_at' | 'last_login_at' | 'email' | 'role';
       order?: 'asc' | 'desc';
     } = {},
@@ -277,6 +278,7 @@ export class AdminService {
     const where: Prisma.usersWhereInput = {
       deleted_at: null,
       ...(role ? { role } : {}),
+      ...(options.accountStatus ? { status: options.accountStatus } : {}),
       ...(options.emailVerified === 'true'
         ? { email_verified_at: { not: null } }
         : options.emailVerified === 'false'

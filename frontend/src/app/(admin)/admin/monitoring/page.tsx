@@ -2,7 +2,9 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, Search } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -12,6 +14,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { DateCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
 import { Input } from '@/components/ui/field';
+import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 
 interface MonitoringResponse {
   summary: {
@@ -94,6 +97,10 @@ const monitorColumns: DataTableColumn<MonitorRow>[] = [
       <div className="flex flex-wrap items-center gap-2">
         <MonitorActiveBadge active={m.active} />
         <span className="font-mono text-caption text-on-surface-muted">{m.lastState}</span>
+        {m.status && m.status.toUpperCase() !== 'ACTIVE' && <StatusBadge status={m.status} />}
+        {m.suspendedReason && (
+          <p className="w-full text-caption text-on-warn-container">Suspended: {m.suspendedReason}</p>
+        )}
       </div>
     ),
   },
@@ -126,15 +133,16 @@ function AdminMonitoringContent() {
   const [search, setSearch] = useState('');
   const [failingOnly, setFailingOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const debouncedSearch = useDebouncedValue(search, 300);
 
   const monitoringQuery = useQuery({
-    queryKey: ['admin-monitoring', search, failingOnly, page],
+    queryKey: ['admin-monitoring', debouncedSearch, failingOnly, page],
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(page),
         limit: '20',
       });
-      if (search.trim()) params.set('search', search.trim());
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (failingOnly) params.set('failingOnly', 'true');
       return apiRequest<MonitoringResponse>(
         `/admin/monitoring?${params.toString()}`,
@@ -167,15 +175,12 @@ function AdminMonitoringContent() {
         </Button>
       </div>
 
-      {monitoringQuery.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
-        >
+      {monitoringQuery.error && !data && (
+        <Alert variant="error">
           {monitoringQuery.error instanceof Error
             ? monitoringQuery.error.message
             : 'Unable to load monitoring operations.'}
-        </div>
+        </Alert>
       )}
 
       {/* Summary KPIs */}
@@ -274,6 +279,14 @@ function AdminMonitoringContent() {
           rows={data?.items ?? []}
           getRowKey={(m) => m.id}
           isLoading={monitoringQuery.isLoading}
+          error={
+            monitoringQuery.error
+              ? monitoringQuery.error instanceof Error
+                ? monitoringQuery.error.message
+                : 'Unable to load monitored domains.'
+              : null
+          }
+          onRetry={() => void monitoringQuery.refetch()}
           loadingLabel="Loading monitored domains"
           emptyTitle="No monitored domains match your filters"
           emptyDescription="Try clearing the search or the failing-only filter."
@@ -292,6 +305,9 @@ function AdminMonitoringContent() {
         <h2 className="text-h3 font-semibold text-on-surface">
           Pending &amp; Failed Alerts ({data?.recentAlerts.length ?? 0})
         </h2>
+        <Link href="/admin/notifications" className="text-body-sm font-medium text-primary underline-offset-2 hover:underline">
+          View all notification deliveries
+        </Link>
         {(data?.recentAlerts ?? []).length === 0 ? (
           <p className="text-body-sm text-on-surface-muted">
             No pending or failed alerts.
@@ -304,7 +320,9 @@ function AdminMonitoringContent() {
                 className="flex flex-col justify-between gap-2 px-4 py-3 text-body-sm sm:flex-row sm:items-center"
               >
                 <div className="min-w-0">
-                  <p className="font-semibold text-on-surface">{a.title}</p>
+                  <Link href="/admin/notifications" className="font-semibold text-on-surface hover:underline">
+                    {a.title}
+                  </Link>
                   <p className="text-caption text-on-surface-muted">
                     {a.ownerEmail ?? 'System'} · {a.category} · {a.severity}
                   </p>

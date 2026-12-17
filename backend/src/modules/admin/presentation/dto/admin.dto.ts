@@ -101,3 +101,10 @@ export class AdminRevokeSessionsDto {
   @MaxLength(240)
   reason?: string;
 }
+
+export class AdminUsersQueryDto extends AdminListQueryDto {
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'SUSPENDED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'SUSPENDED'])
+  accountStatus?: 'ACTIVE' | 'SUSPENDED';
+}

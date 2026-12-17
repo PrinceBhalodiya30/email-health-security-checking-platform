@@ -25,6 +25,7 @@ function build(overrides: Record<string, unknown> = {}) {
     },
     monitoring_domains: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findMany: jest.fn().mockResolvedValue([]),
     },
     audit_logs: { create: jest.fn() },
   };
@@ -124,6 +125,71 @@ describe('AdminOperationsService domains', () => {
     prisma.domains.findFirst.mockResolvedValue(null);
     await expect(
       service.suspendDomainMonitoring('d1', ACTOR, 'abuse report'),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('resumes only admin-suspended monitors, clears the reason and audits', async () => {
+    const { service, prisma, tx } = build();
+    prisma.domains.findFirst.mockResolvedValue({ id: 'd1' });
+    tx.monitoring_domains.findMany.mockResolvedValue([
+      { id: 'm1', baseline_scan_id: 's1' },
+      { id: 'm2', baseline_scan_id: null },
+    ]);
+    const res = await service.resumeDomainMonitoring(
+      'd1',
+      ACTOR,
+      ' appeal accepted ',
+    );
+    expect(res).toEqual({ domainId: 'd1', monitorsResumed: 2 });
+    expect(tx.monitoring_domains.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          domain_id: 'd1',
+          active: false,
+          suspended_reason: 'ADMIN_ABUSE',
+        },
+      }),
+    );
+    expect(tx.monitoring_domains.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          active: true,
+          status: 'ACTIVE',
+          suspended_at: null,
+          suspended_reason: null,
+        }),
+      }),
+    );
+    expect(tx.monitoring_domains.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'PENDING_INITIAL_SCAN' }),
+      }),
+    );
+    expect(tx.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'admin.domain_monitoring_resumed',
+        entity_type: 'domain',
+        entity_id: 'd1',
+      }),
+    });
+  });
+
+  it('409s when nothing was admin-suspended (idempotent retry) and does not audit', async () => {
+    const { service, prisma, tx } = build();
+    prisma.domains.findFirst.mockResolvedValue({ id: 'd1' });
+    tx.monitoring_domains.findMany.mockResolvedValue([]);
+    await expect(
+      service.resumeDomainMonitoring('d1', ACTOR, 'appeal accepted'),
+    ).rejects.toThrow(ConflictException);
+    expect(tx.monitoring_domains.updateMany).not.toHaveBeenCalled();
+    expect(tx.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it('404s on resume for a missing domain', async () => {
+    const { service, prisma } = build();
+    prisma.domains.findFirst.mockResolvedValue(null);
+    await expect(
+      service.resumeDomainMonitoring('d1', ACTOR, 'appeal accepted'),
     ).rejects.toThrow(NotFoundException);
   });
 

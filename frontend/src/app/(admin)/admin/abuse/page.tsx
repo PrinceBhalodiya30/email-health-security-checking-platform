@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,17 @@ interface AbuseOverviewResponse {
   }>;
 }
 
+function formatDetails(details: unknown): string | null {
+  if (details === null || details === undefined) return null;
+  if (typeof details === 'string') return details.trim() || null;
+  try {
+    const text = JSON.stringify(details, null, 2);
+    return text === '{}' || text === '[]' ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 function AdminAbuseContent() {
   const [windowHours, setWindowHours] = useState<24 | 168>(24);
 
@@ -36,6 +48,8 @@ function AdminAbuseContent() {
   });
 
   const data = abuseQuery.data;
+  // Only show figures / empty states once data has genuinely loaded (no flash under the skeleton).
+  const ready = !abuseQuery.isLoading && !abuseQuery.error && data !== undefined;
 
   return (
     <>
@@ -86,6 +100,7 @@ function AdminAbuseContent() {
         </Alert>
       )}
 
+      {ready && (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card className="p-4">
           <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
@@ -112,7 +127,9 @@ function AdminAbuseContent() {
           </p>
         </Card>
       </div>
+      )}
 
+      {ready && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="space-y-3">
           <h2 className="text-h3 font-semibold text-on-surface">
@@ -129,7 +146,10 @@ function AdminAbuseContent() {
                   key={row.ipHash}
                   className="flex items-center justify-between px-4 py-2.5 text-body-sm"
                 >
-                  <code className="font-mono text-caption text-on-surface">
+                  <code
+                    className="font-mono text-caption text-on-surface"
+                    title={`${row.ipHash} (hashed, not a raw IP)`}
+                  >
                     {row.ipHash.slice(0, 16)}…
                   </code>
                   <span className="font-mono font-semibold text-on-surface">
@@ -156,9 +176,12 @@ function AdminAbuseContent() {
                   key={row.domain}
                   className="flex items-center justify-between px-4 py-2.5 text-body-sm"
                 >
-                  <span className="font-mono font-semibold text-on-surface">
+                  <Link
+                    href={`/admin/scans?search=${encodeURIComponent(row.domain)}`}
+                    className="font-mono font-semibold text-primary hover:underline"
+                  >
                     {row.domain}
-                  </span>
+                  </Link>
                   <span className="font-mono text-on-surface-muted">
                     {row.scanCount} scans
                   </span>
@@ -168,7 +191,9 @@ function AdminAbuseContent() {
           )}
         </Card>
       </div>
+      )}
 
+      {ready && (
       <Card className="space-y-3">
         <h2 className="text-h3 font-semibold text-on-surface">
           Recent Security &amp; Policy Events
@@ -190,9 +215,22 @@ function AdminAbuseContent() {
                     {ev.action}
                   </span>
                   {ev.actorIpHash && (
-                    <span className="ml-2 font-mono text-on-surface-muted">
+                    <span
+                      className="ml-2 font-mono text-on-surface-muted"
+                      title={`${ev.actorIpHash} (hashed, not a raw IP)`}
+                    >
                       IP Hash: {ev.actorIpHash.slice(0, 12)}…
                     </span>
+                  )}
+                  {formatDetails(ev.details) && (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-on-surface-muted hover:text-on-surface">
+                        Details
+                      </summary>
+                      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-surface-muted p-2 font-mono text-on-surface-subtle">
+                        {formatDetails(ev.details)}
+                      </pre>
+                    </details>
                   )}
                 </div>
                 <span className="shrink-0 tabular-nums text-on-surface-muted">
@@ -203,6 +241,7 @@ function AdminAbuseContent() {
           </div>
         )}
       </Card>
+      )}
     </>
   );
 }

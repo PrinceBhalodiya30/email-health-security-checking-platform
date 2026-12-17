@@ -10,6 +10,7 @@ import { useCurrentUser } from '@/features/auth/current-user';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Alert } from '@/components/ui/alert';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field, Input } from '@/components/ui/field';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -43,7 +44,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
   const [name, setName] = useState(user.name ?? '');
   const [companyName, setCompanyName] = useState(user.companyName ?? '');
   const [marketingOptIn, setMarketingOptIn] = useState(false);
-  const [deactivateConfirm, setDeactivateConfirm] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -284,37 +285,29 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
           are removed. Workspaces other people still use are kept; if you are
           their only owner, transfer ownership first. This cannot be undone.
         </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (deactivateConfirm === 'DELETE') {
-              setErrMsg(null);
-              deactivateAccount.mutate();
-            }
-          }}
-          className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setConfirmingDelete(true)}
+          disabled={deactivateAccount.isPending}
+          className="mt-4 border-error bg-error text-on-error hover:bg-error/90"
         >
-          <Input
-            type="text"
-            aria-label="Type DELETE to confirm account deletion"
-            value={deactivateConfirm}
-            onChange={(e) => setDeactivateConfirm(e.target.value)}
-            placeholder="Type DELETE to confirm"
-            className="flex-1 font-mono"
-          />
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={
-              deactivateConfirm !== 'DELETE' || deactivateAccount.isPending
-            }
-            className="border-error bg-error text-on-error hover:bg-error/90"
-          >
-            {deactivateAccount.isPending
-              ? 'Deleting...'
-              : 'Delete Account'}
-          </Button>
-        </form>
+          {deactivateAccount.isPending ? 'Deleting...' : 'Delete account…'}
+        </Button>
+        <ConfirmDialog
+          open={confirmingDelete}
+          title="Delete your account?"
+          description="This signs you out everywhere and permanently deletes your account and the domains only you had access to. This cannot be undone."
+          confirmLabel="Delete account"
+          variant="danger"
+          isPending={deactivateAccount.isPending}
+          onCancel={() => setConfirmingDelete(false)}
+          onConfirm={() => {
+            setErrMsg(null);
+            setConfirmingDelete(false);
+            deactivateAccount.mutate();
+          }}
+        />
       </Card>
     </div>
   );

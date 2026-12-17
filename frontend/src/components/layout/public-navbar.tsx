@@ -112,7 +112,7 @@ export function PublicNavbar() {
                 href="/login"
                 className={getButtonClassName('primary', 'sm', 'hidden sm:inline-flex')}
               >
-                Sign in / Create account
+                Sign in
               </Link>
             )
           )}
@@ -178,20 +178,20 @@ export function PublicNavbar() {
           </Link>
           {user ? (
             <Link
-              href="/dashboard"
+              href={user.platformRole === 'ADMIN' ? '/admin' : '/dashboard'}
               onClick={() => setMobileOpen(false)}
-              className="flex min-h-[44px] items-center rounded-lg px-3 py-2 font-semibold text-primary hover:bg-surface-subtle"
+              className="flex min-h-[44px] items-center rounded-lg px-3 py-2 font-semibold text-primary hover:bg-surface-subtle sm:hidden"
             >
-              Dashboard
+              {user.platformRole === 'ADMIN' ? 'Admin Console' : 'Dashboard'}
             </Link>
           ) : (
             !isLoginPage && (
               <Link
                 href="/login"
                 onClick={() => setMobileOpen(false)}
-                className="flex min-h-[44px] items-center rounded-lg px-3 py-2 font-semibold text-primary hover:bg-surface-subtle"
+                className="flex min-h-[44px] items-center rounded-lg px-3 py-2 font-semibold text-primary hover:bg-surface-subtle sm:hidden"
               >
-                Sign in / Create account
+                Sign in
               </Link>
             )
           )}

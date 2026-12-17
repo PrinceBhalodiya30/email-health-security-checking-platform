@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Alert } from '@/components/ui/alert';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -12,7 +12,7 @@ import { useAuthSession } from '@/features/auth/use-auth';
 import { apiRequest } from '@/lib/api/client';
 import { savePendingInvite } from '@/lib/auth/scan-token-store';
 
-export default function InvitePage() {
+function InviteContent() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
@@ -83,7 +83,13 @@ export default function InvitePage() {
   }
 
   if (auth.isError || !auth.data) {
-    return null;
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md items-center px-4">
+        <Card className="w-full text-center">
+          <SkeletonRows rows={1} label="Redirecting to sign in" />
+        </Card>
+      </main>
+    );
   }
 
   return (
@@ -128,5 +134,21 @@ export default function InvitePage() {
         )}
       </Card>
     </main>
+  );
+}
+
+export default function InvitePage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto flex min-h-screen max-w-md items-center px-4">
+          <Card className="w-full text-center">
+            <SkeletonRows rows={1} label="Loading invitation" />
+          </Card>
+        </main>
+      }
+    >
+      <InviteContent />
+    </Suspense>
   );
 }

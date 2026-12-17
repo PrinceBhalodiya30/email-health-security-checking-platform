@@ -73,6 +73,74 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* 5. 3-Step Journey Strip */}
+        <section
+          id="how-it-works"
+          className="scroll-mt-[65px] border-y border-outline-subtle bg-surface-subtle px-4 py-16 sm:px-8"
+        >
+          <div className="mx-auto flex max-w-6xl flex-col gap-8">
+            <h2 className="text-balance text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
+              How It Works
+            </h2>
+
+            <div className="grid grid-cols-1 items-stretch gap-6 md:grid-cols-3">
+              <Card
+                variant="elevated"
+                className="flex h-full flex-col justify-between gap-4"
+              >
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-[18px] font-semibold text-on-surface">
+                    1. SCAN
+                  </h3>
+                  <p className="text-pretty text-body text-on-surface-subtle">
+                    13 checks across email deliverability, domain security,
+                    and HTTPS.
+                  </p>
+                </div>
+                <span className="text-caption font-semibold text-primary">
+                  No login required
+                </span>
+              </Card>
+
+              <Card
+                variant="elevated"
+                className="flex h-full flex-col justify-between gap-4"
+              >
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-[18px] font-semibold text-on-surface">
+                    2. FIX
+                  </h3>
+                  <p className="text-pretty text-body text-on-surface-subtle">
+                    Plain-English steps and exact DNS records tailored to your
+                    DNS host.
+                  </p>
+                </div>
+                <span className="text-caption font-semibold text-primary">
+                  Zero automatic DNS edits
+                </span>
+              </Card>
+
+              <Card
+                variant="elevated"
+                className="flex h-full flex-col justify-between gap-4"
+              >
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-[18px] font-semibold text-on-surface">
+                    3. PROTECT
+                  </h3>
+                  <p className="text-pretty text-body text-on-surface-subtle">
+                    Save scan history and verify fixes over time. Add Protect
+                    for ongoing monitoring.
+                  </p>
+                </div>
+                <span className="text-caption font-semibold text-primary">
+                  Evidence-backed scoring
+                </span>
+              </Card>
+            </div>
+          </div>
+        </section>
+
         {/* 3. Interactive Sample Report Preview */}
         <section
           aria-label="Sample report preview"
@@ -314,74 +382,6 @@ export default function LandingPage() {
                   email setup.
                 </p>
               </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 5. 3-Step Journey Strip */}
-        <section
-          id="how-it-works"
-          className="scroll-mt-[65px] border-y border-outline-subtle bg-surface-subtle px-4 py-16 sm:px-8"
-        >
-          <div className="mx-auto flex max-w-6xl flex-col gap-8">
-            <h2 className="text-balance text-center text-[28px] font-bold tracking-[-0.25px] text-on-surface sm:text-[32px]">
-              How It Works
-            </h2>
-
-            <div className="grid grid-cols-1 items-stretch gap-6 md:grid-cols-3">
-              <Card
-                variant="elevated"
-                className="flex h-full flex-col justify-between gap-4"
-              >
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-[18px] font-semibold text-on-surface">
-                    1. SCAN
-                  </h3>
-                  <p className="text-pretty text-body text-on-surface-subtle">
-                    13 checks across email deliverability, domain security,
-                    and HTTPS.
-                  </p>
-                </div>
-                <span className="text-caption font-semibold text-primary">
-                  No login required
-                </span>
-              </Card>
-
-              <Card
-                variant="elevated"
-                className="flex h-full flex-col justify-between gap-4"
-              >
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-[18px] font-semibold text-on-surface">
-                    2. FIX
-                  </h3>
-                  <p className="text-pretty text-body text-on-surface-subtle">
-                    Plain-English steps and exact DNS records tailored to your
-                    DNS host.
-                  </p>
-                </div>
-                <span className="text-caption font-semibold text-primary">
-                  Zero automatic DNS edits
-                </span>
-              </Card>
-
-              <Card
-                variant="elevated"
-                className="flex h-full flex-col justify-between gap-4"
-              >
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-[18px] font-semibold text-on-surface">
-                    3. PROTECT
-                  </h3>
-                  <p className="text-pretty text-body text-on-surface-subtle">
-                    Save scan history and verify fixes over time. Add Protect
-                    for ongoing monitoring.
-                  </p>
-                </div>
-                <span className="text-caption font-semibold text-primary">
-                  Evidence-backed scoring
-                </span>
-              </Card>
             </div>
           </div>
         </section>

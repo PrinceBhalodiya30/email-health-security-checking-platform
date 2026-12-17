@@ -205,6 +205,27 @@ export class AdminOperationsController {
     );
   }
 
+  @Post('domains/:domainId/resume-monitoring')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Resume monitoring that an admin suspended (409 if nothing was admin-suspended)',
+  })
+  async resumeMonitoring(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Body() dto: AdminReasonDto,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Req() req: Request,
+  ) {
+    await this.limitWrites(ctx.userId, 'resume_monitoring', 30);
+    return this.ops.resumeDomainMonitoring(
+      domainId,
+      ctx.userId,
+      dto.reason,
+      this.audit(req),
+    );
+  }
+
   @Post('domains/:domainId/revoke-verification')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Abuse action: revoke verified ownership' })

@@ -1,11 +1,19 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input, Select, Textarea } from "@/components/ui/field";
+import { Pagination } from "@/components/ui/pagination";
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { StatusPill } from "@/features/billing/components/status-pill";
 import { formatDate } from "@/features/billing/billing-state";
@@ -20,6 +28,7 @@ export const JOB_STATUSES = [
   "CANCELED",
 ] as const;
 type JobStatus = (typeof JOB_STATUSES)[number];
+const PAGE_SIZE = 25;
 
 /** Mirrors backend domain/order-status.ts; the backend enforces it, this only hides impossible choices. */
 const NEXT: Record<JobStatus, JobStatus[]> = {
@@ -102,13 +111,31 @@ const tone = (s: JobStatus) =>
 export function ServiceJobsAdmin() {
   const [status, setStatus] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [pendingSelect, setPendingSelect] = useState<string | null>(null);
+  const choose = (id: string) => {
+    if (id === selected) return;
+    if (dirty) setPendingSelect(id);
+    else setSelected(id);
+  };
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const editorRef = useRef<HTMLDivElement>(null);
   const list = useQuery({
-    queryKey: ["admin", "service-jobs", status],
+    queryKey: ["admin", "service-jobs", status, page, debouncedSearch],
     queryFn: () =>
       apiRequest<{ items: JobListItem[]; total: number }>(
-        `/admin/service-jobs?limit=50${status ? `&status=${status}` : ""}`,
+        `/admin/service-jobs?limit=${PAGE_SIZE}&page=${page}${status ? `&status=${status}` : ""}${debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch.slice(0, 120))}` : ""}`,
       ),
+    placeholderData: keepPreviousData,
   });
+  const visible = list.data?.items ?? [];
+  useEffect(() => {
+    if (selected && window.matchMedia?.("(max-width: 1023px)").matches) {
+      editorRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    }
+  }, [selected]);
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <Card padding="none">
@@ -119,7 +146,10 @@ export function ServiceJobsAdmin() {
           <Select
             aria-label="Filter by status"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
             className="w-44"
           >
             <option value="">All statuses</option>
@@ -130,6 +160,19 @@ export function ServiceJobsAdmin() {
             ))}
           </Select>
         </div>
+        <div className="px-4 pb-3">
+          <Input
+            type="search"
+            aria-label="Search domain or customer email"
+            placeholder="Search domain or customer email"
+            maxLength={120}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
         {list.isLoading ? (
           <div className="p-4">
             <SkeletonRows rows={4} label="Loading jobs" />
@@ -138,19 +181,19 @@ export function ServiceJobsAdmin() {
           <div className="p-4">
             <Alert variant="error">Jobs could not be loaded.</Alert>
           </div>
-        ) : (list.data?.items ?? []).length === 0 ? (
+        ) : visible.length === 0 ? (
           <p className="p-4 text-body-sm text-on-surface-muted">
             No paid jobs match.
           </p>
         ) : (
           <ul className="divide-y divide-outline-subtle">
-            {list.data?.items.map((j) => (
+            {visible.map((j) => (
               <li key={j.id}>
                 <button
                   type="button"
-                  onClick={() => setSelected(j.id)}
+                  onClick={() => choose(j.id)}
                   aria-current={selected === j.id ? "true" : undefined}
-                  className="flex w-full flex-wrap items-center justify-between gap-2 p-4 text-left hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className={`flex w-full flex-wrap items-center justify-between gap-2 p-4 text-left hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected === j.id ? "bg-primary-container/40 shadow-[inset_3px_0_0_0_var(--color-primary,currentColor)]" : ""}`}
                 >
                   <span>
                     <span className="block break-all font-mono text-body-sm font-semibold">
@@ -166,27 +209,56 @@ export function ServiceJobsAdmin() {
             ))}
           </ul>
         )}
+        <Pagination
+          page={page}
+          limit={PAGE_SIZE}
+          total={list.data?.total ?? 0}
+          onPageChange={setPage}
+          isLoading={list.isFetching}
+        />
       </Card>
-      {selected ? (
-        <JobEditor key={selected} jobId={selected} />
-      ) : (
-        <Card>
-          <p className="text-body-sm text-on-surface-muted">
-            Select a job to manage it.
-          </p>
-        </Card>
-      )}
+      <div ref={editorRef} className="scroll-mt-4">
+        {selected ? (
+          <JobEditor key={selected} jobId={selected} onDirtyChange={setDirty} />
+        ) : (
+          <Card>
+            <p className="text-body-sm text-on-surface-muted">
+              Select a job to manage it.
+            </p>
+          </Card>
+        )}
+      </div>
+      <ConfirmDialog
+        open={pendingSelect !== null}
+        title="Discard unsaved changes?"
+        description="You have unsaved edits on this job. Opening another job will discard them."
+        confirmLabel="Discard and switch"
+        onCancel={() => setPendingSelect(null)}
+        onConfirm={() => {
+          setSelected(pendingSelect);
+          setDirty(false);
+          setPendingSelect(null);
+        }}
+      />
     </div>
   );
 }
 
-function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
+function JobEditor({
+  jobId,
+  onDirtyChange,
+}: Readonly<{ jobId: string; onDirtyChange: (dirty: boolean) => void }>) {
   const qc = useQueryClient();
   const job = useQuery({
     queryKey: ["admin", "service-job", jobId],
     queryFn: () => apiRequest<JobDetail>(`/admin/service-jobs/${jobId}`),
   });
   const [form, setForm] = useState<Record<string, string> | null>(null);
+  const [confirmTerminal, setConfirmTerminal] = useState(false);
+  useEffect(() => {
+    onDirtyChange(form !== null);
+    return () => onDirtyChange(false);
+  }, [form, onDirtyChange]);
   const [msg, setMsg] = useState<{
     kind: "success" | "error";
     text: string;
@@ -235,6 +307,13 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
     ),
   };
   const set = (k: string, val: string) => setForm({ ...v, [k]: val });
+  const requestSubmit = () => {
+    if ((v.status === "DONE" || v.status === "CANCELED") && v.status !== j.status) {
+      setConfirmTerminal(true);
+    } else {
+      submit();
+    }
+  };
   const submit = () => {
     setMsg(null);
     const nul = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -279,7 +358,7 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
         className="mt-4 space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          requestSubmit();
         }}
       >
         <div className="rounded-lg bg-surface-subtle p-3 text-body-sm text-on-surface-subtle">
@@ -431,6 +510,19 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
           </Button>
         )}
       </form>
+      <ConfirmDialog
+        open={confirmTerminal}
+        title={v.status === "DONE" ? "Mark this job as done?" : "Cancel this job?"}
+        description="This closes the job and it can no longer be changed."
+        confirmLabel={v.status === "DONE" ? "Mark as done" : "Cancel job"}
+        variant={v.status === "DONE" ? "primary" : "danger"}
+        isPending={save.isPending}
+        onCancel={() => setConfirmTerminal(false)}
+        onConfirm={() => {
+          setConfirmTerminal(false);
+          submit();
+        }}
+      />
     </Card>
   );
 }

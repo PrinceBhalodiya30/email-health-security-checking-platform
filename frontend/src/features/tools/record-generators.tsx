@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Alert } from '@/components/ui/alert';
 import { Field, Input, Select, Textarea } from '@/components/ui/field';
+import { Tabs } from '@/components/ui/tabs';
 import { ApiError, apiRequest } from '@/lib/api/client';
 
 type Tab = 'spf' | 'dmarc' | 'mta-sts' | 'tls-rpt';
@@ -57,10 +58,13 @@ function CopyButton({ text, label }: Readonly<{ text: string; label: string }>) 
       variant="secondary"
       aria-label={label}
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
-        });
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          })
+          .catch(() => setCopied(false));
       }}
     >
       {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
@@ -182,6 +186,14 @@ export function LookupReport({ analysis }: Readonly<{ analysis: LookupAnalysis }
   );
 }
 
+const SPF_PRESETS: Array<{ label: string; include: string }> = [
+  { label: 'Google Workspace', include: '_spf.google.com' },
+  { label: 'Microsoft 365', include: 'spf.protection.outlook.com' },
+  { label: 'Shopify Email', include: 'shops.shopify.com' },
+  { label: 'Mailchimp', include: 'servers.mcsv.net' },
+  { label: 'Klaviyo', include: '_spf.klaviyo.com' },
+];
+
 function SpfTab() {
   const [domain, setDomain] = useState('');
   const [includes, setIncludes] = useState('');
@@ -233,6 +245,27 @@ function SpfTab() {
         <Field label="Services that send email as you (include domains)" hint="One per line or comma separated, for example _spf.google.com, spf.protection.outlook.com">
           <Textarea rows={3} value={includes} onChange={(e) => setIncludes(e.target.value)} />
         </Field>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Add a common sender">
+          <span className="text-body-sm text-on-surface-muted">Quick add:</span>
+          {SPF_PRESETS.map((preset) => {
+            const added = splitList(includes).includes(preset.include);
+            return (
+              <Button
+                key={preset.include}
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={added}
+                title={preset.include}
+                onClick={() =>
+                  setIncludes((current) => (current.trim() ? `${current.trim()}\n${preset.include}` : preset.include))
+                }
+              >
+                {preset.label}
+              </Button>
+            );
+          })}
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="IPv4 addresses / ranges">
             <Input value={ip4} onChange={(e) => setIp4(e.target.value)} placeholder="203.0.113.0/24" />
@@ -508,23 +541,15 @@ export function RecordGenerators() {
   const [tab, setTab] = useState<Tab>('spf');
   return (
     <Card className="mt-8">
-      <div role="tablist" aria-label="Record type" className="mb-6 flex flex-wrap gap-2 border-b border-outline-subtle pb-3">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            type="button"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={`cursor-pointer rounded-lg px-4 py-2 text-body font-semibold ${
-              tab === t.id ? 'bg-primary text-on-primary' : 'text-on-surface-subtle hover:bg-surface-muted'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel">
+      <Tabs
+        items={TABS.map((t) => ({ key: t.id, label: t.label }))}
+        value={tab}
+        onChange={(key) => setTab(key as Tab)}
+        label="Record type"
+        idPrefix="record-gen"
+        className="mb-6"
+      />
+      <div role="tabpanel" id={`record-gen-panel-${tab}`} aria-labelledby={`record-gen-tab-${tab}`}>
         {tab === 'spf' && <SpfTab />}
         {tab === 'dmarc' && <DmarcTab />}
         {tab === 'mta-sts' && <MtaStsTab />}

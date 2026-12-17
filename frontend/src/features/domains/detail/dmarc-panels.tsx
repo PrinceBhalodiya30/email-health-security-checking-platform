@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  dmarcReadinessCopy,
+  reportImportStatusLabel,
+} from "@/features/notifications/alert-labels";
 import { Button } from "@/components/ui/button";
 import { DmarcProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { Card } from "@/components/ui/card";
@@ -46,7 +50,7 @@ export function DmarcImportsList({
             </p>
           </div>
           <span className="text-caption font-semibold text-on-surface">
-            {item.status}
+            {reportImportStatusLabel(item.status)}
           </span>
         </div>
       ))}
@@ -82,8 +86,13 @@ export function DmarcReadinessBody({
     <div className="mt-4 grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
       <div>
         <p className="text-body-sm font-semibold text-on-surface">
-          {readiness.status.replaceAll("_", " ").toLowerCase()}
+          {dmarcReadinessCopy(readiness.status).title}
         </p>
+        {dmarcReadinessCopy(readiness.status).detail && (
+          <p className="mt-1 text-body-sm text-on-surface-subtle">
+            {dmarcReadinessCopy(readiness.status).detail}
+          </p>
+        )}
         <p className="mt-1 text-caption text-on-surface-muted">
           {readiness.coverageDays} days of data · Current policy: p=
           {readiness.currentPolicy}

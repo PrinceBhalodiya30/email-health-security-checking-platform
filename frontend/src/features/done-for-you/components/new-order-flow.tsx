@@ -291,7 +291,11 @@ export function NewOrderFlow() {
             <Button
               onClick={submit}
               disabled={
-                !selected || !confirmed || !authorised || platforms.length === 0
+                !selected ||
+                !confirmed ||
+                !authorised ||
+                platforms.length === 0 ||
+                (pricing.mode !== null && !pricing.doneForYou.available)
               }
               loading={create.isPending}
             >

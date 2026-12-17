@@ -6,9 +6,11 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input, Select } from '@/components/ui/field';
 import { Pagination } from '@/components/ui/pagination';
 import { Tabs } from '@/components/ui/tabs';
@@ -91,6 +93,13 @@ function buildBody(
     case 'CUSTOM_DNS_RECORD': {
       if (!f.name.trim() || !f.value.trim()) return null;
       const priority = f.priority.trim() ? Number(f.priority) : undefined;
+      if (
+        f.recordType === 'MX' &&
+        priority !== undefined &&
+        !(Number.isInteger(priority) && priority >= 0 && priority <= 65535)
+      ) {
+        return null;
+      }
       return {
         action,
         recordType: f.recordType,
@@ -168,12 +177,32 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState<CloudflarePlan | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
+  const applyBtnRef = useRef<HTMLButtonElement>(null);
+  const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreApplyFocus = useRef(false);
+  useEffect(() => {
+    if (confirmApply) {
+      confirmBtnRef.current?.focus();
+    } else if (restoreApplyFocus.current) {
+      restoreApplyFocus.current = false;
+      applyBtnRef.current?.focus();
+    }
+  }, [confirmApply]);
+  const cancelApply = () => {
+    restoreApplyFocus.current = true;
+    setConfirmApply(false);
+  };
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((x) => ({ ...x, [k]: v }));
     setPreview(null);
     setConfirmApply(false);
   };
   const body = buildBody(action, f);
+  const mxPriorityInvalid =
+    action === 'CUSTOM_DNS_RECORD' &&
+    f.recordType === 'MX' &&
+    f.priority.trim() !== '' &&
+    !(/^\d+$/.test(f.priority.trim()) && Number(f.priority) <= 65535);
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin-dns-fixes'] });
   const previewMut = useMutation({
     mutationFn: () => {
@@ -205,6 +234,7 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
     },
     onError: () => setConfirmApply(false),
   });
+  const [confirmClose, setConfirmClose] = useState(false);
   const close = useMutation({
     mutationFn: () => adminCloseDnsFix(p.id, note.trim()),
     onSuccess: refresh,
@@ -361,11 +391,17 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
                     max={65535}
                     className={`${field} w-24`}
                     placeholder="priority"
+                    aria-invalid={mxPriorityInvalid || undefined}
                     value={f.priority}
                     onChange={(e) => set('priority', e.target.value)}
                   />
                 )}
               </>
+            )}
+            {mxPriorityInvalid && (
+              <p role="alert" className="w-full text-caption text-error">
+                MX priority must be a whole number from 0 to 65535.
+              </p>
             )}
             <Button
               size="sm"
@@ -405,6 +441,7 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
                 </Button>
                 {p.adminApplyAuthorized && !confirmApply && (
                   <Button
+                    ref={applyBtnRef}
                     size="sm"
                     className="ml-2"
                     disabled={!canPropose || apply.isPending}
@@ -418,6 +455,13 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
                 <div
                   role="alertdialog"
                   aria-label="Confirm applying the fix"
+                  tabIndex={-1}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !apply.isPending) {
+                      e.stopPropagation();
+                      cancelApply();
+                    }
+                  }}
                   className="mt-2 rounded border border-error p-3"
                   data-testid="confirm-apply"
                 >
@@ -430,6 +474,7 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
                   </p>
                   <div className="mt-2 flex gap-2">
                     <Button
+                      ref={confirmBtnRef}
                       size="sm"
                       disabled={apply.isPending}
                       onClick={() => apply.mutate()}
@@ -440,7 +485,7 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
                       size="sm"
                       variant="secondary"
                       disabled={apply.isPending}
-                      onClick={() => setConfirmApply(false)}
+                      onClick={cancelApply}
                     >
                       Cancel
                     </Button>
@@ -463,12 +508,34 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
               size="sm"
               variant="secondary"
               disabled={close.isPending}
-              onClick={() => close.mutate()}
+              onClick={() => setConfirmClose(true)}
             >
               Close (handled manually)
             </Button>
+            <ConfirmDialog
+              open={confirmClose}
+              title="Close this request?"
+              description="This marks the request as handled manually and stops any further proposals. The customer is not asked to do anything else."
+              confirmLabel="Close request"
+              isPending={close.isPending}
+              onCancel={() => setConfirmClose(false)}
+              onConfirm={() => {
+                setConfirmClose(false);
+                close.mutate();
+              }}
+            />
           </div>
         </div>
+      )}
+      {propose.isSuccess && !err && (
+        <p role="status" className="mt-2 text-pass">
+          Proposal sent. The customer has been asked to approve it.
+        </p>
+      )}
+      {close.isSuccess && !err && (
+        <p role="status" className="mt-2 text-pass">
+          Request closed.
+        </p>
       )}
       {err && (
         <p role="alert" className="mt-2 text-error">
@@ -535,28 +602,44 @@ export default function AdminDnsFixesPage() {
           Search
         </Button>
       </form>
-      {q.isLoading && (
-        <p role="status" className="text-body-sm">
-          Loading…
-        </p>
-      )}
-      {q.error && (
-        <p role="alert" className="text-body-sm text-error">
-          Unable to load requests.
-        </p>
-      )}
-      {q.data?.items.length === 0 && (
-        <p className="text-body-sm text-on-surface-muted">No requests.</p>
-      )}
-      {q.data?.items.map((p) => <Row key={p.id} p={p} />)}
-      {q.data && (
-        <Pagination
-          page={q.data.page}
-          limit={q.data.pageSize}
-          total={q.data.total}
-          onPageChange={setPage}
+      {(term || search) && (
+        <ClearFiltersButton
+          onClick={() => {
+            setSearch('');
+            setTerm('');
+            setPage(1);
+          }}
         />
       )}
+      <div
+        role="tabpanel"
+        id={`dns-fixes-panel-${tab}`}
+        aria-labelledby={`dns-fixes-tab-${tab}`}
+        className="space-y-3"
+      >
+        {q.isLoading && (
+          <p role="status" className="text-body-sm">
+            Loading…
+          </p>
+        )}
+        {q.error && (
+          <p role="alert" className="text-body-sm text-error">
+            Unable to load requests.
+          </p>
+        )}
+        {q.data?.items.length === 0 && (
+          <p className="text-body-sm text-on-surface-muted">No requests.</p>
+        )}
+        {q.data?.items.map((p) => <Row key={p.id} p={p} />)}
+        {q.data && (
+          <Pagination
+            page={q.data.page}
+            limit={q.data.pageSize}
+            total={q.data.total}
+            onPageChange={setPage}
+          />
+        )}
+      </div>
     </div>
   );
 }

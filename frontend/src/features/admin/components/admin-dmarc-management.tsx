@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
@@ -80,6 +81,10 @@ export function AdminDmarcManagement() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<string | null>(null);
+  const [bulkFailures, setBulkFailures] = useState(0);
   const [reprocessOpen, setReprocessOpen] = useState(false);
   const [reprocessError, setReprocessError] = useState<string | null>(null);
 
@@ -106,7 +111,8 @@ export function AdminDmarcManagement() {
   if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
   // The API only accepts upper-case codes such as INVALID_REPORT (A-Z and _).
   const code = debouncedErrorCode.trim().toUpperCase();
-  if (/^[A-Z_]{3,60}$/.test(code)) params.set('errorCode', code);
+  const codeInvalid = code !== '' && !/^[A-Z_]{3,60}$/.test(code);
+  if (code && !codeInvalid) params.set('errorCode', code);
   const fromIso = toRangeBound(from, false);
   const toIso = toRangeBound(to, true);
   if (fromIso) params.set('from', fromIso);
@@ -123,11 +129,13 @@ export function AdminDmarcManagement() {
     refetchInterval: 30_000,
   });
 
+  const retryRequest = (id: string) =>
+    apiRequest<{ enqueued: boolean }>(`/admin/dmarc/imports/${id}/retry`, {
+      method: 'POST',
+    });
   const retry = useMutation({
-    mutationFn: (id: string) =>
-      apiRequest<{ enqueued: boolean }>(`/admin/dmarc/imports/${id}/retry`, {
-        method: 'POST',
-      }),
+    mutationFn: retryRequest,
+    onMutate: () => setRetryError(null),
     onSuccess: (res) => {
       setMessage(
         res.enqueued
@@ -137,7 +145,7 @@ export function AdminDmarcManagement() {
       void queryClient.invalidateQueries({ queryKey: ['admin-dmarc-imports'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-dmarc-stats'] });
     },
-    onError: (err: unknown) => setMessage(err instanceof Error ? err.message : 'Retry failed.'),
+    onError: (err: unknown) => setRetryError(err instanceof Error ? err.message : 'Retry failed.'),
   });
 
   const reprocess = useMutation({
@@ -162,6 +170,32 @@ export function AdminDmarcManagement() {
 
   const stats = statsQuery.data;
   const imports = importsQuery.data;
+  const bulkRunning = bulk !== null;
+  const retryableFailed = (imports?.items ?? []).filter((r) => r.status === 'FAILED' && r.retryable);
+
+  const retryAllFailed = async () => {
+    const ids = retryableFailed.map((r) => r.id);
+    if (ids.length === 0 || bulkRunning) return;
+    setRetryError(null);
+    setBulkSummary(null);
+    setBulkFailures(0);
+    let ok = 0;
+    let failed = 0;
+    for (let i = 0; i < ids.length; i += 1) {
+      setBulk({ done: i, total: ids.length });
+      try {
+        await retryRequest(ids[i]);
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBulk(null);
+    setBulkFailures(failed);
+    setBulkSummary(`Retried ${ok} of ${ids.length} failed import(s).`);
+    void queryClient.invalidateQueries({ queryKey: ['admin-dmarc-imports'] });
+    void queryClient.invalidateQueries({ queryKey: ['admin-dmarc-stats'] });
+  };
 
   const importColumns: DataTableColumn<ImportRow>[] = [
     {
@@ -194,10 +228,10 @@ export function AdminDmarcManagement() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={retry.isPending}
+            disabled={bulkRunning || (retry.isPending && retry.variables === row.id)}
             onClick={() => retry.mutate(row.id)}
           >
-            Retry
+            {retry.isPending && retry.variables === row.id ? 'Retrying…' : 'Retry'}
           </Button>
         ),
     },
@@ -247,11 +281,19 @@ export function AdminDmarcManagement() {
           <h2 className="text-body font-semibold text-on-surface">Parsing failures by reason</h2>
           <ul className="flex flex-wrap gap-2 text-caption">
             {stats.failuresByErrorCode.map((f) => (
-              <li
-                key={f.errorCode}
-                className="rounded-full border border-outline-subtle bg-surface-subtle px-3 py-1 font-mono"
-              >
-                {f.errorCode}: {f.count}
+              <li key={f.errorCode}>
+                <button
+                  type="button"
+                  aria-pressed={code === f.errorCode}
+                  title="Filter imports by this error code"
+                  onClick={() => {
+                    setErrorCode(f.errorCode);
+                    setPage(1);
+                  }}
+                  className="rounded-full border border-outline-subtle bg-surface-subtle px-3 py-1 font-mono hover:bg-surface-muted aria-pressed:border-primary"
+                >
+                  {f.errorCode}: {f.count}
+                </button>
               </li>
             ))}
           </ul>
@@ -285,8 +327,14 @@ export function AdminDmarcManagement() {
               setErrorCode(e.target.value);
               setPage(1);
             }}
+            aria-invalid={codeInvalid || undefined}
             className="mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-body-sm font-normal"
           />
+          {codeInvalid && (
+            <span role="status" className="mt-1 block text-caption font-normal text-warn">
+              Use 3-60 letters or underscores; filter not applied.
+            </span>
+          )}
         </label>
         <label className="text-caption font-semibold text-on-surface-muted">
           From
@@ -333,10 +381,53 @@ export function AdminDmarcManagement() {
         {hasFilters && <ClearFiltersButton onClick={clearFilters} />}
       </Card>
 
+      {retryError && (
+        <Alert
+          variant="error"
+          title="Retry failed"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => setRetryError(null)}>
+              Dismiss
+            </Button>
+          }
+        >
+          {retryError}
+        </Alert>
+      )}
       {message && (
         <p role="status" className="text-body-sm text-on-surface">
           {message}
         </p>
+      )}
+      {retryableFailed.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="secondary" disabled={bulkRunning} onClick={() => void retryAllFailed()}>
+            Retry all failed on this page
+          </Button>
+          {bulk && (
+            <span role="status" className="text-caption text-on-surface-muted">
+              Retrying {Math.min(bulk.done + 1, bulk.total)} of {bulk.total}…
+            </span>
+          )}
+        </div>
+      )}
+      {bulkSummary && (
+        <p role="status" className="text-body-sm text-on-surface">
+          {bulkSummary}
+        </p>
+      )}
+      {bulkFailures > 0 && (
+        <Alert
+          variant="error"
+          title="Some retries failed"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => setBulkFailures(0)}>
+              Dismiss
+            </Button>
+          }
+        >
+          {bulkFailures} import(s) could not be retried. They remain FAILED; try again or retry them individually.
+        </Alert>
       )}
 
       <Card className="overflow-hidden" padding="none">
@@ -363,6 +454,8 @@ export function AdminDmarcManagement() {
         open={reprocessOpen}
         title="Reprocess all processed DMARC reports"
         description="Every processed report is re-parsed in the background. Sender lists are rebuilt, and sender decisions whose sender is re-identified under a different name will need to be set again. This action is recorded in the audit log."
+        expectedText="REPROCESS"
+        expectedLabel="Type the word below to confirm"
         confirmLabel="Reprocess reports"
         pending={reprocess.isPending}
         error={reprocessError}

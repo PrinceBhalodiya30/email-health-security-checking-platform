@@ -1,16 +1,30 @@
 "use client";
 
-import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
-import { DateCell } from '@/components/ui/table-cells';
-import { Tabs } from '@/components/ui/tabs';
-import { EmptyState } from '@/components/ui/empty-state';
-import { BellOff } from 'lucide-react';
-import { PageHeader } from '@/components/ui/page-header';
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import {
+  DateCell,
+  RowMenu,
+  type RowMenuItem,
+} from "@/components/ui/table-cells";
+import {
+  alertCategoryLabel,
+  alertLifecycleLabel,
+  alertSeverityLabel,
+  alertTypeLabel,
+} from "@/features/notifications/alert-labels";
+import { Tabs } from "@/components/ui/tabs";
+import { EmptyState } from "@/components/ui/empty-state";
+import { BellOff } from "lucide-react";
+import { PageHeader } from "@/components/ui/page-header";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ALERT_POLL_MS, LIVE_QUERY_OPTIONS, newAlertsMessage } from "@/features/live/polling";
-import { useCurrentUser } from '@/features/auth/current-user';
+import {
+  ALERT_POLL_MS,
+  LIVE_QUERY_OPTIONS,
+  newAlertsMessage,
+} from "@/features/live/polling";
+import { useCurrentUser } from "@/features/auth/current-user";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -20,8 +34,8 @@ import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { useEntitlements } from "@/features/billing/use-billing";
 import { ProtectRequiredNotice } from "@/features/billing/components/protect-required-notice";
 import { apiRequest } from "@/lib/api/client";
-import { Select } from '@/components/ui/field';
-import { SkeletonRows } from '@/components/ui/skeleton';
+import { Select } from "@/components/ui/field";
+import { SkeletonRows } from "@/components/ui/skeleton";
 
 interface AlertItem {
   id: string;
@@ -65,9 +79,7 @@ function AlertDetailsBox({
   detail: AlertDetail | undefined;
 }>) {
   if (isLoading) {
-    return (
-      <SkeletonRows rows={1} label="Loading alert details" />
-    );
+    return <SkeletonRows rows={1} label="Loading alert details" />;
   }
   if (error) {
     return (
@@ -149,9 +161,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
         items: AlertItem[];
         total?: number;
         unreadCount?: number;
-      }>(
-        `/notifications/alerts?${alertParams.toString()}`,
-      ),
+      }>(`/notifications/alerts?${alertParams.toString()}`),
     refetchInterval: ALERT_POLL_MS,
     ...LIVE_QUERY_OPTIONS,
   });
@@ -185,7 +195,9 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     onSuccess: () => {
       setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["alerts-unread-count", userId] });
+      void queryClient.invalidateQueries({
+        queryKey: ["alerts-unread-count", userId],
+      });
       if (selectedAlertId) {
         void queryClient.invalidateQueries({
           queryKey: ["alert-detail", userId, selectedAlertId],
@@ -203,22 +215,30 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     mutationFn: async (ids: string[]) => {
       const results = await Promise.allSettled(
         ids.map((id) =>
-          apiRequest(`/notifications/alerts/${id}/acknowledge`, { method: "POST" }),
+          apiRequest(`/notifications/alerts/${id}/acknowledge`, {
+            method: "POST",
+          }),
         ),
       );
       const failed = results.filter((r) => r.status === "rejected").length;
       if (failed > 0) {
-        throw new Error(`${failed} of ${ids.length} alerts could not be acknowledged.`);
+        throw new Error(
+          `${failed} of ${ids.length} alerts could not be acknowledged.`,
+        );
       }
     },
     onSettled: () => {
       setSelectedIds(new Set());
       void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["alerts-unread-count", userId] });
+      void queryClient.invalidateQueries({
+        queryKey: ["alerts-unread-count", userId],
+      });
     },
     onSuccess: () => setActionError(null),
     onError: (err: unknown) => {
-      setActionError(err instanceof Error ? err.message : "Unable to acknowledge alerts.");
+      setActionError(
+        err instanceof Error ? err.message : "Unable to acknowledge alerts.",
+      );
     },
   });
 
@@ -231,7 +251,9 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     onSuccess: () => {
       setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["alerts", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["alerts-unread-count", userId] });
+      void queryClient.invalidateQueries({
+        queryKey: ["alerts-unread-count", userId],
+      });
     },
     onError: (err: unknown) => {
       setActionError(
@@ -290,25 +312,37 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 
   const logColumns: DataTableColumn<(typeof logs)[number]>[] = [
     {
-      id: 'subject',
-      header: 'Subject',
+      id: "subject",
+      header: "Subject",
       primary: true,
-      className: 'text-on-surface',
+      className: "text-on-surface",
       cell: (l) => (
         <div>
           <p className="break-words font-medium">
             {l.subject}
-            {l.channel && <span className="ml-2 font-mono text-caption font-normal text-on-surface-muted">{l.channel}</span>}
+            {l.channel && (
+              <span className="ml-2 font-mono text-caption font-normal text-on-surface-muted">
+                {l.channel}
+              </span>
+            )}
           </p>
-          {l.error && <p className="break-words text-caption font-normal text-error">{l.error}</p>}
+          {l.error && (
+            <p className="break-words text-caption font-normal text-error">
+              {l.error}
+            </p>
+          )}
         </div>
       ),
     },
-    { id: 'status', header: 'Status', cell: (l) => <StatusBadge status={l.status} /> },
     {
-      id: 'time',
-      header: 'Timestamp',
-      align: 'right',
+      id: "status",
+      header: "Status",
+      cell: (l) => <StatusBadge status={l.status} />,
+    },
+    {
+      id: "time",
+      header: "Timestamp",
+      align: "right",
       cell: (l) => <DateCell value={l.sentAt ?? l.createdAt} />,
     },
   ];
@@ -340,9 +374,9 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageHeader
-        title="Alerts"
-        description="Security change alerts and email delivery history for your workspace."
-      />
+          title="Alerts"
+          description="Security change alerts and email delivery history for your workspace."
+        />
         {!isViewer && (
           <Link
             href="/dashboard/settings"
@@ -353,7 +387,14 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
         )}
       </div>
 
-      <p role="status" aria-live="polite" aria-atomic="true" className={liveMessage ? "text-body-sm font-medium text-primary" : "sr-only"}>
+      <p
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className={
+          liveMessage ? "text-body-sm font-medium text-primary" : "sr-only"
+        }
+      >
         {liveMessage}
       </p>
 
@@ -403,10 +444,10 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                 className="w-auto rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
               >
                 <option value="">All Alert Statuses</option>
-                <option value="OPEN">UNREAD (open)</option>
-                <option value="ACKNOWLEDGED">READ (acknowledged)</option>
-                <option value="RESOLVED">RESOLVED</option>
-                <option value="DISMISSED">DISMISSED</option>
+                <option value="OPEN">Unread</option>
+                <option value="ACKNOWLEDGED">Read</option>
+                <option value="RESOLVED">Resolved</option>
+                <option value="DISMISSED">Dismissed</option>
               </Select>
 
               <Select
@@ -419,10 +460,10 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                 className="w-auto rounded-lg border border-outline bg-surface px-3 py-1.5 text-body-sm text-on-surface"
               >
                 <option value="">All Severities</option>
-                <option value="CRITICAL">CRITICAL</option>
-                <option value="HIGH">HIGH</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="LOW">LOW</option>
+                <option value="CRITICAL">Critical</option>
+                <option value="HIGH">High priority</option>
+                <option value="MEDIUM">Medium priority</option>
+                <option value="LOW">Low priority</option>
               </Select>
 
               {(alertStatus || alertSeverity) && (
@@ -469,7 +510,9 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                   type="checkbox"
                   checked={selectedOpenIds.length === openAlertIds.length}
                   onChange={(e) =>
-                    setSelectedIds(e.target.checked ? new Set(openAlertIds) : new Set())
+                    setSelectedIds(
+                      e.target.checked ? new Set(openAlertIds) : new Set(),
+                    )
                   }
                 />
                 Select all unread on this page
@@ -477,7 +520,10 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={selectedOpenIds.length === 0 || bulkAcknowledgeMutation.isPending}
+                disabled={
+                  selectedOpenIds.length === 0 ||
+                  bulkAcknowledgeMutation.isPending
+                }
                 onClick={() => bulkAcknowledgeMutation.mutate(selectedOpenIds)}
               >
                 Mark selected as read ({selectedOpenIds.length})
@@ -492,7 +538,10 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                 title="No alerts yet"
                 description="Alerts appear here when monitoring detects a change in a verified domain's DNS or security records."
                 action={
-                  <Link href="/dashboard/domains" className={getButtonClassName("secondary", "sm")}>
+                  <Link
+                    href="/dashboard/domains"
+                    className={getButtonClassName("secondary", "sm")}
+                  >
                     Review monitored domains
                   </Link>
                 }
@@ -502,6 +551,48 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
             alerts.map((a) => {
               const isSelected = selectedAlertId === a.id;
               const lifecycle = a.lifecycleStatus ?? "OPEN";
+              const alertMenuItems = (
+                alert: typeof a,
+                state: string,
+              ): RowMenuItem[] => {
+                const items: RowMenuItem[] = [];
+                if (alert.relatedScanId)
+                  items.push({
+                    label: "View report",
+                    href: `/dashboard/scans/${alert.relatedScanId}`,
+                  });
+                if (alert.domainId)
+                  items.push({
+                    label: "Domain details",
+                    href: `/dashboard/domains/${alert.domainId}`,
+                  });
+                const busy = alertLifecycleMutation.isPending;
+                const act = (action: "acknowledge" | "resolve" | "suppress") =>
+                  alertLifecycleMutation.mutate({ alertId: alert.id, action });
+                if (!isViewer && state === "OPEN")
+                  items.push({
+                    label: "Mark as read",
+                    disabled: busy,
+                    onSelect: () => act("acknowledge"),
+                  });
+                if (!isViewer && state !== "RESOLVED" && state !== "DISMISSED")
+                  items.push({
+                    label: "Resolve",
+                    disabled: busy,
+                    onSelect: () => act("resolve"),
+                  });
+                if (
+                  !isViewer &&
+                  alert.status !== "SUPPRESSED" &&
+                  state !== "DISMISSED"
+                )
+                  items.push({
+                    label: "Dismiss",
+                    disabled: busy,
+                    onSelect: () => act("suppress"),
+                  });
+                return items;
+              };
               return (
                 <Card key={a.id} className="space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -522,14 +613,13 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                               : "WARN"
                           }
                         />
-                        <span className="font-mono text-caption font-semibold text-on-surface-muted">
-                          {a.category ? `${a.category} · ` : ""}
-                          {a.type} ·{" "}
-                          {lifecycle === "OPEN"
-                            ? "UNREAD"
-                            : lifecycle === "ACKNOWLEDGED"
-                              ? "READ"
-                              : lifecycle}
+                        <span className="text-caption font-semibold text-on-surface-muted">
+                          {alertSeverityLabel(a.severity)} ·{" "}
+                          {a.category
+                            ? `${alertCategoryLabel(a.category)} · `
+                            : ""}
+                          {alertTypeLabel(a.type)} ·{" "}
+                          {alertLifecycleLabel(lifecycle)}
                         </span>
                       </div>
                       <h3 className="mt-1.5 text-body font-semibold text-on-surface">
@@ -546,99 +636,30 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
                       <p className="mt-1 text-caption text-on-surface-muted">
                         {new Date(a.createdAt).toLocaleString()}
                       </p>
-                      {(a.relatedScanId || a.domainId) && (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          {a.relatedScanId && (
-                            <>
-                              {!isViewer && (
-                                <Link
-                                  href={`/dashboard/fix-wizard/${a.relatedScanId}`}
-                                  className={getButtonClassName("primary", "sm")}
-                                >
-                                  Fix Wizard
-                                </Link>
-                              )}
-                              <Link
-                                href={`/dashboard/scans/${a.relatedScanId}`}
-                                className={getButtonClassName(
-                                  "secondary",
-                                  "sm",
-                                )}
-                              >
-                                View Report
-                              </Link>
-                            </>
-                          )}
-                          {a.domainId && (
-                            <Link
-                              href={`/dashboard/domains/${a.domainId}`}
-                              className={getButtonClassName("secondary", "sm")}
-                            >
-                              Domain Details
-                            </Link>
-                          )}
-                        </div>
-                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {!isViewer && a.relatedScanId && (
+                        <Link
+                          href={`/dashboard/fix-wizard/${a.relatedScanId}`}
+                          className={getButtonClassName("primary", "sm")}
+                        >
+                          Fix Wizard
+                        </Link>
+                      )}
                       <Button
                         size="sm"
                         variant="secondary"
+                        aria-expanded={isSelected}
                         onClick={() =>
                           setSelectedAlertId(isSelected ? null : a.id)
                         }
                       >
-                        {isSelected ? "Hide Details" : "Details"}
+                        {isSelected ? "Hide details" : "Details"}
                       </Button>
-                      {!isViewer && lifecycle === "OPEN" && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={alertLifecycleMutation.isPending}
-                          onClick={() =>
-                            alertLifecycleMutation.mutate({
-                              alertId: a.id,
-                              action: "acknowledge",
-                            })
-                          }
-                        >
-                          Mark as read
-                        </Button>
-                      )}
-                      {!isViewer &&
-                        lifecycle !== "RESOLVED" &&
-                        lifecycle !== "DISMISSED" && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={alertLifecycleMutation.isPending}
-                            onClick={() =>
-                              alertLifecycleMutation.mutate({
-                                alertId: a.id,
-                                action: "resolve",
-                              })
-                            }
-                          >
-                            Resolve
-                          </Button>
-                        )}
-                      {!isViewer &&
-                        a.status !== "SUPPRESSED" &&
-                        lifecycle !== "DISMISSED" && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={alertLifecycleMutation.isPending}
-                            onClick={() =>
-                              alertLifecycleMutation.mutate({
-                                alertId: a.id,
-                                action: "suppress",
-                              })
-                            }
-                          >
-                            Dismiss
-                          </Button>
-                        )}
+                      <RowMenu
+                        label={`More actions for alert: ${a.title}`}
+                        items={alertMenuItems(a, lifecycle)}
+                      />
                     </div>
                   </div>
 
@@ -691,7 +712,5 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
 
 export default function NotificationsPage() {
   const user = useCurrentUser();
-  return (
-    <NotificationsContent userId={user.id} />
-  );
+  return <NotificationsContent userId={user.id} />;
 }

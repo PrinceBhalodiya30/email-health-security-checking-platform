@@ -132,7 +132,7 @@ function OfferCard({
           More than 2 sending platforms? <QuoteContactLink />
         </p>
       ) : null}
-      <div className="mt-auto h-32 pt-6">{children}</div>
+      <div className="mt-auto min-h-[8rem] pt-6">{children}</div>
     </section>
   );
 }
@@ -152,9 +152,15 @@ export function PricingOffers({
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-8">
       <header className="mx-auto max-w-2xl text-center">
-        <h1 className="text-[32px] font-bold tracking-[-0.25px] text-on-surface sm:text-[40px]">
-          Scan. Fix. Protect.
-        </h1>
+        {inDashboard ? (
+          <h2 className="text-[32px] font-bold tracking-[-0.25px] text-on-surface sm:text-[40px]">
+            Scan. Fix. Protect.
+          </h2>
+        ) : (
+          <h1 className="text-[32px] font-bold tracking-[-0.25px] text-on-surface sm:text-[40px]">
+            Scan. Fix. Protect.
+          </h1>
+        )}
         <p className="mt-3 text-body text-on-surface-subtle">
           Start free and fix your records yourself, or add ongoing protection for the domains
           that matter most.

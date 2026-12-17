@@ -101,7 +101,7 @@ export function BrandingCard({
               disabled={!canEdit}
               value={form.brandColor ?? '#2563EB'}
               onChange={(e) => set('brandColor', e.target.value)}
-              className="h-11 w-12 rounded border border-outline"
+              className="h-11 w-12 rounded border border-outline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             />
             <Input
               id="branding-colour-hex"
@@ -137,7 +137,7 @@ export function BrandingCard({
               {mutation.isPending ? 'Saving…' : 'Save branding'}
             </Button>
             {notice && (
-              <span role="status" className="ml-3 text-body-sm text-success">
+              <span role="status" className="ml-3 text-body-sm text-pass">
                 {notice}
               </span>
             )}

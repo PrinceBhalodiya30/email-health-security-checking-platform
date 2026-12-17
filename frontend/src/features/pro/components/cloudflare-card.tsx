@@ -85,7 +85,7 @@ function ChangeDiff({ changes }: Readonly<{ changes: CloudflarePlan['changes'] }
             {c.priority !== undefined ? ` (priority ${c.priority})` : ''}
           </p>
           {c.before && <p className="text-error">− {c.before}</p>}
-          {c.after && <p className="text-success">+ {c.after}</p>}
+          {c.after && <p className="text-pass">+ {c.after}</p>}
           {c.reason && (
             <p className="font-sans text-on-surface-muted">{c.reason}</p>
           )}
@@ -778,7 +778,8 @@ export function CloudflareCard({
             {' · '}
             {d.zone && (
               <button
-                className="text-primary underline"
+                type="button"
+                className="inline-flex min-h-11 items-center px-1 text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
                 onClick={() => setChangingZone((v) => !v)}
               >
                 Change zone
@@ -786,7 +787,8 @@ export function CloudflareCard({
             )}
             {d.zone && ' · '}
             <button
-              className="text-primary underline"
+              type="button"
+              className="inline-flex min-h-11 items-center px-1 text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
               onClick={() => setDisconnectId(activeConnId ?? '')}
             >
               Disconnect
@@ -803,7 +805,8 @@ export function CloudflareCard({
                       : `API token ending ${c.tokenLast4 ?? '····'}`}
                   </span>
                   <button
-                    className="text-primary underline"
+                    type="button"
+                    className="inline-flex min-h-11 items-center px-1 text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
                     onClick={() => setDisconnectId(c.id)}
                   >
                     Disconnect {c.label}
@@ -814,7 +817,8 @@ export function CloudflareCard({
           )}
           {!addingConnection && (
             <button
-              className="mt-2 text-caption text-primary underline"
+              type="button"
+              className="mt-2 text-caption text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
               onClick={() => setAddingConnection(true)}
             >
               Add another connection

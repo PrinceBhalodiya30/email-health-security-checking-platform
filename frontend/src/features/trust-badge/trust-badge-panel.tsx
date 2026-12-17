@@ -1,7 +1,7 @@
 'use client';
 
 import { BadgeCheck, Check, Copy, ExternalLink } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -25,13 +25,14 @@ function freshnessNote(state: TrustBadgeState): string {
 function CopyEmbed({ html }: Readonly<{ html: string }>) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const embedId = useId();
   return (
     <div className="space-y-2">
-      <label className="text-body-sm font-semibold text-on-surface" htmlFor="embed-code">
+      <label className="text-body-sm font-semibold text-on-surface" htmlFor={embedId}>
         HTML embed code
       </label>
       <textarea
-        id="embed-code"
+        id={embedId}
         readOnly
         value={html}
         rows={4}

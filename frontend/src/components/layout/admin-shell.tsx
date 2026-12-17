@@ -19,7 +19,10 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ReactNode, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { adminFetchDnsFixes } from '@/features/pro/api/pro.api';
+import { apiRequest } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { SendoraLogoMark } from '@/components/brand/sendora-logo';
 import { CurrentUserContext } from '@/features/auth/current-user';
@@ -32,7 +35,23 @@ import { Dialog } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { NavList, type NavGroup } from './nav-list';
 
-const ADMIN_NAV_GROUPS: NavGroup[] = [
+interface PendingCounts {
+  dnsFixes: number;
+  serviceJobs: number;
+}
+
+function PendingBadge({ count, what }: Readonly<{ count: number; what: string }>) {
+  if (count <= 0) return null;
+  return (
+    <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-caption font-semibold text-on-primary">
+      {count > 99 ? '99+' : count}
+      <span className="sr-only"> {what}</span>
+    </span>
+  );
+}
+
+function buildAdminNavGroups(pending: PendingCounts): NavGroup[] {
+  return [
   {
     items: [{ href: '/admin', label: 'Platform Overview', icon: Activity, exact: true }],
   },
@@ -50,8 +69,18 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/admin/dmarc', label: 'DMARC Reports', icon: ShieldQuestion },
       { href: '/admin/monitoring', label: 'Monitoring', icon: BellRing },
-      { href: '/admin/dns-fixes', label: 'DNS Fix Requests', icon: Cloud },
-      { href: '/admin/service-jobs', label: 'Done for You Jobs', icon: Wrench },
+      {
+        href: '/admin/dns-fixes',
+        label: 'DNS Fix Requests',
+        icon: Cloud,
+        badge: <PendingBadge count={pending.dnsFixes} what="waiting" />,
+      },
+      {
+        href: '/admin/service-jobs',
+        label: 'Done for You Jobs',
+        icon: Wrench,
+        badge: <PendingBadge count={pending.serviceJobs} what="waiting" />,
+      },
       { href: '/admin/notifications', label: 'Notification Delivery', icon: Mail },
     ],
   },
@@ -63,7 +92,8 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
       { href: '/admin/audit-logs', label: 'Audit Logs', icon: ShieldEllipsis },
     ],
   },
-];
+  ];
+}
 
 const ADMIN_TITLES: Record<string, string> = {
   '/admin': 'Platform Overview',
@@ -125,6 +155,27 @@ export function AdminShell({
 
   const isAdmin = user?.platformRole === 'ADMIN';
 
+  // Queue sizes for the nav badges. Light requests (limit 1) refreshed once a minute.
+  const pendingQuery = useQuery({
+    queryKey: ['admin', 'pending-counts'],
+    queryFn: async (): Promise<PendingCounts> => {
+      const [fixes, jobs] = await Promise.allSettled([
+        adminFetchDnsFixes({ status: 'REQUESTED', page: 1, pageSize: 1 }),
+        apiRequest<{ total: number }>('/admin/service-jobs?limit=1&status=QUEUED'),
+      ]);
+      return {
+        dnsFixes: fixes.status === 'fulfilled' ? (fixes.value.counts.REQUESTED ?? 0) : 0,
+        serviceJobs: jobs.status === 'fulfilled' ? jobs.value.total : 0,
+      };
+    },
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+  });
+  const navGroups = useMemo(
+    () => buildAdminNavGroups(pendingQuery.data ?? { dnsFixes: 0, serviceJobs: 0 }),
+    [pendingQuery.data],
+  );
+
   if (isLoading || !isAdmin || !user) {
     return (
       <div role="status" className="flex min-h-screen items-center justify-center bg-surface-subtle">
@@ -139,7 +190,7 @@ export function AdminShell({
       <a href="#main-content" className="skip-link">Skip to main content</a>
 
       <Dialog open={mobileOpen} onClose={() => setMobileOpen(false)} title="Admin navigation" side="left" hideTitle>
-        <NavList groups={ADMIN_NAV_GROUPS} ariaLabel="Platform admin navigation (mobile)" onNavigate={() => setMobileOpen(false)} />
+        <NavList groups={navGroups} ariaLabel="Platform admin navigation (mobile)" onNavigate={() => setMobileOpen(false)} />
       </Dialog>
 
       <aside className="hidden w-64 shrink-0 flex-col gap-5 border-r border-outline-subtle bg-surface p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
@@ -149,7 +200,7 @@ export function AdminShell({
             Platform admin
           </span>
         </div>
-        <NavList groups={ADMIN_NAV_GROUPS} ariaLabel="Platform admin navigation" />
+        <NavList groups={navGroups} ariaLabel="Platform admin navigation" />
       </aside>
 
       {/* Main Content */}

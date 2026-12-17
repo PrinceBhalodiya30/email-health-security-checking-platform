@@ -265,3 +265,38 @@ describe('AdminService.listAuditLogs', () => {
     );
   });
 });
+
+describe('AdminService.listUsers accountStatus filter', () => {
+  function buildList() {
+    const prisma = {
+      users: {
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+    };
+    return {
+      service: new AdminService(prisma as unknown as PrismaService),
+      prisma,
+    };
+  }
+
+  it('filters rows and the total count by status', async () => {
+    const { service, prisma } = buildList();
+    await service.listUsers(2, 10, undefined, undefined, {
+      accountStatus: 'SUSPENDED',
+    });
+    const where = { deleted_at: null, status: 'SUSPENDED' };
+    expect(prisma.users.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where, skip: 10, take: 10 }),
+    );
+    expect(prisma.users.count).toHaveBeenCalledWith({ where });
+  });
+
+  it('adds no status condition when omitted', async () => {
+    const { service, prisma } = buildList();
+    await service.listUsers();
+    expect(prisma.users.count).toHaveBeenCalledWith({
+      where: { deleted_at: null },
+    });
+  });
+});

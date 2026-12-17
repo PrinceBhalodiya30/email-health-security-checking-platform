@@ -10,6 +10,7 @@ import { getButtonClassName } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -58,6 +59,7 @@ function WorkspaceTeamContent() {
   const [error, setError] = useState<string | null>(null);
   const [memberNotice, setMemberNotice] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<Invitation | null>(null);
 
   useEffect(() => {
     if (!error) return;
@@ -118,6 +120,7 @@ function WorkspaceTeamContent() {
         { method: 'POST' },
       ),
     onSuccess: async () => {
+      setRevokeTarget(null);
       await queryClient.invalidateQueries({ queryKey: ['workspace-invitations', workspaceId] });
     },
   });
@@ -205,6 +208,15 @@ function WorkspaceTeamContent() {
     invitationsContent = (
       <div className="mt-4"><SkeletonRows rows={2} label="Loading invitations" /></div>
     );
+  } else if (invitationsQuery.isError) {
+    invitationsContent = (
+      <Alert variant="error" className="mt-4">
+        Could not load invitations.{' '}
+        <Button size="sm" variant="secondary" onClick={() => void invitationsQuery.refetch()}>
+          Try again
+        </Button>
+      </Alert>
+    );
   } else if (invitationsQuery.data?.length === 0) {
     invitationsContent = (
       <p className="mt-4 text-body-sm text-on-surface-muted">No invitations have been sent.</p>
@@ -223,7 +235,10 @@ function WorkspaceTeamContent() {
                 variant="secondary"
                 size="sm"
                 disabled={revokeMutation.isPending}
-                onClick={() => revokeMutation.mutate(invitation.id)}
+                onClick={() => {
+                  revokeMutation.reset();
+                  setRevokeTarget(invitation);
+                }}
               >
                 Revoke
               </Button>
@@ -312,6 +327,23 @@ function WorkspaceTeamContent() {
           {invitationsContent}
         </Card>
       )}
+      <ConfirmDialog
+        open={revokeTarget !== null}
+        title="Revoke invitation"
+        description={
+          revokeTarget
+            ? `Revoke the invitation sent to ${revokeTarget.email}? They will no longer be able to join with that link.${
+                revokeMutation.isError ? ' The last attempt failed, please try again.' : ''
+              }`
+            : ''
+        }
+        confirmLabel="Revoke invitation"
+        isPending={revokeMutation.isPending}
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={() => {
+          if (revokeTarget) revokeMutation.mutate(revokeTarget.id);
+        }}
+      />
       <ConfirmDialog
         open={Boolean(pendingRoleChange)}
         title="Change member role"

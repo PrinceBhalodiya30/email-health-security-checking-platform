@@ -2,8 +2,9 @@
 
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { ChevronDown, ChevronUp, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
@@ -139,16 +140,17 @@ function AuditLogsContent() {
 
   return (
     <>
-      {auditQuery.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
+      <div className="flex justify-end">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => void auditQuery.refetch()}
+          disabled={auditQuery.isFetching}
         >
-          {auditQuery.error instanceof Error
-            ? auditQuery.error.message
-            : 'Unable to load audit logs.'}
-        </div>
-      )}
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Refresh</span>
+        </Button>
+      </div>
 
       {/* Filter Controls */}
       <Card className="grid grid-cols-1 items-center gap-3 p-4 sm:grid-cols-3">
@@ -182,7 +184,7 @@ function AuditLogsContent() {
           <option value="ALL">All Actions</option>
           {uniqueActions.map((act) => (
             <option key={act} value={act}>
-              {act}
+              {formatAuditAction(act)}
             </option>
           ))}
         </Select>
@@ -227,6 +229,14 @@ function AuditLogsContent() {
           getRowKey={(a) => a.id}
           isLoading={auditQuery.isLoading}
           loadingLabel="Loading audit logs"
+          error={
+            auditQuery.error
+              ? auditQuery.error instanceof Error
+                ? auditQuery.error.message
+                : 'Unable to load audit logs.'
+              : null
+          }
+          onRetry={() => void auditQuery.refetch()}
           emptyTitle="No audit events match your filters"
           emptyDescription="Try widening the action, entity or actor filters."
           expandedRowId={expandedId}

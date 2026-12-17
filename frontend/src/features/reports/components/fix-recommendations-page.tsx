@@ -30,6 +30,18 @@ export function FixRecommendationsPage() {
     enabled: Boolean(user.id),
   });
 
+  const domainsQuery = useQuery({
+    queryKey: ['domains', user.id, 'fix-recommendations-urgent'],
+    queryFn: () =>
+      apiRequest<{ items: Array<{ id: string; urgentFixes?: number }> }>(
+        '/domains?page=1&limit=100',
+      ),
+    enabled: Boolean(user.id),
+  });
+  const urgentByDomain = new Map(
+    (domainsQuery.data?.items ?? []).map((d) => [d.id, d.urgentFixes ?? 0]),
+  );
+
   const rows = latestScanPerDomain(query.data?.items ?? []);
 
   const columns: DataTableColumn<ScanListItem>[] = [
@@ -41,6 +53,20 @@ export function FixRecommendationsPage() {
       cell: (s) => s.domain,
     },
     { id: 'score', header: 'Score / Grade', cell: (s) => <ScoreCell score={s.scoreTotal} grade={s.grade} /> },
+    {
+      id: 'urgent',
+      header: 'Urgent fixes',
+      cell: (s) => {
+        if (!s.domainId || !domainsQuery.data) return null;
+        const n = urgentByDomain.get(s.domainId);
+        if (n === undefined) return null;
+        return n > 0 ? (
+          <span className="font-semibold text-error">{n} to fix</span>
+        ) : (
+          <span className="text-on-surface-muted">None</span>
+        );
+      },
+    },
     { id: 'date', header: 'Last scanned', cell: (s) => <DateCell value={s.completedAt ?? s.createdAt} /> },
     {
       id: 'actions',

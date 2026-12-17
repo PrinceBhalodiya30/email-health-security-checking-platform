@@ -35,7 +35,7 @@ interface DomainList {
   total: number;
 }
 
-type Action = 'remove' | 'suspend' | 'revoke';
+type Action = 'remove' | 'suspend' | 'resume' | 'revoke';
 
 const ACTION_COPY: Record<Action, { title: string; description: string; label: string }> = {
   remove: {
@@ -48,6 +48,12 @@ const ACTION_COPY: Record<Action, { title: string; description: string; label: s
     title: 'Suspend monitoring',
     description: 'Stops scheduled scans and alerts for this domain. The domain stays listed.',
     label: 'Suspend monitoring',
+  },
+  resume: {
+    title: 'Resume monitoring',
+    description:
+      'Re-enables monitors an admin suspended for this domain. Scheduled scans and alerts restart.',
+    label: 'Resume monitoring',
   },
   revoke: {
     title: 'Revoke verification',
@@ -125,7 +131,12 @@ export function AdminDomainsManagement() {
           body: { reason, confirmDomain: typed },
         });
       }
-      const path = action === 'suspend' ? 'suspend-monitoring' : 'revoke-verification';
+      const path =
+        action === 'suspend'
+          ? 'suspend-monitoring'
+          : action === 'resume'
+            ? 'resume-monitoring'
+            : 'revoke-verification';
       return apiRequest(`/admin/domains/${domain.id}/${path}`, {
         method: 'POST',
         body: { reason },
@@ -185,8 +196,13 @@ export function AdminDomainsManagement() {
           <RowMenu
             label={`Actions for ${d.name}`}
             items={[
+              { label: 'View scans', href: `/admin/scans?search=${encodeURIComponent(d.name)}` },
               ...(d.monitoring?.active
                 ? [{ label: 'Suspend monitoring', onSelect: () => setTarget({ action: 'suspend', domain: d }) }]
+                : []),
+              // The list payload exposes suspendedReason; a 409 from the API (no admin-suspended monitor) is surfaced in the dialog.
+              ...(d.monitoring && !d.monitoring.active
+                ? [{ label: 'Resume monitoring', onSelect: () => setTarget({ action: 'resume', domain: d }) }]
                 : []),
               ...(d.verified
                 ? [{ label: 'Revoke verification', onSelect: () => setTarget({ action: 'revoke', domain: d }) }]
@@ -212,6 +228,7 @@ export function AdminDomainsManagement() {
           <Search className="absolute bottom-2.5 left-3 h-4 w-4" aria-hidden="true" />
           <Input
             value={search}
+            placeholder="e.g. example.com or owner@example.com"
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
@@ -281,11 +298,6 @@ export function AdminDomainsManagement() {
           {notice}
         </p>
       )}
-      {listQuery.isError && (
-        <p role="alert" className="text-body-sm text-error">
-          {listQuery.error instanceof Error ? listQuery.error.message : 'Unable to load domains.'}
-        </p>
-      )}
 
       <Card className="overflow-hidden" padding="none">
         <DataTable
@@ -300,6 +312,14 @@ export function AdminDomainsManagement() {
           }}
           isLoading={listQuery.isLoading}
           loadingLabel="Loading domains"
+          error={
+            listQuery.isError
+              ? listQuery.error instanceof Error
+                ? listQuery.error.message
+                : 'Unable to load domains.'
+              : null
+          }
+          onRetry={() => void listQuery.refetch()}
           emptyTitle="No domains match these filters"
           emptyDescription="Try widening the verification, monitoring or search filters."
         />

@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Field, Select } from '@/components/ui/field';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -132,6 +133,18 @@ function CloudflarePageContent() {
       {canManageWorkspace && activeWorkspace && (
         <>
           <Card>
+            {domains.isLoading && (
+              <SkeletonRows rows={1} label="Loading your domains" />
+            )}
+            {domains.isError && (
+              <Alert variant="error">
+                Could not load your domains.{' '}
+                <Button size="sm" variant="secondary" onClick={() => void domains.refetch()}>
+                  Try again
+                </Button>
+              </Alert>
+            )}
+            {!domains.isLoading && !domains.isError && (
             <Field label="Domain">
               <Select
                 value={domainId}
@@ -147,6 +160,7 @@ function CloudflarePageContent() {
                 ))}
               </Select>
             </Field>
+            )}
             {domains.data && verified.length === 0 && (
               <p className="mt-2 text-caption text-on-surface-muted">
                 Verify a domain first; DNS changes are limited to domains you

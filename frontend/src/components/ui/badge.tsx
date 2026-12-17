@@ -74,6 +74,21 @@ const STATUS_STYLE: Record<
     dot: 'bg-info',
     label: 'SEEN',
   },
+  SENT: {
+    container: 'bg-info-container text-on-info-container',
+    dot: 'bg-info',
+    label: 'SENT',
+  },
+  DELIVERED: {
+    container: 'bg-pass-container text-on-pass-container',
+    dot: 'bg-pass',
+    label: 'DELIVERED',
+  },
+  BOUNCED: {
+    container: 'bg-warn-container text-on-warn-container',
+    dot: 'bg-warn',
+    label: 'BOUNCED',
+  },
   QUEUED: {
     container: 'bg-primary-container text-on-primary-container',
     dot: 'bg-primary',

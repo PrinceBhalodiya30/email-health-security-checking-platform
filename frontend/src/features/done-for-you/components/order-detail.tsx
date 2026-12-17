@@ -16,6 +16,8 @@ import {
   formatDate,
 } from "@/features/billing/billing-state";
 import { formatMoney } from "@/features/billing/money";
+import { CHECK_METADATA_BY_TYPE } from "@/lib/constants/checks";
+import { humanizeEnum } from "@/features/notifications/alert-labels";
 import { StatusPill } from "@/features/billing/components/status-pill";
 import { DownloadButton } from "@/features/reports/components/download-button";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
@@ -928,7 +930,7 @@ export function ReportCard({
                   <span className="font-medium">
                     {STATUS_TEXT[i.status] ?? i.status}
                   </span>{" "}
-                  · {i.checkType}
+                  · {CHECK_METADATA_BY_TYPE[i.checkType]?.label ?? humanizeEnum(i.checkType)}
                   {i.summary ? `: ${i.summary}` : ""}
                 </li>
               ))}

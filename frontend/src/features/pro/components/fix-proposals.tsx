@@ -46,7 +46,7 @@ export function ChangeList({
             {c.priority !== undefined ? ` (priority ${c.priority})` : ''}
           </p>
           {c.before && <p className="text-error">− {c.before}</p>}
-          {c.after && <p className="text-success">+ {c.after}</p>}
+          {c.after && <p className="text-pass">+ {c.after}</p>}
           {c.reason && (
             <p className="font-sans text-on-surface-muted">{c.reason}</p>
           )}
@@ -243,7 +243,7 @@ export function RequestHelpCard({
         </p>
       )}
       {sent && (
-        <p role="status" className="mt-2 text-body-sm text-success">
+        <p role="status" className="mt-2 text-body-sm text-pass">
           Request sent. We will propose a fix, and you will be notified.
         </p>
       )}

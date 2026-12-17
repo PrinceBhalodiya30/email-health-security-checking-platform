@@ -59,10 +59,32 @@ export class DoneForYouStaffService {
     private readonly jobs: DoneForYouJobsService,
   ) {}
 
-  async listJobs(query: { status?: JobStatusDb; page: number; limit: number }) {
+  async listJobs(query: {
+    status?: JobStatusDb;
+    search?: string;
+    page: number;
+    limit: number;
+  }) {
+    const search = query.search?.trim();
     const where: Prisma.service_jobsWhereInput = {
       orders: { status: { in: ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'] } },
       ...(query.status ? { status: query.status } : {}),
+      ...(search
+        ? {
+            OR: [
+              {
+                orders: {
+                  domain_name: { contains: search, mode: 'insensitive' },
+                },
+              },
+              {
+                orders: {
+                  customer_email: { contains: search, mode: 'insensitive' },
+                },
+              },
+            ],
+          }
+        : {}),
     };
     const [total, rows] = await Promise.all([
       this.prisma.service_jobs.count({ where }),

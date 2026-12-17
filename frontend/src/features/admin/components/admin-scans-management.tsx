@@ -9,7 +9,8 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -18,6 +19,7 @@ import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { Pagination } from '@/components/ui/pagination';
 import { DateCell, ScoreCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
+import { useDialogFocusTrap } from '@/lib/hooks/use-dialog-focus-trap';
 import { Input, Select } from '@/components/ui/field';
 import { SkeletonRows } from '@/components/ui/skeleton';
 
@@ -97,14 +99,11 @@ function ScanDetailDrawer({
   scanId: string | null;
   onClose: () => void;
 }>) {
-  useEffect(() => {
-    if (!scanId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [scanId, onClose]);
+  const drawerRef = useRef<HTMLElement>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const handleEscape = useCallback(() => onClose(), [onClose]);
+  useDialogFocusTrap(Boolean(scanId) && mounted, drawerRef, handleEscape);
 
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
@@ -121,12 +120,12 @@ function ScanDetailDrawer({
     },
   });
 
-  if (!scanId) return null;
+  if (!scanId || !mounted) return null;
 
   const detail = detailQuery.data;
 
-  return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+  return createPortal(
+    <div data-modal-portal="true" className="fixed inset-0 z-40 flex justify-end">
       <button
         type="button"
         aria-label="Close scan detail backdrop"
@@ -134,6 +133,10 @@ function ScanDetailDrawer({
         className="fixed inset-0 bg-on-surface/20 backdrop-blur-[1px]"
       />
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
         aria-label="Scan detail inspector"
         className="relative z-50 flex h-full w-full max-w-[480px] flex-col border-l border-outline bg-surface shadow-xl"
       >
@@ -258,7 +261,7 @@ function ScanDetailDrawer({
                 </div>
               </section>
 
-              {detail.failureReason && (
+              {(detail.failureReason || detail.status === 'FAILED') && (
                 <section
                   aria-label="Failure reason"
                   className="flex items-start gap-2.5 rounded border border-error/30 bg-error-container p-3.5"
@@ -272,7 +275,9 @@ function ScanDetailDrawer({
                       Failure Reason
                     </span>
                     <p className="font-mono text-caption text-on-error-container">
-                      {summariseFailureReason(detail.failureReason)}
+                      {detail.failureReason
+                        ? summariseFailureReason(detail.failureReason)
+                        : 'No failure detail was recorded for this scan.'}
                     </p>
                     {detail.status === 'FAILED' && (
                       <div className="mt-2">
@@ -362,7 +367,8 @@ function ScanDetailDrawer({
           )}
         </div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -388,6 +394,12 @@ export function AdminScansManagement() {
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<SortState | null>(null);
   const [selectedScanId, setSelectedScanId] = useState<string | null>(null);
+
+  // Support deep links such as /admin/scans?search=example.com (e.g. from the domains page).
+  useEffect(() => {
+    const initial = new URLSearchParams(window.location.search).get('search');
+    if (initial) setSearch(initial.slice(0, 120));
+  }, []);
 
   const scansQuery = useQuery({
     queryKey: ['admin-scans', debouncedSearch, scope, statusFilter, page, sort],
@@ -498,17 +510,6 @@ export function AdminScansManagement() {
         </Button>
       </div>
 
-      {scansQuery.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
-        >
-          {scansQuery.error instanceof Error
-            ? scansQuery.error.message
-            : 'Unable to load domain scans.'}
-        </div>
-      )}
-
       <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative">
@@ -528,7 +529,7 @@ export function AdminScansManagement() {
                 setPage(1);
               }}
               placeholder="Search by domain (e.g. shopify-store.com)..."
-              className="h-9 w-72 rounded-md border border-outline bg-surface pl-9 pr-3 text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none sm:w-80"
+              className="h-9 w-full rounded-md border border-outline bg-surface pl-9 pr-3 text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none sm:w-80"
             />
           </div>
 
@@ -547,11 +548,12 @@ export function AdminScansManagement() {
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={scope === opt.value}
                 onClick={() => {
                   setScope(opt.value);
                   setPage(1);
                 }}
-                className={`cursor-pointer rounded px-3 py-1 text-caption font-semibold transition-colors ${
+                className={`cursor-pointer rounded px-3 py-1 text-caption font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                   scope === opt.value
                     ? 'bg-surface text-on-surface shadow-sm'
                     : 'text-on-surface-subtle hover:text-on-surface'
@@ -610,6 +612,14 @@ export function AdminScansManagement() {
           }}
           isLoading={scansQuery.isLoading}
           loadingLabel="Loading domain scans"
+          error={
+            scansQuery.error
+              ? scansQuery.error instanceof Error
+                ? scansQuery.error.message
+                : 'Unable to load domain scans.'
+              : null
+          }
+          onRetry={() => void scansQuery.refetch()}
           emptyTitle="No scans matched your filters"
           emptyDescription="Try widening the scope, status or domain search."
           rowClassName={(scan) =>

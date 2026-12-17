@@ -118,11 +118,11 @@ function ScanHistoryFilters({
         className="w-auto rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-body-sm text-on-surface"
       >
         <option value="">All Statuses</option>
-        <option value="QUEUED">QUEUED</option>
-        <option value="RUNNING">RUNNING</option>
-        <option value="COMPLETE">COMPLETE</option>
-        <option value="PARTIAL">PARTIAL</option>
-        <option value="FAILED">FAILED</option>
+        <option value="QUEUED">Waiting to start</option>
+        <option value="RUNNING">In progress</option>
+        <option value="COMPLETE">Completed</option>
+        <option value="PARTIAL">Completed with gaps</option>
+        <option value="FAILED">Could not complete</option>
       </Select>
       <label htmlFor="scan-filter-grade" className="sr-only">
         Filter scans by grade

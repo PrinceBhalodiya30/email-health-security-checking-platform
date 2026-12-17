@@ -13,11 +13,11 @@ const STATUS_LABEL: Record<PublicCheckStatus, string> = {
   NOT_ASSESSED: 'Not assessed',
 };
 const STATUS_CLASS: Record<PublicCheckStatus, string> = {
-  PASS: 'bg-green-100 text-green-800',
-  WARN: 'bg-amber-100 text-amber-800',
-  FAIL: 'bg-red-100 text-red-800',
-  INFO: 'bg-blue-100 text-blue-800',
-  NOT_ASSESSED: 'bg-gray-100 text-gray-700',
+  PASS: 'bg-pass-container text-on-pass-container',
+  WARN: 'bg-warn-container text-on-warn-container',
+  FAIL: 'bg-error-container text-on-error-container',
+  INFO: 'bg-info-container text-on-info-container',
+  NOT_ASSESSED: 'bg-unassessed-container text-on-unassessed-container',
 };
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -40,7 +40,7 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
         data-testid="branded-report-unavailable"
       >
         <h1 className="text-h2 font-semibold">Report unavailable</h1>
-        <p className="mt-2 text-body text-gray-600">
+        <p className="mt-2 text-body text-on-surface-muted">
           {status === 429
             ? 'Too many requests. Please try again in a moment.'
             : 'This report link is no longer available. Ask the sender for a new link.'}
@@ -85,17 +85,17 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
         <>
           <section className="mt-6 flex items-end gap-6">
             <div>
-              <p className="text-body-sm text-gray-600">Score</p>
+              <p className="text-body-sm text-on-surface-muted">Score</p>
               <p className="text-[44px] font-bold leading-none" style={{ color: accent }}>
                 {latest.score ?? '—'}
-                <span className="text-h3 text-gray-500">/100</span>
+                <span className="text-h3 text-on-surface-muted">/100</span>
               </p>
             </div>
             <div>
-              <p className="text-body-sm text-gray-600">Grade</p>
+              <p className="text-body-sm text-on-surface-muted">Grade</p>
               <p className="text-[28px] font-semibold">{latest.grade ?? '—'}</p>
             </div>
-            <p className="ml-auto text-caption text-gray-500">
+            <p className="ml-auto text-caption text-on-surface-muted">
               Last scanned{' '}
               {latest.scannedAt
                 ? new Date(latest.scannedAt).toLocaleDateString()
@@ -115,7 +115,7 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
                   </span>
                   <div>
                     <p className="font-medium">{c.type.replace(/_/g, ' ')}</p>
-                    {c.summary && <p className="text-gray-600">{c.summary}</p>}
+                    {c.summary && <p className="text-on-surface-muted">{c.summary}</p>}
                   </div>
                 </li>
               ))}
@@ -152,13 +152,13 @@ export function BrandedReportView({ token }: Readonly<{ token: string }>) {
           )}
         </>
       ) : (
-        <p className="mt-8 text-body text-gray-600">
+        <p className="mt-8 text-body text-on-surface-muted">
           No completed scan is available for this domain yet.
         </p>
       )}
 
       {branding.reportFooter && (
-        <footer className="mt-10 whitespace-pre-line border-t pt-4 text-caption text-gray-600">
+        <footer className="mt-10 whitespace-pre-line border-t border-outline-subtle pt-4 text-caption text-on-surface-muted">
           {branding.reportFooter}
         </footer>
       )}

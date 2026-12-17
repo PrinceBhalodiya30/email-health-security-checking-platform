@@ -417,6 +417,77 @@ export class AdminOperationsService {
     return { domainId, monitorsPaused: affected };
   }
 
+  /**
+   * Reverses suspendDomainMonitoring. Only monitors that an admin suspended
+   * for abuse (suspended_reason ADMIN_ABUSE) are resumed; owner-paused,
+   * user-suspended or verification-revoked monitors are left alone. A repeat
+   * call finds nothing to resume and answers 409, so it is safe to retry.
+   */
+  async resumeDomainMonitoring(
+    domainId: string,
+    actorUserId: string,
+    reason: string,
+    ctx?: AdminAuditContext,
+  ) {
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: domainId, deleted_at: null },
+      select: { id: true },
+    });
+    if (!domain) {
+      throw new NotFoundException('Domain not found.');
+    }
+    const now = new Date();
+    const resumed = await this.prisma.$transaction(async (tx) => {
+      const monitors = await tx.monitoring_domains.findMany({
+        where: {
+          domain_id: domainId,
+          active: false,
+          suspended_reason: 'ADMIN_ABUSE',
+        },
+        select: { id: true, baseline_scan_id: true },
+      });
+      if (monitors.length === 0) {
+        throw new ConflictException(
+          'Monitoring for this domain was not suspended by an admin.',
+        );
+      }
+      let count = 0;
+      for (const monitor of monitors) {
+        const res = await tx.monitoring_domains.updateMany({
+          where: {
+            id: monitor.id,
+            active: false,
+            suspended_reason: 'ADMIN_ABUSE',
+          },
+          data: {
+            active: true,
+            status: monitor.baseline_scan_id
+              ? 'ACTIVE'
+              : 'PENDING_INITIAL_SCAN',
+            next_scan_at: now,
+            suspended_at: null,
+            suspended_reason: null,
+          },
+        });
+        count += res.count;
+      }
+      await tx.audit_logs.create({
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.domain_monitoring_resumed',
+            entityType: 'domain',
+            entityId: domainId,
+            after: { reason: reason.trim(), monitorsResumed: count },
+          },
+          ctx,
+        ),
+      });
+      return count;
+    });
+    return { domainId, monitorsResumed: resumed };
+  }
+
   /** Abuse action: revoke a domain's verified ownership claim. */
   async revokeDomainVerification(
     domainId: string,

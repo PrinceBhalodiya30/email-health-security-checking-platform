@@ -121,6 +121,11 @@ describe('AdminController authorization boundary (401 / 403)', () => {
     },
     {
       method: 'post',
+      path: `/admin/domains/${sampleUuid}/resume-monitoring`,
+      body: { reason: 'appeal accepted' },
+    },
+    {
+      method: 'post',
       path: `/admin/domains/${sampleUuid}/revoke-verification`,
       body: { reason: 'abuse report' },
     },

@@ -2,18 +2,20 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { StatusBadge } from '@/components/ui/badge';
 import { Input, Select } from '@/components/ui/field';
-import { PageHeader } from '@/components/ui/page-header';
 import { Pagination } from '@/components/ui/pagination';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { Tabs } from '@/components/ui/tabs';
 import { DateCell } from '@/components/ui/table-cells';
 import { formatMoney } from '@/features/billing/money';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
-import { cn } from '@/lib/utils/cn';
 
 type Tab = 'subscriptions' | 'payments' | 'orders';
 
@@ -147,10 +149,20 @@ function OverviewStats() {
   });
   if (q.isError) {
     return (
-      <p role="alert" className="text-body-sm text-error">
+      <Alert
+        variant="error"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void q.refetch()}>
+            Retry
+          </Button>
+        }
+      >
         {errorText(q.error)}
-      </p>
+      </Alert>
     );
+  }
+  if (q.isLoading) {
+    return <SkeletonRows rows={2} label="Loading billing overview" />;
   }
   const subs = q.data?.subscriptions ?? [];
   const count = (...s: string[]) => subs.filter((x) => s.includes(x.status)).reduce((n, x) => n + x.count, 0);
@@ -207,31 +219,18 @@ export function AdminBillingManagement() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Billing & payments"
-        description="Read-only view of subscriptions, payments and Done for You orders across all workspaces. Refunds and cancellations are handled in Stripe."
-      />
+      <p className="text-body-sm text-on-surface-muted">
+        Read-only view of subscriptions, payments and Done for You orders across all workspaces. Refunds and cancellations are handled in Stripe.
+      </p>
       <OverviewStats />
-      <div role="tablist" aria-label="Billing records" className="flex flex-wrap gap-1 border-b border-outline-subtle">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`admin-billing-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls="admin-billing-panel"
-            onClick={() => switchTab(t.id)}
-            className={cn(
-              '-mb-px cursor-pointer border-b-2 px-3 py-2 text-body-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-              tab === t.id ? 'border-primary text-primary' : 'border-transparent text-on-surface-muted hover:text-on-surface',
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <div id="admin-billing-panel" role="tabpanel" aria-labelledby={`admin-billing-tab-${tab}`} className="space-y-4">
+      <Tabs
+        label="Billing records"
+        idPrefix="admin-billing"
+        value={tab}
+        onChange={(k) => switchTab(k as Tab)}
+        items={TABS.map((t) => ({ key: t.id, label: t.label }))}
+      />
+      <div id={`admin-billing-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-billing-tab-${tab}`} className="space-y-4">
         <Card className="flex flex-wrap items-end gap-3">
           <label className="text-caption font-semibold text-on-surface-muted">
             Search

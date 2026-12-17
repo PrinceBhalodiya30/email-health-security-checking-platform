@@ -31,6 +31,7 @@ import {
   AdminListQueryDto,
   AdminRevokeSessionsDto,
   AdminUpdateUserRoleDto,
+  AdminUsersQueryDto,
 } from './dto/admin.dto';
 
 /** Returns the requested sort column only when it is whitelisted for the endpoint. */
@@ -91,7 +92,7 @@ export class AdminController {
 
   @Get('users')
   @ApiOperation({ summary: 'List platform users (ADMIN only)' })
-  listUsers(@Query() query: AdminListQueryDto) {
+  listUsers(@Query() query: AdminUsersQueryDto) {
     return this.adminService.listUsers(
       query.page,
       query.limit,
@@ -105,6 +106,7 @@ export class AdminController {
           'role',
         ]),
         order: query.order,
+        accountStatus: query.accountStatus,
       },
     );
   }

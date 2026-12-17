@@ -79,6 +79,22 @@ describe('admin list sorting (query validation + whitelist)', () => {
     );
   });
 
+  it('passes a valid accountStatus filter to the service', async () => {
+    adminService.listUsers.mockResolvedValue({ items: [], total: 0 });
+    await http().get('/api/admin/users?accountStatus=SUSPENDED').expect(200);
+    expect(adminService.listUsers).toHaveBeenCalledWith(
+      1,
+      20,
+      undefined,
+      undefined,
+      expect.objectContaining({ accountStatus: 'SUSPENDED' }),
+    );
+  });
+
+  it('rejects an unknown accountStatus', async () => {
+    await http().get('/api/admin/users?accountStatus=BANNED').expect(400);
+  });
+
   it('drops a sort column that is not whitelisted for the endpoint', async () => {
     adminService.listScans.mockResolvedValue({ items: [], total: 0 });
     await http().get('/api/admin/scans?sort=password_hash').expect(200);

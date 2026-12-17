@@ -3,7 +3,7 @@
 import { Breadcrumbs } from '@/components/ui/page-header';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Wrench } from 'lucide-react';
+import { AlertTriangle, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { getButtonClassName } from '@/components/ui/button';
@@ -72,13 +72,6 @@ function AuthenticatedScanReportContent({ scanId }: Readonly<{ scanId: string }>
       fixActions={(checkType) => <FindingRowActions report={reportQuery.data} checkType={checkType} />}
       actions={
         <>
-          <Link
-            href="/dashboard"
-            className={getButtonClassName('secondary', 'sm')}
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Dashboard</span>
-          </Link>
           <Link
             href={`/dashboard/fix-wizard/${scanId}`}
             className={getButtonClassName('primary', 'sm')}

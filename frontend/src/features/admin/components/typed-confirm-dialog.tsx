@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/field';
+import { useDialogFocusTrap } from '@/lib/hooks/use-dialog-focus-trap';
 
 /**
  * Destructive-action dialog: requires a written reason (audited server-side)
@@ -35,38 +37,48 @@ export function TypedConfirmDialog({
   const [reason, setReason] = useState('');
   const [typed, setTyped] = useState('');
   const titleId = useId();
-  const firstRef = useRef<HTMLTextAreaElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => setMounted(true), []);
 
   useEffect(() => {
     if (!open) return;
     setReason('');
     setTyped('');
-    firstRef.current?.focus();
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending) onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, pending, onCancel]);
+  const handleEscape = useCallback(() => {
+    if (!pending) onCancel();
+  }, [pending, onCancel]);
 
-  if (!open) return null;
+  useDialogFocusTrap(open && mounted, dialogRef, handleEscape);
+
+  if (!open || !mounted) return null;
 
   const reasonOk = reason.trim().length >= 5;
   const typedOk =
     !expectedText || typed.trim().toLowerCase() === expectedText.toLowerCase();
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-on-surface/40" aria-hidden="true" />
+  return createPortal(
+    <div
+      data-modal-portal="true"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+    >
       <div
+        className="fixed inset-0 bg-on-surface/40"
+        aria-hidden="true"
+        onClick={() => {
+          if (!pending) onCancel();
+        }}
+      />
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative z-[61] w-full max-w-md space-y-4 rounded-xl border border-outline bg-surface p-6 shadow-xl"
+        className="relative z-[61] w-full max-w-md space-y-4 rounded-xl border border-outline bg-surface p-6 shadow-xl outline-none"
       >
         <h2 id={titleId} className="text-h3 font-semibold text-on-surface">
           {title}
@@ -76,7 +88,6 @@ export function TypedConfirmDialog({
         <label className="block text-caption font-semibold text-on-surface">
           Reason (recorded in the audit log)
           <textarea
-            ref={firstRef}
             value={reason}
             maxLength={240}
             onChange={(e) => setReason(e.target.value)}
@@ -118,6 +129,7 @@ export function TypedConfirmDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -12,6 +12,7 @@ import type { PaginatedResponse } from "@/components/ui/pagination";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { DmarcProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { useCurrentUser } from "@/features/auth/current-user";
+import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 
 interface DomainRow {
@@ -23,9 +24,10 @@ interface DomainRow {
 /** DMARC hub: DMARC data is per domain, so this lists domains and opens each one's DMARC tab. */
 export default function DmarcHubPage() {
   const user = useCurrentUser();
+  const { activeWorkspace } = useActiveWorkspace();
   // Same key/request as the overview and sidebar, so no extra network call.
   const domains = useQuery({
-    queryKey: ["domains", user.id],
+    queryKey: ["domains", user.id, activeWorkspace?.id ?? ""],
     queryFn: () => apiRequest<PaginatedResponse<DomainRow>>("/domains?page=1&limit=100"),
   });
   const rows = domains.data?.items ?? [];

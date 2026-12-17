@@ -37,6 +37,8 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
+const RESEND_COOLDOWN_SECONDS = 60;
+
 function LoginContent() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -61,6 +63,7 @@ function LoginContent() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaReset, setCaptchaReset] = useState(0);
   const captchaRequired = getTurnstileSiteKey().length > 0;
@@ -222,6 +225,7 @@ function LoginContent() {
       }
 
       setSubmittedEmail(values.email);
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
       setStatusMessage(
         body.message ||
           'If your email address is eligible, a sign-in link and 6-digit code have been sent.',
@@ -233,6 +237,42 @@ function LoginContent() {
     } finally {
       setIsSubmitting(false);
       // Turnstile tokens are single-use; always request a fresh one.
+      setCaptchaReset((n) => n + 1);
+    }
+  };
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((n) => n - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const onResendCode = async () => {
+    if (!submittedEmail) return;
+    setIsSubmitting(true);
+    setErrorMessage(null);
+    setOtpFormatError(null);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/auth/magic-link`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: submittedEmail,
+          ...(captchaToken ? { captchaToken } : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      if (!res.ok) {
+        throw new Error(failureMessage(res, body.message, 'Unable to resend the code.'));
+      }
+      setOtp('');
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setStatusMessage('If your email address is eligible, a new link and code have been sent.');
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to resend the code.');
+    } finally {
+      setIsSubmitting(false);
       setCaptchaReset((n) => n + 1);
     }
   };
@@ -473,11 +513,24 @@ function LoginContent() {
             onClick={() => {
               setSubmittedEmail(null);
               setOtp('');
+              setOtpFormatError(null);
+              setErrorMessage(null);
               setStatusMessage(null);
+              setResendCooldown(0);
             }}
             className="w-full text-center text-body-sm font-medium text-primary hover:underline cursor-pointer"
           >
             Use a different email
+          </button>
+          <button
+            type="button"
+            disabled={isSubmitting || resendCooldown > 0}
+            onClick={() => {
+              void onResendCode();
+            }}
+            className="w-full cursor-pointer text-center text-body-sm font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:text-on-surface-muted disabled:no-underline"
+          >
+            {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend code'}
           </button>
         </form>
       )}

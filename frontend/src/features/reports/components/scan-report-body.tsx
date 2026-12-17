@@ -1,8 +1,7 @@
 'use client';
 
 import { StatusBadge,gradeToneClasses } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { DownloadButton } from '@/features/reports/components/download-button';
+import { RowMenu, type RowMenuItem } from '@/components/ui/table-cells';
 import {
 SELECTABLE_DNS_PROVIDERS,
 buildPlainEnglishSummary,
@@ -11,7 +10,7 @@ getDnsHostInstructionsForProvider,
 getSpoofRiskExample,
 sortRecommendationsBySeverity
 } from '@/features/reports/utils/check-evidence-mapper';
-import { apiRequest } from '@/lib/api/client';
+import { apiDownload, apiRequest } from '@/lib/api/client';
 import {
 CustomDkimSelectorResult,
 PublicScanReportResponse,
@@ -22,13 +21,13 @@ import { useQuery } from '@tanstack/react-query';
 import {
 AlertCircle,
 AlertTriangle,
-Check,
+
 CheckCircle2,
 Clock,
-Copy,
+
 FileText,
-HelpCircle,
-Printer
+HelpCircle
+
 } from 'lucide-react';
 import Link from 'next/link';
 import { ReactNode,useEffect,useMemo,useState } from 'react';
@@ -201,7 +200,7 @@ export function ScanReportBody({
     ? `${mainRecommendations[0].affectedCheck}-${mainRecommendations[0].title}`
     : null;
 
-  const [copiedFixes, setCopiedFixes] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [copyFixesError, setCopyFixesError] = useState<string | null>(null);
   const [activeCheckTab, setActiveCheckTab] = useState<CheckFilterTab>(() =>
     attentionChecks.length > 0 ? 'attention' : 'all',
@@ -348,6 +347,50 @@ export function ScanReportBody({
     (c) => c.status === 'FAIL' || c.status === 'WARNING' || c.status === 'ERROR',
   ).length;
 
+  const exportItems: RowMenuItem[] = [];
+  if (report.recommendations.length > 0) {
+    exportItems.push({
+      label: 'Copy fixes',
+      onSelect: () => {
+        setCopyFixesError(null);
+        const text = report.recommendations
+          .map(
+            (r, i) =>
+              `${i + 1}. [${r.severity}] ${r.title} (${r.affectedCheck})\n   Why: ${r.reason}\n   Fix: ${r.suggestedAction}`,
+          )
+          .join('\n\n');
+        void copyTextSafely(`Email Health Fixes for ${report.domain}\n\n${text}`).then((ok) => {
+          if (ok) {
+            setExportNotice('Fixes copied to clipboard.');
+            setTimeout(() => setExportNotice(null), 2500);
+          } else {
+            setCopyFixesError('Copy failed. Please use Print / PDF or copy individually.');
+          }
+        });
+      },
+    });
+  }
+  if (pdfPath && report.status !== 'FAILED') {
+    exportItems.push({
+      label: 'Download PDF',
+      onSelect: () => {
+        setCopyFixesError(null);
+        setExportNotice('Preparing PDF...');
+        apiDownload(pdfPath, `email-health-${report.domain}.pdf`, {
+          scanToken: scanToken ?? undefined,
+        })
+          .then(() => setExportNotice(null))
+          .catch((err: unknown) => {
+            setExportNotice(null);
+            setCopyFixesError(
+              err instanceof Error ? err.message : 'Download failed. Please try again.',
+            );
+          });
+      },
+    });
+  }
+  exportItems.push({ label: 'Print', onSelect: () => window.print() });
+
   return (
     <div className="flex flex-col gap-8">
       {/* 1. Report Cover Header Strip */}
@@ -388,54 +431,17 @@ export function ScanReportBody({
 
         <div className="flex shrink-0 flex-col items-start gap-1 lg:items-end print:hidden">
           <div className="flex flex-wrap items-center gap-2.5">
-            {report.recommendations.length > 0 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={async () => {
-                  setCopyFixesError(null);
-                  const text = report.recommendations
-                    .map(
-                      (r, i) =>
-                        `${i + 1}. [${r.severity}] ${r.title} (${r.affectedCheck})\n   Why: ${r.reason}\n   Fix: ${r.suggestedAction}`,
-                    )
-                    .join('\n\n');
-                  const ok = await copyTextSafely(
-                    `Email Health Fixes for ${report.domain}\n\n${text}`,
-                  );
-                  if (ok) {
-                    setCopiedFixes(true);
-                    setTimeout(() => setCopiedFixes(false), 2000);
-                  } else {
-                    setCopyFixesError('Copy failed. Please use Print / PDF or copy individually.');
-                  }
-                }}
-              >
-                {copiedFixes ? (
-                  <Check className="h-4 w-4 text-pass" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span>{copiedFixes ? 'Copied' : 'Copy Fixes'}</span>
-              </Button>
-            )}
-            {pdfPath && report.status !== 'FAILED' && (
-              <DownloadButton
-                path={pdfPath}
-                fallbackFileName={`email-health-${report.domain}.pdf`}
-                label="Download PDF"
-                scanToken={scanToken}
-              />
-            )}
-            <Button variant="secondary" size="sm" onClick={() => window.print()}>
-              <Printer className="h-4 w-4" aria-hidden="true" />
-              <span>Print</span>
-            </Button>
+            <RowMenu label="Export report" items={exportItems} />
             {actions}
           </div>
           {copyFixesError && (
             <span role="alert" className="text-caption text-error">
               {copyFixesError}
+            </span>
+          )}
+          {exportNotice && (
+            <span role="status" className="text-caption text-on-surface-muted">
+              {exportNotice}
             </span>
           )}
         </div>

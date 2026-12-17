@@ -70,6 +70,7 @@ export function AdminUsersManagement({
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search);
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'USER'>('ALL');
+  const [accountStatus, setAccountStatus] = useState<'ALL' | 'ACTIVE' | 'SUSPENDED'>('ALL');
   const [page, setPage] = useState(1);
   // Sorting happens on the server (whole result set), not just the visible page.
   const [sort, setSort] = useState<SortState | null>(null);
@@ -94,7 +95,7 @@ export function AdminUsersManagement({
   }, [statusMsg]);
 
   const usersQuery = useQuery({
-    queryKey: ['admin-users', debouncedSearch, roleFilter, page, sort],
+    queryKey: ['admin-users', debouncedSearch, roleFilter, accountStatus, page, sort],
     queryFn: () => {
       const params = new URLSearchParams({
         limit: '20',
@@ -102,6 +103,7 @@ export function AdminUsersManagement({
       });
       if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (roleFilter !== 'ALL') params.set('role', roleFilter);
+      if (accountStatus !== 'ALL') params.set('accountStatus', accountStatus);
       if (sort) {
         params.set('sort', USER_SORT_KEYS[sort.id]);
         params.set('order', sort.direction);
@@ -142,8 +144,10 @@ export function AdminUsersManagement({
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-user-detail'] });
     },
-    onError: (err: unknown) =>
-      setStatusMsg(err instanceof Error ? err.message : 'Unable to reactivate account.'),
+    onError: (err: unknown) => {
+      setStatusMsg(null);
+      setErrMsg(err instanceof Error ? err.message : 'Unable to reactivate account.');
+    },
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -466,7 +470,7 @@ export function AdminUsersManagement({
                 type="button"
                 aria-label="Close user detail"
                 onClick={() => setSelectedUserId(null)}
-                className="rounded p-1 text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded text-on-surface-muted hover:bg-surface-muted hover:text-on-surface"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -594,6 +598,12 @@ export function AdminUsersManagement({
                     )}
                   </div>
 
+                  {changeRoleMutation.isError && errMsg && (
+                    <p role="alert" className="mt-2 text-caption font-medium text-error">
+                      {errMsg}
+                    </p>
+                  )}
+
                   {roleChangeOpen && !unverified && (
                     <div className="mt-3 space-y-3 border-t border-error/30 pt-3">
                       <label className="block text-caption text-on-surface">
@@ -691,11 +701,25 @@ export function AdminUsersManagement({
             <option value="ADMIN">ADMIN</option>
             <option value="USER">USER</option>
           </Select>
-          {(search || roleFilter !== 'ALL') && (
+          <Select
+            aria-label="Filter by account status"
+            value={accountStatus}
+            onChange={(e) => {
+              setAccountStatus(e.target.value as 'ALL' | 'ACTIVE' | 'SUSPENDED');
+              setPage(1);
+            }}
+            className="w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface"
+          >
+            <option value="ALL">All account statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+          </Select>
+          {(search || roleFilter !== 'ALL' || accountStatus !== 'ALL') && (
             <ClearFiltersButton
               onClick={() => {
                 setSearch('');
                 setRoleFilter('ALL');
+                setAccountStatus('ALL');
                 setPage(1);
               }}
             />

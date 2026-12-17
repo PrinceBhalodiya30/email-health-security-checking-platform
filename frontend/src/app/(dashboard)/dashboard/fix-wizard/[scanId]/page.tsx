@@ -8,11 +8,13 @@ import { useParams, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useState } from 'react';
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from '@/components/ui/badge';
+import { Alert } from '@/components/ui/alert';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { WizardCloudflareSection } from '@/features/pro/components/domain-pro-panels';
 import { DownloadButton } from '@/features/reports/components/download-button';
 import { FixWizardOutcome, FixWizardProgress } from '@/features/reports/components/fix-wizard-progress';
+import { PlanChoiceStrip } from '@/features/reports/components/plan-choice-strip';
 import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
@@ -407,7 +409,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                       setCopyErr('Unable to copy to clipboard. Copy the DNS record manually.');
                     }
                   }}
-                  className="shrink-0 rounded border border-outline bg-surface p-1.5 text-on-surface-muted hover:text-on-surface cursor-pointer"
+                  className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded border border-outline bg-surface text-on-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   aria-label="Copy DNS record"
                 >
                   {copiedId === step.id ? (
@@ -469,9 +471,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       )}
 
       {stepStatusMsg && (
-        <p className="sr-only" role="status" aria-live="polite">
-          {stepStatusMsg}
-        </p>
+        <Alert variant="success">{stepStatusMsg}</Alert>
       )}
 
       {stepErr && (
@@ -560,6 +560,8 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       )}
 
       {planContent}
+
+      {plan && plan.steps.length > 0 && <PlanChoiceStrip />}
     </div>
   );
 }

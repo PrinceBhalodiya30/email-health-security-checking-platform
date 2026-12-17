@@ -2,6 +2,8 @@
 
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DateCell } from '@/components/ui/table-cells';
 import { apiRequest } from '@/lib/api/client';
@@ -80,13 +82,18 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
 
   if (healthQuery.isError) {
     return (
-      <Card>
-        <p role="alert" className="text-body-sm text-error">
-          {healthQuery.error instanceof Error
-            ? healthQuery.error.message
-            : 'Unable to load system health.'}
-        </p>
-      </Card>
+      <Alert
+        variant="error"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void healthQuery.refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        {healthQuery.error instanceof Error
+          ? healthQuery.error.message
+          : 'Unable to load system health.'}
+      </Alert>
     );
   }
   const h = healthQuery.data;

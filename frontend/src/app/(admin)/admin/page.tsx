@@ -116,10 +116,12 @@ function RecentScansCard({
   isLoading,
   error,
   scans,
+  onRetry,
 }: Readonly<{
   isLoading: boolean;
   error: unknown;
   scans: RecentScanRow[];
+  onRetry: () => void;
 }>) {
   return (
     <Card className="overflow-hidden" padding="none">
@@ -142,6 +144,7 @@ function RecentScansCard({
         isLoading={isLoading}
         loadingLabel="Loading recent scans"
         error={errorText(error, 'Unable to load recent scans.')}
+        onRetry={onRetry}
         emptyTitle="No scans recorded yet"
       />
     </Card>
@@ -152,10 +155,12 @@ function RecentAuditCard({
   isLoading,
   error,
   events,
+  onRetry,
 }: Readonly<{
   isLoading: boolean;
   error: unknown;
   events: RecentAuditRow[];
+  onRetry: () => void;
 }>) {
   return (
     <Card className="overflow-hidden" padding="none">
@@ -178,6 +183,7 @@ function RecentAuditCard({
         isLoading={isLoading}
         loadingLabel="Loading audit events"
         error={errorText(error, 'Unable to load audit events.')}
+        onRetry={onRetry}
         emptyTitle="No audit events recorded yet"
       />
     </Card>
@@ -259,7 +265,8 @@ function AdminOverviewContent() {
               key={w}
               type="button"
               onClick={() => setWindowRange(w)}
-              className={`cursor-pointer rounded-full px-3 py-1 text-caption font-semibold transition-colors ${
+              aria-pressed={windowRange === w}
+              className={`cursor-pointer rounded-full px-3 py-1 text-caption font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 windowRange === w
                   ? 'bg-primary text-on-primary'
                   : 'text-on-surface-muted hover:text-on-surface'
@@ -348,12 +355,12 @@ function AdminOverviewContent() {
             {tileValue(ov?.verifiedDomains)}
           </span>
           <Link
-            href="/admin/monitoring"
+            href="/admin/domains"
             className="text-body-sm tabular-nums text-primary hover:underline"
           >
             {ov
               ? `${ov.totalDomains} total · ${ov.activeMonitors} monitors · ${ov.pendingAlerts} alerts →`
-              : 'Monitoring →'}
+              : 'View domains →'}
           </Link>
         </Card>
       </section>
@@ -365,11 +372,13 @@ function AdminOverviewContent() {
           isLoading={recentScansQuery.isLoading}
           error={recentScansQuery.error}
           scans={recentScans}
+          onRetry={() => void recentScansQuery.refetch()}
         />
         <RecentAuditCard
           isLoading={recentAuditQuery.isLoading}
           error={recentAuditQuery.error}
           events={recentAudit}
+          onRetry={() => void recentAuditQuery.refetch()}
         />
       </div>
     </>

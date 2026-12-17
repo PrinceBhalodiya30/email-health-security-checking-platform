@@ -3,14 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   RefreshCw,
   Send,
-  XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
@@ -42,7 +41,7 @@ function AdminSystemContent() {
   const [pingErr, setPingErr] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const [retryMsg, setRetryMsg] = useState<string | null>(null);
+  const [retryMsg, setRetryMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const retryJobMutation = useMutation({
     mutationFn: ({ queueName, jobId }: { queueName: string; jobId: string }) =>
@@ -50,12 +49,16 @@ function AdminSystemContent() {
         `/admin/system/queues/${encodeURIComponent(queueName)}/jobs/${encodeURIComponent(jobId)}/retry`,
         { method: 'POST' },
       ),
+    onMutate: () => setRetryMsg(null),
     onSuccess: () => {
-      setRetryMsg('Job re-queued.');
+      setRetryMsg({ kind: 'success', text: 'Job re-queued.' });
       void queryClient.invalidateQueries({ queryKey: ['admin-queue-health'] });
     },
     onError: (err: unknown) =>
-      setRetryMsg(err instanceof Error ? err.message : 'Unable to retry job.'),
+      setRetryMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to retry job.',
+      }),
   });
 
   useEffect(() => {
@@ -175,7 +178,11 @@ function AdminSystemContent() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={retryJobMutation.isPending}
+            disabled={
+              retryJobMutation.isPending &&
+              retryJobMutation.variables?.jobId === job.id &&
+              retryJobMutation.variables?.queueName === job.queueName
+            }
             onClick={() =>
               retryJobMutation.mutate({
                 queueName: job.queueName as string,
@@ -183,7 +190,10 @@ function AdminSystemContent() {
               })
             }
           >
-            Retry
+            {retryJobMutation.isPending &&
+            retryJobMutation.variables?.jobId === job.id
+              ? 'Retrying…'
+              : 'Retry'}
           </Button>
         ) : null,
     },
@@ -296,26 +306,6 @@ function AdminSystemContent() {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {healthQuery.data && (
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-semibold ${healthQuery.data.redisConnected
-                ? 'bg-pass-container text-on-pass-container'
-                : 'bg-error-container text-on-error-container'
-                }`}
-            >
-              {healthQuery.data.redisConnected ? (
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>
-                Redis{' '}
-                {healthQuery.data.redisConnected
-                  ? 'Connected'
-                  : 'Disconnected'}
-              </span>
-            </span>
-          )}
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-caption text-on-surface-subtle">
             <input
               type="checkbox"
@@ -364,6 +354,19 @@ function AdminSystemContent() {
         </div>
       )}
 
+      {outcomesQuery.isLoading && (
+        <Card className="p-4">
+          <SkeletonRows rows={1} label="Loading 24h outcomes" />
+        </Card>
+      )}
+      {outcomesQuery.isError && !outcomesQuery.data && (
+        <Alert variant="error">
+          24h outcome figures could not be loaded.{' '}
+          <Button size="sm" variant="secondary" onClick={() => void outcomesQuery.refetch()}>
+            Retry
+          </Button>
+        </Alert>
+      )}
       {outcomesQuery.data && (
         <Card className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
           <div>
@@ -406,9 +409,9 @@ function AdminSystemContent() {
       <SystemHealthPanel autoRefresh={autoRefresh} />
 
       {retryMsg && (
-        <p role="status" className="text-body-sm text-on-surface">
-          {retryMsg}
-        </p>
+        <Alert variant={retryMsg.kind === 'error' ? 'error' : 'success'}>
+          {retryMsg.text}
+        </Alert>
       )}
 
       {healthSection}

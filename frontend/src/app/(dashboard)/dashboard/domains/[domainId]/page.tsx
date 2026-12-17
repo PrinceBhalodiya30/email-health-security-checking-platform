@@ -12,7 +12,11 @@ LIST_POLL_MS,
 LIVE_QUERY_OPTIONS,
 verificationRefetchInterval,
 } from '@/features/live/polling';
-import { AgencyToolsSection } from "@/features/pro/components/domain-pro-panels";
+import {
+  alertLifecycleLabel,
+  alertTypeLabel,
+} from "@/features/notifications/alert-labels";
+import dynamic from "next/dynamic";
 import {
 fetchDomainLookalikes,
 fetchDomainVerificationStatus,
@@ -38,7 +42,22 @@ import Link from "next/link";
 import { useParams,useRouter } from "next/navigation";
 import { useEffect,useState } from "react";
 
-import { DmarcReportsPanel } from "@/features/domains/detail/dmarc-panels";
+
+// Tab-gated panels load on first use instead of shipping with the page.
+const AgencyToolsSection = dynamic(
+  () =>
+    import("@/features/pro/components/domain-pro-panels").then(
+      (m) => m.AgencyToolsSection,
+    ),
+  { loading: () => <SkeletonRows rows={2} label="Loading agency tools" /> },
+);
+const DmarcReportsPanel = dynamic(
+  () =>
+    import("@/features/domains/detail/dmarc-panels").then(
+      (m) => m.DmarcReportsPanel,
+    ),
+  { loading: () => <SkeletonRows rows={3} label="Loading DMARC reports" /> },
+);
 import { DomainHealthTimelineCard,FindingsCard,RelatedScansCard } from "@/features/domains/detail/history-panels";
 import { LookalikeWatchCard,MonitorAction,MonitoringControlCard,MonitoringHistoryCard,MonitorNotice } from "@/features/domains/detail/monitoring-panels";
 import { ChallengeResponse,DomainAlertItem,DomainDetail,MonitoringHistoryItem,MonitoringStatus,RelatedScanItem,VerifyResponse } from "@/features/domains/detail/types";
@@ -674,6 +693,8 @@ function DomainDetailContent({
               monitorAction.mutate({ action, schedule: monitorSchedule })
             }
           />
+
+          <AgencyToolsSection domainId={domainId} />
         </div>
       )}
 
@@ -743,8 +764,6 @@ function DomainDetailContent({
         </div>
       )}
 
-      <AgencyToolsSection domainId={domainId} />
-
       {activeTab === "alerts" && (
         <div
           id="domain-panel-alerts"
@@ -789,7 +808,8 @@ function DomainDetailContent({
                       {alert.body}
                     </p>
                     <p className="mt-2 text-caption text-on-surface-muted">
-                      {alert.type} · {alert.lifecycleStatus} ·{" "}
+                      {alertTypeLabel(alert.type)} ·{" "}
+                      {alertLifecycleLabel(alert.lifecycleStatus)} ·{" "}
                       {new Date(alert.createdAt).toLocaleString()}
                     </p>
                   </div>

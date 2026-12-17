@@ -25,7 +25,7 @@ export function BillingTabs() {
             href={tab.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-body-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              "-mb-px inline-flex min-h-[44px] items-center border-b-2 px-3 py-2 text-body-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               active
                 ? "border-primary text-primary"
                 : "border-transparent text-on-surface-muted hover:text-on-surface",

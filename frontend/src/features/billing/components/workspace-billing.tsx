@@ -152,6 +152,7 @@ export function WorkspaceBilling({
       {permission === "MANAGE" && summary && (
         <>
           <OwnerActions
+            key={workspaceId}
             unitMinor={pricing.protect.unitAmountMinor}
             workspaceId={workspaceId}
             e={e}

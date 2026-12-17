@@ -80,8 +80,6 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
   const [domainInput, setDomainInput] = useState("");
   const [domainFieldError, setDomainFieldError] = useState<string | null>(null);
-  const [dnsProvider, setDnsProvider] = useState("");
-  const [mailProvider, setMailProvider] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [pendingRemoveDomain, setPendingRemoveDomain] = useState<{
@@ -117,8 +115,6 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         method: "POST",
         body: {
           domain: domainInput.trim(),
-          ...(dnsProvider.trim() ? { dnsProvider: dnsProvider.trim() } : {}),
-          ...(mailProvider.trim() ? { mailProvider: mailProvider.trim() } : {}),
         },
       }),
     onMutate: () => {
@@ -136,8 +132,6 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           : null,
       );
       setDomainInput("");
-      setDnsProvider("");
-      setMailProvider("");
       setPage(1);
       void queryClient.invalidateQueries({ queryKey: ["domains", userId] });
     },
@@ -399,7 +393,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             setErrorMsg(null);
             addMutation.mutate();
           }}
-          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4 sm:items-end"
+          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
         >
           <div className="min-w-0">
             <label
@@ -433,28 +427,6 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               </p>
             )}
           </div>
-          <label className="min-w-0 flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
-            <span>DNS Provider</span>
-            <Input
-              id="managed-domain-dns-provider"
-              type="text"
-              value={dnsProvider}
-              onChange={(e) => setDnsProvider(e.target.value)}
-              placeholder="DNS Host (e.g. Cloudflare)"
-              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface focus:border-primary focus:outline-none"
-            />
-          </label>
-          <label className="min-w-0 flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
-            <span>Mail Provider</span>
-            <Input
-              id="managed-domain-mail-provider"
-              type="text"
-              value={mailProvider}
-              onChange={(e) => setMailProvider(e.target.value)}
-              placeholder="Mail Host (e.g. Google)"
-              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface focus:border-primary focus:outline-none"
-            />
-          </label>
           <Button type="submit" disabled={addMutation.isPending} className="min-h-[44px]">
             {addMutation.isPending ? "Adding..." : "Add Domain"}
           </Button>

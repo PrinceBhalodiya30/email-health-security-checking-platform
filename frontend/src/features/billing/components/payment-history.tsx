@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { SkeletonRows } from "@/components/ui/skeleton";
@@ -45,6 +46,56 @@ export function paymentStatus(p: Pick<PaymentRecord, "kind" | "status">): {
   }
 }
 
+const paymentColumns: DataTableColumn<PaymentRecord>[] = [
+  {
+    id: "date",
+    header: "Date",
+    className: "whitespace-nowrap",
+    cell: (p) => formatDate(p.createdAt),
+  },
+  { id: "for", header: "For", primary: true, cell: (p) => describePayment(p) },
+  {
+    id: "amount",
+    header: "Amount",
+    align: "right",
+    className: "whitespace-nowrap font-semibold",
+    cell: (p) => (
+      <>
+        {p.kind === "REFUND" ? "−" : ""}
+        {formatMoney(p.amountMinor, p.currency)}
+        <span className="ml-1 text-caption font-normal text-on-surface-muted">
+          {p.currency}
+        </span>
+      </>
+    ),
+  },
+  {
+    id: "status",
+    header: "Status",
+    cell: (p) => {
+      const st = paymentStatus(p);
+      return <StatusPill tone={st.tone}>{st.label}</StatusPill>;
+    },
+  },
+  {
+    id: "receipt",
+    header: "Receipt",
+    cell: (p) =>
+      p.receiptUrl ? (
+        <a
+          href={p.receiptUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-primary underline-offset-2 hover:underline"
+        >
+          View receipt
+        </a>
+      ) : (
+        <span className="text-on-surface-muted">None</span>
+      ),
+  },
+];
+
 export function PaymentHistory() {
   const { activeWorkspace } = useActiveWorkspace();
   const workspaceId = activeWorkspace?.id ?? null;
@@ -59,8 +110,7 @@ export function PaymentHistory() {
     pagination.workspaceId === workspaceId
       ? pagination
       : { workspaceId, cursors: [], pages: [] };
-  const current =
-    activePagination.cursors[activePagination.cursors.length - 1];
+  const current = activePagination.cursors[activePagination.cursors.length - 1];
   const payments = usePayments(workspaceId, current, allowed);
   const invoices = useInvoices(workspaceId, allowed);
 
@@ -108,69 +158,12 @@ export function PaymentHistory() {
                 description="Payments for Protect and Done for You will appear here once they are confirmed."
               />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-body-sm">
-                  <caption className="sr-only">Payment history</caption>
-                  <thead className="text-caption text-on-surface-muted">
-                    <tr>
-                      <th scope="col" className="px-4 py-2">
-                        Date
-                      </th>
-                      <th scope="col" className="px-4 py-2">
-                        For
-                      </th>
-                      <th scope="col" className="px-4 py-2 text-right">
-                        Amount
-                      </th>
-                      <th scope="col" className="px-4 py-2">
-                        Status
-                      </th>
-                      <th scope="col" className="px-4 py-2">
-                        Receipt
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-subtle">
-                    {items.map((p) => {
-                      const st = paymentStatus(p);
-                      return (
-                        <tr key={p.id}>
-                          <td className="whitespace-nowrap px-4 py-3">
-                            {formatDate(p.createdAt)}
-                          </td>
-                          <td className="px-4 py-3">{describePayment(p)}</td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right font-semibold">
-                            {p.kind === "REFUND" ? "−" : ""}
-                            {formatMoney(p.amountMinor, p.currency)}
-                            <span className="ml-1 text-caption font-normal text-on-surface-muted">
-                              {p.currency}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3">
-                            <StatusPill tone={st.tone}>{st.label}</StatusPill>
-                          </td>
-                          <td className="px-4 py-3">
-                            {p.receiptUrl ? (
-                              <a
-                                href={p.receiptUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-primary underline-offset-2 hover:underline"
-                              >
-                                View receipt
-                              </a>
-                            ) : (
-                              <span className="text-on-surface-muted">
-                                None
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable
+                caption="Payment history"
+                columns={paymentColumns}
+                rows={items}
+                getRowKey={(p) => p.id}
+              />
             )}
             {next && (
               <div className="border-t border-outline-subtle p-3">
