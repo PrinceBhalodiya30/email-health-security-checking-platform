@@ -56,6 +56,7 @@ import {
   newPkcePair,
 } from '../infrastructure/cloudflare-oauth';
 import { CloudflareAlertsService } from './cloudflare-alerts.service';
+import { openServiceJobIdForDomain } from './service-job-link';
 import {
   CfRecord,
   FixParams,
@@ -1441,11 +1442,13 @@ export class CloudflareService {
         await this.scheduleVerification(s.id, workspaceId, domainId);
       }
     }
+    const serviceJobId = await openServiceJobIdForDomain(this.prisma, domainId);
     try {
       return await this.prisma.cloudflare_dns_changes.create({
         data: {
           workspace_id: workspaceId,
           domain_id: domainId,
+          service_job_id: serviceJobId,
           applied_by_user_id: actor.userId,
           proposal_id: actor.proposalId ?? null,
           zone_id: zone.id,

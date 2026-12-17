@@ -114,3 +114,31 @@ export interface SendWorkspaceInvitationPayload extends BaseJobPayload {
   role: 'ADMIN' | 'MEMBER' | 'VIEWER';
   inviteUrl: string;
 }
+
+export type DoneForYouEmailKind =
+  | 'ORDER_RECEIVED'
+  | 'AWAITING_ACCESS'
+  | 'AWAITING_CUSTOMER'
+  | 'DONE'
+  | 'CANCELED'
+  | 'STALE_REMINDER_1'
+  | 'STALE_REMINDER_2'
+  | 'CLOSED_INACTIVE'
+  | 'FOLLOW_UP_RESULT';
+
+/** Sends one customer email about a Done for You order. No secrets or staff notes in the payload. */
+export interface SendDoneForYouEmailPayload extends BaseJobPayload {
+  orderId: string;
+  kind: DoneForYouEmailKind;
+  /** Distinguishes separate occurrences of the same kind (for example a second wait). */
+  eventKey: string;
+}
+
+export interface RunDoneForYouFollowUpPayload extends BaseJobPayload {
+  jobId: string;
+}
+
+/** Hourly sweep: recovers unsent emails and applies the stale-job policy. */
+export interface DoneForYouSweepPayload extends BaseJobPayload {
+  batchSize: number;
+}

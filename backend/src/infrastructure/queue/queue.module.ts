@@ -11,6 +11,7 @@ import {
   DMARC_REPORTS_QUEUE,
   RETENTION_QUEUE,
   CLOUDFLARE_QUEUE,
+  DONE_FOR_YOU_QUEUE,
 } from './queue.constants';
 import { QueueHealthService } from './queue-health.service';
 
@@ -55,6 +56,10 @@ import { QueueHealthService } from './queue-health.service';
       },
       {
         name: CLOUDFLARE_QUEUE,
+        defaultJobOptions: DEFAULT_QUEUE_JOB_OPTIONS,
+      },
+      {
+        name: DONE_FOR_YOU_QUEUE,
         defaultJobOptions: DEFAULT_QUEUE_JOB_OPTIONS,
       },
     ),

@@ -7,6 +7,7 @@ export const NOTIFICATIONS_QUEUE = 'notifications';
 export const DMARC_REPORTS_QUEUE = 'dmarc-reports';
 export const RETENTION_QUEUE = 'retention';
 export const CLOUDFLARE_QUEUE = 'cloudflare';
+export const DONE_FOR_YOU_QUEUE = 'done-for-you';
 
 /** Every registered BullMQ queue (keep in sync with QueueModule). */
 export const ALL_QUEUE_NAMES = [
@@ -59,6 +60,18 @@ export const DMARC_REPORT_JOBS = {
   RECOVER_STUCK_IMPORTS: 'dmarc-reports.recover-stuck-imports',
   REPROCESS_DOMAIN: 'dmarc-reports.reprocess-domain',
 } as const;
+
+export const DONE_FOR_YOU_JOBS = {
+  SEND_STATUS_EMAIL: 'done-for-you.send-status-email',
+  RUN_FOLLOW_UP_SCAN: 'done-for-you.run-follow-up-scan',
+  SWEEP: 'done-for-you.sweep',
+} as const;
+
+/** One automated verification scan this long after a Done for You job is completed. */
+export const DONE_FOR_YOU_FOLLOW_UP_DELAY_MS = 7 * 24 * 3_600_000;
+export const DONE_FOR_YOU_FOLLOW_UP_TIMEOUT_MS = 180_000;
+export const DONE_FOR_YOU_EMAIL_TIMEOUT_MS = 30_000;
+export const DONE_FOR_YOU_SWEEP_TIMEOUT_MS = 120_000;
 
 export const CLOUDFLARE_JOBS = {
   VERIFY_CHANGE: 'cloudflare.verify-change',

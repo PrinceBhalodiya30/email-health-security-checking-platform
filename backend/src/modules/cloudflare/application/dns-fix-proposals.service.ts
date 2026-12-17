@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -11,6 +12,7 @@ import { AdminDnsFixListView } from '../presentation/admin-dns-fix.view';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { CloudflareAlertsService } from './cloudflare-alerts.service';
+import { openServiceJobIdForDomain } from './service-job-link';
 import {
   CLOUDFLARE_ACTIONS,
   CloudflareAction,
@@ -18,6 +20,8 @@ import {
 } from './cloudflare.service';
 
 export const PROPOSAL_TTL_DAYS = 7;
+/** Version of the consent wording shown to the customer; bump when the text changes. */
+export const ADMIN_APPLY_CONSENT_VERSION = 'v1';
 const DAY_MS = 86_400_000;
 const ADMIN_PAGE_SIZE_DEFAULT = 20;
 const ADMIN_PAGE_SIZE_MAX = 50;
@@ -85,6 +89,10 @@ function view(r: Row) {
     createdAt: r.created_at,
     decidedAt: r.decided_at,
     appliedAt: r.applied_at,
+    adminApplyAuthorized: r.admin_apply_authorized_at !== null,
+    adminApplyAuthorizedAt: r.admin_apply_authorized_at,
+    // Only adminApply sets applied_by_user_id; a customer approval never does.
+    appliedByStaff: r.applied_by_user_id !== null,
   };
 }
 
@@ -97,7 +105,8 @@ const include = {
 /**
  * Staff-assisted DNS fixes. The customer asks for help, staff propose an exact
  * change, and the change is applied ONLY when a workspace owner/admin approves
- * it. Staff never see the token and cannot apply anything themselves.
+ * it. Staff never see the token. Staff can apply a fix themselves ONLY when
+ * the customer explicitly authorised direct apply on the request (see adminApply).
  */
 @Injectable()
 export class DnsFixProposalsService {
@@ -142,7 +151,12 @@ export class DnsFixProposalsService {
 
   // ---- customer side ---------------------------------------------------
 
-  async request(userId: string, domainId: string, note: string | undefined) {
+  async request(
+    userId: string,
+    domainId: string,
+    note: string | undefined,
+    allowAdminApply = false,
+  ) {
     const workspaceId = await this.access.getWorkspaceIdForDomain(
       userId,
       domainId,
@@ -159,19 +173,30 @@ export class DnsFixProposalsService {
       throw new ConflictException('Verify ownership of this domain first.');
     }
     await this.expireStale(workspaceId);
+    const serviceJobId = await openServiceJobIdForDomain(this.prisma, domainId);
     try {
       const row = await this.prisma.dns_fix_proposals.create({
         data: {
           workspace_id: workspaceId,
           domain_id: domainId,
+          service_job_id: serviceJobId,
           requested_by_user_id: userId,
           request_note: note?.trim() || null,
+          ...(allowAdminApply
+            ? {
+                admin_apply_authorized_at: new Date(),
+                admin_apply_authorized_by_user_id: userId,
+                admin_apply_consent_version: ADMIN_APPLY_CONSENT_VERSION,
+              }
+            : {}),
         },
         include,
       });
       await this.audit(userId, 'dns_fix.requested', row.id, {
         domainId,
         workspaceId,
+        adminApplyAuthorized: allowAdminApply,
+        consentVersion: allowAdminApply ? ADMIN_APPLY_CONSENT_VERSION : null,
       });
       return view(row);
     } catch (e) {
@@ -640,6 +665,147 @@ export class DnsFixProposalsService {
       dedupeSeed: `${updated.id}:${updated.updated_at.toISOString()}`,
     });
     return view(updated);
+  }
+
+  /**
+   * Applies a fix directly, without a second customer click. Allowed only when
+   * the customer explicitly authorised it on this request. The previewed
+   * `changes` must still match live DNS, so staff never apply a diff they did
+   * not see. The token is decrypted only inside CloudflareService.
+   */
+  async adminApply(
+    staffId: string,
+    id: string,
+    input: {
+      action: CloudflareAction;
+      service?: string;
+      params?: FixParams;
+    },
+    expectedChanges: unknown,
+  ) {
+    if (!CLOUDFLARE_ACTIONS.includes(input.action)) {
+      throw new UnprocessableEntityException('Unsupported fix action.');
+    }
+    if (!Array.isArray(expectedChanges) || expectedChanges.length === 0) {
+      throw new UnprocessableEntityException(
+        'Preview the change first, then apply exactly what you previewed.',
+      );
+    }
+    await this.expireStale();
+    const row = await this.prisma.dns_fix_proposals.findUnique({
+      where: { id },
+      include,
+    });
+    if (!row) throw new NotFoundException('Request not found.');
+    if (row.status !== 'REQUESTED' && row.status !== 'PROPOSED') {
+      throw new ConflictException('This request is closed.');
+    }
+    if (!row.admin_apply_authorized_at) {
+      throw new ForbiddenException(
+        'The customer has not authorised direct apply for this request. Propose the fix instead.',
+      );
+    }
+    if (!(await this.cloudflare.isConnected(row.workspace_id))) {
+      throw new ConflictException(
+        'This customer has not connected Cloudflare. Handle it manually and close the request.',
+      );
+    }
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: row.domain_id, deleted_at: null },
+      select: { verification_status: true },
+    });
+    if (domain?.verification_status !== 'VERIFIED') {
+      throw new ConflictException('This domain is no longer verified.');
+    }
+    // Claim atomically so concurrent clicks cannot apply twice.
+    const claim = await this.prisma.dns_fix_proposals.updateMany({
+      where: {
+        id,
+        status: { in: ['REQUESTED', 'PROPOSED'] },
+        decided_at: null,
+        admin_apply_authorized_at: { not: null },
+      },
+      data: {
+        decided_at: new Date(),
+        decided_by_user_id: staffId,
+        applied_by_user_id: staffId,
+        updated_at: new Date(),
+      },
+    });
+    if (claim.count !== 1) {
+      throw new ConflictException('This request is already being processed.');
+    }
+    try {
+      const result = await this.cloudflare.applyFor(
+        row.workspace_id,
+        row.domain_id,
+        input,
+        { userId: staffId, proposalId: id, proposedBy: staffId },
+        expectedChanges,
+      );
+      if (result.status === 'UNCHANGED') {
+        throw new ConflictException('Nothing needs to change for this fix.');
+      }
+      const done = await this.prisma.dns_fix_proposals.update({
+        where: { id },
+        data: {
+          status: 'APPLIED',
+          action: input.action,
+          service: input.service ?? null,
+          plan: {
+            params: input.params ?? null,
+            changes: result.changes,
+          } as unknown as Prisma.InputJsonValue,
+          proposed_by_user_id: row.proposed_by_user_id ?? staffId,
+          applied_at: new Date(),
+          result_note:
+            result.status === 'VERIFICATION_PENDING'
+              ? 'Applied in Cloudflare; confirmation is still pending. Check the DNS history.'
+              : null,
+          updated_at: new Date(),
+        },
+        include,
+      });
+      await this.audit(staffId, 'dns_fix.admin_applied', id, {
+        workspaceId: row.workspace_id,
+        action: input.action,
+        service: input.service ?? null,
+        applied: result.applied,
+        verification: result.status,
+        changes: result.changes,
+        consentVersion: row.admin_apply_consent_version,
+      });
+      await this.alerts.notifyAdmins({
+        workspaceId: done.workspace_id,
+        domainId: done.domain_id,
+        type: 'DNS_FIX_APPLIED',
+        severity: 'LOW',
+        title: `${done.domain.name}: our team applied a DNS fix`,
+        body: `Under your authorisation, we changed ${result.applied} DNS record${result.applied === 1 ? '' : 's'} in your Cloudflare zone. Verification: ${result.status === 'VERIFICATION_PENDING' ? 'still pending' : 'confirmed'}.`,
+        recommendedAction:
+          'Open Cloudflare in the dashboard to review the exact change. You can roll it back from there.',
+        payload: { proposalId: done.id },
+        dedupeSeed: `${done.id}:applied`,
+      });
+      return view(done);
+    } catch (e) {
+      const stale = e instanceof ConflictException;
+      const message =
+        e instanceof Error ? e.message : 'Could not apply the change.';
+      await this.prisma.dns_fix_proposals.update({
+        where: { id },
+        data: {
+          status: stale ? 'EXPIRED' : 'FAILED',
+          result_note: message.slice(0, 500),
+          updated_at: new Date(),
+        },
+      });
+      await this.audit(staffId, 'dns_fix.admin_apply_failed', id, {
+        stale,
+        message: message.slice(0, 200),
+      });
+      throw e;
+    }
   }
 
   async adminClose(staffId: string, id: string, note: string | undefined) {

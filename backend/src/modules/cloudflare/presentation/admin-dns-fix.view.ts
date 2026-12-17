@@ -44,6 +44,9 @@ export class AdminDnsFixItemView {
   @Expose() createdAt!: Date;
   @Expose() decidedAt!: Date | null;
   @Expose() appliedAt!: Date | null;
+  @Expose() adminApplyAuthorized!: boolean;
+  @Expose() adminApplyAuthorizedAt!: Date | null;
+  @Expose() appliedByStaff!: boolean;
   @Expose() domainVerified!: boolean;
 
   @Expose()

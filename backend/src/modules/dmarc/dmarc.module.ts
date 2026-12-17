@@ -7,10 +7,11 @@ import {
   DmarcController,
   DmarcInboundController,
 } from './presentation/dmarc.controller';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 
 @Module({
-  imports: [DnsModule, StorageModule, WorkspacesModule],
+  imports: [DnsModule, StorageModule, WorkspacesModule, NotificationsModule],
   controllers: [DmarcController, DmarcInboundController],
   providers: [DmarcReportParserService, DmarcService],
   exports: [DmarcService, DmarcReportParserService],

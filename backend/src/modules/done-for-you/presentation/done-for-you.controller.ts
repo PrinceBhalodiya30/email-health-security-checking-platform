@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   HttpCode,
@@ -7,8 +8,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Optional,
+  Req,
+  Res,
+  ServiceUnavailableException,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
@@ -17,6 +24,12 @@ import {
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { DoneForYouOrdersService } from '../application/done-for-you-orders.service';
+import { DoneForYouHandoverPdfService } from '../application/done-for-you-handover-pdf.service';
+import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
+import {
+  enforcePdfRateLimit,
+  sendPdf,
+} from '../../scans/presentation/pdf-response';
 import { ConfirmCheckoutDto } from '../../billing/presentation/dto/billing.dto';
 import { CreateOrderDto, JobDetailsDto } from './dto/done-for-you.dto';
 
@@ -25,7 +38,11 @@ import { CreateOrderDto, JobDetailsDto } from './dto/done-for-you.dto';
 @Controller('workspaces/:workspaceId/done-for-you')
 @UseGuards(AuthGuard, CsrfGuard)
 export class DoneForYouController {
-  constructor(private readonly orders: DoneForYouOrdersService) {}
+  constructor(
+    private readonly orders: DoneForYouOrdersService,
+    @Optional() private readonly handoverPdf?: DoneForYouHandoverPdfService,
+    @Optional() private readonly rateLimit?: RateLimitService,
+  ) {}
 
   @Get('orders')
   @ApiOperation({ summary: 'Done for You orders of the workspace' })
@@ -46,8 +63,13 @@ export class DoneForYouController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
     @Body() dto: CreateOrderDto,
+    @Req() req: Request,
   ) {
-    return this.orders.createOrder(ctx.userId, workspaceId, dto.domainId);
+    return this.orders.createOrder(ctx.userId, workspaceId, dto.domainId, {
+      platforms: dto.platforms,
+      authorisationAccepted: dto.authorisationAccepted,
+      ip: req.ip || req.socket.remoteAddress || null,
+    });
   }
 
   @Get('orders/:orderId')
@@ -60,6 +82,35 @@ export class DoneForYouController {
     @Param('orderId', new ParseUUIDPipe()) orderId: string,
   ) {
     return this.orders.getOrder(ctx.userId, workspaceId, orderId);
+  }
+
+  @Get('orders/:orderId/handover.pdf')
+  @ApiOperation({
+    summary: 'Download the handover report for a completed job as a PDF',
+  })
+  async downloadHandover(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    if (!this.handoverPdf) {
+      throw new ServiceUnavailableException('PDF reports unavailable.');
+    }
+    await enforcePdfRateLimit(this.rateLimit, `dfy:${ctx.userId}`);
+    // Same OWNER/ADMIN read access and workspace isolation as the order detail.
+    const order = await this.orders.getOrder(ctx.userId, workspaceId, orderId);
+    if (!order.completionReport) {
+      throw new ConflictException(
+        'The handover report is available once the job is completed.',
+      );
+    }
+    const buffer = await this.handoverPdf.render(order.completionReport);
+    return sendPdf(
+      res,
+      buffer,
+      this.handoverPdf.buildFileName(order.completionReport.domain),
+    );
   }
 
   @Post('orders/:orderId/checkout')

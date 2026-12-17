@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { DoneForYouJobsService } from './done-for-you-jobs.service';
 import { DoneForYouStaffService } from './done-for-you-staff.service';
 
 function build(
@@ -14,6 +15,8 @@ function build(
     started_at: null,
     before_scan_id: 'scan-b',
     after_scan_id: null,
+    dns_fix_proposals: [],
+    cloudflare_dns_changes: [],
     fix_plan_id: null,
     customer_notes: null,
     orders: {
@@ -64,6 +67,30 @@ function build(
           over.staff === undefined ? { id: 'staff-1' } : over.staff,
         ),
     },
+    dns_records: {
+      findMany: jest.fn().mockResolvedValue([
+        {
+          scan_id: 'scan-b',
+          query_name: 'shop.example',
+          record_type: 'TXT',
+          rcode: 'NOERROR',
+          answers: [],
+        },
+        {
+          scan_id: 'scan-a',
+          query_name: 'shop.example',
+          record_type: 'TXT',
+          rcode: 'NOERROR',
+          answers: ['v=spf1 -all'],
+        },
+      ]),
+    },
+    scan_checks: {
+      findMany: jest.fn().mockResolvedValue([
+        { check_type: 'SPF', status: 'PASS', summary: 'ok' },
+        { check_type: 'DMARC', status: 'WARN', summary: 'p=none' },
+      ]),
+    },
     orders: { update: jest.fn().mockResolvedValue({}) },
     audit_logs: { create: jest.fn().mockResolvedValue({}) },
     $transaction: jest
@@ -72,11 +99,17 @@ function build(
         fn(prisma),
       ),
   };
+  const jobs = {
+    enqueueStatusEmail: jest.fn().mockResolvedValue(true),
+    recordWaiting: jest.fn().mockResolvedValue(undefined),
+    scheduleFollowUp: jest.fn().mockResolvedValue(true),
+  };
   const service = new DoneForYouStaffService(
     prisma as unknown as PrismaService,
+    jobs as unknown as DoneForYouJobsService,
   );
   jest.spyOn(service, 'getJob').mockResolvedValue({} as never);
-  return { service, prisma };
+  return { service, prisma, jobs };
 }
 
 describe('DoneForYouStaffService.updateJob', () => {
@@ -170,6 +203,57 @@ describe('DoneForYouStaffService.updateJob', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('queues a customer email when a job starts waiting on the customer, and nothing for other moves', async () => {
+    const waiting = build({ status: 'IN_PROGRESS' });
+    await waiting.service.updateJob('a', 'job-1', {
+      status: 'AWAITING_CUSTOMER',
+    });
+    expect(waiting.jobs.enqueueStatusEmail).toHaveBeenCalledWith(
+      'ord-1',
+      'AWAITING_CUSTOMER',
+      expect.any(String),
+      expect.any(Date),
+    );
+    expect(waiting.jobs.scheduleFollowUp).not.toHaveBeenCalled();
+
+    const started = build({});
+    await started.service.updateJob('a', 'job-1', { status: 'IN_PROGRESS' });
+    expect(started.jobs.enqueueStatusEmail).not.toHaveBeenCalled();
+
+    const noChange = build({ status: 'IN_PROGRESS' });
+    await noChange.service.updateJob('a', 'job-1', { internalNotes: 'x' });
+    expect(noChange.jobs.enqueueStatusEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not notify when the update is rejected', async () => {
+    const { service, jobs } = build({ status: 'IN_PROGRESS' });
+    await expect(
+      service.updateJob('a', 'job-1', { status: 'DONE' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(jobs.enqueueStatusEmail).not.toHaveBeenCalled();
+    expect(jobs.scheduleFollowUp).not.toHaveBeenCalled();
+  });
+
+  it('on DONE emails the customer and schedules exactly one follow-up scan', async () => {
+    const { service, jobs } = build({
+      status: 'IN_PROGRESS',
+      after_scan_id: 'scan-a',
+    });
+    await service.updateJob('a', 'job-1', { status: 'DONE' });
+    expect(jobs.enqueueStatusEmail).toHaveBeenCalledWith(
+      'ord-1',
+      'DONE',
+      expect.any(String),
+      expect.any(Date),
+    );
+    expect(jobs.scheduleFollowUp).toHaveBeenCalledTimes(1);
+    expect(jobs.scheduleFollowUp).toHaveBeenCalledWith(
+      'job-1',
+      'ord-1',
+      expect.any(Date),
+    );
+  });
+
   it('completing with both scans freezes a completion report on the order', async () => {
     const { service, prisma } = build({
       status: 'IN_PROGRESS',
@@ -197,6 +281,89 @@ describe('DoneForYouStaffService.updateJob', () => {
     expect(ord[0].data.metadata.completionReport.agreedFixes).toEqual([
       'Publish SPF',
       'Enable DMARC',
+    ]);
+  });
+
+  it('freezes DNS, outstanding and platform evidence into the completion report', async () => {
+    const { service, prisma } = build({
+      status: 'IN_PROGRESS',
+      after_scan_id: 'scan-a',
+      orders: {
+        id: 'ord-1',
+        status: 'PAID',
+        domain_name: 'shop.example',
+        metadata: {
+          scope: { platforms: ['KLAVIYO', 'SHOPIFY'], authorisation: {} },
+        },
+      },
+    });
+    await service.updateJob('a', 'job-1', {
+      status: 'DONE',
+      platformEvidence: [{ platform: 'KLAVIYO', note: 'DKIM verified' }],
+    });
+    const ord = prisma.orders.update.mock.calls[0] as [
+      {
+        data: {
+          metadata: {
+            completionReport: {
+              dnsEvidence: { changes: { name: string; change: string }[] };
+              outstanding: { items: { checkType: string; status: string }[] };
+              platformEvidence: { platform: string; note: string | null }[];
+            };
+          };
+        };
+      },
+    ];
+    const r = ord[0].data.metadata.completionReport;
+    expect(r.dnsEvidence.changes).toEqual([
+      expect.objectContaining({ name: 'shop.example', change: 'ADDED' }),
+    ]);
+    expect(r.outstanding.items).toEqual([
+      expect.objectContaining({ checkType: 'DMARC', status: 'WARNING' }),
+    ]);
+    expect(r.platformEvidence).toEqual([
+      expect.objectContaining({ platform: 'KLAVIYO', note: 'DKIM verified' }),
+      expect.objectContaining({ platform: 'SHOPIFY', note: null }),
+    ]);
+  });
+
+  it('shows DNS proposals and changes linked to the job', async () => {
+    const { service } = build({
+      created_at: new Date('2026-12-17T00:00:00Z'),
+      dns_fix_proposals: [
+        {
+          id: 'p1',
+          status: 'APPLIED',
+          action: 'SPF_ADD_SERVICE',
+          service: 'KLAVIYO',
+          created_at: new Date('2026-12-18T00:00:00Z'),
+          applied_at: new Date('2026-12-18T01:00:00Z'),
+        },
+      ],
+      cloudflare_dns_changes: [
+        {
+          id: 'c1',
+          status: 'VERIFIED',
+          action: 'SPF_ADD_SERVICE',
+          service: 'KLAVIYO',
+          changes: [{}, {}],
+          created_at: new Date('2026-12-18T01:00:00Z'),
+          verified_at: new Date('2026-12-18T01:05:00Z'),
+          reverted_at: null,
+        },
+      ],
+    });
+    (service.getJob as unknown as jest.SpyInstance).mockRestore();
+    const view = await service.getJob('job-1');
+    expect(view.dnsActivity.proposals).toEqual([
+      expect.objectContaining({
+        id: 'p1',
+        status: 'APPLIED',
+        service: 'KLAVIYO',
+      }),
+    ]);
+    expect(view.dnsActivity.changes).toEqual([
+      expect.objectContaining({ id: 'c1', recordCount: 2, revertedAt: null }),
     ]);
   });
 });

@@ -1,4 +1,6 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- jest asymmetric matchers are typed any */
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -9,6 +11,7 @@ import { Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { BillingCustomerService } from '../../billing/application/billing-customer.service';
+import { DoneForYouJobsService } from './done-for-you-jobs.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { PaymentProviderPort } from '../../billing/application/payment-provider.port';
 import {
@@ -124,6 +127,7 @@ function build(
   const config = {
     get: (_k: string, d: number) => d,
   } as unknown as ConfigService;
+  const jobs = { enqueueStatusEmail: jest.fn().mockResolvedValue(true) };
   const service = new DoneForYouOrdersService(
     prisma as unknown as PrismaService,
     entitlements,
@@ -131,9 +135,11 @@ function build(
     config,
     provider,
     (over.stripe ?? null) as unknown as Stripe | null,
+    jobs as unknown as DoneForYouJobsService,
   );
   return {
     service,
+    jobs,
     prisma,
     provider,
     customers,
@@ -155,13 +161,73 @@ const paid = (over: Partial<PaidCheckoutInput> = {}): PaidCheckoutInput => ({
   ...over,
 });
 
+const SCOPE = {
+  platforms: ['SHOPIFY'],
+  authorisationAccepted: true,
+  ip: '203.0.113.5',
+};
+
 describe('DoneForYouOrdersService.createOrder', () => {
+  it('rejects more than 2 platforms or a missing authorisation before touching anything', async () => {
+    const { service, prisma, createOneTimeCheckout } = build();
+    await expect(
+      service.createOrder('u-1', 'ws-1', 'dom-1', {
+        ...SCOPE,
+        platforms: ['SHOPIFY', 'KLAVIYO', 'BREVO'],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.createOrder('u-1', 'ws-1', 'dom-1', {
+        ...SCOPE,
+        authorisationAccepted: false,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.orders.create).not.toHaveBeenCalled();
+    expect(createOneTimeCheckout).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the stored scope when an unpaid order is resumed', async () => {
+    const { service, prisma } = build({
+      open: { ...ORDER, metadata: { agreedFixes: ['x'] } },
+    });
+    await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
+    expect(prisma.orders.update).toHaveBeenCalledWith({
+      where: { id: 'ord-1' },
+      data: {
+        metadata: {
+          agreedFixes: ['x'],
+          scope: expect.objectContaining({ platforms: ['SHOPIFY'] }),
+        },
+      },
+    });
+  });
+
+  it('stores the platforms and the authorisation on the new order', async () => {
+    const { service, prisma } = build();
+    await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
+    expect(prisma.orders.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        metadata: {
+          scope: {
+            platforms: ['SHOPIFY'],
+            authorisation: expect.objectContaining({
+              userId: 'u-1',
+              ip: '203.0.113.5',
+              version: expect.any(String),
+              acceptedAt: expect.any(String),
+            }),
+          },
+        },
+      }),
+    });
+  });
+
   it('is OWNER-only and touches nothing otherwise', async () => {
     const { service, prisma, createOneTimeCheckout } = build({
       role: 'ADMIN',
     });
     await expect(
-      service.createOrder('u', 'ws-1', 'dom-1'),
+      service.createOrder('u', 'ws-1', 'dom-1', SCOPE),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.orders.create).not.toHaveBeenCalled();
     expect(createOneTimeCheckout).not.toHaveBeenCalled();
@@ -169,18 +235,18 @@ describe('DoneForYouOrdersService.createOrder', () => {
 
   it('rejects a domain of another workspace or an unverified one', async () => {
     await expect(
-      build({ domain: null }).service.createOrder('u', 'ws-1', 'dom-x'),
+      build({ domain: null }).service.createOrder('u', 'ws-1', 'dom-x', SCOPE),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(
       build({
         domain: { id: 'dom-1', name: 'a.example', verified_at: null },
-      }).service.createOrder('u', 'ws-1', 'dom-1'),
+      }).service.createOrder('u', 'ws-1', 'dom-1', SCOPE),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('creates a PENDING order at the approved price and returns a Checkout URL, never a paid state', async () => {
     const { service, prisma, createOneTimeCheckout } = build();
-    const out = await service.createOrder('u-1', 'ws-1', 'dom-1');
+    const out = await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
     expect(out).toEqual({
       orderId: 'ord-1',
       checkoutUrl: 'https://checkout.stripe.com/c/pay/x',
@@ -207,7 +273,7 @@ describe('DoneForYouOrdersService.createOrder', () => {
   it('works for a workspace with no Protect subscription (no entitlement lookup)', async () => {
     const { service } = build();
     await expect(
-      service.createOrder('u-1', 'ws-1', 'dom-1'),
+      service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE),
     ).resolves.toBeDefined();
   });
 
@@ -217,13 +283,14 @@ describe('DoneForYouOrdersService.createOrder', () => {
         'u',
         'ws-1',
         'dom-1',
+        SCOPE,
       ),
     ).rejects.toBeInstanceOf(ConflictException);
     const { service, prisma, createOneTimeCheckout, expireCheckoutSession } =
       build({
         open: { ...ORDER, provider_checkout_id: 'cs_old_1' },
       });
-    await service.createOrder('u-1', 'ws-1', 'dom-1');
+    await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
     expect(prisma.orders.create).not.toHaveBeenCalled();
     expect(expireCheckoutSession).toHaveBeenCalledWith({
       sessionId: 'cs_old_1',
@@ -244,7 +311,7 @@ describe('DoneForYouOrdersService.createOrder', () => {
         .mockRejectedValue(new ServiceUnavailableException()),
     });
     await expect(
-      service.createOrder('u-1', 'ws-1', 'dom-1'),
+      service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(prisma.orders.update).toHaveBeenCalledWith({
       where: { id: 'ord-1' },
@@ -257,9 +324,33 @@ describe('DoneForYouOrdersService.createOrder', () => {
       customerError: new ServiceUnavailableException(),
     });
     await expect(
-      service.createOrder('u-1', 'ws-1', 'dom-1'),
+      service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(prisma.orders.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('DoneForYouOrdersService.markPaid notifications', () => {
+  it('queues one order-received email with a fixed event key so webhook and return path collapse', async () => {
+    const { service, jobs } = build();
+    await service.markPaid(paid());
+    await service.markPaid(paid({ eventId: 'evt_2' }));
+    expect(jobs.enqueueStatusEmail).toHaveBeenCalledWith(
+      'ord-1',
+      'ORDER_RECEIVED',
+      'paid',
+    );
+    for (const call of jobs.enqueueStatusEmail.mock.calls) {
+      expect(call).toEqual(['ord-1', 'ORDER_RECEIVED', 'paid']);
+    }
+  });
+
+  it('sends nothing when the payment is not applied', async () => {
+    const { service, jobs } = build();
+    await service.markPaid(paid({ paymentStatus: 'unpaid' }));
+    await service.markPaid(paid({ workspaceId: 'ws-other' }));
+    await service.markPaid(paid({ amountTotal: 1 }));
+    expect(jobs.enqueueStatusEmail).not.toHaveBeenCalled();
   });
 });
 

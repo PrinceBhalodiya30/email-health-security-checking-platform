@@ -11,6 +11,9 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -44,6 +47,14 @@ export class RequestHelpDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Customer authorises Sendora staff to apply DNS fixes directly to the connected Cloudflare zone.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowAdminApply?: boolean;
 }
 
 export class ProposeFixDto extends FixParamsDto {
@@ -54,6 +65,13 @@ export class ProposeFixDto extends FixParamsDto {
   @IsString()
   @Length(1, 40)
   service?: string;
+}
+
+export class ApplyFixDto extends ProposeFixDto {
+  /** The `changes` array returned by the preview; must still match live DNS. */
+  @IsArray()
+  @ArrayMinSize(1)
+  expectedChanges!: unknown[];
 }
 
 const STATUSES = [
@@ -102,7 +120,12 @@ export class DnsFixCustomerController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: RequestHelpDto,
   ) {
-    return this.svc.request(ctx.userId, domainId, dto.note);
+    return this.svc.request(
+      ctx.userId,
+      domainId,
+      dto.note,
+      dto.allowAdminApply === true,
+    );
   }
 
   @Get('workspaces/:workspaceId/fix-proposals')
@@ -175,6 +198,25 @@ export class DnsFixAdminController {
     @Body() dto: ProposeFixDto,
   ) {
     return this.svc.adminPropose(ctx.userId, id, toFixRequest(dto));
+  }
+
+  @Post(':id/apply')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Apply a previewed DNS change directly (only if the customer authorised it)',
+  })
+  apply(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Body() dto: ApplyFixDto,
+  ) {
+    return this.svc.adminApply(
+      ctx.userId,
+      id,
+      toFixRequest(dto),
+      dto.expectedChanges,
+    );
   }
 
   @Post(':id/close')

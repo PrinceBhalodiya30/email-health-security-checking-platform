@@ -1,3 +1,9 @@
+import type {
+  DnsEvidence,
+  OutstandingItem,
+  PlatformEvidence,
+} from './completion-evidence';
+
 /** Snapshot of the work, frozen when the job is marked done so later scans cannot change it. */
 export interface ReportScan {
   scanId: string;
@@ -17,6 +23,10 @@ export interface CompletionReport {
   fixPlanSteps: string[];
   teamNotes: string | null;
   summary: string;
+  /** Evidence below is absent on reports frozen before it existed. */
+  dnsEvidence?: DnsEvidence;
+  outstanding?: { items: OutstandingItem[]; truncated: boolean };
+  platformEvidence?: PlatformEvidence[];
 }
 
 export function buildCompletionReport(input: {
@@ -27,6 +37,9 @@ export function buildCompletionReport(input: {
   fixPlanSteps: string[];
   teamNotes: string | null;
   now: Date;
+  dnsEvidence?: DnsEvidence;
+  outstanding?: { items: OutstandingItem[]; truncated: boolean };
+  platformEvidence?: PlatformEvidence[];
 }): CompletionReport {
   const b = input.before?.score ?? null;
   const a = input.after?.score ?? null;
@@ -49,5 +62,10 @@ export function buildCompletionReport(input: {
     fixPlanSteps: input.fixPlanSteps,
     teamNotes: input.teamNotes,
     summary,
+    ...(input.dnsEvidence ? { dnsEvidence: input.dnsEvidence } : {}),
+    ...(input.outstanding ? { outstanding: input.outstanding } : {}),
+    ...(input.platformEvidence
+      ? { platformEvidence: input.platformEvidence }
+      : {}),
   };
 }

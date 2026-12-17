@@ -3,6 +3,7 @@
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { getButtonClassName } from "@/components/ui/button";
+import { QuoteContactLink } from "@/features/done-for-you/components/quote-contact";
 import { usePricing } from "@/features/billing/api/pricing.api";
 import { formatMoney } from "@/features/billing/money";
 
@@ -31,15 +32,22 @@ const STEPS = [
 
 const INCLUDED = [
   "Review of your latest scan results for the domain",
-  "Implementation of the agreed SPF, DKIM, DMARC and related DNS fixes",
+  "One verified domain, with up to 2 sending platforms (for example Shopify, Klaviyo, Google Workspace, Microsoft 365 or Mailchimp)",
+  "Implementation of the agreed SPF, DKIM and DMARC DNS records for those platforms",
+  "DMARC set up safely at p=none with reporting, unless your existing reports already show it is safe to enforce",
   "A before and after scan to show the change",
   "A completion report you can keep and share",
 ];
 
 const NOT_INCLUDED = [
-  "Ongoing monitoring or alerts (that is Protect, sold separately)",
-  "Changes to domains you have not verified",
-  "Guaranteed inbox placement or a specific score",
+  "A third or further sending platform, or unusually complex setups (we will quote a fixed price before starting)",
+  "Changing email hosting providers or moving mailboxes",
+  "Fixing email content, templates or marketing campaigns and flows",
+  "Repairing sender reputation or removing blocklistings",
+  "Website, SSL or hosting changes unrelated to email authentication",
+  "Work on domains you have not verified",
+  "Ongoing monitoring or alerts. These are part of Protect, which is sold separately",
+  "Guaranteed inbox placement, a specific score or an immediate p=reject policy",
 ];
 
 export function DoneForYouInfo() {
@@ -76,6 +84,12 @@ export function DoneForYouInfo() {
         <p className="mt-2 text-caption text-on-surface-muted">
           Sign-in required. You choose the domain and confirm the price before
           you pay.
+        </p>
+        <p className="mt-2 text-body-sm text-on-surface-muted">
+          Typically 2 to 3 business days of our working time once we have DNS
+          access and your sending platform details. This excludes time spent
+          waiting for you, for third-party platform verification or for DNS
+          propagation.
         </p>
       </header>
 
@@ -120,6 +134,10 @@ export function DoneForYouInfo() {
               <li key={i}>{i}</li>
             ))}
           </ul>
+          <p className="mt-4 text-body-sm text-on-surface-muted">
+            More than 2 sending platforms? Quotes are prepared manually.{" "}
+            <QuoteContactLink />
+          </p>
         </section>
       </div>
 
@@ -143,6 +161,29 @@ export function DoneForYouInfo() {
             </li>
           ))}
         </ol>
+      </section>
+
+      <section aria-labelledby="dfy-access" className="mt-10">
+        <h2 id="dfy-access" className="text-h3 font-semibold text-on-surface">
+          How we access your DNS safely
+        </h2>
+        <ul className="mt-4 list-disc space-y-2 pl-5 text-body text-on-surface-subtle">
+          <li>We never ask for your passwords, API keys or recovery codes.</li>
+          <li>
+            You either approve the changes we propose, apply the exact records
+            we give you, or join one short guided session.
+          </li>
+          <li>
+            We only change email authentication DNS records for the platforms in
+            scope.
+          </li>
+        </ul>
+        <p className="mt-4 text-body-sm text-on-surface-muted">
+          Done for You is a one-time service. It does not start a Protect
+          subscription. If you add Protect separately, it monitors your DNS
+          records, processes your DMARC reports and shows how ready you are to
+          move from p=none towards quarantine or reject.
+        </p>
       </section>
 
       <p className="mt-10 text-body-sm text-on-surface-muted">

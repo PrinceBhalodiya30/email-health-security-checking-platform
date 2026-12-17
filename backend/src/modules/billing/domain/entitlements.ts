@@ -229,6 +229,7 @@ export const PROTECT_ONLY_ALERT_TYPES: ReadonlySet<string> = new Set([
   'DMARC_POLICY_CHANGED',
   'FORGOTTEN_SERVICE',
   'RECOVERED',
+  'DMARC_READY_TO_ENFORCE',
 ]);
 
 export function isProtectOnlyAlertType(type: string): boolean {

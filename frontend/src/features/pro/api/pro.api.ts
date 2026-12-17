@@ -379,12 +379,25 @@ export interface FixProposal {
   expiresAt: string | null;
   createdAt: string;
   appliedAt: string | null;
+  /** The customer authorised Sendora staff to apply fixes directly. */
+  adminApplyAuthorized: boolean;
+  adminApplyAuthorizedAt: string | null;
+  /** Applied by Sendora staff under that authorisation. */
+  appliedByStaff: boolean;
 }
 
-export const requestDnsHelp = (domainId: string, note: string) =>
+/** Wording the customer agrees to. Keep in step with ADMIN_APPLY_CONSENT_VERSION on the server. */
+export const ADMIN_APPLY_CONSENT_TEXT =
+  'I authorise the Sendora team to apply email authentication DNS fixes directly to my connected Cloudflare zone for this domain.';
+
+export const requestDnsHelp = (
+  domainId: string,
+  note: string,
+  allowAdminApply = false,
+) =>
   apiRequest<FixProposal>(`/domains/${domainId}/fix-requests`, {
     method: 'POST',
-    body: { note: note || undefined },
+    body: { note: note || undefined, allowAdminApply },
   });
 
 export const fetchFixProposals = (workspaceId: string) =>
@@ -464,6 +477,17 @@ export const adminPreviewDnsFix = (
   apiRequest<CloudflarePlan>(`/admin/dns-fixes/${id}/preview`, {
     method: 'POST',
     body,
+  });
+
+/** Applies exactly the previewed diff. Only works when the customer authorised it. */
+export const adminApplyDnsFix = (
+  id: string,
+  body: { action: CloudflareAction; service?: string } & FixParams,
+  expectedChanges: DnsChange[],
+) =>
+  apiRequest<FixProposal>(`/admin/dns-fixes/${id}/apply`, {
+    method: 'POST',
+    body: { ...body, expectedChanges },
   });
 
 export const adminCloseDnsFix = (id: string, note: string) =>

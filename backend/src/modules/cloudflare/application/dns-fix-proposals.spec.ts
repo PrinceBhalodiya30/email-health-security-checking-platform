@@ -22,6 +22,7 @@ function setup(
     blocked?: string;
     noop?: boolean;
     zone?: boolean;
+    pending?: boolean;
   } = {},
 ) {
   const rows: any[] = [];
@@ -43,12 +44,14 @@ function setup(
     Object.entries(where).every(([k, v]: [string, any]) => {
       if (v && typeof v === 'object' && 'lt' in v) return r[k] && r[k] < v.lt;
       if (v && typeof v === 'object' && 'in' in v) return v.in.includes(r[k]);
+      if (v && typeof v === 'object' && 'not' in v) return r[k] !== v.not;
       return r[k] === v;
     });
   const prisma: any = {
     domains: {
       findFirst: jest.fn(async ({ where }: any) =>
-        where.id === DOM && where.workspace_id === WS
+        where.id === DOM &&
+        (where.workspace_id === undefined || where.workspace_id === WS)
           ? { id: DOM, verification_status: 'VERIFIED' }
           : null,
       ),
@@ -167,6 +170,10 @@ function setup(
           created_at: new Date(),
           updated_at: new Date(),
           applied_at: null,
+          decided_by_user_id: null,
+          applied_by_user_id: null,
+          admin_apply_authorized_at: null,
+          admin_apply_consent_version: null,
           ...data,
         };
         rows.push(r);
@@ -204,7 +211,11 @@ function setup(
       blocked: opts.blocked ?? null,
       changes: opts.noop ? [{ op: 'noop' }] : changes,
     })),
-    applyFor: jest.fn(async () => ({ applied: 1 })),
+    applyFor: jest.fn(async () => ({
+      applied: 1,
+      status: opts.pending ? 'VERIFICATION_PENDING' : 'APPLIED',
+      changes,
+    })),
   };
   const notifications: any = {
     dispatchAlertNotifications: jest.fn(async () => undefined),
@@ -310,6 +321,7 @@ describe('DnsFixProposalsService', () => {
     await expect(s.svc.approve('outsider', WS, id)).rejects.toBeDefined();
     const done = await s.svc.approve('admin', WS, id);
     expect(done.status).toBe('APPLIED');
+    expect(done.appliedByStaff).toBe(false);
     expect(s.cloudflare.applyFor).toHaveBeenCalledWith(
       WS,
       DOM,
@@ -487,5 +499,154 @@ describe('DnsFixProposalsService.adminPreview', () => {
     await expect(
       off.svc.adminPreview(r2.id, { action: 'SPF_USE_HOSTED' }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)', () => {
+  const fix = { action: 'SPF_USE_HOSTED' as const };
+
+  it('stores consent only when the customer opts in; default is no authorisation', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help');
+    expect(r.adminApplyAuthorized).toBe(false);
+    expect(s.rows[0].admin_apply_authorized_at).toBeNull();
+    const s2 = setup();
+    const r2 = await s2.svc.request('member', DOM, 'help', true);
+    expect(r2.adminApplyAuthorized).toBe(true);
+    expect(s2.rows[0]).toMatchObject({
+      admin_apply_authorized_by_user_id: 'member',
+      admin_apply_consent_version: 'v1',
+    });
+    expect(s2.audits[0]).toMatchObject({
+      action: 'dns_fix.requested',
+      after: expect.objectContaining({ adminApplyAuthorized: true }),
+    });
+  });
+
+  it('applies directly with the staff actor, updates the proposal, audits and notifies the workspace', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help', true);
+    const done = await s.svc.adminApply('staff', r.id, fix, changes);
+    expect(done.status).toBe('APPLIED');
+    expect(done.appliedByStaff).toBe(true);
+    expect(s.rows[0]).toMatchObject({
+      status: 'APPLIED',
+      applied_by_user_id: 'staff',
+      decided_by_user_id: 'staff',
+    });
+    expect(s.cloudflare.applyFor).toHaveBeenCalledWith(
+      WS,
+      DOM,
+      expect.objectContaining({ action: 'SPF_USE_HOSTED' }),
+      { userId: 'staff', proposalId: r.id, proposedBy: 'staff' },
+      changes,
+    );
+    const applied = s.audits.find((a) => a.action === 'dns_fix.admin_applied');
+    expect(applied).toMatchObject({ actor_user_id: 'staff', entity_id: r.id });
+    expect(applied.after.changes).toEqual(changes);
+    expect(s.alerts.map((a) => a.type)).toEqual([
+      'DNS_FIX_APPLIED',
+      'DNS_FIX_APPLIED',
+    ]);
+    expect(JSON.stringify([s.audits, s.alerts])).not.toMatch(
+      /token|ciphertext/i,
+    );
+  });
+
+  it('works on a PROPOSED request and records a pending verification', async () => {
+    const s = setup({ pending: true });
+    const r = await s.svc.request('member', DOM, 'help', true);
+    await s.svc.adminPropose('staff', r.id, fix);
+    const done = await s.svc.adminApply('staff', r.id, fix, changes);
+    expect(done.status).toBe('APPLIED');
+    expect(done.resultNote).toMatch(/pending/i);
+  });
+
+  it('is refused (403) without customer authorisation and never touches Cloudflare', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help');
+    await expect(
+      s.svc.adminApply('staff', r.id, fix, changes),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(s.cloudflare.applyFor).not.toHaveBeenCalled();
+    expect(s.rows[0].status).toBe('REQUESTED');
+  });
+
+  it.each(['APPLIED', 'CLOSED', 'REJECTED'] as const)(
+    'is refused (409) when the request is already %s',
+    async (status) => {
+      const s = setup();
+      const r = await s.svc.request('member', DOM, 'help', true);
+      s.rows[0].status = status;
+      await expect(
+        s.svc.adminApply('staff', r.id, fix, changes),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(s.cloudflare.applyFor).not.toHaveBeenCalled();
+    },
+  );
+
+  it('cannot be applied twice (atomic claim)', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help', true);
+    await s.svc.adminApply('staff', r.id, fix, changes);
+    await expect(
+      s.svc.adminApply('staff', r.id, fix, changes),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(s.cloudflare.applyFor).toHaveBeenCalledTimes(1);
+  });
+
+  it('loses a concurrent claim with 409 and does not apply', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help', true);
+    // another staff member claims between the read and the claim
+    const real = s.rows[0];
+    jest
+      .spyOn((s as any).svc['prisma'].dns_fix_proposals, 'updateMany')
+      .mockResolvedValueOnce({ count: 0 }) // expireStale
+      .mockResolvedValueOnce({ count: 0 }); // the claim
+    await expect(
+      s.svc.adminApply('staff', r.id, fix, changes),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(s.cloudflare.applyFor).not.toHaveBeenCalled();
+    expect(real.status).toBe('REQUESTED');
+  });
+
+  it('requires a previewed diff, Cloudflare to be connected, and a known action', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help', true);
+    await expect(
+      s.svc.adminApply('staff', r.id, fix, []),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(
+      s.svc.adminApply('staff', r.id, { action: 'NOPE' as never }, changes),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(
+      s.svc.adminApply('staff', 'missing', fix, changes),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const off = setup({ connected: false });
+    const r2 = await off.svc.request('member', DOM, 'help', true);
+    await expect(
+      off.svc.adminApply('staff', r2.id, fix, changes),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('a stale preview marks the request EXPIRED and a Cloudflare failure marks it FAILED, both audited', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help', true);
+    s.cloudflare.applyFor.mockRejectedValueOnce(new ConflictException('stale'));
+    await expect(
+      s.svc.adminApply('staff', r.id, fix, changes),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(s.rows[0].status).toBe('EXPIRED');
+    const f = setup();
+    const r2 = await f.svc.request('member', DOM, 'help', true);
+    f.cloudflare.applyFor.mockRejectedValueOnce(new Error('boom'));
+    await expect(
+      f.svc.adminApply('staff', r2.id, fix, changes),
+    ).rejects.toThrow('boom');
+    expect(f.rows[0].status).toBe('FAILED');
+    expect(f.audits.map((a) => a.action)).toContain(
+      'dns_fix.admin_apply_failed',
+    );
   });
 });

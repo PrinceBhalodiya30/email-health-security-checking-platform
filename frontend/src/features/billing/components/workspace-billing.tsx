@@ -381,6 +381,8 @@ function StatusCard({
   savedDomains: number | null;
 }>) {
   const sub = e.subscription;
+  const isEnded =
+    sub?.status === "CANCELED" || sub?.status === "INCOMPLETE_EXPIRED";
   const renewal = formatDate(sub?.currentPeriodEnd);
   const rows: Array<[string, string]> = [
     ["Billing workspace", workspaceName],
@@ -395,10 +397,10 @@ function StatusCard({
       sub ? SUBSCRIPTION_STATUS_LABEL[sub.status] : "No subscription",
     ],
     ["Payment status", paymentStatusLabel(sub)],
-    ["Protected-domain quantity", sub ? String(sub.quantity) : "0"],
+    ["Protected-domain quantity", sub && !isEnded ? String(sub.quantity) : "0"],
     [
       "Monthly amount",
-      sub && sub.status !== "CANCELED"
+      sub && !isEnded
         ? `${formatMoney(monthlyEstimateMinor(unitMinor, sub.quantity))} (${sub.quantity} × ${formatMoney(unitMinor)})`
         : formatMoney(0),
     ],
@@ -415,7 +417,7 @@ function StatusCard({
         : `${savedDomains} of ${e.maxSavedDomains}`,
     ],
   ];
-  if (renewal)
+  if (renewal && !isEnded)
     rows.push([
       sub?.cancelAtPeriodEnd ? "Access ends" : "Next billing date",
       renewal,

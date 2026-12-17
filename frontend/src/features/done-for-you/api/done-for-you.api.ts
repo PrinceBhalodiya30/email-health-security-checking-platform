@@ -45,6 +45,31 @@ export interface CompletionReport {
   fixPlanSteps: string[];
   teamNotes: string | null;
   summary: string;
+  /** Absent on reports completed before this evidence existed. */
+  dnsEvidence?: {
+    note: string;
+    truncated: boolean;
+    changes: {
+      name: string;
+      type: string;
+      change: "ADDED" | "REMOVED" | "CHANGED";
+      before: string[];
+      after: string[];
+    }[];
+  };
+  outstanding?: {
+    truncated: boolean;
+    items: {
+      checkType: string;
+      status: "FAIL" | "WARNING" | "NOT_ASSESSED";
+      summary: string | null;
+    }[];
+  };
+  platformEvidence?: {
+    platform: string;
+    note: string | null;
+    recordedAt: string | null;
+  }[];
 }
 
 export interface ScanView {
@@ -65,6 +90,18 @@ export interface OrderDetail extends OrderSummary {
   beforeScan: ScanView | null;
   afterScan: ScanView | null;
   agreedFixes: string[];
+  /** Sending platforms in scope and when the customer authorised DNS changes (null for older orders). */
+  platforms: string[];
+  authorisedAt: string | null;
+  /** The one automated verification scan after completion; null until the job is done. */
+  followUp: {
+    status: "SCHEDULED" | "RUNNING" | "COMPLETE" | "FAILED" | "SKIPPED";
+    dueAt: string;
+    completedAt: string | null;
+    afterScore: number | null;
+    followUpScore: number | null;
+    regressed: boolean;
+  } | null;
   fixPlanSteps: string[];
   completionReport: CompletionReport | null;
   payments: Array<{
@@ -86,12 +123,18 @@ export const fetchOrders = (workspaceId: string) =>
 export const fetchOrder = (workspaceId: string, orderId: string) =>
   apiRequest<OrderDetail>(`${base(workspaceId)}/orders/${orderId}`);
 
-export const createOrder = (workspaceId: string, domainId: string) =>
+export interface CreateOrderInput {
+  domainId: string;
+  platforms: string[];
+  authorisationAccepted: boolean;
+}
+
+export const createOrder = (workspaceId: string, input: CreateOrderInput) =>
   apiRequest<{ orderId: string; checkoutUrl: string }>(
     `${base(workspaceId)}/orders`,
     {
       method: "POST",
-      body: { domainId },
+      body: input,
     },
   );
 

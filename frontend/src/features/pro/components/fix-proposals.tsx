@@ -8,6 +8,7 @@ import { Alert } from '@/components/ui/alert';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import {
   ACTION_LABEL,
+  ADMIN_APPLY_CONSENT_TEXT,
   decideFixProposal,
   fetchFixProposals,
   requestDnsHelp,
@@ -185,11 +186,13 @@ export function RequestHelpCard({
   const qc = useQueryClient();
   const [note, setNote] = useState('');
   const [sent, setSent] = useState(false);
+  const [allowApply, setAllowApply] = useState(false);
   const send = useMutation({
-    mutationFn: () => requestDnsHelp(domainId, note.trim()),
+    mutationFn: () => requestDnsHelp(domainId, note.trim(), allowApply),
     onSuccess: async () => {
       setSent(true);
       setNote('');
+      setAllowApply(false);
       await qc.invalidateQueries({ queryKey: ['fix-proposals', workspaceId] });
     },
   });
@@ -198,8 +201,8 @@ export function RequestHelpCard({
       <h2 className="text-h3 font-semibold">Need a hand?</h2>
       <p className="mt-1 text-body-sm text-on-surface-muted">
         Ask our team to look at this domain. We will propose an exact DNS
-        change. Nothing is changed until a workspace owner or admin approves
-        it.
+        change. Unless you tick the box below, nothing is changed until a
+        workspace owner or admin approves it.
       </p>
       <textarea
         aria-label="What do you need help with?"
@@ -210,6 +213,22 @@ export function RequestHelpCard({
         value={note}
         onChange={(e) => setNote(e.target.value)}
       />
+      <label className="mt-3 flex items-start gap-2 text-body-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={allowApply}
+          onChange={(e) => setAllowApply(e.target.checked)}
+          data-testid="allow-admin-apply"
+        />
+        <span>
+          {ADMIN_APPLY_CONSENT_TEXT}
+          <span className="block text-caption text-on-surface-muted">
+            Optional. We preview the exact change first, record it in your DNS
+            history, and you can roll it back.
+          </span>
+        </span>
+      </label>
       <Button
         size="sm"
         className="mt-2"
@@ -312,6 +331,23 @@ export function FixProposalsCard({
                   </p>
                 )}
               </>
+            )}
+            {p.status === 'APPLIED' && p.appliedByStaff && (
+              <div data-testid="applied-by-staff">
+                <p className="mt-1 text-on-surface-muted">
+                  Applied by Sendora staff under your authorisation
+                  {p.appliedAt
+                    ? ` on ${new Date(p.appliedAt).toLocaleString()}`
+                    : ''}
+                  . You can undo it from the DNS history on this page.
+                </p>
+                {p.changes && <ChangeList changes={p.changes} />}
+              </div>
+            )}
+            {p.status === 'REQUESTED' && p.adminApplyAuthorized && (
+              <p className="mt-1 text-caption text-on-surface-muted">
+                You authorised our team to apply the fix directly.
+              </p>
             )}
             {p.resultNote && (
               <p className="mt-1 text-on-surface-muted">{p.resultNote}</p>

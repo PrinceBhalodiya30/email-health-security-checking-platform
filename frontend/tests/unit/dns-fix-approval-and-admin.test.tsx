@@ -4,7 +4,9 @@ import AdminDnsFixesPage from '@/app/(admin)/admin/dns-fixes/page';
 import * as api from '@/features/pro/api/pro.api';
 import {
   expiryText,
+  FixProposalsCard,
   PendingFixesBanner,
+  RequestHelpCard,
 } from '@/features/pro/components/fix-proposals';
 
 jest.mock('@/features/pro/api/pro.api', () => ({
@@ -15,6 +17,8 @@ jest.mock('@/features/pro/api/pro.api', () => ({
   adminPreviewDnsFix: jest.fn(),
   adminProposeDnsFix: jest.fn(),
   adminCloseDnsFix: jest.fn(),
+  adminApplyDnsFix: jest.fn(),
+  requestDnsHelp: jest.fn(),
 }));
 const m = api as jest.Mocked<typeof api>;
 
@@ -46,6 +50,9 @@ const proposal = (over: Partial<api.FixProposal> = {}): api.FixProposal => ({
   expiresAt: future,
   createdAt: '2026-12-14T00:00:00Z',
   appliedAt: null,
+  adminApplyAuthorized: false,
+  adminApplyAuthorizedAt: null,
+  appliedByStaff: false,
   ...over,
 });
 
@@ -174,5 +181,84 @@ describe('Admin DNS fixes page', () => {
     const preview = await screen.findByTestId('dns-fix-preview');
     expect(preview).toHaveTextContent('Two SPF records exist.');
     expect(within(preview).getByRole('button', { name: 'Propose fix' })).toBeDisabled();
+  });
+});
+
+describe('Direct apply (customer-authorised)', () => {
+  const preview = {
+    zone: 'shop.example',
+    blocked: null,
+    changes: [
+      { op: 'update' as const, type: 'TXT', name: '_dmarc.shop.example', before: 'a', after: 'b' },
+    ],
+  };
+
+  it('hides Apply Fix Now when the customer has not authorised it', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(list([adminFix()]));
+    m.adminPreviewDnsFix.mockResolvedValue(preview);
+    wrap(<AdminDnsFixesPage />);
+    await screen.findByTestId('admin-dns-fix');
+    expect(screen.getByTestId('direct-apply-status')).toHaveTextContent(
+      /has not authorised/,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+    await screen.findByTestId('dns-fix-preview');
+    expect(screen.queryByRole('button', { name: 'Apply Fix Now' })).toBeNull();
+  });
+
+  it('applies exactly the previewed diff, only after confirmation', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(
+      list([adminFix({ adminApplyAuthorized: true, adminApplyAuthorizedAt: '2026-12-14T00:00:00Z' })]),
+    );
+    m.adminPreviewDnsFix.mockResolvedValue(preview);
+    m.adminApplyDnsFix.mockResolvedValue(proposal({ status: 'APPLIED' }));
+    wrap(<AdminDnsFixesPage />);
+    await screen.findByTestId('admin-dns-fix');
+    expect(screen.getByTestId('direct-apply-status')).toHaveTextContent(
+      /authorised direct apply/,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+    await screen.findByTestId('dns-fix-preview');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Fix Now' }));
+    expect(m.adminApplyDnsFix).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, apply now' }));
+    await waitFor(() =>
+      expect(m.adminApplyDnsFix).toHaveBeenCalledWith(
+        'p1',
+        { action: 'SPF_USE_HOSTED' },
+        preview.changes,
+      ),
+    );
+  });
+
+  it('RequestHelpCard sends consent only when the box is ticked (default off)', async () => {
+    m.requestDnsHelp.mockResolvedValue(proposal({ status: 'REQUESTED' }));
+    wrap(<RequestHelpCard workspaceId="ws-1" domainId="d1" />);
+    const box = screen.getByTestId('allow-admin-apply');
+    expect(box).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Request our help' }));
+    await waitFor(() =>
+      expect(m.requestDnsHelp).toHaveBeenLastCalledWith('d1', '', false),
+    );
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Request our help' }));
+    await waitFor(() =>
+      expect(m.requestDnsHelp).toHaveBeenLastCalledWith('d1', '', true),
+    );
+  });
+
+  it('customer sees a staff-applied fix with its exact diff', async () => {
+    m.fetchFixProposals.mockResolvedValue([
+      proposal({
+        status: 'APPLIED',
+        appliedByStaff: true,
+        adminApplyAuthorized: true,
+        appliedAt: '2026-12-15T00:00:00Z',
+      }),
+    ]);
+    wrap(<FixProposalsCard workspaceId="ws-1" canDecide />);
+    const note = await screen.findByTestId('applied-by-staff');
+    expect(note).toHaveTextContent('Applied by Sendora staff under your authorisation');
+    expect(note).toHaveTextContent('+ v=DMARC1; p=reject');
   });
 });

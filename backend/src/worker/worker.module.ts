@@ -31,6 +31,8 @@ import { OpsWatchdogService } from './ops-watchdog.service';
 import { RetentionProcessor } from './processors/retention.processor';
 import { CloudflareModule } from '../modules/cloudflare/cloudflare.module';
 import { CloudflareProcessor } from './processors/cloudflare.processor';
+import { DoneForYouJobsModule } from '../modules/done-for-you/done-for-you-jobs.module';
+import { DoneForYouProcessor } from './processors/done-for-you.processor';
 
 /**
  * WorkerModule hosts background job processors and schedulers (BullMQ)
@@ -60,6 +62,7 @@ import { CloudflareProcessor } from './processors/cloudflare.processor';
     HostedDnsModule,
     RetentionModule,
     CloudflareModule,
+    DoneForYouJobsModule,
   ],
   providers: [
     {
@@ -74,6 +77,7 @@ import { CloudflareProcessor } from './processors/cloudflare.processor';
     DmarcReportProcessor,
     RetentionProcessor,
     CloudflareProcessor,
+    DoneForYouProcessor,
     OpsWatchdogService,
     WorkerHeartbeatService,
   ],

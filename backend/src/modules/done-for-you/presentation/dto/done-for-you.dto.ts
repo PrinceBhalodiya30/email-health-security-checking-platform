@@ -2,8 +2,13 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  Equals,
   IsArray,
+  IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -13,12 +18,38 @@ import {
   MaxLength,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { DFY_MAX_PLATFORMS, DFY_PLATFORMS } from '../../domain/dfy-scope';
 
 export class CreateOrderDto {
   @ApiProperty()
   @IsUUID()
   domainId!: string;
+
+  @ApiProperty({
+    description: 'Sending platforms to set up (up to 2 are included).',
+    enum: DFY_PLATFORMS,
+    isArray: true,
+  })
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Choose at least one sending platform.' })
+  @ArrayMaxSize(DFY_MAX_PLATFORMS, {
+    message: `Done for You covers up to ${DFY_MAX_PLATFORMS} sending platforms. Contact us for a fixed quote for more.`,
+  })
+  @ArrayUnique()
+  @IsIn(DFY_PLATFORMS, { each: true })
+  platforms!: string[];
+
+  @ApiProperty({
+    description:
+      'The customer authorises Sendora to change email authentication DNS records for this domain.',
+  })
+  @IsBoolean()
+  @Equals(true, {
+    message: 'You must authorise DNS changes for this domain before ordering.',
+  })
+  authorisationAccepted!: boolean;
 }
 
 export class JobDetailsDto {
@@ -69,6 +100,15 @@ export class StaffJobsQueryDto {
   limit: number = 25;
 }
 
+export class PlatformEvidenceDto {
+  @IsIn([...DFY_PLATFORMS])
+  platform!: (typeof DFY_PLATFORMS)[number];
+
+  @IsString()
+  @MaxLength(500)
+  note!: string;
+}
+
 export class StaffUpdateJobDto {
   @IsOptional()
   @IsEnum(JOB_STATUSES)
@@ -116,4 +156,16 @@ export class StaffUpdateJobDto {
   @IsString({ each: true })
   @MaxLength(300, { each: true })
   agreedFixes?: string[];
+
+  @ApiProperty({
+    required: false,
+    description:
+      'What staff confirmed in each sending platform (one entry per platform). Shown in the completion report.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @ValidateNested({ each: true })
+  @Type(() => PlatformEvidenceDto)
+  platformEvidence?: PlatformEvidenceDto[];
 }

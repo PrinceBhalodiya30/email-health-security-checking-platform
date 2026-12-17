@@ -20,6 +20,14 @@ import {
 } from '../../billing/application/payment-provider.port';
 import { STRIPE_CLIENT } from '../../billing/infrastructure/stripe/stripe.constants';
 import { CompletionReport } from '../domain/completion-report';
+import { followUpFromMetadata } from '../domain/dfy-follow-up';
+import { DoneForYouJobsService } from './done-for-you-jobs.service';
+import {
+  buildScopeRecord,
+  DfyScopeError,
+  DfyScopeRecord,
+  scopeFromMetadata,
+} from '../domain/dfy-scope';
 import {
   deriveOrderStatus,
   deriveProgress,
@@ -112,6 +120,7 @@ export class DoneForYouOrdersService {
     private readonly config: ConfigService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProviderPort,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe | null,
+    private readonly jobs: DoneForYouJobsService,
   ) {}
 
   private get amountMinor(): number {
@@ -121,11 +130,30 @@ export class DoneForYouOrdersService {
   // ---------------------------------------------------------------- customer
 
   /** OWNER starts an order for one verified domain of the workspace and gets a Checkout URL. */
-  async createOrder(userId: string, workspaceId: string, domainId: string) {
+  async createOrder(
+    userId: string,
+    workspaceId: string,
+    domainId: string,
+    scopeInput: {
+      platforms: readonly string[];
+      authorisationAccepted: boolean;
+      ip: string | null;
+    },
+  ) {
     await this.entitlements.assertWorkspaceBillingPermission(
       userId,
       workspaceId,
     );
+    // Server-side scope cap and authorisation: the UI is not trusted.
+    let scope: DfyScopeRecord;
+    try {
+      scope = buildScopeRecord({ ...scopeInput, userId, now: new Date() });
+    } catch (error) {
+      if (error instanceof DfyScopeError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
     const domain = await this.prisma.domains.findFirst({
       where: { id: domainId, workspace_id: workspaceId, deleted_at: null },
       select: { id: true, name: true, verified_at: true },
@@ -160,7 +188,16 @@ export class DoneForYouOrdersService {
       );
     }
     if (open) {
-      // An unpaid order for the same domain is resumed instead of duplicated.
+      // An unpaid order for the same domain is resumed instead of duplicated. The customer has just
+      // re-confirmed scope and authorisation, so the stored record is refreshed.
+      const metadata = {
+        ...metadataOf(open.metadata),
+        scope,
+      } as unknown as Prisma.InputJsonValue;
+      await this.prisma.orders.update({
+        where: { id: open.id },
+        data: { metadata },
+      });
       return this.startCheckout(open, userId);
     }
 
@@ -191,6 +228,7 @@ export class DoneForYouOrdersService {
         status: 'PENDING',
         workspace_id: workspaceId,
         provider: this.provider.code,
+        metadata: { scope } as unknown as Prisma.InputJsonValue,
       },
     });
     try {
@@ -281,6 +319,20 @@ export class DoneForYouOrdersService {
     return rows.map((o) => this.summaryView(o, o.service_jobs?.status ?? null));
   }
 
+  private followUpView(meta: Record<string, unknown>) {
+    const f = followUpFromMetadata(meta);
+    return f
+      ? {
+          status: f.status,
+          dueAt: f.dueAt,
+          completedAt: f.completedAt,
+          afterScore: f.afterScore,
+          followUpScore: f.followUpScore,
+          regressed: f.regressed,
+        }
+      : null;
+  }
+
   async getOrder(userId: string, workspaceId: string, orderId: string) {
     await this.entitlements.assertWorkspaceBillingView(userId, workspaceId);
     const order = await this.prisma.orders.findFirst({
@@ -336,6 +388,9 @@ export class DoneForYouOrdersService {
       agreedFixes: Array.isArray(meta.agreedFixes)
         ? (meta.agreedFixes as string[])
         : [],
+      platforms: scopeFromMetadata(meta)?.platforms ?? [],
+      authorisedAt: scopeFromMetadata(meta)?.authorisation.acceptedAt ?? null,
+      followUp: this.followUpView(meta),
       fixPlanSteps: (job?.fix_plans?.fix_plan_steps ?? []).map((s) => s.title),
       completionReport:
         job?.status === 'DONE'
@@ -497,6 +552,8 @@ export class DoneForYouOrdersService {
       if (isUniqueViolation(error)) return { handled: true, reason: 'replay' };
       throw error;
     }
+    // Same event key for the webhook and the sync-on-return path, so the customer gets one email.
+    await this.jobs.enqueueStatusEmail(order.id, 'ORDER_RECEIVED', 'paid');
     return { handled: true };
   }
 

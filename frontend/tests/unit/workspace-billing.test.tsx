@@ -342,3 +342,30 @@ describe("CheckoutReturnNotice", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe("WorkspaceBilling canceled status card", () => {
+  it("hides next billing date and shows 0 protected-domain quantity when canceled", () => {
+    setup(
+      "OWNER",
+      ent({
+        tier: "FREE",
+        protectedDomainQuantity: 0,
+        subscription: {
+          ...activeSub,
+          status: "CANCELED",
+          quantity: 1,
+          cancelAtPeriodEnd: false,
+          reason: "STATE_NOT_ENTITLED",
+        },
+      }),
+      { usage: { savedDomains: 2, eligibleDomains: 2, protectedDomains: 0 } },
+    );
+    render(<WorkspaceBilling />);
+    expect(screen.queryByText("Next billing date")).toBeNull();
+    expect(screen.queryByText("Access ends")).toBeNull();
+    const qtyTerm = screen.getByText("Protected-domain quantity");
+    expect(qtyTerm.nextElementSibling).toHaveTextContent("0");
+    const amountTerm = screen.getByText("Monthly amount");
+    expect(amountTerm.nextElementSibling).toHaveTextContent("£0");
+  });
+});

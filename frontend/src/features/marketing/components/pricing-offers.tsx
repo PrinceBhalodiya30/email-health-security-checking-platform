@@ -3,6 +3,7 @@
 import { Check } from 'lucide-react';
 import Link from 'next/link';
 import { getButtonClassName } from '@/components/ui/button';
+import { QuoteContactLink } from '@/features/done-for-you/components/quote-contact';
 import { usePricing } from '@/features/billing/api/pricing.api';
 import { formatMoney } from '@/features/billing/money';
 
@@ -54,9 +55,16 @@ function buildOffers(unitMinor: number, dfyMinor: number, maxDomains: number): R
       billing: 'Paid once per domain. Does not need a Protect subscription.',
       features: [
         'You choose the workspace and domain',
+        'Up to 2 sending platforms and DMARC set up safely at p=none',
         'We agree the fixes with you and implement them',
+        'Typically 2 to 3 business days of our working time once we have DNS access and platform details',
         'Track implementation progress',
         'Receive a completion report with before and after results',
+      ],
+      notIncluded: [
+        'A third or further sending platform (we quote a fixed price first)',
+        'Email hosting changes, templates, campaigns or blocklist removal',
+        'Ongoing monitoring. That is Protect',
       ],
     },
     protect: {
@@ -117,6 +125,11 @@ function OfferCard({
       {offer.notIncluded ? (
         <p className="mt-4 text-body-sm text-on-surface-muted">
           Not included: {offer.notIncluded.join('; ')}.
+        </p>
+      ) : null}
+      {offer.id === 'done-for-you' ? (
+        <p className="mt-2 text-body-sm text-on-surface-muted">
+          More than 2 sending platforms? <QuoteContactLink />
         </p>
       ) : null}
       <div className="mt-auto h-32 pt-6">{children}</div>

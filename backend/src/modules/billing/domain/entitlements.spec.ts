@@ -174,6 +174,7 @@ describe('workspace entitlements (pure rules)', () => {
       'LOOKALIKE_DOMAIN',
       'BLOCKLISTED',
       'DMARC_POLICY_CHANGED',
+      'DMARC_READY_TO_ENFORCE',
     ]) {
       expect(isProtectOnlyAlertType(t)).toBe(true);
     }

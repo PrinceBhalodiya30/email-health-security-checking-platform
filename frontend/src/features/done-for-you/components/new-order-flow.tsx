@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Select } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page-header";
+import { QuoteContactLink } from "@/features/done-for-you/components/quote-contact";
 import type { PaginatedResponse } from "@/components/ui/pagination";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { usePricing } from "@/features/billing/api/pricing.api";
@@ -18,6 +19,7 @@ import { formatMoney } from "@/features/billing/money";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 import { isSafeCheckoutUrl } from "../order-labels";
+import { DFY_MAX_PLATFORMS, DFY_PLATFORM_OPTIONS } from "../platform-options";
 import { useCreateOrder } from "../use-done-for-you";
 
 interface DomainRow {
@@ -34,6 +36,8 @@ export function NewOrderFlow() {
   const { pricing } = usePricing();
   const [domainId, setDomainId] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [authorised, setAuthorised] = useState(false);
+  const [platforms, setPlatforms] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const create = useCreateOrder(workspaceId);
 
@@ -54,9 +58,21 @@ export function NewOrderFlow() {
 
   const selected = verified.find((d) => d.id === domainId);
   const submit = () => {
-    if (!selected || !confirmed || create.isPending) return;
+    if (
+      !selected ||
+      !confirmed ||
+      !authorised ||
+      platforms.length === 0 ||
+      create.isPending
+    )
+      return;
     setError(null);
-    create.mutate(selected.id, {
+    const input = {
+      domainId: selected.id,
+      platforms,
+      authorisationAccepted: authorised,
+    };
+    create.mutate(input, {
       onSuccess: ({ checkoutUrl }) => {
         if (isSafeCheckoutUrl(checkoutUrl)) window.location.assign(checkoutUrl);
         else
@@ -131,6 +147,7 @@ export function NewOrderFlow() {
               onChange={(ev) => {
                 setDomainId(ev.target.value);
                 setConfirmed(false);
+                setAuthorised(false);
               }}
             >
               <option value="">Select a verified domain</option>
@@ -142,22 +159,76 @@ export function NewOrderFlow() {
             </Select>
           </div>
 
+          <fieldset className="mt-6">
+            <legend className="text-caption font-semibold text-on-surface-subtle">
+              2. Which platforms do you send email from? (choose up to{" "}
+              {DFY_MAX_PLATFORMS})
+            </legend>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              {DFY_PLATFORM_OPTIONS.map((p) => {
+                const checked = platforms.includes(p.id);
+                const full = platforms.length >= DFY_MAX_PLATFORMS && !checked;
+                return (
+                  <label
+                    key={p.id}
+                    className="flex items-center gap-2 text-body-sm text-on-surface-subtle"
+                  >
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={checked}
+                      disabled={full}
+                      onChange={(ev) =>
+                        setPlatforms((cur) =>
+                          ev.target.checked
+                            ? [...cur, p.id]
+                            : cur.filter((x) => x !== p.id),
+                        )
+                      }
+                    />
+                    {p.label}
+                  </label>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-caption text-on-surface-muted">
+              Done for You covers up to {DFY_MAX_PLATFORMS} sending platforms.
+              Need more? Contact us and we will quote a fixed price before
+              starting. <QuoteContactLink />
+            </p>
+          </fieldset>
+
           <section aria-labelledby="dfy-scope" className="mt-6">
             <h2
               id="dfy-scope"
               className="text-body font-semibold text-on-surface"
             >
-              2. Scope and price
+              3. Scope and price
             </h2>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
               <li>We review your latest scan and agree the fixes with you.</li>
               <li>
-                We implement the agreed email security DNS fixes for{" "}
-                {selected ? selected.name : "the chosen domain"}.
+                We implement the agreed SPF, DKIM and DMARC DNS records for{" "}
+                {selected ? selected.name : "the chosen domain"}, covering up to
+                2 sending platforms.
+              </li>
+              <li>
+                DMARC starts at p=none with reporting unless your existing
+                reports already show it is safe to enforce.
+              </li>
+              <li>
+                Typically 2 to 3 business days of our working time once we have
+                DNS access and your platform details, excluding time waiting for
+                you, third-party verification or DNS propagation.
               </li>
               <li>
                 You receive a before and after scan comparison and a completion
                 report.
+              </li>
+              <li>
+                Not included: a third or further sending platform (we quote a
+                fixed price before starting), email hosting changes, templates
+                or campaigns, blocklist removal, or website and hosting changes.
               </li>
               <li>
                 Ongoing monitoring is not included. That is Protect, sold
@@ -182,8 +253,27 @@ export function NewOrderFlow() {
               htmlFor="dfy-confirm"
               className="text-body-sm text-on-surface-subtle"
             >
-              3. I confirm the domain and the {price} one-time price, and that I
+              4. I confirm the domain and the {price} one-time price, and that I
               will not share passwords or API keys with the team.
+            </label>
+          </div>
+          <div className="mt-3 flex items-start gap-2">
+            <input
+              id="dfy-authorise"
+              type="checkbox"
+              checked={authorised}
+              disabled={!selected}
+              onChange={(ev) => setAuthorised(ev.target.checked)}
+              className="mt-1 h-4 w-4"
+            />
+            <label
+              htmlFor="dfy-authorise"
+              className="text-body-sm text-on-surface-subtle"
+            >
+              5. I am authorised to change DNS for this domain and I authorise
+              Sendora to add or change email authentication DNS records (SPF,
+              DKIM and DMARC) for it, only as agreed with me. I understand
+              Sendora will not make unrelated DNS changes.
             </label>
           </div>
 
@@ -200,7 +290,9 @@ export function NewOrderFlow() {
           <div className="mt-5">
             <Button
               onClick={submit}
-              disabled={!selected || !confirmed}
+              disabled={
+                !selected || !confirmed || !authorised || platforms.length === 0
+              }
               loading={create.isPending}
             >
               Continue to payment

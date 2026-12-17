@@ -996,32 +996,34 @@ model sending_sources {
 }
 
 model service_jobs {
-  id                                            String      @id @default(dbgenerated("(gen_random_uuid())::text"))
-  order_id                                      String      @unique
+  id                                            String                   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  order_id                                      String                   @unique
   user_id                                       String?
   domain_id                                     String?
   fix_plan_id                                   String?
   assigned_to_user_id                           String?
-  status                                        job_status  @default(QUEUED)
+  status                                        job_status               @default(QUEUED)
   dns_host                                      String?
   access_notes                                  String?
   customer_notes                                String?
   internal_notes                                String?
   before_scan_id                                String?
   after_scan_id                                 String?
-  started_at                                    DateTime?   @db.Timestamptz(6)
-  completed_at                                  DateTime?   @db.Timestamptz(6)
-  created_at                                    DateTime    @default(now()) @db.Timestamptz(6)
-  updated_at                                    DateTime    @default(now()) @db.Timestamptz(6)
+  started_at                                    DateTime?                @db.Timestamptz(6)
+  completed_at                                  DateTime?                @db.Timestamptz(6)
+  created_at                                    DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at                                    DateTime                 @default(now()) @db.Timestamptz(6)
   workspace_id                                  String?
-  workspaces                                    workspaces? @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  scans_service_jobs_after_scan_idToscans       scans?      @relation("service_jobs_after_scan_idToscans", fields: [after_scan_id], references: [id], onUpdate: NoAction)
-  users_service_jobs_assigned_to_user_idTousers users?      @relation("service_jobs_assigned_to_user_idTousers", fields: [assigned_to_user_id], references: [id], onUpdate: NoAction)
-  scans_service_jobs_before_scan_idToscans      scans?      @relation("service_jobs_before_scan_idToscans", fields: [before_scan_id], references: [id], onUpdate: NoAction)
-  domains                                       domains?    @relation(fields: [domain_id], references: [id], onUpdate: NoAction)
-  fix_plans                                     fix_plans?  @relation(fields: [fix_plan_id], references: [id], onUpdate: NoAction)
-  orders                                        orders      @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  users_service_jobs_user_idTousers             users?      @relation("service_jobs_user_idTousers", fields: [user_id], references: [id], onUpdate: NoAction)
+  workspaces                                    workspaces?              @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  scans_service_jobs_after_scan_idToscans       scans?                   @relation("service_jobs_after_scan_idToscans", fields: [after_scan_id], references: [id], onUpdate: NoAction)
+  users_service_jobs_assigned_to_user_idTousers users?                   @relation("service_jobs_assigned_to_user_idTousers", fields: [assigned_to_user_id], references: [id], onUpdate: NoAction)
+  scans_service_jobs_before_scan_idToscans      scans?                   @relation("service_jobs_before_scan_idToscans", fields: [before_scan_id], references: [id], onUpdate: NoAction)
+  domains                                       domains?                 @relation(fields: [domain_id], references: [id], onUpdate: NoAction)
+  fix_plans                                     fix_plans?               @relation(fields: [fix_plan_id], references: [id], onUpdate: NoAction)
+  orders                                        orders                   @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  dns_fix_proposals                             dns_fix_proposals[]      @relation("dns_fix_proposals_service_job")
+  cloudflare_dns_changes                        cloudflare_dns_changes[] @relation("cloudflare_dns_changes_service_job")
+  users_service_jobs_user_idTousers             users?                   @relation("service_jobs_user_idTousers", fields: [user_id], references: [id], onUpdate: NoAction)
 
   @@index([after_scan_id], map: "service_jobs_after_idx")
   @@index([assigned_to_user_id], map: "service_jobs_assigned_idx")
@@ -1197,6 +1199,8 @@ model users {
   cloudflare_changes_applied                           cloudflare_dns_changes[]    @relation("cloudflare_change_applier")
   dns_fix_proposed                                     dns_fix_proposals[]         @relation("dns_fix_proposer")
   dns_fix_decided                                      dns_fix_proposals[]         @relation("dns_fix_decider")
+  dns_fix_consented                                    dns_fix_proposals[]         @relation("dns_fix_consenter")
+  dns_fix_applied                                      dns_fix_proposals[]         @relation("dns_fix_applier")
 
   @@index([created_at])
   @@index([role])
@@ -1338,6 +1342,8 @@ enum alert_type {
   HOSTED_CONNECTION_LOST
   DNS_FIX_PROPOSED
   DNS_CHANGE_VERIFICATION_FAILED
+  DMARC_READY_TO_ENFORCE
+  DNS_FIX_APPLIED
 }
 
 enum dmarc_report_source {
@@ -1776,6 +1782,8 @@ model cloudflare_dns_changes {
   domain                domains                  @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   applied_by            users                    @relation("cloudflare_change_applier", fields: [applied_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   proposal              dns_fix_proposals?       @relation(fields: [proposal_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  service_job_id        String?
+  service_job           service_jobs?            @relation("cloudflare_dns_changes_service_job", fields: [service_job_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([domain_id, created_at(sort: Desc)], map: "cloudflare_dns_changes_domain_idx")
   @@index([workspace_id, created_at(sort: Desc)], map: "cloudflare_dns_changes_workspace_idx")
@@ -1817,6 +1825,14 @@ model dns_fix_proposals {
   proposed_by          users?                   @relation("dns_fix_proposer", fields: [proposed_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   decided_by           users?                   @relation("dns_fix_decider", fields: [decided_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   cloudflare_changes   cloudflare_dns_changes[]
+  service_job_id       String?
+  admin_apply_authorized_at         DateTime?   @db.Timestamptz(6)
+  admin_apply_authorized_by_user_id String?
+  admin_apply_consent_version       String?
+  applied_by_user_id                String?
+  admin_apply_authorized_by         users?      @relation("dns_fix_consenter", fields: [admin_apply_authorized_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  applied_by                        users?      @relation("dns_fix_applier", fields: [applied_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  service_job          service_jobs?            @relation("dns_fix_proposals_service_job", fields: [service_job_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([workspace_id, status, created_at(sort: Desc)], map: "dns_fix_proposals_workspace_idx")
   @@index([status, created_at(sort: Desc)], map: "dns_fix_proposals_status_idx")

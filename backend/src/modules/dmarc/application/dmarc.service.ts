@@ -1,3 +1,9 @@
+import { WorkspaceAlertsService } from '../../notifications/application/workspace-alerts.service';
+import {
+  readinessAlertCopy,
+  shouldAlertReadiness,
+  type ReadinessStatus,
+} from '../domain/dmarc-readiness-alert';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
@@ -125,6 +131,8 @@ export class DmarcService {
     private readonly workspaceAccess?: WorkspaceAccessService,
     // Required for injection: continuous DMARC processing is a paid (Protect) capability.
     private readonly entitlements?: EntitlementsService,
+    // Optional so a failure to wire alerts can never block DMARC processing.
+    private readonly workspaceAlerts?: WorkspaceAlertsService,
   ) {}
 
   /** Free manual uploads per domain per rolling 24h (DMARC_MANUAL_UPLOAD_DAILY_LIMIT, default 20). */
@@ -133,6 +141,45 @@ export class DmarcService {
       this.configService?.get<number>('DMARC_MANUAL_UPLOAD_DAILY_LIMIT', 20),
     );
     return Number.isInteger(value) && value >= 1 ? value : 20;
+  }
+
+  /**
+   * Protect only. Failures are logged and swallowed: an alert problem must never fail report
+   * processing. Dedupe is per snapshot, so a domain that drops back and becomes ready again can
+   * alert again.
+   */
+  private async raiseReadinessAlert(
+    domainId: string,
+    domainName: string | null,
+    snapshotId: string,
+    status: 'READY_FOR_QUARANTINE' | 'READY_FOR_REJECT',
+    counts: { passing: number; failing: number; unknown: number },
+  ): Promise<void> {
+    if (!this.workspaceAlerts || !domainName) return;
+    try {
+      if (!(await this.isContinuousDmarcEntitled(domainId))) return;
+      const domain = await this.prisma.domains.findUnique({
+        where: { id: domainId },
+        select: { workspace_id: true },
+      });
+      if (!domain) return;
+      const copy = readinessAlertCopy(domainName, status, counts);
+      await this.workspaceAlerts.notifyAdmins({
+        workspaceId: domain.workspace_id,
+        domainId,
+        type: 'DMARC_READY_TO_ENFORCE',
+        severity: 'LOW',
+        title: copy.title,
+        body: copy.body,
+        recommendedAction: copy.recommendedAction,
+        payload: { status, snapshotId, ...counts },
+        dedupeSeed: `${domainId}:${snapshotId}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not raise DMARC readiness alert domain=${domainId}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
   }
 
   private async isContinuousDmarcEntitled(domainId: string): Promise<boolean> {
@@ -2176,7 +2223,18 @@ export class DmarcService {
     };
 
     if (options.persistSnapshot) {
-      await this.prisma.dmarc_readiness_snapshots.create({
+      // A failed lookup must not block the snapshot: it only means no alert this time.
+      let previous: { status: ReadinessStatus } | null | undefined;
+      try {
+        previous = await this.prisma.dmarc_readiness_snapshots.findFirst({
+          where: { domain_id: domainId },
+          orderBy: { computed_at: 'desc' },
+          select: { status: true },
+        });
+      } catch {
+        previous = undefined;
+      }
+      const snapshot = await this.prisma.dmarc_readiness_snapshots.create({
         data: {
           domain_id: domainId,
           status,
@@ -2189,6 +2247,22 @@ export class DmarcService {
           details,
         },
       });
+      if (
+        previous !== undefined &&
+        shouldAlertReadiness(previous?.status ?? null, status, currentPolicy)
+      ) {
+        await this.raiseReadinessAlert(
+          domainId,
+          domain?.name ?? null,
+          snapshot.id,
+          status as 'READY_FOR_QUARANTINE' | 'READY_FOR_REJECT',
+          {
+            passing,
+            failing: failingNonBlocked.length,
+            unknown: unknownNonBlocked.length,
+          },
+        );
+      }
     }
 
     return {

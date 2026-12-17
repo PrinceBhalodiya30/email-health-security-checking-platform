@@ -17,7 +17,9 @@ import {
 } from "@/features/billing/billing-state";
 import { formatMoney } from "@/features/billing/money";
 import { StatusPill } from "@/features/billing/components/status-pill";
+import { DownloadButton } from "@/features/reports/components/download-button";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
+import { platformLabel } from "../platform-options";
 import type {
   CompletionReport,
   OrderDetail,
@@ -231,12 +233,9 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
       {o.job &&
         isOwner &&
         workspaceId &&
-        ![
-          "COMPLETED",
-          "CANCELLED",
-          "REFUNDED",
-          "PARTIALLY_REFUNDED",
-        ].includes(o.status) &&
+        !["COMPLETED", "CANCELLED", "REFUNDED", "PARTIALLY_REFUNDED"].includes(
+          o.status,
+        ) &&
         o.job.status !== "DONE" &&
         o.job.status !== "CANCELED" && (
           <HandoverForm workspaceId={workspaceId} order={o} />
@@ -245,7 +244,13 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
       {(o.agreedFixes.length > 0 || o.fixPlanSteps.length > 0) && (
         <FixesCard order={o} />
       )}
-      {o.completionReport && <ReportCard report={o.completionReport} />}
+      {o.completionReport && workspaceId && (
+        <ReportCard
+          report={o.completionReport}
+          pdfPath={`/workspaces/${encodeURIComponent(workspaceId)}/done-for-you/orders/${encodeURIComponent(orderId)}/handover.pdf`}
+          domain={o.completionReport.domain}
+        />
+      )}
       <PaymentsCard order={o} />
     </div>
   );
@@ -566,10 +571,36 @@ function ScanComparison({
   );
 }
 
+function FollowUpNote({
+  followUp,
+}: Readonly<{ followUp: NonNullable<OrderDetail["followUp"]> }>) {
+  const date = (iso: string) => new Date(iso).toLocaleDateString();
+  let text: string;
+  if (followUp.status === "COMPLETE") {
+    text = `Follow-up scan completed on ${date(followUp.completedAt ?? followUp.dueAt)}: score ${followUp.followUpScore ?? "unavailable"} (${followUp.afterScore ?? "unavailable"} when we finished).${followUp.regressed ? " The score is lower than when we finished." : ""}`;
+  } else if (followUp.status === "SCHEDULED" || followUp.status === "RUNNING") {
+    text = `We will run one follow-up scan around ${date(followUp.dueAt)} and email you the result.`;
+  } else {
+    text =
+      "The follow-up scan could not be completed. Contact us if you would like it run.";
+  }
+  return <p className="mt-2 text-body-sm text-on-surface-muted">{text}</p>;
+}
+
 function FixesCard({ order }: Readonly<{ order: OrderDetail }>) {
   return (
     <Card>
       <h2 className="text-h3 font-semibold text-on-surface">Agreed fixes</h2>
+      {order.followUp && <FollowUpNote followUp={order.followUp} />}
+      {order.platforms.length > 0 && (
+        <p className="mt-2 text-body-sm text-on-surface-muted">
+          Sending platforms in scope:{" "}
+          {order.platforms.map(platformLabel).join(", ")}
+          {order.authorisedAt
+            ? `. DNS changes authorised on ${new Date(order.authorisedAt).toLocaleDateString()}.`
+            : "."}
+        </p>
+      )}
       {order.agreedFixes.length > 0 && (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
           {order.agreedFixes.map((f) => (
@@ -593,15 +624,34 @@ function FixesCard({ order }: Readonly<{ order: OrderDetail }>) {
   );
 }
 
-function ReportCard({ report }: Readonly<{ report: CompletionReport }>) {
+const STATUS_TEXT: Record<string, string> = {
+  FAIL: "Failing",
+  WARNING: "Warning",
+  NOT_ASSESSED: "Not assessed",
+};
+
+export function ReportCard({
+  report,
+  pdfPath,
+  domain,
+}: Readonly<{ report: CompletionReport; pdfPath: string; domain: string }>) {
   return (
     <Card>
-      <h2 className="text-h3 font-semibold text-on-surface">
-        Completion report
-      </h2>
-      <p className="mt-1 text-caption text-on-surface-muted">
-        Generated {formatDate(report.generatedAt)}
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-h3 font-semibold text-on-surface">
+            Completion report
+          </h2>
+          <p className="mt-1 text-caption text-on-surface-muted">
+            Generated {formatDate(report.generatedAt)}
+          </p>
+        </div>
+        <DownloadButton
+          path={pdfPath}
+          fallbackFileName={`handover-${domain}.pdf`}
+          label="Download handover PDF"
+        />
+      </div>
       <p className="mt-3 text-body text-on-surface">{report.summary}</p>
       {report.teamNotes && (
         <p className="mt-3 text-body-sm text-on-surface-subtle">
@@ -615,6 +665,93 @@ function ReportCard({ report }: Readonly<{ report: CompletionReport }>) {
             <li key={f}>{f}</li>
           ))}
         </ul>
+      )}
+      {report.platformEvidence && report.platformEvidence.length > 0 && (
+        <section className="mt-4" aria-label="Sending platforms">
+          <h3 className="text-body font-semibold text-on-surface">
+            Sending platforms
+          </h3>
+          <ul className="mt-1 space-y-1 text-body-sm text-on-surface-subtle">
+            {report.platformEvidence.map((p) => (
+              <li key={p.platform}>
+                <span className="font-medium">
+                  {platformLabel(p.platform)}:{" "}
+                </span>
+                {p.note ?? "No evidence recorded by our team."}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {report.dnsEvidence && (
+        <section className="mt-4" aria-label="DNS changes">
+          <h3 className="text-body font-semibold text-on-surface">
+            DNS changes seen between the two scans
+          </h3>
+          <p className="mt-1 text-caption text-on-surface-muted">
+            {report.dnsEvidence.note}
+          </p>
+          {report.dnsEvidence.changes.length === 0 ? (
+            <p className="mt-1 text-body-sm text-on-surface-subtle">
+              No DNS record differences were observed between the scans.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-2 text-body-sm">
+              {report.dnsEvidence.changes.map((c) => (
+                <li key={`${c.type}-${c.name}`}>
+                  <span className="font-medium text-on-surface">
+                    {c.change} · {c.type} ·{" "}
+                    <span className="break-all font-mono">{c.name}</span>
+                  </span>
+                  {c.before.length > 0 && (
+                    <p className="break-all font-mono text-caption text-on-surface-muted">
+                      Before: {c.before.join(" | ")}
+                    </p>
+                  )}
+                  {c.after.length > 0 && (
+                    <p className="break-all font-mono text-caption text-on-surface-muted">
+                      After: {c.after.join(" | ")}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {report.dnsEvidence.truncated && (
+            <p className="mt-1 text-caption text-on-surface-muted">
+              The list was shortened.
+            </p>
+          )}
+        </section>
+      )}
+      {report.outstanding && (
+        <section className="mt-4" aria-label="Still outstanding">
+          <h3 className="text-body font-semibold text-on-surface">
+            Still outstanding
+          </h3>
+          {report.outstanding.items.length === 0 ? (
+            <p className="mt-1 text-body-sm text-on-surface-subtle">
+              The after-scan recorded no warnings, failures or unassessed
+              checks.
+            </p>
+          ) : (
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
+              {report.outstanding.items.map((i) => (
+                <li key={i.checkType}>
+                  <span className="font-medium">
+                    {STATUS_TEXT[i.status] ?? i.status}
+                  </span>{" "}
+                  · {i.checkType}
+                  {i.summary ? `: ${i.summary}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1 text-caption text-on-surface-muted">
+            Not assessed means a check could not be run. It is not a pass. Some
+            steps may also need confirming inside your sending platform.
+          </p>
+        </section>
       )}
     </Card>
   );

@@ -14,6 +14,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { Tabs } from '@/components/ui/tabs';
 import {
   ACTION_LABEL,
+  adminApplyDnsFix,
   adminCloseDnsFix,
   adminFetchDnsFixes,
   adminPreviewDnsFix,
@@ -166,9 +167,11 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
   });
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState<CloudflarePlan | null>(null);
+  const [confirmApply, setConfirmApply] = useState(false);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((x) => ({ ...x, [k]: v }));
     setPreview(null);
+    setConfirmApply(false);
   };
   const body = buildBody(action, f);
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin-dns-fixes'] });
@@ -190,12 +193,24 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
       await refresh();
     },
   });
+  const apply = useMutation({
+    mutationFn: () => {
+      if (!body || !preview) throw new Error('Preview the change first.');
+      return adminApplyDnsFix(p.id, body, preview.changes);
+    },
+    onSuccess: async () => {
+      setPreview(null);
+      setConfirmApply(false);
+      await refresh();
+    },
+    onError: () => setConfirmApply(false),
+  });
   const close = useMutation({
     mutationFn: () => adminCloseDnsFix(p.id, note.trim()),
     onSuccess: refresh,
   });
   const open = p.status === 'REQUESTED' || p.status === 'PROPOSED';
-  const err = previewMut.error ?? propose.error ?? close.error;
+  const err = previewMut.error ?? propose.error ?? apply.error ?? close.error;
   const canPropose =
     preview !== null &&
     !preview.blocked &&
@@ -210,6 +225,15 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
       </p>
       <p className="text-on-surface-muted">
         {p.status} · {new Date(p.createdAt).toLocaleString()}
+      </p>
+      <p
+        className="mt-1 text-caption"
+        data-testid="direct-apply-status"
+      >
+        {p.adminApplyAuthorized
+          ? `Customer authorised direct apply${p.adminApplyAuthorizedAt ? ` (${new Date(p.adminApplyAuthorizedAt).toLocaleString()})` : ''}.`
+          : 'Customer has not authorised direct apply: propose the fix for them to approve.'}
+        {p.appliedByStaff ? ' Applied by staff.' : ''}
       </p>
       {p.requestNote && <p className="mt-1">“{p.requestNote}”</p>}
       <Diagnostics p={p} />
@@ -379,7 +403,50 @@ function Row({ p }: Readonly<{ p: AdminDnsFix }>) {
                 >
                   {p.status === 'PROPOSED' ? 'Revise proposal' : 'Propose fix'}
                 </Button>
+                {p.adminApplyAuthorized && !confirmApply && (
+                  <Button
+                    size="sm"
+                    className="ml-2"
+                    disabled={!canPropose || apply.isPending}
+                    onClick={() => setConfirmApply(true)}
+                  >
+                    Apply Fix Now
+                  </Button>
+                )}
               </div>
+              {p.adminApplyAuthorized && confirmApply && (
+                <div
+                  role="alertdialog"
+                  aria-label="Confirm applying the fix"
+                  className="mt-2 rounded border border-error p-3"
+                  data-testid="confirm-apply"
+                >
+                  <p className="font-semibold">
+                    Apply these exact changes to {preview.zone} now?
+                  </p>
+                  <p className="text-caption text-on-surface-muted">
+                    This writes to the customer’s live DNS under their
+                    authorisation. The customer is notified and can roll it back.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <Button
+                      size="sm"
+                      disabled={apply.isPending}
+                      onClick={() => apply.mutate()}
+                    >
+                      {apply.isPending ? 'Applying…' : 'Yes, apply now'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={apply.isPending}
+                      onClick={() => setConfirmApply(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -431,7 +498,9 @@ export default function AdminDnsFixesPage() {
     <div className="space-y-3">
       <p className="text-body-sm text-on-surface-muted">
         Customer help requests. A proposal never changes DNS: the customer’s
-        owner or admin must approve it. Staff cannot see Cloudflare tokens.
+        owner or admin must approve it. Only when the customer explicitly
+        authorised direct apply can staff apply a previewed fix. Staff cannot
+        see Cloudflare tokens.
       </p>
       <Tabs
         label="Filter by status"

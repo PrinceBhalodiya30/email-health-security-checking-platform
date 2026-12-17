@@ -7,6 +7,17 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { buildCompletionReport, ReportScan } from '../domain/completion-report';
 import {
+  answersToStrings,
+  buildPlatformEvidence,
+  diffDnsRecords,
+  outstandingFromChecks,
+  platformNotesFromMetadata,
+} from '../domain/completion-evidence';
+import { emailKindForStatus } from '../domain/dfy-emails';
+import { followUpFromMetadata } from '../domain/dfy-follow-up';
+import { scopeFromMetadata } from '../domain/dfy-scope';
+import { DoneForYouJobsService } from './done-for-you-jobs.service';
+import {
   canTransition,
   deriveOrderStatus,
   JobStatusDb,
@@ -21,6 +32,7 @@ export interface StaffJobUpdate {
   afterScanId?: string | null;
   fixPlanId?: string | null;
   agreedFixes?: string[];
+  platformEvidence?: { platform: string; note: string }[];
 }
 
 const SCAN_DONE = ['COMPLETE', 'PARTIAL'] as const;
@@ -42,7 +54,10 @@ function reportScan(s: {
 /** Platform-ADMIN (service team) management of Done for You service jobs. */
 @Injectable()
 export class DoneForYouStaffService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jobs: DoneForYouJobsService,
+  ) {}
 
   async listJobs(query: { status?: JobStatusDb; page: number; limit: number }) {
     const where: Prisma.service_jobsWhereInput = {
@@ -96,6 +111,33 @@ export class DoneForYouStaffService {
         orders: true,
         scans_service_jobs_before_scan_idToscans: true,
         scans_service_jobs_after_scan_idToscans: true,
+        // DNS work done while this job was open (linked when it was created).
+        dns_fix_proposals: {
+          orderBy: { created_at: 'desc' },
+          take: 20,
+          select: {
+            id: true,
+            status: true,
+            action: true,
+            service: true,
+            created_at: true,
+            applied_at: true,
+          },
+        },
+        cloudflare_dns_changes: {
+          orderBy: { created_at: 'desc' },
+          take: 20,
+          select: {
+            id: true,
+            status: true,
+            action: true,
+            service: true,
+            changes: true,
+            created_at: true,
+            verified_at: true,
+            reverted_at: true,
+          },
+        },
       },
     });
     if (!j) throw new NotFoundException('Service job not found.');
@@ -124,6 +166,30 @@ export class DoneForYouStaffService {
       afterScanId: j.after_scan_id,
       fixPlanId: j.fix_plan_id,
       agreedFixes: Array.isArray(meta.agreedFixes) ? meta.agreedFixes : [],
+      platforms: scopeFromMetadata(meta)?.platforms ?? [],
+      platformEvidence: platformNotesFromMetadata(meta),
+      dnsActivity: {
+        proposals: j.dns_fix_proposals.map((p) => ({
+          id: p.id,
+          status: p.status,
+          action: p.action,
+          service: p.service,
+          createdAt: p.created_at.toISOString(),
+          appliedAt: p.applied_at?.toISOString() ?? null,
+        })),
+        changes: j.cloudflare_dns_changes.map((c) => ({
+          id: c.id,
+          status: c.status,
+          action: c.action,
+          service: c.service,
+          recordCount: Array.isArray(c.changes) ? c.changes.length : 0,
+          createdAt: c.created_at.toISOString(),
+          verifiedAt: c.verified_at?.toISOString() ?? null,
+          revertedAt: c.reverted_at?.toISOString() ?? null,
+        })),
+      },
+      authorisation: scopeFromMetadata(meta)?.authorisation ?? null,
+      followUp: followUpFromMetadata(meta),
       startedAt: j.started_at?.toISOString() ?? null,
       completedAt: j.completed_at?.toISOString() ?? null,
       createdAt: j.created_at.toISOString(),
@@ -132,6 +198,7 @@ export class DoneForYouStaffService {
   }
 
   async updateJob(actorUserId: string, jobId: string, dto: StaffJobUpdate) {
+    let moved: { orderId: string; status: JobStatusDb; at: Date } | null = null;
     await this.prisma.$transaction(async (tx) => {
       const job = await tx.service_jobs.findUnique({
         where: { id: jobId },
@@ -229,6 +296,21 @@ export class DoneForYouStaffService {
           ? { ...(job.orders.metadata as Record<string, unknown>) }
           : {};
       if (dto.agreedFixes !== undefined) meta.agreedFixes = dto.agreedFixes;
+      if (dto.platformEvidence !== undefined) {
+        // Keep the original time for a note that did not change.
+        const existing = new Map(
+          platformNotesFromMetadata(meta).map((n) => [n.platform, n]),
+        );
+        const now = new Date().toISOString();
+        meta.platformEvidence = dto.platformEvidence.map((e) => ({
+          platform: e.platform,
+          note: e.note,
+          recordedAt:
+            existing.get(e.platform)?.note === e.note
+              ? existing.get(e.platform)?.recordedAt || now
+              : now,
+        }));
+      }
 
       if (target !== job.status) {
         data.status = target;
@@ -248,7 +330,7 @@ export class DoneForYouStaffService {
           );
         }
         const planId = (data.fix_plan_id ?? job.fix_plan_id) as string | null;
-        const [before, after, steps] = await Promise.all([
+        const [before, after, steps, dnsRows, afterChecks] = await Promise.all([
           tx.scans.findUniqueOrThrow({ where: { id: beforeId } }),
           tx.scans.findUniqueOrThrow({ where: { id: afterId } }),
           planId
@@ -258,7 +340,30 @@ export class DoneForYouStaffService {
                 select: { title: true },
               })
             : Promise.resolve([]),
+          tx.dns_records.findMany({
+            where: { scan_id: { in: [beforeId, afterId] } },
+            select: {
+              scan_id: true,
+              query_name: true,
+              record_type: true,
+              rcode: true,
+              answers: true,
+            },
+          }),
+          tx.scan_checks.findMany({
+            where: { scan_id: afterId },
+            select: { check_type: true, status: true, summary: true },
+          }),
         ]);
+        const observed = (scanId: string) =>
+          dnsRows
+            .filter((r) => r.scan_id === scanId)
+            .map((r) => ({
+              name: r.query_name,
+              type: r.record_type,
+              rcode: r.rcode,
+              answers: answersToStrings(r.answers),
+            }));
         const completedAt = new Date();
         data.completed_at = completedAt;
         meta.completionReport = buildCompletionReport({
@@ -273,11 +378,30 @@ export class DoneForYouStaffService {
             (data.customer_notes as string | null | undefined) ??
             job.customer_notes,
           now: completedAt,
+          dnsEvidence: diffDnsRecords(observed(beforeId), observed(afterId)),
+          outstanding: outstandingFromChecks(
+            afterChecks.map((c) => ({
+              checkType: c.check_type,
+              status: c.status,
+              summary: c.summary,
+            })),
+          ),
+          platformEvidence: buildPlatformEvidence(
+            scopeFromMetadata(meta)?.platforms ?? [],
+            platformNotesFromMetadata(meta),
+          ),
         });
       }
 
       await tx.service_jobs.update({ where: { id: job.id }, data });
-      if (dto.agreedFixes !== undefined || target === 'DONE') {
+      if (target !== job.status) {
+        moved = { orderId: job.order_id, status: target, at: new Date() };
+      }
+      if (
+        dto.agreedFixes !== undefined ||
+        dto.platformEvidence !== undefined ||
+        target === 'DONE'
+      ) {
         await tx.orders.update({
           where: { id: job.order_id },
           data: { metadata: meta as Prisma.InputJsonValue },
@@ -297,6 +421,28 @@ export class DoneForYouStaffService {
         },
       });
     });
+    await this.notifyStatusChange(jobId, moved);
     return this.getJob(jobId);
+  }
+
+  /** After the transaction has committed: queue the customer email and, on DONE, the follow-up scan. */
+  private async notifyStatusChange(
+    jobId: string,
+    moved: { orderId: string; status: JobStatusDb; at: Date } | null,
+  ): Promise<void> {
+    if (!moved) return;
+    await this.jobs.recordWaiting(moved.orderId, moved.status, moved.at);
+    const kind = emailKindForStatus(moved.status);
+    if (kind) {
+      await this.jobs.enqueueStatusEmail(
+        moved.orderId,
+        kind,
+        String(moved.at.getTime()),
+        moved.at,
+      );
+    }
+    if (moved.status === 'DONE') {
+      await this.jobs.scheduleFollowUp(jobId, moved.orderId, moved.at);
+    }
   }
 }

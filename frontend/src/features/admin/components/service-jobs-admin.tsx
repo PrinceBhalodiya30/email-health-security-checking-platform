@@ -51,6 +51,42 @@ interface JobDetail extends JobListItem {
   afterScanId: string | null;
   fixPlanId: string | null;
   agreedFixes: string[];
+  platforms: string[];
+  platformEvidence: { platform: string; note: string }[];
+  dnsActivity: {
+    proposals: {
+      id: string;
+      status: string;
+      action: string | null;
+      service: string | null;
+      createdAt: string;
+      appliedAt: string | null;
+    }[];
+    changes: {
+      id: string;
+      status: string;
+      action: string;
+      service: string | null;
+      recordCount: number;
+      createdAt: string;
+      verifiedAt: string | null;
+      revertedAt: string | null;
+    }[];
+  };
+  authorisation: {
+    acceptedAt: string;
+    version: string;
+    userId: string;
+    ip: string | null;
+  } | null;
+  followUp: {
+    status: string;
+    dueAt: string;
+    completedAt: string | null;
+    afterScore: number | null;
+    followUpScore: number | null;
+    regressed: boolean;
+  } | null;
   completedAt: string | null;
 }
 
@@ -191,6 +227,12 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
     afterScanId: j.afterScanId ?? "",
     fixPlanId: j.fixPlanId ?? "",
     agreedFixes: j.agreedFixes.join("\n"),
+    ...Object.fromEntries(
+      j.platforms.map((p) => [
+        `note:${p}`,
+        j.platformEvidence.find((e) => e.platform === p)?.note ?? "",
+      ]),
+    ),
   };
   const set = (k: string, val: string) => setForm({ ...v, [k]: val });
   const submit = () => {
@@ -207,6 +249,9 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
         .split("\n")
         .map((l) => l.trim())
         .filter(Boolean),
+      platformEvidence: j.platforms
+        .map((p) => ({ platform: p, note: (v[`note:${p}`] ?? "").trim() }))
+        .filter((e) => e.note !== ""),
     });
   };
   return (
@@ -237,6 +282,57 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
           submit();
         }}
       >
+        <div className="rounded-lg bg-surface-subtle p-3 text-body-sm text-on-surface-subtle">
+          <p>
+            <span className="font-semibold">Platforms in scope:</span>{" "}
+            {j.platforms.length > 0 ? j.platforms.join(", ") : "not recorded"}
+          </p>
+          <p>
+            <span className="font-semibold">DNS authorisation:</span>{" "}
+            {j.authorisation
+              ? `accepted ${new Date(j.authorisation.acceptedAt).toLocaleString()} (wording ${j.authorisation.version})`
+              : "not recorded (order pre-dates authorisation capture)"}
+          </p>
+        </div>
+        <div className="text-body-sm text-on-surface-subtle">
+          <p className="font-semibold">DNS work linked to this job</p>
+          {j.dnsActivity.proposals.length === 0 &&
+          j.dnsActivity.changes.length === 0 ? (
+            <p>
+              None. DNS help requests and Cloudflare changes made while this job
+              is open appear here.
+            </p>
+          ) : (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {j.dnsActivity.proposals.map((p) => (
+                <li key={p.id}>
+                  Help request {p.status}
+                  {p.action ? ` · ${p.action}` : ""}
+                  {p.service ? ` · ${p.service}` : ""} ·{" "}
+                  {new Date(p.createdAt).toLocaleDateString()}
+                </li>
+              ))}
+              {j.dnsActivity.changes.map((c) => (
+                <li key={c.id}>
+                  Cloudflare change {c.status} · {c.action}
+                  {c.service ? ` · ${c.service}` : ""} · {c.recordCount} record
+                  {c.recordCount === 1 ? "" : "s"} ·{" "}
+                  {new Date(c.createdAt).toLocaleDateString()}
+                  {c.revertedAt ? " · rolled back" : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {j.followUp && (
+          <p className="text-body-sm text-on-surface-subtle">
+            <span className="font-semibold">Follow-up scan:</span>{" "}
+            {j.followUp.status}
+            {j.followUp.status === "COMPLETE"
+              ? ` (${j.followUp.followUpScore ?? "no score"} vs ${j.followUp.afterScore ?? "no score"} at handover${j.followUp.regressed ? ", REGRESSED: review it" : ""})`
+              : ` (due ${new Date(j.followUp.dueAt).toLocaleDateString()})`}
+          </p>
+        )}
         <Field label="Status" id="sj-status">
           <Select
             id="sj-status"
@@ -260,6 +356,22 @@ function JobEditor({ jobId }: Readonly<{ jobId: string }>) {
             onChange={(e) => set("agreedFixes", e.target.value)}
           />
         </Field>
+        {j.platforms.map((p) => (
+          <Field
+            key={p}
+            label={`Evidence for ${p} (what you confirmed there; shown in the handover report)`}
+            id={`sj-evidence-${p}`}
+          >
+            <Textarea
+              id={`sj-evidence-${p}`}
+              rows={2}
+              maxLength={500}
+              disabled={closed}
+              value={v[`note:${p}`] ?? ""}
+              onChange={(e) => set(`note:${p}`, e.target.value)}
+            />
+          </Field>
+        ))}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Before scan ID" id="sj-before">
             <Input

@@ -33,6 +33,12 @@ export function BrandingCard({
     if (query.data) setForm(query.data);
   }, [query.data]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const mutation = useMutation({
     mutationFn: () =>
       saveBranding(workspaceId, {
@@ -50,8 +56,10 @@ export function BrandingCard({
     onError: () => setNotice(null),
   });
 
-  const set = (key: keyof Branding, value: string) =>
+  const set = (key: keyof Branding, value: string) => {
+    setNotice(null);
     setForm((f) => ({ ...f, [key]: value }));
+  };
 
   return (
     <Card data-testid="branding-card">

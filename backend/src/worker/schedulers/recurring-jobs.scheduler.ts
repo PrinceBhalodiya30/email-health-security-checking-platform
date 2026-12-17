@@ -14,6 +14,8 @@ import {
   DMARC_REPORTS_QUEUE,
   RETENTION_JOBS,
   RETENTION_QUEUE,
+  DONE_FOR_YOU_JOBS,
+  DONE_FOR_YOU_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
 import {
   CleanupExpiredScansPayload,
@@ -47,6 +49,7 @@ export const DMARC_RECOVERY_SCHEDULER_ID = 'dmarc-recovery-scheduler';
 export const RETENTION_PURGE_SCHEDULER_ID = 'retention-purge-scheduler';
 export const HOSTED_SPF_REFRESH_SCHEDULER_ID = 'hosted-spf-refresh-scheduler';
 export const HOSTED_CONNECTION_SCHEDULER_ID = 'hosted-connection-scheduler';
+export const DONE_FOR_YOU_SWEEP_SCHEDULER_ID = 'done-for-you-sweep-scheduler';
 export const LOOKALIKE_WEEKLY_SCHEDULER_ID = 'lookalike-weekly-scheduler';
 
 /**
@@ -75,6 +78,9 @@ export class RecurringJobsScheduler implements OnModuleInit {
     @Optional()
     @InjectQueue(RETENTION_QUEUE)
     private readonly retentionQueue?: Queue,
+    @Optional()
+    @InjectQueue(DONE_FOR_YOU_QUEUE)
+    private readonly doneForYouQueue?: Queue,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -296,6 +302,22 @@ export class RecurringJobsScheduler implements OnModuleInit {
         {
           name: RETENTION_JOBS.PURGE,
           data: retentionPayload,
+        },
+      );
+    }
+
+    if (this.doneForYouQueue) {
+      await this.doneForYouQueue.upsertJobScheduler(
+        DONE_FOR_YOU_SWEEP_SCHEDULER_ID,
+        { every: 60 * 60 * 1_000 },
+        {
+          name: DONE_FOR_YOU_JOBS.SWEEP,
+          data: {
+            correlationId: 'scheduled-done-for-you-sweep',
+            idempotencyKey: DONE_FOR_YOU_SWEEP_SCHEDULER_ID,
+            requestedAt: new Date().toISOString(),
+            batchSize: 100,
+          },
         },
       );
     }

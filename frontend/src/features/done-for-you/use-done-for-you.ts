@@ -9,6 +9,7 @@ import {
   fetchOrders,
   resumeOrderCheckout,
   updateJobDetails,
+  type CreateOrderInput,
   type OrderDetail,
 } from "./api/done-for-you.api";
 
@@ -60,7 +61,7 @@ function useInvalidate(workspaceId: string) {
 
 export function useCreateOrder(workspaceId: string) {
   return useMutation({
-    mutationFn: (domainId: string) => createOrder(workspaceId, domainId),
+    mutationFn: (input: CreateOrderInput) => createOrder(workspaceId, input),
   });
 }
 
