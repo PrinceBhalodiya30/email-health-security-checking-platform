@@ -20,6 +20,7 @@ import { StatusPill } from "@/features/billing/components/status-pill";
 import { DownloadButton } from "@/features/reports/components/download-button";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { platformLabel } from "../platform-options";
+import { getQuoteContactEmail } from "./quote-contact";
 import type {
   CompletionReport,
   OrderDetail,
@@ -104,9 +105,9 @@ export function CheckoutReturnNotice({
           <span className="font-mono">{order.domainName}</span>
         </>
       ) : null}
-      . We received {formatMoney(order.amountMinor, order.currency)} (one-time)
-      and our team will agree the fixes with you and start work. Progress is
-      shown below; you do not need Protect for this order.
+      . We received {formatMoney(order.amountMinor, order.currency)} (one-time),
+      and your order is now active. See “What happens next” below. You do not
+      need Protect for this order.
     </Alert>
   );
 }
@@ -227,6 +228,7 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
       />
       <StatusBanners order={o} />
       <ProgressCard order={o} />
+      <NextStepsCard order={o} />
       {o.status === "PENDING_PAYMENT" && isOwner && workspaceId && (
         <PendingActions workspaceId={workspaceId} order={o} />
       )}
@@ -439,26 +441,161 @@ function PendingActions({
   );
 }
 
+const DNS_PROVIDERS = [
+  "Cloudflare",
+  "GoDaddy",
+  "Namecheap",
+  "Shopify",
+  "AWS Route 53",
+  "Google / Squarespace",
+  "Not sure",
+] as const;
+
+/** Post-payment guide: what the customer does now versus what our team handles. Hidden once done. */
+function NextStepsCard({ order }: Readonly<{ order: OrderDetail }>) {
+  if (order.status !== "PAID" && order.status !== "IN_PROGRESS") return null;
+  const dnsHost = order.job?.dnsHost?.trim() ?? "";
+  const steps: {
+    title: string;
+    body: string;
+    badge: { text: string; done: boolean } | null;
+    done: boolean;
+  }[] = [
+    {
+      title: "Order and domain confirmed",
+      body: "Payment received. Nothing more to do for this step.",
+      badge: { text: "Done", done: true },
+      done: true,
+    },
+    {
+      title: "Tell us where your DNS is hosted",
+      body: "Optional, but it speeds things up. If you are not sure, choose \u201cNot sure\u201d below and our team will help work it out.",
+      badge: dnsHost
+        ? { text: "Submitted", done: true }
+        : { text: "Recommended \u00b7 1 min", done: false },
+      done: Boolean(dnsHost),
+    },
+    {
+      title: "Our team reviews and emails you",
+      body: "We review your scan, confirm the fix plan and send safe instructions for temporary DNS access. You never need to share passwords.",
+      badge: null,
+      done: false,
+    },
+    {
+      title: "Fixes applied, before and after report",
+      body: "Once finished, the before and after scan comparison and a downloadable handover PDF appear on this page.",
+      badge: null,
+      done: false,
+    },
+  ];
+  return (
+    <Card>
+      <h2 className="text-h3 font-semibold text-on-surface">
+        What happens next
+      </h2>
+      <ol className="mt-3 space-y-3">
+        {steps.map((st, i) => (
+          <li key={st.title} className="flex gap-3">
+            <span
+              aria-hidden="true"
+              className={
+                st.done
+                  ? "flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-caption font-semibold text-on-primary"
+                  : "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-outline text-caption font-semibold text-on-surface-muted"
+              }
+            >
+              {st.done ? "\u2713" : i + 1}
+            </span>
+            <div>
+              <p className="text-body-sm font-semibold text-on-surface">
+                Step {i + 1} — {st.title}
+                {st.badge && (
+                  <span
+                    className={
+                      st.badge.done
+                        ? "ml-2 rounded-full bg-surface-muted px-2 py-0.5 text-caption font-semibold text-on-surface-subtle"
+                        : "ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-caption font-semibold text-primary"
+                    }
+                  >
+                    {st.badge.text}
+                    {st.badge.done && st.badge.text === "Submitted"
+                      ? " \u2713"
+                      : ""}
+                  </span>
+                )}
+              </p>
+              <p className="text-body-sm text-on-surface-muted">{st.body}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
 function HandoverForm({
   workspaceId,
   order,
 }: Readonly<{ workspaceId: string; order: OrderDetail }>) {
-  const [dnsHost, setDnsHost] = useState(order.job?.dnsHost ?? "");
-  const [notes, setNotes] = useState(order.job?.customerNotes ?? "");
+  const savedHost = order.job?.dnsHost?.trim() ?? "";
+  const savedNotes = order.job?.customerNotes ?? "";
+  const [dnsHost, setDnsHost] = useState(savedHost);
+  const [notes, setNotes] = useState(savedNotes);
+  const [editing, setEditing] = useState(savedHost === "");
   const [msg, setMsg] = useState<{
     kind: "success" | "error";
     text: string;
   } | null>(null);
   const save = useUpdateJobDetails(workspaceId, order.id);
+  const isCloudflare = dnsHost.trim().toLowerCase() === "cloudflare";
+
+  if (!editing) {
+    return (
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-h3 font-semibold text-on-surface">
+              Your details are with our team
+            </h2>
+            <p className="mt-1 text-body-sm text-on-surface-muted">
+              DNS host:{" "}
+              <span className="font-semibold text-on-surface">{savedHost}</span>
+            </p>
+            {savedNotes && (
+              <p className="mt-1 whitespace-pre-line text-body-sm text-on-surface-muted">
+                Notes: {savedNotes}
+              </p>
+            )}
+          </div>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setDnsHost(savedHost);
+              setNotes(savedNotes);
+              setMsg(null);
+              setEditing(true);
+            }}
+          >
+            Edit details
+          </Button>
+        </div>
+        {msg && (
+          <Alert variant={msg.kind} className="mt-3">
+            {msg.text}
+          </Alert>
+        )}
+      </Card>
+    );
+  }
+
   return (
     <Card>
       <h2 className="text-h3 font-semibold text-on-surface">
-        Details for our team
+        Step 2: Help us prepare your fixes
       </h2>
-      <Alert variant="warning" className="mt-3">
-        Never enter passwords, API tokens or recovery codes here. Our team will
-        tell you how to share access safely.
-      </Alert>
+      <p className="mt-1 text-body-sm text-on-surface-muted">
+        This helps our engineer send you the right access instructions.
+      </p>
       <form
         className="mt-4 space-y-3"
         onSubmit={(ev) => {
@@ -467,38 +604,66 @@ function HandoverForm({
           save.mutate(
             { dnsHost: dnsHost.trim(), customerNotes: notes.trim() },
             {
-              onSuccess: () =>
+              onSuccess: () => {
                 setMsg({
                   kind: "success",
                   text: "Saved. Our team can see your update.",
-                }),
+                });
+                if (dnsHost.trim() !== "") setEditing(false);
+              },
               onError: (e) =>
                 setMsg({ kind: "error", text: billingErrorMessage(e) }),
             },
           );
         }}
       >
-        <div className="max-w-sm">
+        <div>
           <label
             htmlFor="dfy-dns-host"
             className="block text-caption font-semibold text-on-surface-subtle"
           >
             Where is your DNS hosted?
           </label>
-          <Input
-            id="dfy-dns-host"
-            value={dnsHost}
-            maxLength={120}
-            onChange={(e) => setDnsHost(e.target.value)}
-            placeholder="e.g. Cloudflare, GoDaddy"
-          />
+          <div
+            className="mt-1 flex flex-wrap gap-2"
+            role="group"
+            aria-label="Common DNS providers"
+          >
+            {DNS_PROVIDERS.map((p) => (
+              <Button
+                key={p}
+                type="button"
+                size="sm"
+                variant={dnsHost === p ? "primary" : "secondary"}
+                aria-pressed={dnsHost === p}
+                onClick={() => setDnsHost(p)}
+              >
+                {p}
+              </Button>
+            ))}
+          </div>
+          <div className="mt-2 max-w-sm">
+            <Input
+              id="dfy-dns-host"
+              value={dnsHost}
+              maxLength={120}
+              onChange={(e) => setDnsHost(e.target.value)}
+              placeholder="Or type your provider"
+            />
+          </div>
+          {isCloudflare && (
+            <p className="mt-2 text-body-sm text-on-surface-muted">
+              Tip: with Cloudflare you can wait for our team’s instructions,
+              which will show you how to grant limited, temporary access.
+            </p>
+          )}
         </div>
         <div>
           <label
             htmlFor="dfy-notes"
             className="block text-caption font-semibold text-on-surface-subtle"
           >
-            Notes for the team
+            Notes for the team (optional)
           </label>
           <Textarea
             id="dfy-notes"
@@ -506,12 +671,34 @@ function HandoverForm({
             maxLength={2000}
             rows={3}
             onChange={(e) => setNotes(e.target.value)}
+            aria-describedby="dfy-notes-help"
           />
+          <p
+            id="dfy-notes-help"
+            className="mt-1 text-caption text-on-surface-muted"
+          >
+            Never enter passwords, API tokens or recovery codes here. We will
+            tell you how to share access safely.
+          </p>
         </div>
         {msg && <Alert variant={msg.kind}>{msg.text}</Alert>}
-        <Button type="submit" variant="secondary" loading={save.isPending}>
-          Save details
-        </Button>
+        <div className="flex flex-wrap gap-3">
+          <Button type="submit" variant="secondary" loading={save.isPending}>
+            Save details
+          </Button>
+          {savedHost !== "" && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setMsg(null);
+                setEditing(false);
+              }}
+            >
+              Cancel
+            </Button>
+          )}
+        </div>
       </form>
     </Card>
   );
@@ -759,6 +946,12 @@ export function ReportCard({
 
 function PaymentsCard({ order }: Readonly<{ order: OrderDetail }>) {
   if (order.payments.length === 0) return null;
+  const contactEmail = getQuoteContactEmail();
+  const showRefundNote =
+    order.status === "PAID" || order.status === "IN_PROGRESS";
+  const refundSubject = encodeURIComponent(
+    `Done for You refund request (${order.domainName ?? order.id})`,
+  );
   return (
     <Card padding="none">
       <h2 className="p-4 pb-0 text-h3 font-semibold text-on-surface">
@@ -797,6 +990,23 @@ function PaymentsCard({ order }: Readonly<{ order: OrderDetail }>) {
           </li>
         ))}
       </ul>
+      {showRefundNote && (
+        <p className="border-t border-outline-subtle px-4 py-3 text-caption text-on-surface-muted">
+          One-time payment — there is no recurring subscription to cancel. Need
+          to cancel or request a refund before work begins?{" "}
+          {contactEmail ? (
+            <a
+              href={`mailto:${contactEmail}?subject=${refundSubject}`}
+              className="font-medium text-primary underline-offset-2 hover:underline"
+            >
+              Email {contactEmail}
+            </a>
+          ) : (
+            "Contact our support team"
+          )}{" "}
+          with your order details.
+        </p>
+      )}
     </Card>
   );
 }
