@@ -190,8 +190,8 @@ export function PublicScanReportView({
           </Button>
         }
       >
-        This report is private to this browser. With an account you can keep it, track your score over time,
-        get alerts when records change, and follow the Fix Wizard.
+        This report is private to this browser. With a free account you can save it, track your score over time,
+        and follow the Fix Wizard (add Protect anytime for automated alerts).
       </Alert>
       </div>
 
@@ -235,21 +235,23 @@ export function PublicScanReportView({
 
       <PublicScanCompletePopup report={report} controls={popup} onSave={handleSaveAndClaim} />
 
-      {/* Phones: the in-page banner scrolls away, so keep one persistent action in reach. */}
-      <div
-        data-testid="report-sticky-cta"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-outline-subtle bg-surface/95 px-4 py-3 backdrop-blur sm:hidden"
-      >
-        <Button
-          className="w-full"
-          disabled={claimMutation.isPending}
-          onClick={handleSaveAndClaim}
+      {/* Phones: show persistent action once the popup is dismissed so two bottom bars never stack. */}
+      {!popup.open && (
+        <div
+          data-testid="report-sticky-cta"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-outline-subtle bg-surface/95 px-4 py-3 backdrop-blur sm:hidden"
         >
-          {needsAttention > 0
-            ? `Save & fix ${needsAttention} issue${needsAttention === 1 ? '' : 's'}`
-            : 'Save with an account'}
-        </Button>
-      </div>
+          <Button
+            className="w-full"
+            disabled={claimMutation.isPending}
+            onClick={handleSaveAndClaim}
+          >
+            {needsAttention > 0
+              ? `Save & fix ${needsAttention} issue${needsAttention === 1 ? '' : 's'}`
+              : 'Save with an account'}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

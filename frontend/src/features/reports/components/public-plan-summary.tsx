@@ -20,6 +20,9 @@ import { PlanOption } from './plan-option';
 export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) {
   const { pricing, loaded, isError } = usePricing();
   const price = (minor: number) => (loaded ? formatMoney(minor) : isError ? 'Price unavailable' : '…');
+  const dfyAvailable = !loaded || pricing.doneForYou.available !== false;
+  const protectAvailable = !loaded || pricing.protect.available !== false;
+  const anyPaidAvailable = dfyAvailable || protectAvailable;
 
   return (
     <Card aria-labelledby="public-plans-title" className="print:hidden">
@@ -27,8 +30,9 @@ export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) 
         What you can do next
       </h2>
       <p className="mt-1 text-body-sm text-on-surface-muted">
-        Fixing problems yourself is always free. Paid options add hands-on help or ongoing monitoring. You
-        will choose a domain and confirm any price before paying.
+        {anyPaidAvailable
+          ? 'Fixing problems yourself is always free. Paid options add hands-on help or ongoing monitoring. You will choose a domain and confirm any price before paying.'
+          : 'Fixing problems yourself is always free. Paid options are shown below for reference; online checkout is not enabled yet.'}
       </p>
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <PlanOption
@@ -37,7 +41,10 @@ export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) 
           name="Free Check"
           price={formatMoney(0)}
           priceNote="always free"
-          points={[FREE_SUMMARY]}
+          points={[
+            FREE_SUMMARY,
+            'PDF export, report sharing, and up to 25 saved domains per workspace.',
+          ]}
         />
         <PlanOption
           tone="paid"
@@ -45,7 +52,11 @@ export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) 
           name="Done for You"
           price={price(pricing.doneForYou.amountMinor)}
           priceNote="one-time, per domain"
-          points={[DONE_FOR_YOU_SUMMARY]}
+          points={[
+            DONE_FOR_YOU_SUMMARY,
+            'Covers up to 2 standard sending platforms with DMARC set safely at p=none.',
+            ...(loaded && !dfyAvailable ? ['Online ordering is not enabled yet.'] : []),
+          ]}
         />
         <PlanOption
           tone="paid"
@@ -53,7 +64,11 @@ export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) 
           name="Protect"
           price={price(pricing.protect.unitAmountMinor)}
           priceNote="per protected domain, per month"
-          points={[PROTECT_SUMMARY, `Up to ${pricing.protect.maxDomains} protected domains per workspace.`]}
+          points={[
+            PROTECT_SUMMARY,
+            `Up to ${pricing.protect.maxDomains} protected domains per workspace.`,
+            ...(loaded && !protectAvailable ? ['Online subscriptions are not enabled yet.'] : []),
+          ]}
         />
       </div>
       {footer && <div className="mt-4">{footer}</div>}

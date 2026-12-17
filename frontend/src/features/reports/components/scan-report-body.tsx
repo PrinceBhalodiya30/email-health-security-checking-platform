@@ -169,7 +169,7 @@ export function ScanReportBody({
   enteredDomain?: string | null;
   scanToken?: string | null;
   actions?: ReactNode;
-  /** Plan options shown right after the recommended fixes (signed-in dashboard view only). */
+  /** Plan options shown right after the recommended fixes. */
   planPanel?: ReactNode;
   /** Next-step links under each recommended fix (signed-in dashboard view only). */
   fixActions?: (checkType: string) => ReactNode;
@@ -600,6 +600,13 @@ export function ScanReportBody({
                     </li>
                   ))}
                 </ol>
+                {planPanel && (
+                  <p className="mt-2 text-caption text-on-surface-muted">
+                    <a href="#plan-options" className="text-primary underline-offset-2 hover:underline">
+                      Prefer hands-on help or monitoring? Compare your plan options ↓
+                    </a>
+                  </p>
+                )}
               </div>
             )}
 
@@ -652,7 +659,7 @@ export function ScanReportBody({
         }}
       />
 
-      {planPanel}
+      {planPanel && <div id="plan-options" className="scroll-mt-20">{planPanel}</div>}
 
       {/* 3b. Who Sends As You & Sender Rules */}
       {report.detectedPlatforms && report.detectedPlatforms.length > 0 && (
