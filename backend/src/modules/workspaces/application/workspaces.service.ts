@@ -4,6 +4,8 @@ import {
   NotFoundException,
   Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { disableDeletedScopeDependents } from '../../domains/application/domain-deletion-cleanup';
 import { InjectQueue } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
@@ -149,6 +151,7 @@ export class WorkspacesService {
         where: { workspace_id: workspaceId, deleted_at: null },
         data: { deleted_at: now },
       });
+      await disableDeletedScopeDependents(tx, { workspaceId }, now);
       await tx.audit_logs.create({
         data: {
           actor_user_id: userId,
@@ -338,57 +341,78 @@ export class WorkspacesService {
     }
     const normalizedEmail = email.trim().toLowerCase();
     const now = new Date();
-    const existingMember = await this.prisma.workspace_memberships.findFirst({
-      where: {
-        workspace_id: workspaceId,
-        users: { email: normalizedEmail },
-      },
-      select: { id: true },
-    });
-    if (existingMember) {
-      throw new ConflictException(
-        'This person is already a member of the workspace.',
-      );
-    }
-    // A pending invitation past its 7 days is dead; mark it so it does not
-    // block a fresh invite to the same address.
-    await this.prisma.workspace_invitations.updateMany({
-      where: {
-        workspace_id: workspaceId,
-        invited_email: normalizedEmail,
-        status: 'PENDING',
-        expires_at: { lte: now },
-      },
-      data: { status: 'EXPIRED', updated_at: now },
-    });
-    const duplicate = await this.prisma.workspace_invitations.findFirst({
-      where: {
-        workspace_id: workspaceId,
-        invited_email: normalizedEmail,
-        status: 'PENDING',
-      },
-    });
-    if (duplicate) {
-      throw new ConflictException(
-        'An active invitation already exists for this email.',
-      );
-    }
     const rawToken = randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256')
       .update(rawToken, 'utf8')
       .digest('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    const invitation = await this.prisma.workspace_invitations.create({
-      data: {
-        workspace_id: workspaceId,
-        invited_email: normalizedEmail,
-        role,
-        token_hash: tokenHash,
-        status: 'PENDING',
-        invited_by_user_id: userId,
-        expires_at: expiresAt,
-      },
-    });
+    let invitation: Awaited<
+      ReturnType<PrismaService['workspace_invitations']['create']>
+    >;
+    try {
+      invitation = await this.prisma.$transaction(async (tx) => {
+        // expire-stale -> duplicate check -> create must be atomic: without the lock two
+        // concurrent invites for one address both pass the duplicate check. Lock is
+        // transaction-scoped (released on commit/rollback) and keyed on workspace+email.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ws_invite:${workspaceId}:${normalizedEmail}`}))`;
+        const existingMember = await tx.workspace_memberships.findFirst({
+          where: {
+            workspace_id: workspaceId,
+            users: { email: normalizedEmail },
+          },
+          select: { id: true },
+        });
+        if (existingMember) {
+          throw new ConflictException(
+            'This person is already a member of the workspace.',
+          );
+        }
+        // A pending invitation past its 7 days is dead; mark it so it does not
+        // block a fresh invite to the same address.
+        await tx.workspace_invitations.updateMany({
+          where: {
+            workspace_id: workspaceId,
+            invited_email: normalizedEmail,
+            status: 'PENDING',
+            expires_at: { lte: now },
+          },
+          data: { status: 'EXPIRED', updated_at: now },
+        });
+        const duplicate = await tx.workspace_invitations.findFirst({
+          where: {
+            workspace_id: workspaceId,
+            invited_email: normalizedEmail,
+            status: 'PENDING',
+          },
+        });
+        if (duplicate) {
+          throw new ConflictException(
+            'An active invitation already exists for this email.',
+          );
+        }
+        return tx.workspace_invitations.create({
+          data: {
+            workspace_id: workspaceId,
+            invited_email: normalizedEmail,
+            role,
+            token_hash: tokenHash,
+            status: 'PENDING',
+            invited_by_user_id: userId,
+            expires_at: expiresAt,
+          },
+        });
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'An active invitation already exists for this email.',
+        );
+      }
+      throw error;
+    }
     const appUrl = this.configService
       .get<string>('APP_PUBLIC_URL', 'http://localhost:3001')
       .replace(/\/$/, '');

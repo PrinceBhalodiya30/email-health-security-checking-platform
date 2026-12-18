@@ -155,6 +155,24 @@ describe('hosted DMARC (4.6)', () => {
     expect(out.hostedHost).toMatch(/^[a-f0-9]{20}\._dmarc\.hosted\.dp\.test$/);
   });
 
+  it('only serves records whose domain and workspace are not soft-deleted (DB-02)', async () => {
+    const { service, prisma } = build();
+    const first = await service.upsertDmarc('owner', 'd1', { policy: 'none' });
+    const label = first.hostedHost.split('.')[0];
+    (prisma.hosted_dns_records.findFirst as jest.Mock).mockClear();
+    await service.findTxt(label, 'DMARC');
+    // SPF refresh is also restricted, via the same shared scope.
+    expect(prisma.hosted_dns_records.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          disabled_at: null,
+          domain: { deleted_at: null },
+          workspace: { deleted_at: null },
+        }),
+      }),
+    );
+  });
+
   it('policy change is live immediately and bumps the version; label stays stable', async () => {
     const { service } = build();
     const first = await service.upsertDmarc('owner', 'd1', { policy: 'none' });

@@ -202,7 +202,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const entitlements = useEntitlements(activeWorkspace?.id).data;
 
   const recentScansQuery = useQuery({
-    queryKey: ["scans", userId, "recent-overview"],
+    queryKey: ["scans", userId, activeWorkspace?.id ?? "", "recent-overview"],
     queryFn: () => apiRequest<ScanHistoryResponse>("/scans?page=1&limit=5"),
     refetchInterval: (query) =>
       scansListRefetchInterval(query.state.data?.items) || LIST_POLL_MS,
@@ -210,7 +210,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   });
 
   const domainsQuery = useQuery({
-    queryKey: ["domains", userId],
+    queryKey: ["domains", userId, activeWorkspace?.id ?? ""],
     queryFn: () =>
       apiRequest<PaginatedResponse<ManagedDomainSummary>>(
         "/domains?page=1&limit=100",
@@ -367,6 +367,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
     Boolean(domainsQuery.error) || Boolean(recentScansQuery.error);
   const domainTotal = domainsQuery.data?.total ?? 0;
   const scanTotal = recentScansQuery.data?.total ?? 0;
+  // The overview aggregates only the fetched slice (limit=100); flag it rather than imply it is global.
+  const domainsTruncated = domainTotal > domains.length;
   const isFresh =
     !loading && !loadFailed && domainTotal === 0 && scanTotal === 0;
   const showAlertsCard =
@@ -381,14 +383,14 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       value: domainsQuery.error ? "—" : domainTotal,
       note: domainsQuery.error
         ? "Unable to load domains"
-        : `${verifiedDomains} with ownership verified`,
+        : `${verifiedDomains} with ownership verified${domainsTruncated ? " (of first " + domains.length + ")" : ""}`,
     });
     if (scoredCount > 0) {
       kpiCards.push({
         key: "score",
         label: "Average score",
         value: `${avgScore}/100`,
-        note: `Across ${scoredCount} scored domain${scoredCount === 1 ? "" : "s"}`,
+        note: `Across ${scoredCount} scored domain${scoredCount === 1 ? "" : "s"}${domainsTruncated ? " (first " + domains.length + " domains)" : ""}`,
       });
     }
     kpiCards.push({
@@ -474,8 +476,16 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
 
       <DashboardKpiCards cards={kpiCards} />
 
+      {domainsTruncated && (
+        <Alert variant="warning" title="Showing part of your domains">
+          This overview loads the first {domains.length} of {domainTotal}{" "}
+          domains. Average score, urgent fixes, trend and the domain list
+          below cover those domains only. Open Manage Domains for the full list.
+        </Alert>
+      )}
+
       {/* Urgent fixes (+ trend once there is a history to show) */}
-      {(domainsQuery.isLoading || domains.length > 0) && (
+      {(domainsQuery.isLoading || Boolean(domainsQuery.error) || domains.length > 0) && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className={showTrendCard ? undefined : "lg:col-span-2"}>
             <h2 className="text-h3 font-semibold text-on-surface">
@@ -578,7 +588,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       )}
 
       {/* Domain list with search / sort / filter */}
-      {(domainsQuery.isLoading || domains.length > 0) && (
+      {(domainsQuery.isLoading || Boolean(domainsQuery.error) || domains.length > 0) && (
         <Card className="overflow-hidden" padding="none">
           <div className="space-y-3 border-b border-outline-subtle px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -642,7 +652,7 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       )}
 
       {/* Recent Scans Preview */}
-      {(recentScansQuery.isLoading || scanTotal > 0) && (
+      {(recentScansQuery.isLoading || Boolean(recentScansQuery.error) || scanTotal > 0) && (
         <Card className="overflow-hidden" padding="none">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle px-5 py-4">
             <div>

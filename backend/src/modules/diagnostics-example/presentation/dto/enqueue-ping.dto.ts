@@ -1,6 +1,7 @@
+import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
-  IsBoolean,
+  
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -21,12 +22,12 @@ export class EnqueuePingDto {
   idempotencyKey?: string;
 
   @ApiPropertyOptional({ example: false })
-  @IsBoolean()
+  @StrictBoolean()
   @IsOptional()
   simulateFailure?: boolean;
 
   @ApiPropertyOptional({ example: false })
-  @IsBoolean()
+  @StrictBoolean()
   @IsOptional()
   permanentFailure?: boolean;
 }

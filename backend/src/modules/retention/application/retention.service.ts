@@ -254,8 +254,16 @@ export class RetentionService {
             select: { id: true },
             take,
           }),
+        // audit_logs is append-only (trigger audit_logs_no_delete). The trigger
+        // allows a delete only when app.allow_audit_purge='on'. Set it with
+        // transaction-local scope (is_local=true == SET LOCAL) so it vanishes at
+        // commit/rollback and never leaks to other statements on the connection.
+        // Reached only when an operator enabled audit retention (auditLogsDays>0).
         (ids) =>
-          this.prisma.audit_logs.deleteMany({ where: { id: { in: ids } } }),
+          this.prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT set_config('app.allow_audit_purge', 'on', true)`;
+            return tx.audit_logs.deleteMany({ where: { id: { in: ids } } });
+          }),
       );
     }
 

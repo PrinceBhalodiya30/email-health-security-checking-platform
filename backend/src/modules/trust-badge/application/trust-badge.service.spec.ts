@@ -188,6 +188,7 @@ describe('TrustBadgeService (public side)', () => {
           badge_public_id: ID,
           badge_enabled: true,
           deleted_at: null,
+          workspaces: { deleted_at: null },
           verification_status: 'VERIFIED',
         },
       }),

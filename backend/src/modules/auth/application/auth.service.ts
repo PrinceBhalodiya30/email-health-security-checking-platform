@@ -409,6 +409,7 @@ export class AuthService {
         redirect_uri: redirectUri,
         grant_type: 'authorization_code',
       }),
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!tokenResponse.ok) {
@@ -426,6 +427,7 @@ export class AuthService {
       'https://openidconnect.googleapis.com/v1/userinfo',
       {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(10_000),
       },
     );
     if (!userInfoRes.ok) {

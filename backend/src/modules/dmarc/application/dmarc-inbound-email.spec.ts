@@ -233,6 +233,34 @@ describe('DmarcService.uploadPostmarkInbound', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
+  it.each([
+    ['a truthy non-array', 'oops'],
+    ['an object', { Name: 'a.xml', Content: 'AAAA' }],
+    ['a number', 7],
+    ['null', null],
+    ['an array holding null/primitives', [null, 5, 'x']],
+  ])(
+    'does not crash (TypeError) when Attachments is %s',
+    async (_label, bad) => {
+      const { service } = setup();
+      await expect(
+        service.uploadPostmarkInbound(
+          SECRET,
+          payload({ Attachments: bad }) as never,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    },
+  );
+
+  it('compares secrets of different lengths without leaking via an early length check', async () => {
+    const { service } = setup();
+    for (const wrong of ['', 'x', SECRET + 'extra', SECRET.slice(0, -1)]) {
+      await expect(
+        service.uploadPostmarkInbound(wrong, payload()),
+      ).rejects.toThrow(UnauthorizedException);
+    }
+  });
+
   it('accepts a "+token" sub-address', async () => {
     const { service } = setup();
     const res = await service.uploadPostmarkInbound(

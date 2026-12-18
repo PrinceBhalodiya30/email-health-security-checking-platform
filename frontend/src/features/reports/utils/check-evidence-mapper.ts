@@ -1,3 +1,6 @@
+
+import { isWarningStatus } from './check-status';
+
 export interface LabelledEvidenceRow {
   label: string;
   value: string;
@@ -1212,7 +1215,7 @@ export function getSpoofRiskExample(
   let reason: string | null = null;
   if (dmarc?.status === "FAIL") {
     reason = `Because ${domain} has no active DMARC policy, receiving inboxes don't know to block fake emails using your domain name.`;
-  } else if (dmarc?.status === "WARNING" && dmarcPolicy === "none") {
+  } else if (isWarningStatus(dmarc?.status) && dmarcPolicy === "none") {
     reason = `Because ${domain}'s DMARC policy is set to monitoring only (p=none), fake emails using your domain can still land in customer inboxes.`;
   } else if (spf?.status === "FAIL") {
     reason = `Because ${domain}'s SPF check failed, attackers can more easily forge emails pretending to come from your domain.`;

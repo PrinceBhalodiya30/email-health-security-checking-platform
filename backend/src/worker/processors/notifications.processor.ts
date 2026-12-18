@@ -6,12 +6,17 @@ import {
   EMAIL_PROVIDER,
   EmailProvider,
 } from '../../infrastructure/email/email-provider.interface';
+import { withJobTimeout } from '../../infrastructure/queue/job-timeout';
 import {
+  DEFAULT_JOB_TIMEOUT_MS,
   DEFAULT_WORKER_CONCURRENCY,
+  NOTIFICATION_BATCH_JOB_TIMEOUT_MS,
   NOTIFICATION_JOBS,
   NOTIFICATIONS_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
+import { TransientJobError } from '../../infrastructure/queue/queue-error.classifier';
 import {
+  BaseJobPayload,
   SendAlertEmailPayload,
   SendAlertWebhookPayload,
   SendWeeklySummaryPayload,
@@ -23,6 +28,15 @@ import {
   WebhookChannelService,
   WebhookDeliveryError,
 } from '../../modules/notifications/application/webhook-channel.service';
+
+type NotificationJob = Job<
+  | SendAlertEmailPayload
+  | SendAlertWebhookPayload
+  | SendWeeklySummaryPayload
+  | SendWorkspaceInvitationPayload
+>;
+
+type NotificationJobResult = { outcome: string; sent?: number };
 
 @Processor(NOTIFICATIONS_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
@@ -44,14 +58,24 @@ export class NotificationsProcessor extends WorkerHost {
     super();
   }
 
-  async process(
-    job: Job<
-      | SendAlertEmailPayload
-      | SendAlertWebhookPayload
-      | SendWeeklySummaryPayload
-      | SendWorkspaceInvitationPayload
-    >,
-  ): Promise<{ outcome: string; sent?: number }> {
+  async process(job: NotificationJob): Promise<NotificationJobResult> {
+    const base = job.data as Partial<BaseJobPayload> | undefined;
+    if (!base?.correlationId || !base.idempotencyKey) {
+      throw new UnrecoverableError(
+        'Invalid notification job payload: correlationId and idempotencyKey are required',
+      );
+    }
+    const isBatch =
+      job.name === NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY ||
+      job.name === NOTIFICATION_JOBS.RECOVER_PENDING;
+    return withJobTimeout(
+      this.handle(job),
+      isBatch ? NOTIFICATION_BATCH_JOB_TIMEOUT_MS : DEFAULT_JOB_TIMEOUT_MS,
+      `${job.name}#${job.id ?? 'n/a'}`,
+    );
+  }
+
+  private async handle(job: NotificationJob): Promise<NotificationJobResult> {
     if (job.name === NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK) {
       return this.sendAlertWebhook(job as Job<SendAlertWebhookPayload>);
     }
@@ -165,22 +189,15 @@ export class NotificationsProcessor extends WorkerHost {
         delivery.status === 'NOT_CONFIGURED'
           ? 'Email provider is NOT_CONFIGURED'
           : 'Email delivery failed';
+      const retryable =
+        delivery.status === 'FAILED' &&
+        (job.opts.attempts ?? 1) > job.attemptsMade + 1;
       await this.prisma.notification_logs.update({
         where: { id: notificationLogId },
-        data: {
-          status:
-            delivery.status === 'FAILED' &&
-            (job.opts.attempts ?? 1) > job.attemptsMade + 1
-              ? 'QUEUED'
-              : 'FAILED',
-          error: errMsg,
-        },
+        data: { status: retryable ? 'QUEUED' : 'FAILED', error: errMsg },
       });
-      if (
-        delivery.status === 'FAILED' &&
-        (job.opts.attempts ?? 1) > job.attemptsMade + 1
-      ) {
-        throw new Error(errMsg);
+      if (retryable) {
+        throw new TransientJobError(errMsg);
       }
       await this.prisma.alerts.updateMany({
         where: { id: alertId, status: 'PENDING' },
@@ -189,7 +206,8 @@ export class NotificationsProcessor extends WorkerHost {
       this.logger.warn(
         `Notification log=${notificationLogId} failed: ${errMsg}`,
       );
-      return { outcome: 'failed' };
+      // Throw so BullMQ records the job as failed instead of completed.
+      throw new UnrecoverableError(errMsg);
     }
 
     const now = new Date();

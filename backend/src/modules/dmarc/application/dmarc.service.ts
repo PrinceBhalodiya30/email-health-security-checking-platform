@@ -311,9 +311,13 @@ export class DmarcService {
         'Automatic inbound DMARC receiving is not configured.',
       );
     }
-    const given = Buffer.from(secret, 'utf8');
-    const expected = Buffer.from(configuredSecret, 'utf8');
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+    // Compare SHA-256 digests: fixed length, so neither the comparison time nor
+    // an early length check reveals anything about the configured secret.
+    const given = createHash('sha256').update(secret, 'utf8').digest();
+    const expected = createHash('sha256')
+      .update(configuredSecret, 'utf8')
+      .digest();
+    if (!timingSafeEqual(given, expected)) {
       throw new UnauthorizedException('Invalid inbound DMARC webhook secret.');
     }
   }
@@ -412,8 +416,13 @@ export class DmarcService {
       payload.OriginalRecipient ?? payload.ToFull?.[0]?.Email ?? '';
     const domain = await this.resolveInboundTarget(recipient);
 
-    const attachment = (payload.Attachments ?? []).find(
+    const attachments = Array.isArray(payload.Attachments)
+      ? payload.Attachments
+      : [];
+    const attachment = attachments.find(
       (a) =>
+        a !== null &&
+        typeof a === 'object' &&
         typeof a.Content === 'string' &&
         typeof a.Name === 'string' &&
         /\.(xml|gz|zip)$/i.test(a.Name),
@@ -881,7 +890,17 @@ export class DmarcService {
     }));
   }
 
-  async processImport(importId: string) {
+  /**
+   * `finalAttempt` is false while the queue still has retries left for this
+   * job. A transient failure then returns the import to QUEUED instead of
+   * FAILED, so the UI never shows a failure for something that is about to be
+   * retried. The default (true) is the terminal behaviour.
+   */
+  async processImport(
+    importId: string,
+    options: { finalAttempt?: boolean } = {},
+  ) {
+    const finalAttempt = options.finalAttempt ?? true;
     const importRow = await this.prisma.dmarc_report_imports.findUnique({
       where: { id: importId },
     });
@@ -914,6 +933,16 @@ export class DmarcService {
       return await this.executeImportPipeline(importRow);
     } catch (error) {
       const unsafe = error instanceof UnsafeDmarcReportError;
+      if (!unsafe && !finalAttempt) {
+        await this.prisma.dmarc_report_imports.update({
+          where: { id: importId },
+          data: { status: 'QUEUED', processing_started_at: null },
+        });
+        this.logger.warn(
+          `DMARC report processing hit a transient error; retry pending importId=${importId}`,
+        );
+        throw error;
+      }
       const message =
         error instanceof Error ? error.message : 'DMARC report parsing failed.';
       await this.prisma.dmarc_report_imports.update({
@@ -974,25 +1003,39 @@ export class DmarcService {
       throw new BadRequestException('Managed domain no longer exists.');
     const parsed = await this.loadParsedReport(importRow, domain.name);
 
-    const duplicateReport = await this.findDuplicateReport(domain.id, parsed);
-    if (duplicateReport) {
-      await this.markImportDuplicate(importRow.id, duplicateReport.import_id);
-      return { outcome: 'DUPLICATE' };
-    }
+    // A previous attempt may have committed this import's report and then
+    // failed in a later step (sender aggregation, readiness). That report is
+    // not a duplicate of anything: resume after the persist step.
+    const ownReport = await this.prisma.dmarc_reports.findUnique({
+      where: { import_id: importRow.id },
+      select: { id: true },
+    });
 
-    const ptrMap = await this.lookupReverseDnsForRecords(
-      parsed.records.map((r) => r.sourceIp),
-    );
+    if (!ownReport) {
+      const duplicateReport = await this.findDuplicateReport(
+        domain.id,
+        parsed,
+        importRow.id,
+      );
+      if (duplicateReport) {
+        await this.markImportDuplicate(importRow.id, duplicateReport.import_id);
+        return { outcome: 'DUPLICATE' };
+      }
 
-    const persisted = await this.persistParsedReport(
-      importRow.id,
-      domain.id,
-      parsed,
-      ptrMap,
-    );
-    if (!persisted) {
-      await this.markImportDuplicate(importRow.id, null);
-      return { outcome: 'DUPLICATE' };
+      const ptrMap = await this.lookupReverseDnsForRecords(
+        parsed.records.map((r) => r.sourceIp),
+      );
+
+      const persisted = await this.persistParsedReport(
+        importRow.id,
+        domain.id,
+        parsed,
+        ptrMap,
+      );
+      if (!persisted) {
+        await this.markImportDuplicate(importRow.id, null);
+        return { outcome: 'DUPLICATE' };
+      }
     }
 
     await this.aggregateSenders(domain.id);
@@ -1845,8 +1888,34 @@ export class DmarcService {
     return confidence === 'UNVERIFIED' ? 'UNVERIFIED' : 'UNKNOWN';
   }
 
+  /**
+   * Rebuilds the per-domain sender aggregates from the raw records.
+   *
+   * Concurrency: the worker runs imports with concurrency 2, so two jobs for
+   * the same domain can aggregate at once. Totals are recomputed from the
+   * records (not incremented), so the only hazard is a stale read overwriting a
+   * fresher write and delete/upsert interleaving. We therefore run the
+   * read + delete + upserts in ONE transaction guarded by a transaction-scoped
+   * advisory lock keyed on the domain: concurrent aggregations for the same
+   * domain serialise (the second re-reads after the first commits), different
+   * domains do not block each other, and the lock is released automatically on
+   * commit/rollback. No schema change or new constraint is required.
+   */
   private async aggregateSenders(domainId: string) {
-    const records = await this.prisma.dmarc_report_records.findMany({
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'dmarc_senders:' + domainId}))`;
+        await this.aggregateSendersLocked(tx, domainId);
+      },
+      { timeout: 60_000 },
+    );
+  }
+
+  private async aggregateSendersLocked(
+    tx: Prisma.TransactionClient,
+    domainId: string,
+  ) {
+    const records = await tx.dmarc_report_records.findMany({
       where: { domain_id: domainId },
       select: {
         provider_hint: true,
@@ -1867,48 +1936,47 @@ export class DmarcService {
     const grouped = this.groupSenderRecords(records);
     // Senders with no remaining supporting records (e.g. after the 120-day
     // retention purge) are removed together with their decisions.
-    await this.prisma.dmarc_senders.deleteMany({
+    await tx.dmarc_senders.deleteMany({
       where: {
         domain_id: domainId,
         provider_key: { notIn: [...grouped.keys()] },
       },
     });
-    await Promise.all(
-      [...grouped.entries()].map(([key, value]) =>
-        this.prisma.dmarc_senders.upsert({
-          where: {
-            domain_id_provider_key: { domain_id: domainId, provider_key: key },
-          },
-          create: {
-            domain_id: domainId,
-            provider_key: key,
-            provider_name: value.name,
-            source_ips: [...value.ips],
-            classification: this.classificationFor(value.confidence),
-            total_messages: value.total,
-            passing_messages: value.passing,
-            failing_messages: value.failing,
-            spf_pass_count: value.spf,
-            dkim_pass_count: value.dkim,
-            dmarc_pass_count: value.dmarc,
-            evidence: { sources: [...value.evidence] },
-          },
-          update: {
-            provider_name: value.name,
-            source_ips: [...value.ips],
-            classification: this.classificationFor(value.confidence),
-            total_messages: value.total,
-            passing_messages: value.passing,
-            failing_messages: value.failing,
-            spf_pass_count: value.spf,
-            dkim_pass_count: value.dkim,
-            dmarc_pass_count: value.dmarc,
-            evidence: { sources: [...value.evidence] },
-            last_seen_at: value.lastSeen ?? new Date(),
-          },
-        }),
-      ),
-    );
+    // Sequential: statements on one transaction connection cannot overlap.
+    for (const [key, value] of grouped.entries()) {
+      await tx.dmarc_senders.upsert({
+        where: {
+          domain_id_provider_key: { domain_id: domainId, provider_key: key },
+        },
+        create: {
+          domain_id: domainId,
+          provider_key: key,
+          provider_name: value.name,
+          source_ips: [...value.ips],
+          classification: this.classificationFor(value.confidence),
+          total_messages: value.total,
+          passing_messages: value.passing,
+          failing_messages: value.failing,
+          spf_pass_count: value.spf,
+          dkim_pass_count: value.dkim,
+          dmarc_pass_count: value.dmarc,
+          evidence: { sources: [...value.evidence] },
+        },
+        update: {
+          provider_name: value.name,
+          source_ips: [...value.ips],
+          classification: this.classificationFor(value.confidence),
+          total_messages: value.total,
+          passing_messages: value.passing,
+          failing_messages: value.failing,
+          spf_pass_count: value.spf,
+          dkim_pass_count: value.dkim,
+          dmarc_pass_count: value.dmarc,
+          evidence: { sources: [...value.evidence] },
+          last_seen_at: value.lastSeen ?? new Date(),
+        },
+      });
+    }
   }
 
   private groupSenderRecords(
@@ -2482,10 +2550,12 @@ export class DmarcService {
       beginDate: Date;
       endDate: Date;
     },
+    excludeImportId: string,
   ) {
     return this.prisma.dmarc_reports.findFirst({
       where: {
         domain_id: domainId,
+        import_id: { not: excludeImportId },
         OR: [
           { report_xml_sha256: parsed.xmlSha256 },
           {

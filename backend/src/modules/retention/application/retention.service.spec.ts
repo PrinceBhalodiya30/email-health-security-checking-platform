@@ -57,6 +57,13 @@ function build(
   ];
   const prisma: Record<string, Model> = {};
   for (const t of tables) prisma[t] = overrides[t] ?? model();
+  // Interactive transactions run the callback against the same fakes plus a
+  // recorded $executeRaw, so tests can assert the audit-purge flag is set.
+  const executeRaw = jest.fn().mockResolvedValue(1);
+  (prisma as Record<string, unknown>).$transaction = jest.fn(
+    (cb: (tx: unknown) => Promise<unknown>) =>
+      cb({ ...prisma, $executeRaw: executeRaw }),
+  );
   const config = {
     get: (key: string, fallback?: unknown) => env[key] ?? fallback,
   } as unknown as ConfigService;
@@ -64,7 +71,7 @@ function build(
     prisma as unknown as PrismaService,
     config,
   );
-  return { service, prisma };
+  return { service, prisma, executeRaw };
 }
 
 describe('RetentionService', () => {
@@ -170,6 +177,33 @@ describe('RetentionService', () => {
       action: { notIn: ['scan.share_links_revoked'] },
     });
     expect(PROTECTED_AUDIT_ACTIONS).toContain('scan.share_links_revoked');
+  });
+
+  it('sets the transaction-local audit purge flag in the same tx as the delete (DB-04)', async () => {
+    const audit = model([2]);
+    const { service, prisma, executeRaw } = build(
+      { RETENTION_AUDIT_LOGS_DAYS: 730 },
+      { audit_logs: audit },
+    );
+    await service.purge(NOW);
+    expect(
+      (prisma as unknown as { $transaction: jest.Mock }).$transaction,
+    ).toHaveBeenCalledTimes(1);
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    const sql = (executeRaw.mock.calls[0][0] as string[]).join('');
+    expect(sql).toContain("set_config('app.allow_audit_purge', 'on', true)");
+    // flag is set before the delete runs
+    expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      audit.deleteMany.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('never opens the audit purge window when audit retention is off', async () => {
+    const { service, prisma } = build();
+    await service.purge(NOW);
+    expect(
+      (prisma as unknown as { $transaction: jest.Mock }).$transaction,
+    ).not.toHaveBeenCalled();
   });
 
   it('is idempotent: a second run with nothing left deletes nothing', async () => {

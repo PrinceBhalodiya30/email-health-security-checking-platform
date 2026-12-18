@@ -11,6 +11,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import Stripe from 'stripe';
+import { resolveIpHashSecret } from '../../../config/env.validation';
+import { hashIp } from '../../auth/domain/auth.types';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { BillingCustomerService } from '../../billing/application/billing-customer.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
@@ -22,6 +24,7 @@ import { STRIPE_CLIENT } from '../../billing/infrastructure/stripe/stripe.consta
 import { CompletionReport } from '../domain/completion-report';
 import { followUpFromMetadata } from '../domain/dfy-follow-up';
 import { DoneForYouJobsService } from './done-for-you-jobs.service';
+import { OrderMetadataWriter } from './order-metadata.writer';
 import {
   buildScopeRecord,
   DfyScopeError,
@@ -97,6 +100,8 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
+type OrderRow = Prisma.ordersGetPayload<Record<string, never>>;
+
 function metadataOf(value: Prisma.JsonValue | null): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? { ...(value as Record<string, unknown>) }
@@ -121,6 +126,7 @@ export class DoneForYouOrdersService {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProviderPort,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe | null,
     private readonly jobs: DoneForYouJobsService,
+    private readonly metadataWriter: OrderMetadataWriter,
   ) {}
 
   private get amountMinor(): number {
@@ -145,9 +151,17 @@ export class DoneForYouOrdersService {
       workspaceId,
     );
     // Server-side scope cap and authorisation: the UI is not trusted.
+    const hashedIp = scopeInput.ip
+      ? hashIp(scopeInput.ip, resolveIpHashSecret(this.config))
+      : null;
     let scope: DfyScopeRecord;
     try {
-      scope = buildScopeRecord({ ...scopeInput, userId, now: new Date() });
+      scope = buildScopeRecord({
+        ...scopeInput,
+        ip: hashedIp,
+        userId,
+        now: new Date(),
+      });
     } catch (error) {
       if (error instanceof DfyScopeError) {
         throw new BadRequestException(error.message);
@@ -165,10 +179,118 @@ export class DoneForYouOrdersService {
       );
     }
 
-    const open = await this.prisma.orders.findFirst({
+    // Fast path without a lock: an existing unpaid order is resumed. Otherwise we resolve the
+    // product and customer first (the customer step fails closed with no payment provider, before
+    // any order exists) and then create under a lock.
+    const existing = await this.findOpenOrder(
+      this.prisma,
+      workspaceId,
+      domain.id,
+    );
+    let prepared: { productId: string; email: string } | null = null;
+    if (!existing) {
+      const product = await this.prisma.products.findFirst({
+        where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF' },
+        select: { id: true },
+      });
+      if (!product) {
+        throw new NotFoundException('The Done for You product is not set up.');
+      }
+      await this.customers.getOrCreate(workspaceId, userId);
+      const user = await this.prisma.users.findUnique({
+        where: { id: userId },
+        select: { email: true },
+      });
+      prepared = { productId: product.id, email: user?.email ?? '' };
+    }
+
+    const claim = async (): Promise<{
+      order: OrderRow;
+      resumed: boolean;
+    }> =>
+      this.prisma.$transaction(async (tx) => {
+        // orders has no unique constraint on (workspace, domain, PENDING), so concurrent
+        // createOrder calls would each insert. A transaction-scoped advisory lock keyed on
+        // workspace+domain serialises the find-or-create; the loser re-reads and resumes the
+        // winner's order. Released automatically on commit/rollback; no schema change needed.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dfy_order:${workspaceId}:${domain.id}`}))`;
+        const open = await this.findOpenOrder(tx, workspaceId, domain.id);
+        if (open?.status === 'PAID') {
+          throw new ConflictException(
+            'This domain already has a Done for You order in progress.',
+          );
+        }
+        if (open) return { order: open, resumed: true };
+        // The fast path saw no order, so product/customer were prepared; if the order vanished
+        // between the two reads (cancelled) prepare lazily is unnecessary: fall back to a retry.
+        if (!prepared) throw new ConflictException('Please retry the order.');
+        const created = await tx.orders.create({
+          data: {
+            user_id: userId,
+            customer_email: prepared.email,
+            product_id: prepared.productId,
+            product_type: 'ONE_OFF',
+            domain_id: domain.id,
+            domain_name: domain.name,
+            quantity: 1,
+            amount_minor: this.amountMinor,
+            currency: 'GBP',
+            status: 'PENDING',
+            workspace_id: workspaceId,
+            provider: this.provider.code,
+            metadata: { scope } as unknown as Prisma.InputJsonValue,
+          },
+        });
+        return { order: created, resumed: false };
+      });
+
+    let claimed: { order: OrderRow; resumed: boolean };
+    try {
+      claimed = await claim();
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      // A unique constraint raced us: the other writer's order is the one to resume.
+      const winner = await this.findOpenOrder(
+        this.prisma,
+        workspaceId,
+        domain.id,
+      );
+      if (!winner || winner.status !== 'PENDING') throw error;
+      claimed = { order: winner, resumed: true };
+    }
+
+    if (claimed.resumed) {
+      // An unpaid order for the same domain is resumed instead of duplicated. The customer has just
+      // re-confirmed scope and authorisation, so the stored record is refreshed. Only the `scope`
+      // key is merged (atomically), so keys written concurrently by the worker survive.
+      await this.metadataWriter.mergeKey(
+        claimed.order.id,
+        'scope',
+        scope as unknown as Record<string, unknown>,
+      );
+      return this.startCheckout(claimed.order, userId);
+    }
+    try {
+      return await this.startCheckout(claimed.order, userId);
+    } catch (error) {
+      // Nothing was charged: do not leave an unpayable order behind.
+      await this.prisma.orders.update({
+        where: { id: claimed.order.id },
+        data: { status: 'CANCELED' },
+      });
+      throw error;
+    }
+  }
+
+  private findOpenOrder(
+    db: Prisma.TransactionClient | PrismaService,
+    workspaceId: string,
+    domainId: string,
+  ) {
+    return db.orders.findFirst({
       where: {
         workspace_id: workspaceId,
-        domain_id: domain.id,
+        domain_id: domainId,
         OR: [
           { status: 'PENDING' },
           {
@@ -182,65 +304,6 @@ export class DoneForYouOrdersService {
       },
       orderBy: { created_at: 'desc' },
     });
-    if (open?.status === 'PAID') {
-      throw new ConflictException(
-        'This domain already has a Done for You order in progress.',
-      );
-    }
-    if (open) {
-      // An unpaid order for the same domain is resumed instead of duplicated. The customer has just
-      // re-confirmed scope and authorisation, so the stored record is refreshed.
-      const metadata = {
-        ...metadataOf(open.metadata),
-        scope,
-      } as unknown as Prisma.InputJsonValue;
-      await this.prisma.orders.update({
-        where: { id: open.id },
-        data: { metadata },
-      });
-      return this.startCheckout(open, userId);
-    }
-
-    const product = await this.prisma.products.findFirst({
-      where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF' },
-      select: { id: true },
-    });
-    if (!product) {
-      throw new NotFoundException('The Done for You product is not set up.');
-    }
-    // Customer first: with no payment provider this fails closed before any order exists.
-    await this.customers.getOrCreate(workspaceId, userId);
-    const user = await this.prisma.users.findUnique({
-      where: { id: userId },
-      select: { email: true },
-    });
-    const order = await this.prisma.orders.create({
-      data: {
-        user_id: userId,
-        customer_email: user?.email ?? '',
-        product_id: product.id,
-        product_type: 'ONE_OFF',
-        domain_id: domain.id,
-        domain_name: domain.name,
-        quantity: 1,
-        amount_minor: this.amountMinor,
-        currency: 'GBP',
-        status: 'PENDING',
-        workspace_id: workspaceId,
-        provider: this.provider.code,
-        metadata: { scope } as unknown as Prisma.InputJsonValue,
-      },
-    });
-    try {
-      return await this.startCheckout(order, userId);
-    } catch (error) {
-      // Nothing was charged: do not leave an unpayable order behind.
-      await this.prisma.orders.update({
-        where: { id: order.id },
-        data: { status: 'CANCELED' },
-      });
-      throw error;
-    }
   }
 
   /** New Checkout Session for a still-unpaid order (the previous session is expired first). */

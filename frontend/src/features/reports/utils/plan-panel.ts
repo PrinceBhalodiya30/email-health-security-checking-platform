@@ -1,7 +1,7 @@
 import type { PublicScanCheck, PublicScanRecommendation } from '@/types/public-scan';
 import { DONE_FOR_YOU_SCOPE_NOTES } from './plan-copy';
 
-const ATTENTION = new Set(['FAIL', 'WARNING', 'ERROR']);
+const ATTENTION = new Set(['FAIL', 'WARN', 'WARNING', 'ERROR']);
 
 /** Checks that need the customer to act. BIMI is informational and never counted. */
 export function checksNeedingAttention(checks: readonly PublicScanCheck[]): PublicScanCheck[] {

@@ -1,5 +1,6 @@
 'use client';
 
+import { needsAttentionStatus } from '../utils/check-status';
 import { StatusBadge,gradeToneClasses } from '@/components/ui/badge';
 import { RowMenu, type RowMenuItem } from '@/components/ui/table-cells';
 import {
@@ -17,7 +18,7 @@ PublicScanReportResponse,
 RecheckCheckResult,
 ScanRecheckHistoryItem
 } from '@/types/public-scan';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 AlertCircle,
 AlertTriangle,
@@ -236,6 +237,7 @@ export function ScanReportBody({
     null,
   );
 
+  const queryClient = useQueryClient();
   const [recheckResults, setRecheckResults] = useState<Record<string, RecheckCheckResult>>({});
   const [recheckingCheck, setRecheckingCheck] = useState<string | null>(null);
   const [recheckErrors, setRecheckErrors] = useState<Record<string, string>>({});
@@ -282,6 +284,12 @@ export function ScanReportBody({
         body: { selector: trimmed },
       });
       setCustomSelectorResult(res);
+      void queryClient.invalidateQueries({
+        queryKey: ['scan-recheck-results', report.scanId, Boolean(scanToken)],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [scanToken ? 'public-scan-report' : 'scan-report', report.scanId],
+      });
     } catch (err: unknown) {
       setCustomSelectorError(err instanceof Error ? err.message : 'Unable to check DKIM selector.');
     } finally {
@@ -306,6 +314,12 @@ export function ScanReportBody({
         body: { checkType },
       });
       setRecheckResults((prev) => ({ ...prev, [checkType]: res }));
+      void queryClient.invalidateQueries({
+        queryKey: ['scan-recheck-results', report.scanId, Boolean(scanToken)],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [scanToken ? 'public-scan-report' : 'scan-report', report.scanId],
+      });
     } catch (err: unknown) {
       setRecheckErrors((prev) => ({
         ...prev,
@@ -344,7 +358,7 @@ export function ScanReportBody({
     (c) => c.status === 'SKIPPED' || c.status === 'NOT_ASSESSED' || c.status === 'INFO',
   ).length;
   const actionRequiredCount = report.checks.filter(
-    (c) => c.status === 'FAIL' || c.status === 'WARNING' || c.status === 'ERROR',
+    (c) => needsAttentionStatus(c.status),
   ).length;
 
   const exportItems: RowMenuItem[] = [];

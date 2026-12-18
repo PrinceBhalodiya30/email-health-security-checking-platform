@@ -30,6 +30,17 @@ export function renderDmarc(policy: DmarcPolicy, rua: string | null): string {
 
 type HostedRow = Prisma.hosted_dns_recordsGetPayload<object>;
 
+/**
+ * A hosted record may only be served / refreshed while it is enabled AND its
+ * domain and workspace are live. Defence in depth on top of the disable-on-delete
+ * cleanup, so a missed delete path can never expose a TXT record.
+ */
+export const SERVABLE_SCOPE = {
+  disabled_at: null,
+  domain: { deleted_at: null },
+  workspace: { deleted_at: null },
+} as const;
+
 @Injectable()
 export class HostedDnsService implements HostedZoneProvider {
   private readonly logger = new Logger(HostedDnsService.name);
@@ -68,7 +79,7 @@ export class HostedDnsService implements HostedZoneProvider {
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < SERVE_CACHE_MS) return hit.value;
     const row = await this.prisma.hosted_dns_records.findFirst({
-      where: { hosted_label: label, kind, disabled_at: null },
+      where: { hosted_label: label, kind, ...SERVABLE_SCOPE },
       select: { rendered_value: true },
     });
     const value = row?.rendered_value ?? null;
@@ -376,7 +387,7 @@ export class HostedDnsService implements HostedZoneProvider {
     failed: number;
   }> {
     const rows = await this.prisma.hosted_dns_records.findMany({
-      where: { kind: 'SPF', disabled_at: null },
+      where: { kind: 'SPF', ...SERVABLE_SCOPE },
     });
     // Leaves first so linked parents see up-to-date child lookup counts.
     rows.sort(

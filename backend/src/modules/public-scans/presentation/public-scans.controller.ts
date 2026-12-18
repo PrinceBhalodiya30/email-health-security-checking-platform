@@ -89,6 +89,7 @@ export class PublicScansController {
   async createScan(
     @Body() dto: CreatePublicScanDto,
     @Req() request: Request,
+    @Res({ passthrough: true }) response?: Response,
   ): Promise<CreatePublicScanResult> {
     const clientIp = request.ip || request.socket.remoteAddress || 'unknown';
 
@@ -106,6 +107,9 @@ export class PublicScansController {
         throw new BadRequestException(error.message);
       }
       if (error instanceof PublicScanRateLimitError) {
+        if (error.retryAfterSeconds > 0) {
+          response?.setHeader('Retry-After', String(error.retryAfterSeconds));
+        }
         throw new HttpException(
           {
             statusCode: HttpStatus.TOO_MANY_REQUESTS,

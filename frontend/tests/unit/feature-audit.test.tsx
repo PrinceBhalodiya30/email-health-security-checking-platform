@@ -277,7 +277,11 @@ describe('1.16 FAQ', () => {
 
   it('shows a non-empty answer for every question when it is opened', () => {
     render(<LandingFaq />);
-    const buttons = screen.getAllByRole('button');
+    // Only the first questions show by default; the rest sit behind a toggle.
+    fireEvent.click(screen.getByRole('button', { name: /more questions/i }));
+    const buttons = screen
+      .getAllByRole('button')
+      .filter((b) => b.hasAttribute('aria-controls'));
     expect(buttons).toHaveLength(FAQ_ITEMS.length);
     for (const item of FAQ_ITEMS) {
       // The first item starts open; clicking it would close it.

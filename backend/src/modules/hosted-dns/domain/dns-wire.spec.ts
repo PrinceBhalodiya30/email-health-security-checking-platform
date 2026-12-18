@@ -210,16 +210,20 @@ describe('hosted authoritative DNS (4.9)', () => {
       const ask = (name: string) =>
         new Promise<Buffer>((resolve, reject) => {
           const sock = dgram.createSocket('udp4');
-          sock.once('message', (m) => {
-            sock.close();
-            resolve(m);
-          });
-          sock.once('error', reject);
-          sock.send(query(name), ports.udpPort, '127.0.0.1');
-          setTimeout(() => {
+          const timer = setTimeout(() => {
             sock.close();
             reject(new Error('timeout'));
           }, 2000);
+          sock.once('message', (m) => {
+            clearTimeout(timer);
+            sock.close();
+            resolve(m);
+          });
+          sock.once('error', (err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+          sock.send(query(name), ports.udpPort, '127.0.0.1');
         });
       expect(rcode(await ask(`${LABEL}._dmarc.${ZONE}`))).toBe(RCODE.NOERROR);
       expect(rcode(await ask('example.com'))).toBe(RCODE.REFUSED);

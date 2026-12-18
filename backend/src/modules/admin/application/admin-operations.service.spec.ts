@@ -28,6 +28,21 @@ function build(overrides: Record<string, unknown> = {}) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     audit_logs: { create: jest.fn() },
+    hosted_dns_records: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    report_share_links: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    dns_fix_proposals: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    dmarc_reporting_addresses: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    cloudflare_connections: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
   };
   const prisma = {
     domains: { findFirst: jest.fn(), count: jest.fn(), findMany: jest.fn() },
@@ -86,6 +101,11 @@ describe('AdminOperationsService domains', () => {
       confirmDomain: 'shop.example.com',
     });
     expect(res).toEqual({ domainId: 'd1', removed: true });
+    expect(tx.hosted_dns_records.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { domain_id: { in: ['d1'] }, disabled_at: null },
+      }),
+    );
     expect(tx.monitoring_domains.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

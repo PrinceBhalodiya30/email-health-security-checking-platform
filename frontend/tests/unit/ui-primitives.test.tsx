@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -191,12 +192,19 @@ describe('OnboardingChecklist', () => {
 });
 
 describe('FreeVsAccount', () => {
-  it('explains both tiers without pricing', () => {
-    render(<FreeVsAccount />);
-    expect(screen.getByRole('heading', { name: 'Without an account' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'With an account' })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/£|\$|per month/i);
-    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/login');
+  it('shows the Scan / Fix / Protect ladder with prices from the pricing defaults', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <FreeVsAccount />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('heading', { name: 'Free check' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Done for You' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Protect' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See Done for You' })).toHaveAttribute('href', '/done-for-you');
+    expect(screen.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing');
+    expect(screen.getByRole('link', { name: 'Scan your domain' })).toHaveAttribute('href', '#hero-scanner');
   });
 });
 

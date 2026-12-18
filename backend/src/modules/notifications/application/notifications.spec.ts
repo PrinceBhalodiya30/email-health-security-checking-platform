@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { Job, Queue } from 'bullmq';
+import { Job, Queue, UnrecoverableError } from 'bullmq';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { EmailProvider } from '../../../infrastructure/email/email-provider.interface';
 
@@ -331,22 +331,24 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     };
 
     const processor = new NotificationsProcessor(prisma, emailProvider);
-    const res = await processor.process({
-      name: NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
-      data: {
-        notificationLogId: 'log-1',
-        alertId: 'alert-1',
-        userId: 'u1',
-        email: 'u1@example.com',
-        subject: 'Alert',
-        textBody: 'Body',
-        correlationId: 'c1',
-        idempotencyKey: 'k1',
-        requestedAt: new Date().toISOString(),
-      },
-    } as unknown as Job<SendAlertEmailPayload>);
-
-    expect(res.outcome).toBe('failed');
+    // BE-05: a permanent delivery failure must fail the BullMQ job, not
+    // return normally (which would record the job as completed).
+    await expect(
+      processor.process({
+        name: NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
+        data: {
+          notificationLogId: 'log-1',
+          alertId: 'alert-1',
+          userId: 'u1',
+          email: 'u1@example.com',
+          subject: 'Alert',
+          textBody: 'Body',
+          correlationId: 'c1',
+          idempotencyKey: 'k1',
+          requestedAt: new Date().toISOString(),
+        },
+      } as unknown as Job<SendAlertEmailPayload>),
+    ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(updateMock).toHaveBeenCalledWith({
       where: { id: 'log-1' },
       data: { status: 'FAILED', error: 'Email provider is NOT_CONFIGURED' },

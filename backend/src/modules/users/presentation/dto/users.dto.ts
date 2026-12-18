@@ -1,6 +1,7 @@
+import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Expose } from 'class-transformer';
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class UpdateUserProfileDto {
   @ApiPropertyOptional({ example: 'Alex Mercer' })
@@ -17,13 +18,13 @@ export class UpdateUserProfileDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   marketingOptIn?: boolean;
 }
 
 export class DeleteAccountDto {
   @ApiPropertyOptional({ example: true })
-  @IsBoolean()
+  @StrictBoolean()
   confirm!: boolean;
 }
 

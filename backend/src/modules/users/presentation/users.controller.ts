@@ -11,15 +11,19 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
-import type { Response } from 'express';
+import type { CookieOptions, Response } from 'express';
 import { DataExportService } from '../application/data-export.service';
 import { UsersService } from '../application/users.service';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
 import {
+  ACCESS_COOKIE_NAME,
   AuthGuard,
+  CSRF_COOKIE_NAME,
   CurrentUser,
+  REFRESH_COOKIE_NAME,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import {
@@ -36,6 +40,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly dataExportService: DataExportService,
+    private readonly configService: ConfigService,
   ) {}
 
   @Get('me/export')
@@ -156,7 +161,36 @@ export class UsersController {
   async deleteAccount(
     @CurrentUser() ctx: AuthenticatedContext,
     @Body() dto: DeleteAccountDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.usersService.deleteAccount(ctx.userId, dto.confirm);
+    const result = await this.usersService.deleteAccount(
+      ctx.userId,
+      dto.confirm,
+    );
+    this.clearSessionCookies(res);
+    return result;
+  }
+
+  /** Mirrors AuthController.clearSessionCookies (same names, paths, flags). */
+  private clearSessionCookies(res: Response): void {
+    const base = (httpOnly: boolean): CookieOptions => {
+      const domain = this.configService
+        .get<string>('AUTH_COOKIE_DOMAIN', '')
+        .trim();
+      return {
+        httpOnly,
+        secure:
+          this.configService.get<string>('NODE_ENV', 'development') ===
+          'production',
+        sameSite: 'lax',
+        ...(domain ? { domain } : {}),
+      };
+    };
+    res.clearCookie(ACCESS_COOKIE_NAME, { ...base(true), path: '/api' });
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      ...base(true),
+      path: '/api/auth',
+    });
+    res.clearCookie(CSRF_COOKIE_NAME, { ...base(false), path: '/' });
   }
 }

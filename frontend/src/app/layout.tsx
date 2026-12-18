@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Script from 'next/script';
 import '@/styles/fonts.css';
 import '@/styles/globals.css';
@@ -30,11 +31,12 @@ export const metadata: Metadata = {
     'Read-only DNS and email security diagnostics across MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, and domain health.',
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html
       lang="en"
@@ -44,6 +46,8 @@ export default function RootLayout({
         <Script
           id="theme-initialization"
           strategy="beforeInteractive"
+          nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: themeInitializationScript }}
         />
       </head>

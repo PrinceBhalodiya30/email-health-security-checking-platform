@@ -16,6 +16,9 @@ export const ALL_QUEUE_NAMES = [
   NOTIFICATIONS_QUEUE,
   DMARC_REPORTS_QUEUE,
   DIAGNOSTICS_QUEUE,
+  RETENTION_QUEUE,
+  CLOUDFLARE_QUEUE,
+  DONE_FOR_YOU_QUEUE,
 ] as const;
 export type KnownQueueName = (typeof ALL_QUEUE_NAMES)[number];
 
@@ -91,6 +94,13 @@ export const RETENTION_JOBS = {
 } as const;
 
 export const RETENTION_JOB_TIMEOUT_MS = 10 * 60_000;
+
+/** One report: parse, duplicate check, persist, aggregate senders, readiness. */
+export const DMARC_IMPORT_JOB_TIMEOUT_MS = 120_000;
+/** Purge, stuck-import recovery and domain reprocess batches. */
+export const DMARC_BATCH_JOB_TIMEOUT_MS = 5 * 60_000;
+/** Weekly summary and pending-notification recovery sweep many recipients. */
+export const NOTIFICATION_BATCH_JOB_TIMEOUT_MS = 5 * 60_000;
 
 export const DEFAULT_WORKER_CONCURRENCY = 5;
 export const DEFAULT_JOB_TIMEOUT_MS = 30_000;

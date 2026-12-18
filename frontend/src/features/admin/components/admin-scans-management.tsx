@@ -200,7 +200,7 @@ function ScanDetailDrawer({
                   </span>
                   <span className="font-mono text-body font-semibold tabular-nums text-on-surface">
                     {detail.scoreDelivery !== null
-                      ? `${detail.scoreDelivery}/50`
+                      ? `${detail.scoreDelivery}/100`
                       : '—'}
                   </span>
                 </div>
@@ -210,7 +210,7 @@ function ScanDetailDrawer({
                   </span>
                   <span className="font-mono text-body font-semibold tabular-nums text-on-surface">
                     {detail.scoreSecurity !== null
-                      ? `${detail.scoreSecurity}/50`
+                      ? `${detail.scoreSecurity}/100`
                       : '—'}
                   </span>
                 </div>

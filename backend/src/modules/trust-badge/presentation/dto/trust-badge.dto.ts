@@ -1,6 +1,6 @@
-import { IsBoolean } from 'class-validator';
+import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 
 export class SetTrustBadgeDto {
-  @IsBoolean()
+  @StrictBoolean()
   enabled!: boolean;
 }

@@ -14,6 +14,7 @@ import type { InvoiceRecord, PaymentRecord } from "../api/billing.api";
 import { billingErrorMessage } from "../billing-errors";
 import { billingPermission, formatDate } from "../billing-state";
 import { formatMoney } from "../money";
+import { isSafeCheckoutUrl } from "../safe-url";
 import { useInvoices, usePayments } from "../use-billing";
 import { StatusPill, type PillTone } from "./status-pill";
 
@@ -81,7 +82,7 @@ const paymentColumns: DataTableColumn<PaymentRecord>[] = [
     id: "receipt",
     header: "Receipt",
     cell: (p) =>
-      p.receiptUrl ? (
+      isSafeCheckoutUrl(p.receiptUrl) ? (
         <a
           href={p.receiptUrl}
           target="_blank"
@@ -235,7 +236,7 @@ function InvoiceList({
                 </p>
               </div>
               <div className="flex gap-3 text-body-sm">
-                {inv.hostedInvoiceUrl && (
+                {isSafeCheckoutUrl(inv.hostedInvoiceUrl) && (
                   <a
                     href={inv.hostedInvoiceUrl}
                     target="_blank"
@@ -245,7 +246,7 @@ function InvoiceList({
                     View invoice
                   </a>
                 )}
-                {inv.invoicePdfUrl && (
+                {isSafeCheckoutUrl(inv.invoicePdfUrl) && (
                   <a
                     href={inv.invoicePdfUrl}
                     target="_blank"

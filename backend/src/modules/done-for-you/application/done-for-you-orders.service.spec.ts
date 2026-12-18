@@ -12,6 +12,7 @@ import type Stripe from 'stripe';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { BillingCustomerService } from '../../billing/application/billing-customer.service';
 import { DoneForYouJobsService } from './done-for-you-jobs.service';
+import { OrderMetadataWriter } from './order-metadata.writer';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { PaymentProviderPort } from '../../billing/application/payment-provider.port';
 import {
@@ -82,6 +83,7 @@ function build(
         .mockResolvedValue({ id: 'job-1', status: 'IN_PROGRESS' }),
       update: jest.fn().mockResolvedValue({}),
     },
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest
       .fn()
       .mockImplementation((fn: (tx: unknown) => Promise<unknown>) => {
@@ -128,6 +130,7 @@ function build(
     get: (_k: string, d: number) => d,
   } as unknown as ConfigService;
   const jobs = { enqueueStatusEmail: jest.fn().mockResolvedValue(true) };
+  const metadataWriter = { mergeKey: jest.fn().mockResolvedValue(undefined) };
   const service = new DoneForYouOrdersService(
     prisma as unknown as PrismaService,
     entitlements,
@@ -136,9 +139,11 @@ function build(
     provider,
     (over.stripe ?? null) as unknown as Stripe | null,
     jobs as unknown as DoneForYouJobsService,
+    metadataWriter as unknown as OrderMetadataWriter,
   );
   return {
     service,
+    metadataWriter,
     jobs,
     prisma,
     provider,
@@ -186,20 +191,55 @@ describe('DoneForYouOrdersService.createOrder', () => {
     expect(createOneTimeCheckout).not.toHaveBeenCalled();
   });
 
-  it('refreshes the stored scope when an unpaid order is resumed', async () => {
-    const { service, prisma } = build({
+  it('refreshes only the scope key (atomic mergeKey) when an unpaid order is resumed', async () => {
+    const { service, prisma, metadataWriter } = build({
       open: { ...ORDER, metadata: { agreedFixes: ['x'] } },
     });
     await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
-    expect(prisma.orders.update).toHaveBeenCalledWith({
-      where: { id: 'ord-1' },
-      data: {
-        metadata: {
-          agreedFixes: ['x'],
-          scope: expect.objectContaining({ platforms: ['SHOPIFY'] }),
-        },
-      },
-    });
+    expect(metadataWriter.mergeKey).toHaveBeenCalledWith(
+      'ord-1',
+      'scope',
+      expect.objectContaining({ platforms: ['SHOPIFY'] }),
+    );
+  });
+
+  it('serialises find-or-create under an advisory lock and resumes the winner on P2002', async () => {
+    const { service, prisma, metadataWriter, createOneTimeCheckout } = build();
+    const winner = { ...ORDER, id: 'ord-winner' };
+    (prisma.orders.findFirst as jest.Mock)
+      .mockResolvedValueOnce(null) // fast path
+      .mockResolvedValueOnce(null) // inside the tx
+      .mockResolvedValueOnce(winner); // after the race
+    (prisma.orders.create as jest.Mock).mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('dup', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(metadataWriter.mergeKey).toHaveBeenCalledWith(
+      'ord-winner',
+      'scope',
+      expect.anything(),
+    );
+    expect(createOneTimeCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'ord-winner' }),
+    );
+  });
+
+  it('resumes an order created by a concurrent call instead of inserting a duplicate', async () => {
+    const { service, prisma, metadataWriter } = build();
+    (prisma.orders.findFirst as jest.Mock)
+      .mockResolvedValueOnce(null) // fast path: nothing yet
+      .mockResolvedValueOnce({ ...ORDER, id: 'ord-raced' }); // inside lock
+    await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
+    expect(prisma.orders.create).not.toHaveBeenCalled();
+    expect(metadataWriter.mergeKey).toHaveBeenCalledWith(
+      'ord-raced',
+      'scope',
+      expect.anything(),
+    );
   });
 
   it('stores the platforms and the authorisation on the new order', async () => {
@@ -212,7 +252,7 @@ describe('DoneForYouOrdersService.createOrder', () => {
             platforms: ['SHOPIFY'],
             authorisation: expect.objectContaining({
               userId: 'u-1',
-              ip: '203.0.113.5',
+              ip: expect.stringMatching(/^[0-9a-f]{64}$/),
               version: expect.any(String),
               acceptedAt: expect.any(String),
             }),

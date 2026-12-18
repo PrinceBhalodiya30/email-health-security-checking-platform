@@ -1,3 +1,4 @@
+import { StrictBoolean } from '../../../common/dto/strict-boolean.decorator';
 import {
   BadRequestException,
   Body,
@@ -12,7 +13,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   IsArray,
-  IsBoolean,
+  
   IsIn,
   IsInt,
   IsOptional,
@@ -58,12 +59,12 @@ class SpfGeneratorDto implements SpfGeneratorInput {
   @IsString({ each: true })
   @MaxLength(60, { each: true })
   ip6?: string[];
-  @IsOptional() @IsBoolean() useMx?: boolean;
-  @IsOptional() @IsBoolean() useA?: boolean;
+  @IsOptional() @StrictBoolean() useMx?: boolean;
+  @IsOptional() @StrictBoolean() useA?: boolean;
   @IsOptional() @IsIn(['softfail', 'fail', 'neutral']) policy?:
     'softfail' | 'fail' | 'neutral';
   /** When true (default), nested includes are followed through live DNS. */
-  @IsOptional() @IsBoolean() countNestedLookups?: boolean;
+  @IsOptional() @StrictBoolean() countNestedLookups?: boolean;
 }
 
 class SpfAnalyzeDto {

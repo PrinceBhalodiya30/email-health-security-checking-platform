@@ -29,7 +29,10 @@ import {
   PostmarkInboundPayload,
   UploadedReportFile,
 } from '../application/dmarc.service';
-import { UpdateSenderDecisionDto } from './dto/dmarc.dto';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { PostmarkInboundDto, UpdateSenderDecisionDto } from './dto/dmarc.dto';
+import { DmarcInboundRateLimitGuard } from './inbound-rate-limit.guard';
 
 @ApiTags('dmarc')
 @Controller('domains/:domainId/dmarc')
@@ -161,6 +164,7 @@ export class DmarcController {
 
 @ApiTags('dmarc-inbound')
 @Controller('dmarc-inbound')
+@UseGuards(DmarcInboundRateLimitGuard)
 export class DmarcInboundController {
   constructor(private readonly dmarcService: DmarcService) {}
 
@@ -199,16 +203,37 @@ export class DmarcInboundController {
   })
   async receivePostmark(
     @Headers('authorization') authorization: string | undefined,
-    @Body() body: PostmarkInboundPayload,
+    // Declared as a plain object so the global pipe (forbidNonWhitelisted)
+    // does not reject Postmark's many extra fields; validated just below.
+    @Body() body: Record<string, unknown>,
   ) {
     const secret = this.extractBasicPassword(authorization);
     if (!secret) {
       throw new UnauthorizedException('Inbound webhook credentials required.');
     }
-    if (!body || typeof body !== 'object') {
+    const payload = await this.parsePostmarkPayload(body);
+    return this.dmarcService.uploadPostmarkInbound(secret, payload);
+  }
+
+  /** Validates the shape (types, sizes, attachment structure); strips unknown fields. */
+  private async parsePostmarkPayload(
+    body: unknown,
+  ): Promise<PostmarkInboundPayload> {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new BadRequestException('Invalid inbound payload.');
     }
-    return this.dmarcService.uploadPostmarkInbound(secret, body);
+    const dto = plainToInstance(PostmarkInboundDto, body);
+    const errors = await validate(dto, {
+      whitelist: true,
+      forbidNonWhitelisted: false,
+      forbidUnknownValues: true,
+    });
+    if (errors.length > 0) {
+      throw new BadRequestException(
+        `Invalid inbound payload: ${errors.map((e) => e.property).join(', ')}`,
+      );
+    }
+    return dto;
   }
 
   private extractBasicPassword(header: string | undefined): string | null {

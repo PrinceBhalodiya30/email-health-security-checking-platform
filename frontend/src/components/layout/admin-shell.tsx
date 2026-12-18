@@ -133,7 +133,7 @@ export function AdminShell({
   const router = useRouter();
   const pathname = usePathname();
   const title = ADMIN_TITLES[pathname.replace(/\/$/, '')] ?? 'Admin';
-  const { data: user, isLoading, isError } = useAuthSession();
+  const { data: user, isLoading, isFetching, isError } = useAuthSession();
   const logout = useLogoutMutation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -143,7 +143,7 @@ export function AdminShell({
   }, [pathname]);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || isFetching) return;
     if (isError || !user) {
       router.replace('/login');
       return;
@@ -151,7 +151,7 @@ export function AdminShell({
     if (user.platformRole !== 'ADMIN') {
       router.replace('/dashboard');
     }
-  }, [isLoading, isError, user, router]);
+  }, [isLoading, isFetching, isError, user, router]);
 
   const isAdmin = user?.platformRole === 'ADMIN';
 

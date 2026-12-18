@@ -1,3 +1,4 @@
+import { StrictBoolean } from '../../../common/dto/strict-boolean.decorator';
 import {
   Body,
   Controller,
@@ -13,7 +14,7 @@ import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import {
   ArrayMinSize,
   IsArray,
-  IsBoolean,
+  
   IsIn,
   IsInt,
   IsOptional,
@@ -53,7 +54,7 @@ export class RequestHelpDto {
       'Customer authorises Sendora staff to apply DNS fixes directly to the connected Cloudflare zone.',
   })
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   allowAdminApply?: boolean;
 }
 

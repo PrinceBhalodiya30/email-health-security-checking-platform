@@ -7,6 +7,7 @@ import {
   PublicScanRecord,
 } from '../domain/public-scan.entity';
 import {
+  CaptchaChallengeRequiredError,
   PublicScanQueueError,
   PublicScanRateLimitError,
   ScanAccessDeniedError,
@@ -491,5 +492,89 @@ describe('Public Scans Use Cases', () => {
     expect(serialized).not.toContain('user-secret-1');
     expect(serialized).not.toContain('corr-secret-3');
     expect(serialized).not.toContain(partialScan.accessTokenHash!);
+  });
+
+  describe('reuse window cannot bypass abuse controls (BE-08)', () => {
+    const cachedResult = JSON.stringify({
+      scanId: 'cached-scan',
+      domain: 'example.com',
+      status: 'QUEUED',
+      accessToken: 'tok',
+      expiresAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+
+    function build(
+      config: Record<string, unknown>,
+      rateLimit: RateLimitService,
+      verifier: CaptchaVerifier = captchaVerifier,
+    ) {
+      const get = jest.fn().mockResolvedValue(cachedResult);
+      const redis = {
+        getClient: () => ({ get, set: jest.fn(), del: jest.fn() }),
+      };
+      const cfg = {
+        get: jest.fn((key: string, fallback?: unknown) =>
+          key in config ? config[key] : fallback,
+        ),
+      } as unknown as ConfigService;
+      const { repo } = makeRepo();
+      const useCase = new CreatePublicScanUseCase(
+        new DomainValidatorService(),
+        rateLimit,
+        cfg,
+        verifier,
+        repo,
+        { enqueueScan: jest.fn() },
+        redis as never,
+      );
+      return { useCase, get };
+    }
+
+    it('still enforces the IP rate limit when a cached result exists', async () => {
+      const { useCase, get } = build(
+        { ...baseConfig, PUBLIC_SCAN_REUSE_WINDOW_MINUTES: 10 },
+        makeRateLimit(false),
+      );
+      await expect(
+        useCase.execute({ domain: 'example.com', clientIp: '203.0.113.10' }),
+      ).rejects.toBeInstanceOf(PublicScanRateLimitError);
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it('still requires CAPTCHA when a cached result exists', async () => {
+      const failing: CaptchaVerifier = {
+        verify: jest
+          .fn()
+          .mockResolvedValue({ passed: false, reason: 'bad token' }),
+      };
+      // allowed=false on the activation counter means CAPTCHA is required.
+      const { useCase, get } = build(
+        {
+          ...baseConfig,
+          CAPTCHA_ENABLED: true,
+          PUBLIC_SCAN_REUSE_WINDOW_MINUTES: 10,
+        },
+        makeRateLimit(false),
+        failing,
+      );
+      await expect(
+        useCase.execute({ domain: 'example.com', clientIp: '203.0.113.10' }),
+      ).rejects.toBeInstanceOf(CaptchaChallengeRequiredError);
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it('returns the cached scan once the gates pass', async () => {
+      const { useCase, get } = build(
+        { ...baseConfig, PUBLIC_SCAN_REUSE_WINDOW_MINUTES: 10 },
+        makeRateLimit(true),
+      );
+      const result = await useCase.execute({
+        domain: 'example.com',
+        clientIp: '203.0.113.10',
+      });
+      expect(result.scanId).toBe('cached-scan');
+      expect(get).toHaveBeenCalledTimes(1);
+    });
   });
 });

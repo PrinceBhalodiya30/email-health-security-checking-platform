@@ -73,32 +73,6 @@ export class CreatePublicScanUseCase {
     const ipHashSecret = resolveIpHashSecret(this.configService);
     const requesterIpHash = hashClientIp(command.clientIp, ipHashSecret);
 
-    const reuseWindowMinutes = this.configService.get<number>(
-      'PUBLIC_SCAN_REUSE_WINDOW_MINUTES',
-      0,
-    );
-    if (reuseWindowMinutes > 0 && this.redisService) {
-      const reusedKey = `public-scan:reuse:${requesterIpHash}:${normalizedDomain}`;
-      const cached = await this.redisService
-        .getClient()
-        .get(reusedKey)
-        .catch(() => null);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached) as CreatePublicScanResult;
-          this.logger.log(
-            `Reused recent anonymous scan scanId=${parsed.scanId} domain=${normalizedDomain}`,
-          );
-          return parsed;
-        } catch {
-          await this.redisService
-            .getClient()
-            .del(reusedKey)
-            .catch(() => undefined);
-        }
-      }
-    }
-
     const captchaEnabled = this.configService.get<boolean>(
       'CAPTCHA_ENABLED',
       false,
@@ -145,6 +119,34 @@ export class CreatePublicScanUseCase {
         'Too many scan requests from this IP address. Please try again later.',
         ipRate.retryAfterSeconds,
       );
+    }
+
+    // Reuse lookup runs only after the CAPTCHA and per-IP gates above, so a
+    // cached result can never be used to bypass either of them (BE-08).
+    const reuseWindowMinutes = this.configService.get<number>(
+      'PUBLIC_SCAN_REUSE_WINDOW_MINUTES',
+      0,
+    );
+    if (reuseWindowMinutes > 0 && this.redisService) {
+      const reusedKey = `public-scan:reuse:${requesterIpHash}:${normalizedDomain}`;
+      const cached = await this.redisService
+        .getClient()
+        .get(reusedKey)
+        .catch(() => null);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached) as CreatePublicScanResult;
+          this.logger.log(
+            `Reused recent anonymous scan scanId=${parsed.scanId} domain=${normalizedDomain}`,
+          );
+          return parsed;
+        } catch {
+          await this.redisService
+            .getClient()
+            .del(reusedKey)
+            .catch(() => undefined);
+        }
+      }
     }
 
     const domainLimit = this.configService.get<number>(

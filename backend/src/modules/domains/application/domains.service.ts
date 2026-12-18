@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { disableDeletedScopeDependents } from './domain-deletion-cleanup';
 import { Prisma } from '@prisma/client';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -384,9 +385,17 @@ export class DomainsService {
       throw new NotFoundException('Managed domain not found.');
     }
 
-    await this.prisma.domains.update({
-      where: { id: existing.id },
-      data: { deleted_at: new Date() },
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.domains.update({
+        where: { id: existing.id },
+        data: { deleted_at: now },
+      });
+      await disableDeletedScopeDependents(
+        tx,
+        { domainIds: [existing.id] },
+        now,
+      );
     });
 
     await this.prisma.audit_logs.create({

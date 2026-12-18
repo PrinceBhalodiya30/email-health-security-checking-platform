@@ -126,7 +126,7 @@ function useDashboardNavGroups(): NavGroup[] {
   const entitlements = useEntitlements(activeWorkspace?.id).data;
   // Same key and request as the overview page, so this is one shared call, not a duplicate.
   const domainCount = useQuery({
-    queryKey: ['domains', user?.id],
+    queryKey: ['domains', user?.id, activeWorkspace?.id ?? ''],
     queryFn: () => apiRequest<PaginatedResponse<{ id: string }>>('/domains?page=1&limit=100'),
     enabled: Boolean(user?.id),
   }).data?.total;

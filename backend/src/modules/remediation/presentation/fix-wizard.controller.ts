@@ -1,3 +1,4 @@
+import { StrictBoolean } from '../../../common/dto/strict-boolean.decorator';
 import {
   Body,
   Controller,
@@ -16,7 +17,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import {
-  IsBoolean,
+  
   IsIn,
   IsEmail,
   IsOptional,
@@ -35,7 +36,7 @@ import { FixPlanService } from '../application/fix-plan.service';
 import { DNS_PROVIDER_IDS } from '../application/dns-provider-guides';
 
 export class UpdateFixStepProgressDto {
-  @IsBoolean()
+  @StrictBoolean()
   userConfirmed!: boolean;
 }
 

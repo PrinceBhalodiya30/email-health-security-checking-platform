@@ -1,3 +1,4 @@
+import { StrictBoolean } from '../../../common/dto/strict-boolean.decorator';
 import {
   BadRequestException,
   Body,
@@ -24,7 +25,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
-  IsBoolean,
+  
   IsIn,
   IsOptional,
   IsString,
@@ -151,7 +152,7 @@ export class CloudflareFixDto extends FixParamsDto {
 
 export class CloudflareApplyDto extends CloudflareFixDto {
   @ApiProperty()
-  @IsBoolean()
+  @StrictBoolean()
   confirm!: boolean;
 }
 

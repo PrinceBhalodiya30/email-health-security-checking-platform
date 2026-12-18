@@ -1,3 +1,4 @@
+import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -6,7 +7,6 @@ import {
   ArrayUnique,
   Equals,
   IsArray,
-  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -45,7 +45,7 @@ export class CreateOrderDto {
     description:
       'The customer authorises Sendora to change email authentication DNS records for this domain.',
   })
-  @IsBoolean()
+  @StrictBoolean()
   @Equals(true, {
     message: 'You must authorise DNS changes for this domain before ordering.',
   })

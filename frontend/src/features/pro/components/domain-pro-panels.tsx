@@ -148,8 +148,14 @@ export function HostedDnsCard({
   const [policyDraft, setPolicyDraft] = useState<'none' | 'quarantine' | 'reject' | null>(null);
   const policy = policyDraft ?? dmarc?.policy ?? 'none';
   const setPolicy = setPolicyDraft;
-  const [picked, setPicked] = useState<string[]>([]);
-  const [ranges, setRanges] = useState('');
+  // null = "not edited": show the saved SPF value. An edited empty list ([] / '')
+  // is a real choice and must stay distinct from untouched state, otherwise the
+  // last saved service could never be unchecked and editing one field would
+  // wipe the other.
+  const [pickedDraft, setPickedDraft] = useState<string[] | null>(null);
+  const [rangesDraft, setRangesDraft] = useState<string | null>(null);
+  const picked = pickedDraft ?? spf?.services ?? [];
+  const ranges = rangesDraft ?? (spf?.ipRanges ?? []).join(', ');
   const done = () => qc.invalidateQueries({ queryKey: key });
   const dmarcMut = useMutation({
     mutationFn: () => saveHostedDmarc(domainId, { policy }),
@@ -162,7 +168,11 @@ export function HostedDnsCard({
         ipRanges: ranges.split(/[\s,]+/).filter(Boolean),
         linkedRecordIds: spf?.linkedRecordIds ?? [],
       }),
-    onSuccess: done,
+    onSuccess: async () => {
+      await done();
+      setPickedDraft(null);
+      setRangesDraft(null);
+    },
   });
   const off = useMutation({
     mutationFn: (kind: 'DMARC' | 'SPF') => disableHosted(domainId, kind),
@@ -212,12 +222,13 @@ export function HostedDnsCard({
               <label key={s.key} className="flex items-center gap-1 text-body-sm">
                 <input
                   type="checkbox"
-                  checked={picked.includes(s.key) || (spf?.services.includes(s.key) && picked.length === 0) || false}
+                  checked={picked.includes(s.key)}
                   onChange={(e) =>
-                    setPicked((p) => {
-                      const base = p.length === 0 && spf ? spf.services : p;
-                      return e.target.checked ? [...base, s.key] : base.filter((x) => x !== s.key);
-                    })
+                    setPickedDraft(
+                      e.target.checked
+                        ? [...picked.filter((x) => x !== s.key), s.key]
+                        : picked.filter((x) => x !== s.key),
+                    )
                   }
                 />
                 {s.label}
@@ -228,7 +239,7 @@ export function HostedDnsCard({
             aria-label="Extra IP ranges"
             placeholder="Extra IP ranges, e.g. 203.0.113.0/24"
             value={ranges}
-            onChange={(e) => setRanges(e.target.value)}
+            onChange={(e) => setRangesDraft(e.target.value)}
           />
           <div className="flex gap-2">
             <Button size="sm" disabled={spfMut.isPending} onClick={() => spfMut.mutate()}>

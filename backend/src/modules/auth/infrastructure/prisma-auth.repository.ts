@@ -101,18 +101,35 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
     return mapUserRow(row);
   }
 
+  /**
+   * Issues a new magic-link/OTP token. All earlier unused, unexpired tokens
+   * for the same email and purpose are expired in the same transaction so only
+   * the most recently issued code/link can ever be redeemed (BE-07).
+   */
   async createMagicLinkToken(input: CreateMagicLinkTokenInput): Promise<void> {
-    await this.prisma.magic_link_tokens.create({
-      data: {
-        user_id: input.userId,
-        email: input.email,
-        token_hash: input.tokenHash,
-        otp_hash: input.otpHash,
-        purpose: input.purpose,
-        expires_at: input.expiresAt,
-        ip_hash: input.ipHash,
-      },
-    });
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.magic_link_tokens.updateMany({
+        where: {
+          email: input.email,
+          purpose: input.purpose,
+          used_at: null,
+          expires_at: { gt: now },
+        },
+        data: { used_at: now },
+      }),
+      this.prisma.magic_link_tokens.create({
+        data: {
+          user_id: input.userId,
+          email: input.email,
+          token_hash: input.tokenHash,
+          otp_hash: input.otpHash,
+          purpose: input.purpose,
+          expires_at: input.expiresAt,
+          ip_hash: input.ipHash,
+        },
+      }),
+    ]);
   }
 
   async consumeMagicLinkAndCreateSession(

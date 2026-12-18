@@ -280,12 +280,22 @@ export function RelatedScansCard({
               >
                 View Report
               </Link>
-              <Link
-                href={`/dashboard/fix-wizard/${scan.scanId}`}
-                className={getButtonClassName("secondary", "sm")}
-              >
-                Fix Wizard
-              </Link>
+              {scan.status === "COMPLETE" ? (
+                <Link
+                  href={`/dashboard/fix-wizard/${scan.scanId}`}
+                  className={getButtonClassName("secondary", "sm")}
+                >
+                  Fix Wizard
+                </Link>
+              ) : (
+                <span
+                  aria-disabled="true"
+                  title="Fix Wizard is available once the scan has completed."
+                  className={`${getButtonClassName("secondary", "sm")} cursor-not-allowed opacity-50`}
+                >
+                  Fix Wizard
+                </span>
+              )}
             </div>
           </div>
         ))}

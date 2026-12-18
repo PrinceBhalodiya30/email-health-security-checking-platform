@@ -1,4 +1,4 @@
-import { check_type } from '@prisma/client';
+import { check_type, Prisma } from '@prisma/client';
 import {
   BadRequestException,
   Injectable,
@@ -21,6 +21,19 @@ import {
   isDnsProviderId,
   nameserversFromSummary,
 } from './dns-provider-guides';
+
+const PLAN_INCLUDE = {
+  fix_plan_steps: {
+    orderBy: { step_order: 'asc' },
+    include: {
+      scan_recheck_results: { orderBy: { checked_at: 'desc' }, take: 20 },
+    },
+  },
+} satisfies Prisma.fix_plansInclude;
+
+type FixPlanWithSteps = Prisma.fix_plansGetPayload<{
+  include: typeof PLAN_INCLUDE;
+}>;
 
 @Injectable()
 export class FixPlanService {
@@ -71,47 +84,65 @@ export class FixPlanService {
       providerOverride,
     );
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const plan = await tx.fix_plans.create({
-        data: {
-          scan_id: scan.id,
-          user_id: userId,
-          dns_host: null,
-          platforms: [],
-          headline: generated.headline,
-        },
-      });
-
-      if (generated.steps.length > 0) {
-        await tx.fix_plan_steps.createMany({
-          data: generated.steps.map((s) => ({
-            fix_plan_id: plan.id,
-            step_order: s.stepOrder,
-            check_type: s.checkType as check_type,
-            title: s.title,
-            location: s.location,
-            timing: s.timing,
-            record_text: s.recordText,
-            unlocked: false,
-          })),
+    let created: FixPlanWithSteps;
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        const plan = await tx.fix_plans.create({
+          data: {
+            scan_id: scan.id,
+            user_id: userId,
+            dns_host: null,
+            platforms: [],
+            headline: generated.headline,
+          },
         });
-      }
 
-      return tx.fix_plans.findUniqueOrThrow({
-        where: { id: plan.id },
-        include: {
-          fix_plan_steps: {
-            orderBy: { step_order: 'asc' },
-            include: {
-              scan_recheck_results: {
-                orderBy: { checked_at: 'desc' },
-                take: 20,
+        if (generated.steps.length > 0) {
+          await tx.fix_plan_steps.createMany({
+            data: generated.steps.map((s) => ({
+              fix_plan_id: plan.id,
+              step_order: s.stepOrder,
+              check_type: s.checkType as check_type,
+              title: s.title,
+              location: s.location,
+              timing: s.timing,
+              record_text: s.recordText,
+              unlocked: false,
+            })),
+          });
+        }
+
+        return tx.fix_plans.findUniqueOrThrow({
+          where: { id: plan.id },
+          include: {
+            fix_plan_steps: {
+              orderBy: { step_order: 'asc' },
+              include: {
+                scan_recheck_results: {
+                  orderBy: { checked_at: 'desc' },
+                  take: 20,
+                },
               },
             },
           },
-        },
+        });
       });
-    });
+    } catch (error) {
+      if (!(
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      )) {
+        throw error;
+      }
+      // fix_plans.scan_id is unique: a concurrent call created the plan first.
+      // The whole transaction rolled back, so return the winner's plan.
+      const winner = await this.prisma.fix_plans.findUnique({
+        where: { scan_id: scan.id },
+        include: PLAN_INCLUDE,
+      });
+      if (!winner) throw error;
+      created = winner;
+    }
 
     return this.mapPlan(
       created,

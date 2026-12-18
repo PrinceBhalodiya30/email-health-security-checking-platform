@@ -46,6 +46,7 @@ function makeMocks() {
     },
     dmarc_reports: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({ id: 'rep-1' }),
     },
@@ -66,6 +67,7 @@ function makeMocks() {
       create: jest.fn().mockResolvedValue({}),
     },
     $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
       fn(prisma),
     ),
@@ -174,6 +176,14 @@ describe('DmarcService', () => {
 
     const outcome = await service.processImport('imp-2');
     expect(outcome).toEqual({ outcome: 'DUPLICATE' });
+    // The lookup must never match the import being processed (BE-06).
+    expect(mp(prisma).dmarc_reports.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          import_id: { not: 'imp-2' },
+        }) as unknown,
+      }),
+    );
     expect(mp(prisma).dmarc_report_imports.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: asMatcher(
@@ -207,6 +217,77 @@ describe('DmarcService', () => {
 
     const outcome = await service.processImport('imp-3');
     expect(outcome).toEqual({ outcome: 'FAILED', permanent: true });
+  });
+
+  describe('processImport retries (BE-06)', () => {
+    const xml = `<feedback>
+      <report_metadata><org_name>Agg</org_name><report_id>r1</report_id><date_range><begin>1760000000</begin><end>1760086400</end></date_range></report_metadata>
+      <policy_published><domain>seller.example</domain><p>none</p></policy_published>
+      <record><row><source_ip>198.51.100.10</source_ip><count>5</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>seller.example</header_from></identifiers><auth_results><dkim><domain>seller.example</domain><result>pass</result></dkim></auth_results></record>
+    </feedback>`;
+
+    function setup() {
+      const m = makeMocks();
+      (m.prisma.dmarc_report_imports.findUnique as jest.Mock).mockResolvedValue(
+        {
+          id: 'imp-r',
+          domain_id: 'dom-1',
+          original_name: 'r.xml',
+          storage_key: 'kr',
+          status: 'QUEUED',
+        },
+      );
+      return m;
+    }
+    const lastStatus = (prisma: ReturnType<typeof makeMocks>['prisma']) => {
+      const calls = mp(prisma).dmarc_report_imports.update.mock.calls as Array<
+        [{ data: Record<string, unknown> }]
+      >;
+      return calls[calls.length - 1][0].data;
+    };
+
+    it('returns the import to QUEUED, not FAILED, on a transient error with retries left', async () => {
+      const { service, prisma, storage } = setup();
+      (storage.getObject as jest.Mock).mockRejectedValue(new Error('S3 down'));
+
+      await expect(
+        service.processImport('imp-r', { finalAttempt: false }),
+      ).rejects.toThrow('S3 down');
+
+      expect(lastStatus(prisma)).toEqual({
+        status: 'QUEUED',
+        processing_started_at: null,
+      });
+    });
+
+    it('marks the import FAILED on the final attempt', async () => {
+      const { service, prisma, storage } = setup();
+      (storage.getObject as jest.Mock).mockRejectedValue(new Error('S3 down'));
+
+      await expect(
+        service.processImport('imp-r', { finalAttempt: true }),
+      ).rejects.toThrow('S3 down');
+
+      expect(lastStatus(prisma)).toMatchObject({
+        status: 'FAILED',
+        error_code: 'PROCESSING_FAILED',
+      });
+    });
+
+    it('resumes without re-persisting or self-marking DUPLICATE when this import already has its report', async () => {
+      const { service, prisma, storage } = setup();
+      (storage.getObject as jest.Mock).mockResolvedValue(Buffer.from(xml));
+      (prisma.dmarc_reports.findUnique as jest.Mock).mockResolvedValue({
+        id: 'rep-own',
+      });
+
+      const res = await service.processImport('imp-r', { finalAttempt: true });
+
+      expect(res).toEqual({ outcome: 'PROCESSED' });
+      expect(mp(prisma).dmarc_reports.findFirst).not.toHaveBeenCalled();
+      expect(mp(prisma).dmarc_reports.create).not.toHaveBeenCalled();
+      expect(lastStatus(prisma)).toMatchObject({ status: 'PROCESSED' });
+    });
   });
 
   it('rejects reports whose published policy domain differs from the managed domain', async () => {
@@ -410,6 +491,35 @@ describe('DmarcService', () => {
     expect(p.dmarc_senders.deleteMany).toHaveBeenCalledWith({
       where: { domain_id: 'dom-1', provider_key: { notIn: [] } },
     });
+  });
+});
+
+describe('DmarcService sender aggregation atomicity', () => {
+  it('takes a per-domain advisory lock inside one transaction before reading and writing', async () => {
+    const { service, prisma } = makeMocks();
+    const p = mp(prisma);
+    const order: string[] = [];
+    (prisma.$executeRaw as unknown as jest.Mock).mockImplementation(() => {
+      order.push('lock');
+      return Promise.resolve(1);
+    });
+    p.dmarc_report_records.findMany.mockImplementation(() => {
+      order.push('read');
+      return Promise.resolve([]);
+    });
+    p.dmarc_senders.deleteMany.mockImplementation(() => {
+      order.push('delete');
+      return Promise.resolve({ count: 0 });
+    });
+
+    await (
+      service as unknown as {
+        aggregateSenders(domainId: string): Promise<void>;
+      }
+    ).aggregateSenders('dom-1');
+
+    expect(p.$transaction).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['lock', 'read', 'delete']);
   });
 });
 

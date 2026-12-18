@@ -20,6 +20,7 @@ import { useDomainFilters } from "@/features/domains/use-domain-filters";
 import { LIST_POLL_MS, LIVE_QUERY_OPTIONS } from "@/features/live/polling";
 import { useCurrentUser } from '@/features/auth/current-user';
 import { StatusBadge } from "@/components/ui/badge";
+import { Alert } from "@/components/ui/alert";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ViewerWorkspaceNotice } from "@/features/workspaces/components/viewer-workspace-notice";
@@ -92,13 +93,13 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     const timer = setTimeout(() => setSuccessMsg(null), 4000);
     return () => clearTimeout(timer);
   }, [successMsg]);
-  const { canEdit, canManageWorkspace } = useActiveWorkspace();
+  const { canEdit, canManageWorkspace, activeWorkspace } = useActiveWorkspace();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(25);
   const orgScanMutation = useCreateUserScanMutation(userId);
 
   const domainsQuery = useQuery({
-    queryKey: ["domains", userId, page, limit],
+    queryKey: ["domains", userId, activeWorkspace?.id ?? "", page, limit],
     queryFn: () =>
       apiRequest<PaginatedResponse<ManagedDomain> & { maxDomains?: number }>(
         `/domains?page=${page}&limit=${limit}`,
@@ -186,6 +187,10 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     [domains, filters],
   );
   const maxDomains = domainsQuery.data?.maxDomains;
+  const totalDomains = domainsQuery.data?.total ?? domains.length;
+  // KPI sums and filters only see the fetched page, so say so rather than imply they are global.
+  const isTruncated = totalDomains > domains.length;
+  const pageScopeNote = isTruncated ? " (this page)" : "";
   const urgentFixCount = domains.reduce(
     (total, domain) => total + (domain.urgentFixes ?? 0),
     0,
@@ -331,16 +336,16 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             Managed Domains
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
-            {domainsQuery.data?.total ?? domains.length}
+            {totalDomains}
             {maxDomains ? ` / ${maxDomains}` : ""}
           </p>
           <p className="mt-1 text-caption text-on-surface-subtle">
-            {verifiedCount} DNS-verified
+            {verifiedCount} DNS-verified{pageScopeNote}
           </p>
         </Card>
         <Card>
           <p className="text-caption font-semibold uppercase text-on-surface-muted">
-            Average Health
+            Average Health{pageScopeNote}
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
             {averageScore === null ? "—" : `${averageScore}/100`}
@@ -348,7 +353,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         </Card>
         <Card>
           <p className="text-caption font-semibold uppercase text-on-surface-muted">
-            Urgent Fixes
+            Urgent Fixes{pageScopeNote}
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
             {urgentFixCount}
@@ -356,7 +361,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         </Card>
         <Card>
           <p className="text-caption font-semibold uppercase text-on-surface-muted">
-            Unread Alerts
+            Unread Alerts{pageScopeNote}
           </p>
           <p className="mt-2 text-[28px] font-bold text-on-surface">
             {unreadAlertCount}
@@ -372,18 +377,6 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               Add Managed Domain
             </h2>
           </div>
-
-        {(errorMsg || domainsQuery.error) && (
-          <div
-            role="alert"
-            className="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
-          >
-            {errorMsg ??
-              (domainsQuery.error instanceof Error
-                ? domainsQuery.error.message
-                : "Unable to load domains.")}
-          </div>
-        )}
 
         <form
           onSubmit={(e) => {
@@ -449,6 +442,23 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         />
       )}
 
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm text-on-error-container"
+        >
+          {errorMsg}
+        </div>
+      )}
+      {isTruncated && (
+        <Alert variant="warning" title="Showing part of your domains">
+          Showing {domains.length} of {totalDomains} domains on this page.
+          Search, filters and the summary figures above (health, urgent fixes,
+          alerts, verified) cover this page only. Use the page controls below
+          to see the rest.
+        </Alert>
+      )}
+
       <p className="text-body-sm text-on-surface-muted">
         Want ongoing monitoring and alerts?{' '}
         <Link href="/dashboard/protected-domains" className="font-semibold text-primary hover:underline">
@@ -477,6 +487,14 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
           getRowKey={(dom) => dom.id}
           isLoading={domainsQuery.isLoading}
           loadingLabel="Loading managed domains"
+          error={
+            domainsQuery.error
+              ? domainsQuery.error instanceof Error
+                ? domainsQuery.error.message
+                : "Unable to load domains."
+              : null
+          }
+          onRetry={() => void domainsQuery.refetch()}
           emptyTitle={noDomainsYet ? "No managed domains yet" : "No domains match your filters."}
           emptyDescription={noDomainsYet ? addDomainHint : undefined}
           emptyAction={noDomainsYet ? undefined : clearFiltersButton}

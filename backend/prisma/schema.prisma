@@ -43,6 +43,7 @@ model alerts {
   @@index([user_id, created_at(sort: Desc)], map: "alerts_user_idx")
   @@index([domain_id, created_at(sort: Desc)], map: "alerts_domain_id_idx")
   @@index([user_id, lifecycle_status], map: "alerts_user_lifecycle_idx")
+  @@index([status, category, created_at], map: "alerts_status_category_created_idx")
 }
 
 model audit_logs {
@@ -507,6 +508,8 @@ model monitoring_domains {
   @@unique([subscription_id, name])
   @@index([user_id], map: "monitoring_domains_user_idx")
   @@index([workspace_id], map: "monitoring_domains_workspace_idx")
+  @@index([domain_id], map: "monitoring_domains_domain_idx")
+  @@index([active, status, next_scan_at], map: "monitoring_domains_active_status_next_scan_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -931,6 +934,7 @@ model scans {
   @@index([normalized_domain, created_at(sort: Desc)], map: "scans_normalized_idx")
   @@index([parent_scan_id], map: "scans_parent_idx")
   @@index([user_id], map: "scans_user_idx")
+  @@index([source, status, started_at], map: "scans_source_status_started_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1132,7 +1136,7 @@ model test_emails {
   email_headers    email_headers?
   sending_sources  sending_sources[]
   domains          domains?          @relation(fields: [domain_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  scans            scans?            @relation(fields: [scan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  scans            scans?            @relation(fields: [scan_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   users            users?            @relation(fields: [user_id], references: [id], onUpdate: NoAction)
 
   @@unique([id, scan_id])
@@ -1213,7 +1217,7 @@ model workspaces {
   created_by_user_id     String
   created_at             DateTime                     @default(now()) @db.Timestamptz(6)
   updated_at             DateTime                     @default(now()) @db.Timestamptz(6)
-  deleted_at             DateTime?
+  deleted_at             DateTime?                    @db.Timestamptz(6)
   brand_company_name     String?
   brand_logo_url         String?
   brand_color            String?                      @db.VarChar(7)
@@ -1683,6 +1687,7 @@ model hosted_dns_records {
 
   @@unique([domain_id, kind], map: "hosted_dns_records_domain_kind_uq")
   @@index([workspace_id], map: "hosted_dns_records_workspace_idx")
+  @@index([kind, disabled_at], map: "hosted_dns_records_kind_disabled_idx")
 }
 
 model hosted_connection_checks {

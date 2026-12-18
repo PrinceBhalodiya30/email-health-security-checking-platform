@@ -5,6 +5,12 @@ describe('ChecksCoverageGrid', () => {
   it('highlights email essentials before the additional domain checks', () => {
     render(<ChecksCoverageGrid />);
 
+    // Additional checks are collapsed by default; the essentials show first.
+    expect(
+      screen.queryByRole('region', { name: 'Additional domain checks' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /see all \d+ checks/i }));
+
     const essentials = screen.getByRole('region', {
       name: 'Email essentials',
     });

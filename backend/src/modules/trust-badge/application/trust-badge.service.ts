@@ -143,6 +143,7 @@ export class TrustBadgeService {
         badge_public_id: badgeId,
         badge_enabled: true,
         deleted_at: null,
+        workspaces: { deleted_at: null },
         verification_status: 'VERIFIED',
       },
       select: { id: true, name: true },

@@ -1,4 +1,5 @@
 import { InjectQueue } from '@nestjs/bullmq';
+import { disableDeletedScopeDependents } from '../../domains/application/domain-deletion-cleanup';
 import {
   BadRequestException,
   ConflictException,
@@ -354,6 +355,7 @@ export class AdminOperationsService {
           suspended_reason: 'ADMIN_REMOVED',
         },
       });
+      await disableDeletedScopeDependents(tx, { domainIds: [domainId] }, now);
       await tx.audit_logs.create({
         data: adminAuditData(
           {

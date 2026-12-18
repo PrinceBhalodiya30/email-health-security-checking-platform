@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { DoneForYouJobsModule } from './done-for-you-jobs.module';
 import { DoneForYouOrdersService } from './application/done-for-you-orders.service';
 import { DoneForYouHandoverPdfService } from './application/done-for-you-handover-pdf.service';
+import { OrderMetadataWriter } from './application/order-metadata.writer';
 import { DoneForYouStaffService } from './application/done-for-you-staff.service';
 import { DoneForYouAdminController } from './presentation/done-for-you-admin.controller';
 import { DoneForYouController } from './presentation/done-for-you.controller';
@@ -17,6 +18,7 @@ import { DoneForYouController } from './presentation/done-for-you.controller';
   controllers: [DoneForYouController, DoneForYouAdminController],
   providers: [
     DoneForYouOrdersService,
+    OrderMetadataWriter,
     DoneForYouStaffService,
     DoneForYouHandoverPdfService,
   ],

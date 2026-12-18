@@ -18,7 +18,9 @@ import {
   LIVE_QUERY_OPTIONS,
   scansListRefetchInterval,
 } from '@/features/live/polling';
+import { Alert } from '@/components/ui/alert';
 import { useCurrentUser } from '@/features/auth/current-user';
+import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, getButtonClassName } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -219,13 +221,24 @@ function ScanActions({
         <FileText className="h-3.5 w-3.5" aria-hidden="true" />
         <span>View Report</span>
       </Link>
-      <Link
-        href={`/dashboard/fix-wizard/${scan.scanId}`}
-        className={getButtonClassName('secondary', 'sm')}
-      >
-        <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Fix Wizard</span>
-      </Link>
+      {scan.status === 'COMPLETE' ? (
+        <Link
+          href={`/dashboard/fix-wizard/${scan.scanId}`}
+          className={getButtonClassName('secondary', 'sm')}
+        >
+          <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Fix Wizard</span>
+        </Link>
+      ) : (
+        <span
+          aria-disabled="true"
+          title="Fix Wizard is available once the scan has completed."
+          className={`${getButtonClassName('secondary', 'sm')} cursor-not-allowed opacity-50`}
+        >
+          <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Fix Wizard</span>
+        </span>
+      )}
       <RowMenu label={`More actions for ${scan.domain}`} items={menuItems} />
     </>
   );
@@ -256,6 +269,8 @@ function ScanSelectBox({
 
 function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
   const queryClient = useQueryClient();
+  const { activeWorkspace } = useActiveWorkspace();
+  const workspaceId = activeWorkspace?.id ?? '';
   const { showToast } = useToast();
   const [domainFilter, setDomainFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -292,6 +307,7 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
     queryKey: [
       'scans',
       userId,
+      workspaceId,
       domainFilter,
       statusFilter,
       gradeFilter,
@@ -306,7 +322,7 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
   });
 
   const domainsQuery = useQuery({
-    queryKey: ['domains', userId],
+    queryKey: ['domains', userId, workspaceId],
     queryFn: () =>
       apiRequest<PaginatedResponse<ManagedDomainSummary>>(
         '/domains?page=1&limit=100',
@@ -394,6 +410,8 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
 
   const scans = scansQuery.data?.items ?? [];
   const domains = domainsQuery.data?.items ?? [];
+  // "Link to domain" matches against the first 100 managed domains only.
+  const domainsTruncated = (domainsQuery.data?.total ?? 0) > domains.length;
 
   let scansErrorMessage: string | null = null;
   if (scansQuery.error) {
@@ -462,6 +480,14 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
         variant="inline"
         hint="claim scans or link them to a domain"
       />
+
+      {domainsTruncated && (
+        <Alert variant="warning">
+          Only your first {domains.length} of {domainsQuery.data?.total} managed
+          domains are checked for the &quot;Link to domain&quot; action, so it
+          may be missing for scans of other domains.
+        </Alert>
+      )}
 
       {claimErr && (
         <div

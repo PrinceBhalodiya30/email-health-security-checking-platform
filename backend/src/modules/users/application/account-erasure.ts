@@ -1,6 +1,8 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { disableDeletedScopeDependents } from '../../domains/application/domain-deletion-cleanup';
+
 type Tx = Prisma.TransactionClient;
 
 export interface AccountErasureResult {
@@ -19,6 +21,9 @@ export interface AccountErasureResult {
  *   and secrets are deleted, sessions are revoked.
  * - Data that only this user could access is soft-deleted: their personal
  *   workspace and domains, and client workspaces where they are the only member.
+ * - Financial / legally required records are kept: orders, payments,
+ *   subscriptions and `users.stripe_customer_id` (the link used to reconcile
+ *   them with Stripe). Deleting the customer inside Stripe is an external step.
  * - Data a team still depends on is NOT removed. A sole OWNER of a workspace
  *   that still has other members must transfer ownership first (409), and
  *   domains in workspaces that continue to exist stay in place.
@@ -106,9 +111,10 @@ export async function eraseUserAccount(
     }
   }
 
+  // Every live domain in a workspace being deleted goes with it, whoever added
+  // it (a former member's domain must not stay live inside a deleted workspace).
   const doomedDomains = await tx.domains.findMany({
     where: {
-      user_id: userId,
       deleted_at: null,
       workspace_id: { in: workspacesToDelete },
     },
@@ -137,6 +143,16 @@ export async function eraseUserAccount(
       where: { id: { in: workspacesToDelete } },
       data: { deleted_at: now, updated_at: now },
     });
+    for (const workspaceId of workspacesToDelete) {
+      await disableDeletedScopeDependents(tx, { workspaceId }, now);
+    }
+  }
+  if (doomedDomainIds.length > 0) {
+    await disableDeletedScopeDependents(
+      tx,
+      { domainIds: doomedDomainIds },
+      now,
+    );
   }
 
   // Invitations this user sent must stop working once they are gone.
@@ -148,7 +164,10 @@ export async function eraseUserAccount(
 
   // Secrets and credentials: outbound webhook URLs and sign-in tokens.
   await tx.notification_preferences.deleteMany({ where: { user_id: userId } });
-  await tx.magic_link_tokens.deleteMany({ where: { email: user.email } });
+  // Tokens can be tied to the user id, the email, or both (invite flows).
+  await tx.magic_link_tokens.deleteMany({
+    where: { OR: [{ user_id: userId }, { email: user.email }] },
+  });
   // Delivery logs and test mail keep the recipient/sender address; scrub it
   // (the rows stay for delivery statistics and audit references).
   await tx.notification_logs.updateMany({
@@ -164,6 +183,19 @@ export async function eraseUserAccount(
     where: { user_id: userId },
     data: { from_address: null, subject: null },
   });
+  // Raw message headers expose sender addresses and IPs: scrub them, keep the
+  // parsed authentication verdicts (spf/dkim/dmarc) for statistics.
+  await tx.email_headers.updateMany({
+    where: { test_emails: { user_id: userId } },
+    data: {
+      raw: null,
+      raw_purged_at: now,
+      parsed: {},
+      received_chain: Prisma.DbNull,
+      return_path: null,
+      sending_ip: null,
+    },
+  });
   await tx.sessions.updateMany({
     where: { user_id: userId, revoked_at: null },
     data: { revoked_at: now },
@@ -177,6 +209,8 @@ export async function eraseUserAccount(
       name: null,
       company_name: null,
       google_sub: null,
+      linnworks_account_ref: null,
+      is_linnworks_client: false,
       marketing_opt_in: false,
       active_workspace_id: null,
       updated_at: now,

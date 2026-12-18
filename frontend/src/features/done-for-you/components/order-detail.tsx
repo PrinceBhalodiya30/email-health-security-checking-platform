@@ -978,7 +978,7 @@ function PaymentsCard({ order }: Readonly<{ order: OrderDetail }>) {
                 {p.kind === "REFUND" ? "−" : ""}
                 {formatMoney(p.amountMinor, p.currency)}
               </span>
-              {p.receiptUrl && (
+              {isSafeCheckoutUrl(p.receiptUrl) && (
                 <a
                   href={p.receiptUrl}
                   target="_blank"

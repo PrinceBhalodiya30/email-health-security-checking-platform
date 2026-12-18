@@ -10,11 +10,14 @@ import { Queue } from 'bullmq';
 import { RedisService } from '../redis/redis.service';
 import {
   ALL_QUEUE_NAMES,
+  CLOUDFLARE_QUEUE,
   DIAGNOSTICS_QUEUE,
   DMARC_REPORTS_QUEUE,
+  DONE_FOR_YOU_QUEUE,
   MONITORING_QUEUE,
   NOTIFICATIONS_QUEUE,
   PUBLIC_SCANS_QUEUE,
+  RETENTION_QUEUE,
 } from './queue.constants';
 
 export interface QueueHealthReport {
@@ -78,6 +81,15 @@ export class QueueHealthService {
     @Optional()
     @InjectQueue(DMARC_REPORTS_QUEUE)
     private readonly dmarcReportsQueue?: Queue,
+    @Optional()
+    @InjectQueue(RETENTION_QUEUE)
+    private readonly retentionQueue?: Queue,
+    @Optional()
+    @InjectQueue(CLOUDFLARE_QUEUE)
+    private readonly cloudflareQueue?: Queue,
+    @Optional()
+    @InjectQueue(DONE_FOR_YOU_QUEUE)
+    private readonly doneForYouQueue?: Queue,
   ) {}
 
   private queueEntries(): Array<{ name: string; queue: Queue | undefined }> {
@@ -88,6 +100,9 @@ export class QueueHealthService {
         [NOTIFICATIONS_QUEUE]: this.notificationsQueue,
         [DMARC_REPORTS_QUEUE]: this.dmarcReportsQueue,
         [DIAGNOSTICS_QUEUE]: this.diagnosticsQueue,
+        [RETENTION_QUEUE]: this.retentionQueue,
+        [CLOUDFLARE_QUEUE]: this.cloudflareQueue,
+        [DONE_FOR_YOU_QUEUE]: this.doneForYouQueue,
       };
     return ALL_QUEUE_NAMES.map((name) => ({ name, queue: byName[name] }));
   }

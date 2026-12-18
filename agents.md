@@ -238,20 +238,14 @@ Development order:
 13. Admin functionality.
 14. Security review and complete testing.
 
-### Payments are deferred
+### Billing, Stripe & Done For You (In Scope)
 
-Do not implement:
+Stripe subscriptions (`Protect`), one-time Done For You (`DFY`) orders, billing history/invoices, pricing, and admin billing/service-job views are part of the approved product scope:
 
-- Stripe integration
-- Payment processing
-- Checkout
-- Paid subscription purchasing
-- Billing APIs
-- Invoice generation
-
-Existing payment-related database tables may remain unused.
-
-Do not delete existing payment tables merely because payment functionality is postponed.
+- `BillingModule`, `BillingApiModule`, `DoneForYouModule`, and `AdminBillingController` are actively mounted in the API process (`BillingModule` and `DoneForYouJobsModule` are shared with the worker process).
+- When Stripe credentials (`STRIPE_TEST_*` / `STRIPE_LIVE_*`) are not configured, `UnconfiguredPaymentProvider` must fail closed with HTTP `503 PAYMENT_PROVIDER_NOT_CONFIGURED`.
+- `StripeWebhookController` (`POST /api/webhooks/stripe`) must verify Stripe webhook signatures before processing events.
+- Workspace billing and DFY routes must enforce workspace membership, role permissions, and `EntitlementsService` checks.
 
 ---
 

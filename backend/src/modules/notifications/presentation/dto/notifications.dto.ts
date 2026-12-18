@@ -1,7 +1,8 @@
+import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  IsBoolean,
+  
   IsIn,
   IsInt,
   IsOptional,
@@ -15,37 +16,37 @@ import {
 export class UpdateNotificationPreferencesDto {
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   emailEnabled?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   criticalAlerts?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   warningAlerts?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   dailySummary?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   weeklySummary?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   slackEnabled?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsBoolean()
+  @StrictBoolean()
   teamsEnabled?: boolean;
 
   @ApiPropertyOptional({ description: 'Slack incoming webhook HTTPS URL' })

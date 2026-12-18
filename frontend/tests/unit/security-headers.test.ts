@@ -1,7 +1,7 @@
-import { buildSecurityHeaders } from '../../next.config';
+import { buildCspHeader, buildSecurityHeaders } from '../../next.config';
 
 describe('Item 3: Frontend Next.js security headers', () => {
-  it('omits HSTS in development and sets Content-Security-Policy-Report-Only with API origin', () => {
+  it('omits HSTS in development and builds nonce-based enforcing CSP with API origin', () => {
     const headers = buildSecurityHeaders(
       'development',
       'https://api.example.com/api',
@@ -16,9 +16,15 @@ describe('Item 3: Frontend Next.js security headers', () => {
     );
     expect(map.get('Strict-Transport-Security')).toBeUndefined();
 
-    const csp = map.get('Content-Security-Policy-Report-Only');
+    const csp = buildCspHeader(
+      'test-nonce-123',
+      'production',
+      'https://api.example.com/api',
+    );
     expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("connect-src 'self' https://api.example.com");
+    expect(csp).toContain("script-src 'self' 'nonce-test-nonce-123' 'strict-dynamic' https://challenges.cloudflare.com");
+    expect(csp).not.toContain("'unsafe-eval'");
+    expect(csp).toContain("connect-src 'self' https://api.example.com https://challenges.cloudflare.com");
     expect(csp).toContain("frame-ancestors 'none'");
   });
 

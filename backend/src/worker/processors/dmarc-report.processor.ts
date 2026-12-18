@@ -1,7 +1,10 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
+import { withJobTimeout } from '../../infrastructure/queue/job-timeout';
 import {
+  DMARC_BATCH_JOB_TIMEOUT_MS,
+  DMARC_IMPORT_JOB_TIMEOUT_MS,
   DMARC_REPORT_JOBS,
   DMARC_REPORTS_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
@@ -13,6 +16,22 @@ import {
 } from '../../infrastructure/queue/queue.types';
 import { DmarcService } from '../../modules/dmarc/application/dmarc.service';
 
+type DmarcJob = Job<
+  | ProcessDmarcReportPayload
+  | PurgeExpiredDmarcReportsPayload
+  | RecoverStuckDmarcImportsPayload
+  | ReprocessDmarcDomainPayload
+>;
+
+interface DmarcJobResult {
+  outcome: string;
+  deletedCount?: number;
+  requeued?: number;
+  expired?: number;
+  reprocessed?: number;
+  remaining?: number;
+}
+
 @Processor(DMARC_REPORTS_QUEUE, { concurrency: 2 })
 export class DmarcReportProcessor extends WorkerHost {
   private readonly logger = new Logger(DmarcReportProcessor.name);
@@ -21,21 +40,19 @@ export class DmarcReportProcessor extends WorkerHost {
     super();
   }
 
-  async process(
-    job: Job<
-      | ProcessDmarcReportPayload
-      | PurgeExpiredDmarcReportsPayload
-      | RecoverStuckDmarcImportsPayload
-      | ReprocessDmarcDomainPayload
-    >,
-  ): Promise<{
-    outcome: string;
-    deletedCount?: number;
-    requeued?: number;
-    expired?: number;
-    reprocessed?: number;
-    remaining?: number;
-  }> {
+  async process(job: DmarcJob): Promise<DmarcJobResult> {
+    const timeoutMs =
+      job.name === DMARC_REPORT_JOBS.PROCESS_IMPORT
+        ? DMARC_IMPORT_JOB_TIMEOUT_MS
+        : DMARC_BATCH_JOB_TIMEOUT_MS;
+    return withJobTimeout(
+      this.handle(job),
+      timeoutMs,
+      `${job.name}#${job.id ?? 'n/a'}`,
+    );
+  }
+
+  private async handle(job: DmarcJob): Promise<DmarcJobResult> {
     if (job.name === DMARC_REPORT_JOBS.REPROCESS_DOMAIN) {
       const data = job.data as ReprocessDmarcDomainPayload;
       const requestedBefore = new Date(data?.requestedBefore ?? '');
@@ -103,7 +120,12 @@ export class DmarcReportProcessor extends WorkerHost {
     ) {
       throw new UnrecoverableError('DMARC report job payload is invalid.');
     }
-    const result = await this.dmarcService.processImport(data.importId);
+    // While BullMQ still has retries for this job a transient failure must not
+    // leave the import in FAILED.
+    const finalAttempt = job.attemptsMade + 1 >= (job.opts?.attempts ?? 1);
+    const result = await this.dmarcService.processImport(data.importId, {
+      finalAttempt,
+    });
     this.logger.log(
       `DMARC report job completed importId=${data.importId} outcome=${result.outcome}`,
     );

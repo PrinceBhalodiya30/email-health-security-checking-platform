@@ -278,6 +278,21 @@ describe('Workspace P1 authorization', () => {
           updateMany: jest.fn().mockResolvedValue({ count: 2 }),
         },
         domains: { updateMany: jest.fn().mockResolvedValue({ count: 3 }) },
+        hosted_dns_records: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        report_share_links: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        dns_fix_proposals: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        dmarc_reporting_addresses: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        cloudflare_connections: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
         audit_logs: { create: jest.fn().mockResolvedValue({}) },
       };
       const prisma = {
@@ -328,6 +343,26 @@ describe('Workspace P1 authorization', () => {
         where: { active_workspace_id: 'ws-1' },
         data: { active_workspace_id: null },
       });
+      // DB-02: hosted DNS, share links, fix proposals, reporting addresses and
+      // Cloudflare tokens of the deleted workspace are disabled in the same tx.
+      expect(tx.hosted_dns_records.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { workspace_id: 'ws-1', disabled_at: null },
+        }),
+      );
+      expect(tx.dns_fix_proposals.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            workspace_id: 'ws-1',
+            status: { in: ['REQUESTED', 'PROPOSED'] },
+          },
+        }),
+      );
+      expect(tx.cloudflare_connections.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { workspace_id: 'ws-1', status: 'ACTIVE' },
+        }),
+      );
       expect(tx.monitoring_domains.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: asMatcher(
@@ -388,6 +423,10 @@ describe('Workspace P1 authorization', () => {
       const updateMany = jest.fn().mockResolvedValue({ count: 0 });
       const add = jest.fn().mockResolvedValue({});
       const prisma = {
+        $executeRaw: jest.fn().mockResolvedValue(1),
+        $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+          fn(prisma),
+        ),
         workspace_memberships: {
           findFirst: jest
             .fn()

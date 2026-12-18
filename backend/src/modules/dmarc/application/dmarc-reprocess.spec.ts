@@ -66,6 +66,7 @@ function setup(
     },
     dmarc_sender_decisions: { count: jest.fn().mockResolvedValue(0) },
     dmarc_readiness_snapshots: { create: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
       fn(prisma),
     ),
@@ -161,7 +162,7 @@ describe('DmarcService.reprocessDomain', () => {
     expect(p.dmarc_reports.deleteMany).toHaveBeenCalledWith({
       where: { import_id: 'i1' },
     });
-    expect(p.$transaction).toHaveBeenCalledTimes(2);
+    expect(p.$transaction).toHaveBeenCalledTimes(3); // 2 report swaps + 1 aggregation
     expect(p.dmarc_readiness_snapshots.create).toHaveBeenCalledTimes(1);
     expect(p.dmarc_report_imports.update).toHaveBeenCalledTimes(2);
   });
