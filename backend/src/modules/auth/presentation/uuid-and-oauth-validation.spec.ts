@@ -45,7 +45,13 @@ class AllowAuthGuard implements CanActivate {
 }
 
 describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
-  async function createTestApp() {
+  async function createTestApp(rateLimitOverride?: {
+    allowed: boolean;
+    retryAfterSeconds: number;
+  }) {
+    const consumeMock = jest.fn().mockResolvedValue(
+      rateLimitOverride ?? { allowed: true, retryAfterSeconds: 0 },
+    );
     const moduleRef = await Test.createTestingModule({
       controllers: [
         DomainsController,
@@ -98,9 +104,7 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
         {
           provide: RateLimitService,
           useValue: {
-            consume: jest
-              .fn()
-              .mockResolvedValue({ allowed: true, retryAfterSeconds: 0 }),
+            consume: consumeMock,
           },
         },
         {
@@ -195,6 +199,23 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
         prompt: 'none',
       });
       expect(res.status).not.toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('returns 429 with Retry-After when Google OAuth rate limit is exceeded', async () => {
+    const app = await createTestApp({ allowed: false, retryAfterSeconds: 42 });
+    const server = app.getHttpServer() as Parameters<typeof request>[0];
+    try {
+      const startRes = await request(server).get('/api/auth/google').expect(429);
+      expect(startRes.headers['retry-after']).toBe('42');
+
+      const callbackRes = await request(server)
+        .get('/api/auth/google/callback')
+        .query({ code: 'abc', state: 'valid-state' })
+        .expect(429);
+      expect(callbackRes.headers['retry-after']).toBe('42');
     } finally {
       await app.close();
     }

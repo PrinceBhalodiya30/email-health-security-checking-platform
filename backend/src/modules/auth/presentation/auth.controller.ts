@@ -55,6 +55,8 @@ import {
 } from './dto/auth.dto';
 
 const OAUTH_STATE_COOKIE = 'ehp_oauth_state';
+const OAUTH_WINDOW_SECONDS = 60;
+const OAUTH_IP_LIMIT = 20;
 const REFRESH_WINDOW_SECONDS = 60;
 const REFRESH_IP_LIMIT = 60;
 const REFRESH_SESSION_LIMIT = 10;
@@ -177,7 +179,14 @@ export class AuthController {
 
   @Get('google')
   @ApiOperation({ summary: 'Start Google OAuth 2.0 / OIDC login' })
-  startGoogleOAuth(@Res() res: Response): void {
+  @ApiTooManyRequestsResponse({
+    description: 'Too many Google OAuth attempts; Retry-After header included',
+  })
+  async startGoogleOAuth(
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.enforceOAuthRateLimit(req, res, 'start');
     try {
       const { url, state } = this.authService.buildGoogleOAuthAuthorizeUrl();
       res.cookie(OAUTH_STATE_COOKIE, state, {
@@ -196,11 +205,15 @@ export class AuthController {
 
   @Get('google/callback')
   @ApiOperation({ summary: 'Handle Google OAuth callback and issue session' })
+  @ApiTooManyRequestsResponse({
+    description: 'Too many Google OAuth attempts; Retry-After header included',
+  })
   async googleOAuthCallback(
     @Query() query: GoogleOAuthCallbackQueryDto,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
+    await this.enforceOAuthRateLimit(req, res, 'callback');
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     const userAgent = req.headers['user-agent'] ?? null;
     const expectedState = req.cookies?.[OAUTH_STATE_COOKIE];
@@ -336,6 +349,34 @@ export class AuthController {
     await this.authService.deleteAccount(user.userId);
     this.clearSessionCookies(res);
     return { deleted: true };
+  }
+
+  /**
+   * Per-IP throttle for Google OAuth initiation and callback endpoints.
+   */
+  private async enforceOAuthRateLimit(
+    req: Request,
+    res: Response,
+    action: 'start' | 'callback',
+  ): Promise<void> {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const result = await this.rateLimitService.consume(
+      `ratelimit:auth:google:${action}:${clientIp}`,
+      OAUTH_IP_LIMIT,
+      OAUTH_WINDOW_SECONDS,
+    );
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSeconds));
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          error: 'Too Many Requests',
+          message: 'Too many Google sign-in attempts. Please retry shortly.',
+          retryAfterSeconds: result.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   /**
