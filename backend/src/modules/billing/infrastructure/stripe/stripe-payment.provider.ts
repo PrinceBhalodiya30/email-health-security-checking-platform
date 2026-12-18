@@ -13,7 +13,17 @@ import {
 import {
   PaymentProviderPort,
   ProviderInvoice,
+  QuantityChangeOutcome,
 } from '../../application/payment-provider.port';
+
+/** Hosted payment page of an expanded invoice; only https addresses are ever returned. */
+function hostedInvoiceUrl(
+  invoice: string | Stripe.Invoice | null | undefined,
+): string | null {
+  if (!invoice || typeof invoice === 'string') return null;
+  const url = invoice.hosted_invoice_url;
+  return url && url.startsWith('https://') ? url : null;
+}
 
 /**
  * Stripe adapter (TEST mode only; enforced by env validation). It only asks Stripe to do things;
@@ -196,19 +206,59 @@ export class StripePaymentProvider implements PaymentProviderPort {
   }
 
   async updateSubscriptionQuantity(input: {
+    workspaceId: string;
     providerSubscriptionId: string;
     quantity: number;
-  }): Promise<void> {
+  }): Promise<QuantityChangeOutcome> {
     try {
       const sub = await this.stripe.subscriptions.retrieve(
         input.providerSubscriptionId,
+        { expand: ['latest_invoice'] },
       );
       const item = sub.items.data[0];
       if (!item) throw new Error('subscription has no items');
-      await this.stripe.subscriptions.update(input.providerSubscriptionId, {
-        items: [{ id: item.id, quantity: input.quantity }],
-        proration_behavior: 'create_prorations',
+      // A previous increase is still waiting for payment: never stack another change on top of it.
+      if (sub.pending_update) {
+        return {
+          status: 'REQUIRES_PAYMENT',
+          paymentUrl: hostedInvoiceUrl(sub.latest_invoice),
+        };
+      }
+      const current = item.quantity ?? 0;
+      if (input.quantity <= current) {
+        // Decrease: apply immediately with no proration credit so future upgrades are not offset to £0.
+        await this.stripe.subscriptions.update(input.providerSubscriptionId, {
+          items: [{ id: item.id, quantity: input.quantity }],
+          proration_behavior: 'none',
+        });
+        return { status: 'APPLIED' };
+      }
+      // Increase: never charge the saved card silently. The customer confirms the new quantity and
+      // the prorated amount on a Stripe-hosted page. Nothing changes at Stripe (or locally) until
+      // they confirm; the resulting subscription webhook then syncs domain_count.
+      const customerId =
+        typeof sub.customer === 'string' ? sub.customer : sub.customer.id;
+      const session = await this.stripe.billingPortal.sessions.create({
+        customer: customerId,
+        return_url: `${this.appBaseUrl.replace(/\/+$/, '')}/dashboard/workspaces/${input.workspaceId}/billing`,
+        flow_data: {
+          type: 'subscription_update_confirm',
+          subscription_update_confirm: {
+            subscription: input.providerSubscriptionId,
+            items: [{ id: item.id, quantity: input.quantity }],
+          },
+          after_completion: {
+            type: 'redirect',
+            redirect: {
+              return_url: `${this.appBaseUrl.replace(/\/+$/, '')}/dashboard/workspaces/${input.workspaceId}/billing?quantity=updated`,
+            },
+          },
+        },
       });
+      return {
+        status: 'REQUIRES_PAYMENT',
+        paymentUrl: session.url.startsWith('https://') ? session.url : null,
+      };
     } catch (error) {
       throw this.translate(error, 'update quantity');
     }

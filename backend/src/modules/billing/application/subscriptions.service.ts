@@ -210,11 +210,27 @@ export class SubscriptionsService {
         'The subscription has no provider reference.',
       );
     }
-    await this.provider.updateSubscriptionQuantity({
+    const outcome = await this.provider.updateSubscriptionQuantity({
+      workspaceId,
       providerSubscriptionId: (sub.provider_subscription_id ??
         sub.stripe_subscription_id) as string,
       quantity,
     });
+    if (outcome.status === 'REQUIRES_PAYMENT') {
+      // The increase awaits confirmation on the hosted page. Nothing is granted: a webhook syncs domain_count only once the provider confirms the update.
+      await this.audit(userId, 'billing.quantity_payment_required', sub.id, {
+        from: sub.domain_count,
+        to: quantity,
+      });
+      return {
+        ...(await this.entitlements.getWorkspaceEntitlements(workspaceId)),
+        quantityChange: {
+          status: 'REQUIRES_PAYMENT' as const,
+          requestedQuantity: quantity,
+          paymentUrl: outcome.paymentUrl,
+        },
+      };
+    }
     try {
       await this.prisma.subscriptions.update({
         where: { id: sub.id },
@@ -231,7 +247,10 @@ export class SubscriptionsService {
       from: sub.domain_count,
       to: quantity,
     });
-    return this.entitlements.getWorkspaceEntitlements(workspaceId);
+    return {
+      ...(await this.entitlements.getWorkspaceEntitlements(workspaceId)),
+      quantityChange: { status: 'APPLIED' as const },
+    };
   }
 
   /** Cancellation takes effect at the end of the paid period; access follows provider status. */

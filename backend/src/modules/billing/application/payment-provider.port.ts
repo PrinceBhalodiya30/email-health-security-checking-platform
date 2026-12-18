@@ -41,10 +41,16 @@ export interface PaymentProviderPort {
   }): Promise<{ checkoutUrl: string; sessionId: string }>;
   /** Best effort: stops an unpaid checkout session from being completed later. */
   expireCheckoutSession(input: { sessionId: string }): Promise<void>;
+  /**
+   * Every increase returns REQUIRES_PAYMENT with a provider-hosted page where the customer confirms
+   * and pays; nothing changes until the provider confirms via webhook. Decreases return APPLIED.
+   * Entitlement must only be granted for APPLIED.
+   */
   updateSubscriptionQuantity(input: {
+    workspaceId: string;
     providerSubscriptionId: string;
     quantity: number;
-  }): Promise<void>;
+  }): Promise<QuantityChangeOutcome>;
   cancelSubscriptionAtPeriodEnd(input: {
     providerSubscriptionId: string;
   }): Promise<void>;
@@ -66,6 +72,10 @@ export interface PaymentProviderPort {
     limit: number;
   }): Promise<ProviderInvoice[]>;
 }
+
+export type QuantityChangeOutcome =
+  | { status: 'APPLIED' }
+  | { status: 'REQUIRES_PAYMENT'; paymentUrl: string | null };
 
 /** Provider-neutral invoice view. Invoices are read from the provider, never copied locally. */
 export interface ProviderInvoice {

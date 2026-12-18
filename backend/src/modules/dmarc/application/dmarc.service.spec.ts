@@ -1,3 +1,4 @@
+import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
@@ -98,7 +99,21 @@ function makeMocks() {
   } as unknown as ConfigService;
 
   const parser = new DmarcReportParserService();
-  const service = new DmarcService(prisma, parser, queue, storage, dns, config);
+  // Reporting-address generation is Protect-only; these tests exercise an entitled workspace.
+  const entitlements = {
+    getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
+    canProcessContinuousDmarc: jest.fn().mockResolvedValue({ allowed: true }),
+  } as unknown as EntitlementsService;
+  const service = new DmarcService(
+    prisma,
+    parser,
+    queue,
+    storage,
+    dns,
+    config,
+    undefined,
+    entitlements,
+  );
 
   return { service, prisma, queue, storage, dns, config };
 }

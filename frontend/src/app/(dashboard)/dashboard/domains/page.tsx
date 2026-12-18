@@ -188,6 +188,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   );
   const maxDomains = domainsQuery.data?.maxDomains;
   const totalDomains = domainsQuery.data?.total ?? domains.length;
+  const atDomainLimit =
+    typeof maxDomains === "number" && maxDomains > 0 && totalDomains >= maxDomains;
   // KPI sums and filters only see the fetched page, so say so rather than imply they are global.
   const isTruncated = totalDomains > domains.length;
   const pageScopeNote = isTruncated ? " (this page)" : "";
@@ -420,10 +422,20 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
               </p>
             )}
           </div>
-          <Button type="submit" disabled={addMutation.isPending} className="min-h-[44px]">
+          <Button
+            type="submit"
+            disabled={addMutation.isPending || atDomainLimit}
+            className="min-h-[44px]"
+          >
             {addMutation.isPending ? "Adding..." : "Add Domain"}
           </Button>
         </form>
+        {atDomainLimit && (
+          <p role="status" className="mt-3 text-caption text-on-surface-subtle">
+            This workspace has reached its limit of {maxDomains} saved domains. Remove a
+            domain to add another.
+          </p>
+        )}
         {successMsg && (
           <p
             role="status"

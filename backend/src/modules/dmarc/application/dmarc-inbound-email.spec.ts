@@ -8,6 +8,7 @@ import { Queue } from 'bullmq';
 import { DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
+import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
 import { DmarcService, UploadedReportFile } from './dmarc.service';
 
@@ -68,6 +69,12 @@ function setup(opts: { address?: boolean; existing?: boolean } = {}) {
     storage as unknown as StoragePort,
     {} as DnsResolver,
     config as unknown as ConfigService,
+    undefined,
+    // Continuous (inbound) processing is Protect-only; this suite exercises an entitled workspace.
+    {
+      getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
+      canProcessContinuousDmarc: jest.fn().mockResolvedValue({ allowed: true }),
+    } as unknown as EntitlementsService,
   );
   return { service, prisma, queue, storage };
 }

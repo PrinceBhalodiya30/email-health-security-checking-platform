@@ -76,7 +76,6 @@ export function WorkspaceBilling({
   const summaryQuery = useBillingSummary(workspaceId, canSeeSummary);
   const { pricing } = usePricing();
 
-
   if (workspaces.isLoading || entitlementsQuery.isLoading) {
     return (
       <div className="space-y-4">
@@ -127,7 +126,9 @@ export function WorkspaceBilling({
       <SubscriptionNotices
         e={e}
         paymentAction={
-          permission === "MANAGE" ? <UpdatePaymentButton workspaceId={workspaceId} /> : undefined
+          permission === "MANAGE" ? (
+            <UpdatePaymentButton workspaceId={workspaceId} />
+          ) : undefined
         }
       />
       {permission !== "NONE" && (
@@ -351,7 +352,8 @@ export function ProtectConfirmedCard({
           ))}
       </ul>
       <p className="mt-3 text-body-sm text-on-surface-muted">
-        Monitoring runs only for domains you switch on, so choose and activate them next.
+        Monitoring runs only for domains you switch on, so choose and activate
+        them next.
       </p>
       <div className="mt-4 flex flex-wrap gap-3">
         <Link
@@ -445,7 +447,9 @@ function StatusCard({
 }
 
 /** One-click route to the payment provider's page for updating the card, shown inside payment warnings. */
-export function UpdatePaymentButton({ workspaceId }: Readonly<{ workspaceId: string }>) {
+export function UpdatePaymentButton({
+  workspaceId,
+}: Readonly<{ workspaceId: string }>) {
   const portal = usePortalSession(workspaceId);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -458,7 +462,8 @@ export function UpdatePaymentButton({ workspaceId }: Readonly<{ workspaceId: str
           portal.mutate(undefined, {
             onSuccess: ({ url }) => {
               if (isSafeCheckoutUrl(url)) window.location.assign(url);
-              else setError("The payment provider returned an invalid address.");
+              else
+                setError("The payment provider returned an invalid address.");
             },
             onError: (err) => setError(billingErrorMessage(err)),
           })
@@ -491,7 +496,11 @@ export function SubscriptionNotices({
         </Alert>
       )}
       {sub.inGracePeriod && (
-        <Alert variant="warning" title="Payment past due" action={paymentAction}>
+        <Alert
+          variant="warning"
+          title="Payment past due"
+          action={paymentAction}
+        >
           Protect features stay on during the grace period
           {end ? ` that ends on ${end}` : ""}. Update the payment to avoid
           losing them.
@@ -549,7 +558,7 @@ function OwnerActions({
   );
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<{
-    kind: "success" | "error";
+    kind: "success" | "info" | "error";
     text: string;
   } | null>(null);
   const changeQuantity = useChangeQuantity(workspaceId);
@@ -572,7 +581,23 @@ function OwnerActions({
   const confirm = () => {
     if (busy || !confirming) return;
     changeQuantity.mutate(quantity, {
-      onSuccess: () => {
+      onSuccess: (res) => {
+        const change = res.quantityChange;
+        if (change?.status === "REQUIRES_PAYMENT") {
+          // Nothing is granted until Stripe confirms payment; send the owner to the hosted confirmation page.
+          const safeUrl = isSafeCheckoutUrl(change.paymentUrl);
+          setResult({
+            kind: safeUrl ? "info" : "error",
+            text: safeUrl
+              ? `Confirm and pay on Stripe to increase to ${change.requestedQuantity} protected domains. Redirecting you to Stripe…`
+              : `Payment is required to increase to ${change.requestedQuantity} protected domains, but no Stripe confirmation page is available. Please try again or open Manage billing.`,
+          });
+          setConfirming(false);
+          if (safeUrl) {
+            window.location.assign(change.paymentUrl as string);
+          }
+          return;
+        }
         setResult({
           kind: "success",
           text: `Protected-domain quantity is now ${quantity}.`,
@@ -674,7 +699,7 @@ function OwnerActions({
         <ConfirmDialog
           open
           title="Change protected-domain quantity?"
-          description={`The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. Stripe prorates the change on your next invoice.`}
+          description={`The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. ${quantity > (sub?.quantity ?? 0) ? "You will be taken to Stripe to review and confirm the new quantity and pay the prorated amount for the rest of this billing period. The extra domains become available once Stripe confirms." : "Nothing is charged now, and your next renewal will reflect the lower quantity."}`}
           confirmLabel="Confirm change"
           variant="primary"
           isPending={busy}

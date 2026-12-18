@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/api/client";
 import { cn } from "@/lib/utils/cn";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { changeProtectedQuantity } from "../api/billing.api";
+import { isSafeCheckoutUrl } from "../safe-url";
 import { billingErrorMessage } from "../billing-errors";
 import {
   PROTECTION_LABEL,
@@ -134,7 +135,7 @@ export function WorkspaceProtectionPanel({
   const e = entitlementsQuery.data;
   const [pending, setPending] = useState<Pending | null>(null);
   const [message, setMessage] = useState<{
-    kind: "success" | "error";
+    kind: "success" | "info" | "error";
     text: string;
   } | null>(null);
 
@@ -177,16 +178,33 @@ export function WorkspaceProtectionPanel({
         await apiRequest(`/domains/${domain.id}/monitoring`, {
           method: "DELETE",
         });
-        return;
+        return null;
       }
       if (increaseTo !== null && workspaceId) {
-        await changeProtectedQuantity(workspaceId, increaseTo);
+        const res = await changeProtectedQuantity(workspaceId, increaseTo);
+        if (res.quantityChange?.status === "REQUIRES_PAYMENT") {
+          // Not paid yet: do not enable protection. Send the owner to pay the invoice.
+          return { paymentUrl: res.quantityChange.paymentUrl };
+        }
       }
       await apiRequest(`/domains/${domain.id}/monitoring/enable`, {
         method: "POST",
       });
+      return null;
     },
-    onSuccess: (_d, v) => {
+    onSuccess: (d, v) => {
+      if (d) {
+        const ok = isSafeCheckoutUrl(d.paymentUrl);
+        setMessage({
+          kind: ok ? "info" : "error",
+          text: ok
+            ? "Confirm and pay the prorated amount on Stripe for the extra protected domain. Redirecting you to Stripe; protection starts once Stripe confirms."
+            : "The extra protected domain needs confirmation on Stripe, but no confirmation page is available. Please try again or open Manage billing.",
+        });
+        setPending(null);
+        if (ok) window.location.assign(d.paymentUrl as string);
+        return;
+      }
       setMessage({
         kind: "success",
         text:

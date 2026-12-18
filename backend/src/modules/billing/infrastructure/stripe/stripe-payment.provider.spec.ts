@@ -236,15 +236,95 @@ describe('StripePaymentProvider', () => {
     ).resolves.toEqual(['d-1', 'd-2']);
   });
 
-  it('updates the quantity on the first subscription item with prorations', async () => {
-    const { provider, update } = make();
-    await provider.updateSubscriptionQuantity({
-      providerSubscriptionId: 'sub_1',
-      quantity: 4,
+  const portalSession = (url = 'https://billing.stripe.com/p/session/x') =>
+    jest.fn().mockResolvedValue({ url });
+  const quantityMake = (
+    sub: Record<string, unknown> = {},
+    portal = portalSession(),
+  ) =>
+    make({
+      retrieve: jest.fn().mockResolvedValue({
+        customer: 'cus_1',
+        items: { data: [{ id: 'si_1', quantity: 2 }] },
+        ...sub,
+      }),
+      update: jest.fn().mockResolvedValue({}),
+      portalCreate: portal,
     });
+  const input = (quantity: number) => ({
+    workspaceId: 'ws-1',
+    providerSubscriptionId: 'sub_1',
+    quantity,
+  });
+
+  it('increase: opens a Stripe confirmation page and never updates the subscription itself', async () => {
+    const portal = portalSession();
+    const { provider, update } = quantityMake({}, portal);
+    await expect(
+      provider.updateSubscriptionQuantity(input(3)),
+    ).resolves.toEqual({
+      status: 'REQUIRES_PAYMENT',
+      paymentUrl: 'https://billing.stripe.com/p/session/x',
+    });
+    expect(update).not.toHaveBeenCalled();
+    const params = (portal.mock.calls as unknown[][])[0][0] as {
+      customer: string;
+      flow_data: {
+        type: string;
+        subscription_update_confirm: unknown;
+        after_completion: { redirect: { return_url: string } };
+      };
+    };
+    expect(params.customer).toBe('cus_1');
+    expect(params.flow_data.type).toBe('subscription_update_confirm');
+    expect(params.flow_data.subscription_update_confirm).toEqual({
+      subscription: 'sub_1',
+      items: [{ id: 'si_1', quantity: 3 }],
+    });
+    expect(params.flow_data.after_completion.redirect.return_url).toContain(
+      '/dashboard/workspaces/ws-1/billing',
+    );
+  });
+
+  it('increase: never returns a non-https payment URL', async () => {
+    const { provider } = quantityMake(
+      {},
+      portalSession('http://evil.example/x'),
+    );
+    await expect(
+      provider.updateSubscriptionQuantity(input(3)),
+    ).resolves.toEqual({ status: 'REQUIRES_PAYMENT', paymentUrl: null });
+  });
+
+  it('does not open a second confirmation while a change is already pending', async () => {
+    const portal = portalSession();
+    const { provider, update } = quantityMake(
+      {
+        pending_update: {},
+        latest_invoice: {
+          hosted_invoice_url: 'https://invoice.stripe.com/i/p',
+        },
+      },
+      portal,
+    );
+    await expect(
+      provider.updateSubscriptionQuantity(input(5)),
+    ).resolves.toEqual({
+      status: 'REQUIRES_PAYMENT',
+      paymentUrl: 'https://invoice.stripe.com/i/p',
+    });
+    expect(update).not.toHaveBeenCalled();
+    expect(portal).not.toHaveBeenCalled();
+  });
+
+  it('decrease: updates with no proration credit and no immediate charge', async () => {
+    const { provider, update } = quantityMake({});
+    await expect(
+      provider.updateSubscriptionQuantity(input(1)),
+    ).resolves.toEqual({ status: 'APPLIED' });
     expect(update).toHaveBeenCalledWith('sub_1', {
-      items: [{ id: 'si_1', quantity: 4 }],
-      proration_behavior: 'create_prorations',
+      items: [{ id: 'si_1', quantity: 1 }],
+      proration_behavior: 'none',
     });
   });
 

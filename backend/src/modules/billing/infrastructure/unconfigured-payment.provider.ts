@@ -1,5 +1,8 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { PaymentProviderPort } from '../application/payment-provider.port';
+import {
+  PaymentProviderPort,
+  QuantityChangeOutcome,
+} from '../application/payment-provider.port';
 
 /** Default binding: payments are not enabled. It never pretends a payment happened. */
 @Injectable()
@@ -35,7 +38,7 @@ export class UnconfiguredPaymentProvider implements PaymentProviderPort {
     return this.unavailable();
   }
 
-  updateSubscriptionQuantity(): Promise<void> {
+  updateSubscriptionQuantity(): Promise<QuantityChangeOutcome> {
     return this.unavailable();
   }
 

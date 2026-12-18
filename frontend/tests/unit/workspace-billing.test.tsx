@@ -11,6 +11,7 @@ import {
 const mockUseWorkspaces = jest.fn();
 const mockEntitlements = jest.fn();
 const mockSummary = jest.fn();
+const mockChangeMutate = jest.fn();
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ workspaceId: "w1" }),
@@ -22,7 +23,7 @@ jest.mock("@/features/workspaces/use-active-workspace", () => ({
 jest.mock("@/features/billing/use-billing", () => ({
   useEntitlements: () => mockEntitlements(),
   useBillingSummary: () => mockSummary(),
-  useChangeQuantity: () => ({ isPending: false, mutate: jest.fn() }),
+  useChangeQuantity: () => ({ isPending: false, mutate: mockChangeMutate }),
   useCancelProtect: () => ({ isPending: false, mutate: jest.fn() }),
   useSelectedDomains: () => ({ data: undefined }),
   useStartCheckout: () => ({ isPending: false, mutate: jest.fn() }),
@@ -361,11 +362,15 @@ describe("CheckoutReturnNotice", () => {
     render(
       <CheckoutReturnNotice
         state="success"
-        e={ent({ subscription: { ...activeSub, status: "INCOMPLETE_EXPIRED" } })}
+        e={ent({
+          subscription: { ...activeSub, status: "INCOMPLETE_EXPIRED" },
+        })}
         pollExpired={false}
       />,
     );
-    expect(screen.getByText("Your payment did not go through")).toBeInTheDocument();
+    expect(
+      screen.getByText("Your payment did not go through"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Protect is active")).toBeNull();
   });
   it("renders nothing without a return state", () => {
@@ -400,5 +405,90 @@ describe("WorkspaceBilling canceled status card", () => {
     expect(qtyTerm.nextElementSibling).toHaveTextContent("0");
     const amountTerm = screen.getByText("Monthly amount");
     expect(amountTerm.nextElementSibling).toHaveTextContent("£0");
+  });
+});
+
+describe("WorkspaceBilling quantity change payment handling", () => {
+  const protectEnt = () =>
+    ent({
+      tier: "PROTECT",
+      scheduledMonitoring: true,
+      protectedDomainQuantity: 2,
+      subscription: activeSub,
+    });
+  const submit = (qty: string) => {
+    setup("OWNER", protectEnt());
+    render(<WorkspaceBilling />);
+    fireEvent.change(screen.getByLabelText("Protected domains"), {
+      target: { value: qty },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update quantity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+  };
+  const resolveWith = (res: unknown) =>
+    mockChangeMutate.mockImplementation(
+      (_q: number, o: { onSuccess: (r: unknown) => void }) => o.onSuccess(res),
+    );
+
+  beforeEach(() => mockChangeMutate.mockReset());
+
+  it("an increase explains the immediate charge before confirming", () => {
+    setup("OWNER", protectEnt());
+    render(<WorkspaceBilling />);
+    fireEvent.change(screen.getByLabelText("Protected domains"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update quantity" }));
+    expect(
+      screen.getByText(/review and confirm the new quantity/i),
+    ).toBeInTheDocument();
+  });
+
+  it("a decrease says nothing is charged", () => {
+    setup("OWNER", protectEnt());
+    render(<WorkspaceBilling />);
+    fireEvent.change(screen.getByLabelText("Protected domains"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update quantity" }));
+    expect(screen.getByText(/Nothing is charged now/i)).toBeInTheDocument();
+  });
+
+  it("shows success only when the change was applied", () => {
+    resolveWith({ quantityChange: { status: "APPLIED" } });
+    submit("3");
+    expect(
+      screen.getByText("Protected-domain quantity is now 3."),
+    ).toBeInTheDocument();
+  });
+
+  it("does not report success when confirmation is required and no Stripe page exists", () => {
+    resolveWith({
+      quantityChange: {
+        status: "REQUIRES_PAYMENT",
+        requestedQuantity: 3,
+        paymentUrl: null,
+      },
+    });
+    submit("3");
+    expect(screen.queryByText(/quantity is now/)).toBeNull();
+    expect(
+      screen.getByText(/Confirm and pay on Stripe|no Stripe confirmation page/),
+    ).toBeInTheDocument();
+  });
+
+  it("does not report success when payment is required with a Stripe payment page", () => {
+    jest.spyOn(console, "error").mockImplementation(() => undefined); // jsdom: navigation not implemented
+    resolveWith({
+      quantityChange: {
+        status: "REQUIRES_PAYMENT",
+        requestedQuantity: 3,
+        paymentUrl: "https://billing.stripe.com/p/session/x",
+      },
+    });
+    submit("3");
+    expect(screen.queryByText(/quantity is now/)).toBeNull();
+    expect(screen.getByText(/Redirecting you to Stripe/)).toBeInTheDocument();
+    jest.restoreAllMocks();
   });
 });

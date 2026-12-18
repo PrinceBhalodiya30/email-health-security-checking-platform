@@ -107,7 +107,9 @@ function build(
     createSubscriptionCheckout: jest
       .fn()
       .mockResolvedValue({ checkoutUrl: 'https://pay.example.test/c/1' }),
-    updateSubscriptionQuantity: jest.fn().mockResolvedValue(undefined),
+    updateSubscriptionQuantity: jest
+      .fn()
+      .mockResolvedValue({ status: 'APPLIED' }),
     cancelSubscriptionAtPeriodEnd: jest.fn().mockResolvedValue(undefined),
     createOneTimeCheckout: jest.fn(),
     expireCheckoutSession: jest.fn(),
@@ -351,12 +353,28 @@ describe('SubscriptionsService', () => {
     const ok = build({ protectedNow: 1, eligible: 5 });
     await ok.service.changeQuantity('u', 'ws-1', 4);
     expect(ok.provider.updateSubscriptionQuantity).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
       providerSubscriptionId: 'ps_1',
       quantity: 4,
     });
     expect(ok.prisma.subscriptions.update).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
       data: { domain_count: 4 },
+    });
+  });
+
+  it('changeQuantity: an increase returns the Stripe confirmation URL and does not touch domain_count', async () => {
+    const t = build({ protectedNow: 1, eligible: 5 });
+    (t.provider.updateSubscriptionQuantity as jest.Mock).mockResolvedValueOnce({
+      status: 'REQUIRES_PAYMENT',
+      paymentUrl: 'https://billing.stripe.com/p/session/x',
+    });
+    const res = await t.service.changeQuantity('u', 'ws-1', 4);
+    expect(t.prisma.subscriptions.update).not.toHaveBeenCalled();
+    expect(res.quantityChange).toEqual({
+      status: 'REQUIRES_PAYMENT',
+      requestedQuantity: 4,
+      paymentUrl: 'https://billing.stripe.com/p/session/x',
     });
   });
 

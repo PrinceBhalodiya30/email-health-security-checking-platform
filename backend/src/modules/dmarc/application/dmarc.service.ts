@@ -183,7 +183,7 @@ export class DmarcService {
   }
 
   private async isContinuousDmarcEntitled(domainId: string): Promise<boolean> {
-    if (!this.entitlements) return true;
+    if (!this.entitlements) return false; // fail closed: paid feature
     const workspaceId =
       await this.entitlements.getWorkspaceIdForDomain(domainId);
     if (!workspaceId) return false;
@@ -1434,7 +1434,15 @@ export class DmarcService {
         throw error;
       },
     );
-    const address = await this.getReportingAddress(domainId, userId, canWrite);
+    // Generating an inbound reporting address only makes sense with continuous processing (Protect);
+    // on Free, inbound reports are ignored, so do not create an address that would never be used.
+    const mayGenerateAddress =
+      canWrite && (await this.isContinuousDmarcEntitled(domainId));
+    const address = await this.getReportingAddress(
+      domainId,
+      userId,
+      mayGenerateAddress,
+    );
     const currentRecord = await this.fetchCurrentDmarcRecord(domain.name);
     const targetRua = address.reportingAddress
       ? `mailto:${address.reportingAddress}`

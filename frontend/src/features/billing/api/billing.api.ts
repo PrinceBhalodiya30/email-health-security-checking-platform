@@ -45,6 +45,19 @@ export interface WorkspaceEntitlements {
   subscription: SubscriptionState | null;
 }
 
+/** Outcome of a quantity change. REQUIRES_PAYMENT means nothing was granted yet. */
+export type QuantityChange =
+  | { status: "APPLIED" }
+  | {
+      status: "REQUIRES_PAYMENT";
+      requestedQuantity: number;
+      paymentUrl: string | null;
+    };
+
+export type QuantityChangeResult = WorkspaceEntitlements & {
+  quantityChange: QuantityChange;
+};
+
 export interface BillingSummary {
   entitlements: WorkspaceEntitlements;
   usage: {
@@ -71,7 +84,10 @@ export const startProtectCheckout = (
 ) =>
   apiRequest<{ checkoutUrl: string }>(`${base(workspaceId)}/checkout`, {
     method: "POST",
-    body: domainIds && domainIds.length > 0 ? { quantity, domainIds } : { quantity },
+    body:
+      domainIds && domainIds.length > 0
+        ? { quantity, domainIds }
+        : { quantity },
   });
 
 /** Domains chosen before paying; a hint only (OWNER/ADMIN). */
@@ -82,13 +98,16 @@ export const changeProtectedQuantity = (
   workspaceId: string,
   quantity: number,
 ) =>
-  apiRequest<WorkspaceEntitlements>(`${base(workspaceId)}/quantity`, {
+  apiRequest<QuantityChangeResult>(`${base(workspaceId)}/quantity`, {
     method: "PUT",
     body: { quantity },
   });
 
 /** Sync-on-return: the backend reads the session from Stripe (OWNER only) and returns entitlements. */
-export const confirmProtectCheckout = (workspaceId: string, sessionId: string) =>
+export const confirmProtectCheckout = (
+  workspaceId: string,
+  sessionId: string,
+) =>
   apiRequest<WorkspaceEntitlements>(`${base(workspaceId)}/confirm-checkout`, {
     method: "POST",
     body: { sessionId },
