@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { BadRequestException, Inject, Logger, Optional } from '@nestjs/common';
+import { Inject, Logger, Optional } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import {
@@ -18,20 +18,14 @@ import { TransientJobError } from '../../infrastructure/queue/queue-error.classi
 import {
   BaseJobPayload,
   SendAlertEmailPayload,
-  SendAlertWebhookPayload,
   SendWeeklySummaryPayload,
   SendWorkspaceInvitationPayload,
 } from '../../infrastructure/queue/queue.types';
 import { WeeklySummaryService } from '../../modules/notifications/application/weekly-summary.service';
 import { NotificationsService } from '../../modules/notifications/application/notifications.service';
-import {
-  WebhookChannelService,
-  WebhookDeliveryError,
-} from '../../modules/notifications/application/webhook-channel.service';
 
 type NotificationJob = Job<
   | SendAlertEmailPayload
-  | SendAlertWebhookPayload
   | SendWeeklySummaryPayload
   | SendWorkspaceInvitationPayload
 >;
@@ -48,8 +42,6 @@ export class NotificationsProcessor extends WorkerHost {
     private readonly prisma: PrismaService,
     @Inject(EMAIL_PROVIDER)
     private readonly emailProvider: EmailProvider,
-    @Optional()
-    private readonly webhookChannels?: WebhookChannelService,
     @Optional()
     private readonly notifications?: NotificationsService,
     @Optional()
@@ -76,10 +68,6 @@ export class NotificationsProcessor extends WorkerHost {
   }
 
   private async handle(job: NotificationJob): Promise<NotificationJobResult> {
-    if (job.name === NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK) {
-      return this.sendAlertWebhook(job as Job<SendAlertWebhookPayload>);
-    }
-
     if (job.name === NOTIFICATION_JOBS.RECOVER_PENDING) {
       if (!this.notifications) {
         throw new UnrecoverableError('Notification service unavailable');
@@ -226,73 +214,5 @@ export class NotificationsProcessor extends WorkerHost {
     });
 
     return { outcome: 'sent' };
-  }
-
-  private async sendAlertWebhook(
-    job: Job<SendAlertWebhookPayload>,
-  ): Promise<{ outcome: string }> {
-    const { notificationLogId, channel, encryptedUrl, text } = job.data;
-    if (
-      !notificationLogId ||
-      (channel !== 'SLACK' && channel !== 'TEAMS') ||
-      !encryptedUrl ||
-      !text
-    ) {
-      throw new UnrecoverableError('Invalid webhook notification payload');
-    }
-    if (!this.webhookChannels) {
-      throw new Error('Webhook delivery service is unavailable');
-    }
-
-    const existing = await this.prisma.notification_logs.findUnique({
-      where: { id: notificationLogId },
-    });
-    if (
-      !existing ||
-      existing.status === 'SENT' ||
-      existing.status === 'DELIVERED'
-    ) {
-      return { outcome: 'skipped_already_sent' };
-    }
-
-    try {
-      await this.webhookChannels.send(channel, encryptedUrl, text);
-    } catch (error) {
-      await this.handleWebhookFailure(job, notificationLogId, error);
-    }
-
-    await this.prisma.notification_logs.update({
-      where: { id: notificationLogId },
-      data: { status: 'SENT', sent_at: new Date(), error: null },
-    });
-    return { outcome: 'sent' };
-  }
-
-  private async handleWebhookFailure(
-    job: Job<SendAlertWebhookPayload>,
-    notificationLogId: string,
-    error: unknown,
-  ): Promise<never> {
-    const message =
-      error instanceof Error ? error.message : 'Webhook delivery failed';
-    // A revoked/mistyped webhook or a disallowed destination will never
-    // succeed, so fail it now instead of burning the retry budget.
-    const permanent =
-      error instanceof WebhookDeliveryError
-        ? error.permanent
-        : error instanceof BadRequestException;
-    const hasAttemptsRemaining =
-      !permanent && (job.opts.attempts ?? 1) > job.attemptsMade + 1;
-    await this.prisma.notification_logs.update({
-      where: { id: notificationLogId },
-      data: {
-        status: hasAttemptsRemaining ? 'QUEUED' : 'FAILED',
-        error: message,
-      },
-    });
-    this.logger.warn(
-      `Webhook notification log=${notificationLogId} ${hasAttemptsRemaining ? 'will retry' : 'failed'}${permanent ? ' (permanent)' : ''}: ${message}`,
-    );
-    throw permanent ? new UnrecoverableError(message) : error;
   }
 }

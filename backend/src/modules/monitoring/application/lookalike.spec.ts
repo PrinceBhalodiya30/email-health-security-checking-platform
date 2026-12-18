@@ -87,7 +87,6 @@ describe('weekly look-alike sweep (4.11)', () => {
     } as unknown as DnsResolver;
     const notifications = {
       dispatchAlertNotifications: jest.fn(),
-      dispatchWebhookNotifications: jest.fn(),
     } as unknown as NotificationsService;
     return {
       service: new LookalikeMonitorService(prisma, resolver, notifications),

@@ -62,10 +62,7 @@ export class WorkspaceAlertsService {
               .digest('hex'),
           },
         });
-        await Promise.all([
-          this.notifications.dispatchAlertNotifications(alert.id),
-          this.notifications.dispatchWebhookNotifications(alert.id),
-        ]);
+        await this.notifications.dispatchAlertNotifications(alert.id);
       } catch (e) {
         if (
           e instanceof Prisma.PrismaClientKnownRequestError &&

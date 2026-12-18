@@ -536,7 +536,6 @@ model notification_logs {
   user_id             String?
   alert_id            String?
   channel             String        @default("EMAIL")
-  destination_hash    String?
   email               String        @db.Citext
   template            String
   subject             String
@@ -557,20 +556,16 @@ model notification_logs {
 }
 
 model notification_preferences {
-  id                          String   @id @default(dbgenerated("(gen_random_uuid())::text"))
-  user_id                     String   @unique
-  email_enabled               Boolean  @default(true)
-  critical_alerts             Boolean  @default(true)
-  warning_alerts              Boolean  @default(true)
-  daily_summary               Boolean  @default(false)
-  weekly_summary              Boolean  @default(true)
-  slack_enabled               Boolean  @default(false)
-  teams_enabled               Boolean  @default(false)
-  slack_webhook_url_encrypted String?
-  teams_webhook_url_encrypted String?
-  created_at                  DateTime @default(now()) @db.Timestamptz(6)
-  updated_at                  DateTime @default(now()) @db.Timestamptz(6)
-  users                       users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id              String   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  user_id         String   @unique
+  email_enabled   Boolean  @default(true)
+  critical_alerts Boolean  @default(true)
+  warning_alerts  Boolean  @default(true)
+  daily_summary   Boolean  @default(false)
+  weekly_summary  Boolean  @default(true)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @db.Timestamptz(6)
+  users           users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([user_id], map: "notification_preferences_user_idx")
 }

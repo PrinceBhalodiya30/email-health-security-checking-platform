@@ -53,7 +53,6 @@ function build(
   );
   const notifications = {
     dispatchAlertNotifications: jest.fn(),
-    dispatchWebhookNotifications: jest.fn(),
   } as unknown as NotificationsService;
   const resolver = {
     resolveCname: dns.cname ?? nx,

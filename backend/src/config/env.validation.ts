@@ -114,7 +114,7 @@ export class EnvironmentVariables {
   @IsOptional()
   CAPTCHA_ENABLED: boolean = false;
 
-  /** Slack/Teams/Discord-compatible incoming webhook for critical operational alerts. */
+  /** Internal incoming webhook (accepts a JSON `text` field) for critical operational alerts to the Sendora team. */
   @IsString()
   @IsOptional()
   ALERT_WEBHOOK_URL: string = '';
@@ -228,10 +228,6 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   DOH_DNSSEC_URL: string = '';
-
-  @IsString()
-  @IsOptional()
-  NOTIFICATION_WEBHOOK_ENCRYPTION_KEY?: string;
 
   /** Zone DomainPulse is authoritative for; customers CNAME/redirect into it. */
   @IsString()
@@ -728,17 +724,6 @@ export function collectProductionConfigErrors(
   } else if (!smtpConfigured) {
     problems.push(
       'An email provider must be configured (EMAIL_PROVIDER=postmark with POSTMARK_SERVER_TOKEN, or SMTP_HOST): magic-link login cannot work without it',
-    );
-  }
-
-  const webhookKey = (env.NOTIFICATION_WEBHOOK_ENCRYPTION_KEY ?? '').trim();
-  if (!webhookKey) {
-    problems.push(
-      'NOTIFICATION_WEBHOOK_ENCRYPTION_KEY is required (32 random bytes, base64)',
-    );
-  } else if (Buffer.from(webhookKey, 'base64').length !== 32) {
-    problems.push(
-      'NOTIFICATION_WEBHOOK_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
     );
   }
 

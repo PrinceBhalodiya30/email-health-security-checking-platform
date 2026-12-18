@@ -262,10 +262,10 @@ export class AdminDateRangeDto extends AdminSearchPaginationDto {
 }
 
 export class AdminNotificationLogsQueryDto extends AdminDateRangeDto {
-  @ApiPropertyOptional({ enum: ['EMAIL', 'SLACK', 'TEAMS'] })
+  @ApiPropertyOptional({ enum: ['EMAIL'] })
   @IsOptional()
-  @IsIn(['EMAIL', 'SLACK', 'TEAMS'])
-  channel?: 'EMAIL' | 'SLACK' | 'TEAMS';
+  @IsIn(['EMAIL'])
+  channel?: 'EMAIL';
 
   @ApiPropertyOptional({
     enum: ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'],

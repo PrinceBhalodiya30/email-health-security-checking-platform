@@ -1,10 +1,7 @@
 import { Queue } from 'bullmq';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { NOTIFICATION_JOBS } from '../../../infrastructure/queue/queue.constants';
-import {
-  SendAlertEmailPayload,
-  SendAlertWebhookPayload,
-} from '../../../infrastructure/queue/queue.types';
+import { SendAlertEmailPayload } from '../../../infrastructure/queue/queue.types';
 import { NotificationsService } from './notifications.service';
 
 /** Jest asymmetric matchers are typed `any`; keep them `unknown` when nested. */
@@ -39,15 +36,12 @@ function build(
       }),
     },
     notification_preferences: {
-      findUnique: jest.fn().mockResolvedValue({
-        slack_enabled: true,
-        slack_webhook_url_encrypted: 'enc',
-      }),
+      findUnique: jest.fn().mockResolvedValue({}),
     },
   };
   const service = new NotificationsService(
     prisma as unknown as PrismaService,
-    queue as unknown as Queue<SendAlertEmailPayload | SendAlertWebhookPayload>,
+    queue as unknown as Queue<SendAlertEmailPayload>,
   );
   return { service, queue, prisma };
 }
@@ -81,18 +75,6 @@ describe('notification enqueue recovery sweep', () => {
     const r = await service.recoverPendingNotifications();
     expect(r).toEqual({ requeued: 0, expired: 0, skipped: 1 });
     expect(queue.add).not.toHaveBeenCalled();
-  });
-
-  it('re-enqueues webhook intents using the webhook jobId', async () => {
-    const { service, queue } = build([
-      { ...emailLog, id: 'log-2', channel: 'SLACK' },
-    ]);
-    await service.recoverPendingNotifications();
-    expect(queue.add).toHaveBeenCalledWith(
-      NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
-      expect.objectContaining({ channel: 'SLACK', encryptedUrl: 'enc' }),
-      { jobId: 'notify-webhook-log-2' },
-    );
   });
 
   it('marks intents older than the retry window as terminal FAILED instead of retrying forever', async () => {

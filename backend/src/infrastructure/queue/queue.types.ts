@@ -57,13 +57,6 @@ export interface SendAlertEmailPayload extends BaseJobPayload {
   textBody: string;
 }
 
-export interface SendAlertWebhookPayload extends BaseJobPayload {
-  notificationLogId: string;
-  channel: 'SLACK' | 'TEAMS';
-  encryptedUrl: string;
-  text: string;
-}
-
 export interface SendWeeklySummaryPayload extends BaseJobPayload {
   batchSize: number;
 }

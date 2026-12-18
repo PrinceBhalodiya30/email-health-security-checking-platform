@@ -119,13 +119,15 @@ export class NotificationsController {
   @Post('test-alert')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Send a test alert to a configured webhook channel',
+    summary: 'Send a test email alert to the current user',
   })
   async sendTestAlert(
     @CurrentUser() ctx: AuthenticatedContext,
-    @Body() dto: SendTestAlertDto,
+    // Validated by the global pipe; EMAIL is the only supported channel.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    @Body() _dto: SendTestAlertDto,
   ) {
-    return this.notificationsService.sendTestAlert(ctx.userId, dto);
+    return this.notificationsService.sendTestAlert(ctx.userId);
   }
 
   @Get('delivery-logs')

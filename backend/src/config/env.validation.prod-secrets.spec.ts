@@ -57,9 +57,6 @@ describe('Item 5: Production default secret validation', () => {
       IP_HASH_SECRET: 'a'.repeat(32),
       TRUST_PROXY: 'true',
       SMTP_HOST: 'smtp.example.com',
-      NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString(
-        'base64',
-      ),
       APP_PUBLIC_URL: 'https://app.example.com',
       API_PUBLIC_URL: 'https://api.example.com',
       CORS_ORIGINS: 'https://app.example.com',
@@ -100,7 +97,6 @@ describe('Production deployment settings', () => {
     ...prodBase,
     TRUST_PROXY: 'true',
     SMTP_HOST: 'smtp.example.com',
-    NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
     APP_PUBLIC_URL: 'https://app.example.com',
     API_PUBLIC_URL: 'https://api.example.com',
     CORS_ORIGINS: 'https://app.example.com',
@@ -125,7 +121,6 @@ describe('Production deployment settings', () => {
     }
     expect(message).toContain('TRUST_PROXY');
     expect(message).toContain('email provider');
-    expect(message).toContain('NOTIFICATION_WEBHOOK_ENCRYPTION_KEY');
     expect(message).toContain('APP_PUBLIC_URL');
     expect(message).toContain('CORS_ORIGINS');
     expect(message).toContain('ARTIFACT_STORAGE_DIR');
@@ -170,13 +165,7 @@ describe('Production deployment settings', () => {
     ).toThrow(/DMARC_INBOUND_WEBHOOK_SECRET/);
   });
 
-  it('rejects a webhook key that is not 32 bytes and localhost/http public URLs', () => {
-    expect(() =>
-      validateEnv({
-        ...validProd,
-        NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: 'short',
-      }),
-    ).toThrow(/32 bytes/);
+  it('rejects localhost/http public URLs', () => {
     expect(() =>
       validateEnv({ ...validProd, APP_PUBLIC_URL: 'http://localhost:3001' }),
     ).toThrow(/APP_PUBLIC_URL/);

@@ -149,10 +149,7 @@ export class HostedConnectionService {
           dedupe_key: sha(`hosted-lost:${record.id}:${lastConnectedCheckId}`),
         },
       });
-      await Promise.all([
-        this.notifications.dispatchAlertNotifications(alert.id),
-        this.notifications.dispatchWebhookNotifications(alert.id),
-      ]);
+      await this.notifications.dispatchAlertNotifications(alert.id);
     } catch (e) {
       if (
         e instanceof Prisma.PrismaClientKnownRequestError &&

@@ -1089,10 +1089,7 @@ export class MonitoringService {
         : [];
     await Promise.all(
       [...detectionAlertIds, ...lookalikeAlertIds].map((alertId) =>
-        Promise.all([
-          this.notificationsService.dispatchAlertNotifications(alertId),
-          this.notificationsService.dispatchWebhookNotifications(alertId),
-        ]),
+        this.notificationsService.dispatchAlertNotifications(alertId),
       ),
     );
   }
@@ -2014,7 +2011,7 @@ export class MonitoringService {
     const cooldownUntil = new Date(Date.now() + cooldownMinutes * 60 * 1000);
 
     // ONE digest alert per scan. A domain with dozens of lookalike candidates
-    // must not produce dozens of emails/Slack/Teams messages from a single run.
+    // must not produce dozens of emails from a single run.
     const sorted = [...newlyObserved].sort(
       (a, b) => Number(b.hasMx) - Number(a.hasMx),
     );

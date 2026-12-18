@@ -33,7 +33,6 @@ interface LogList {
 }
 
 const STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'];
-const CHANNELS = ['EMAIL', 'SLACK', 'TEAMS'];
 
 const FIELD_CLASS =
   'mt-1 block w-auto rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal';
@@ -53,7 +52,6 @@ export function AdminNotificationsManagement() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
-  const [channel, setChannel] = useState('');
   const [search, setSearch] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -69,11 +67,10 @@ export function AdminNotificationsManagement() {
     return () => clearTimeout(timer);
   }, [message]);
   const debouncedSearch = useDebouncedValue(search, 300);
-  const hasFilters = Boolean(status || channel || search || from || to);
+  const hasFilters = Boolean(status || search || from || to);
 
   const clearFilters = () => {
     setStatus('');
-    setChannel('');
     setSearch('');
     setFrom('');
     setTo('');
@@ -82,7 +79,6 @@ export function AdminNotificationsManagement() {
 
   const params = new URLSearchParams({ page: String(page), limit: '20' });
   if (status) params.set('status', status);
-  if (channel) params.set('channel', channel);
   if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
   const fromIso = toRangeBound(from, false);
   const toIso = toRangeBound(to, true);
@@ -140,7 +136,6 @@ export function AdminNotificationsManagement() {
       header: 'Created',
       cell: (row) => <DateCell value={row.createdAt} />,
     },
-    { id: 'channel', header: 'Channel', className: 'font-mono text-caption', cell: (row) => row.channel },
     {
       id: 'subject',
       header: 'Subject',
@@ -181,7 +176,7 @@ export function AdminNotificationsManagement() {
     <div className="space-y-4">
       {/* The page title lives in the admin shell header. */}
       <p className="text-body-sm text-on-surface-muted">
-        Email, Slack and Teams deliveries. Only FAILED deliveries can be retried.
+        Email notification deliveries. Only FAILED deliveries can be retried.
       </p>
 
       {data && Object.keys(data.byStatus).length > 0 && (
@@ -222,22 +217,6 @@ export function AdminNotificationsManagement() {
             <option value="">All</option>
             {STATUSES.map((s) => (
               <option key={s}>{s}</option>
-            ))}
-          </Select>
-        </label>
-        <label className="text-caption font-semibold text-on-surface-muted">
-          Channel
-          <Select
-            value={channel}
-            onChange={(e) => {
-              setChannel(e.target.value);
-              setPage(1);
-            }}
-            className={FIELD_CLASS}
-          >
-            <option value="">All</option>
-            {CHANNELS.map((c) => (
-              <option key={c}>{c}</option>
             ))}
           </Select>
         </label>

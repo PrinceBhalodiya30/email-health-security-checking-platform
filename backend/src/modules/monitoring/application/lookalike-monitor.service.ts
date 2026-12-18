@@ -321,10 +321,7 @@ export class LookalikeMonitorService {
         },
         data: { alert_sent_at: now },
       });
-      await Promise.all([
-        this.notifications.dispatchAlertNotifications(alert.id),
-        this.notifications.dispatchWebhookNotifications(alert.id),
-      ]);
+      await this.notifications.dispatchAlertNotifications(alert.id);
       return 1;
     } catch (e) {
       if (

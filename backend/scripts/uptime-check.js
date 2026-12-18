@@ -7,7 +7,7 @@
  *   UPTIME_FRONTEND_URL   e.g. https://app.example.com            (required)
  *   UPTIME_API_URL        e.g. https://app.example.com/api        (required)
  *   HEALTH_CHECK_TOKEN    same value as the backend's token       (required)
- *   ALERT_WEBHOOK_URL     Slack/Teams/Discord incoming webhook    (alerts are sent here)
+ *   ALERT_WEBHOOK_URL     incoming webhook for team alerts          (alerts are sent here)
  *
  * Exit code 0 = everything healthy, 1 = at least one failure (alert sent when a webhook
  * is configured). No dependencies; Node 18+.

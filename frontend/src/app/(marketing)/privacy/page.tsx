@@ -39,9 +39,8 @@ export default function PrivacyPage() {
             servers.
           </li>
           <li>
-            <strong>Notification settings:</strong> your alert preferences and,
-            if you add them, Slack or Microsoft Teams webhook addresses, which
-            are stored encrypted.
+            <strong>Notification settings:</strong> your email alert and digest
+            preferences.
           </li>
         </ul>
         <p>
@@ -85,7 +84,7 @@ export default function PrivacyPage() {
           You can delete your account from Settings. This signs you out
           everywhere, removes your name, company name and linked Google
           identity, replaces your email address with an anonymous placeholder,
-          deletes your notification webhooks and unused sign-in links, and
+          deletes your notification preferences and unused sign-in links, and
           removes the domains and monitoring that only you had access to.
           Workspaces that other people still use are not removed: if you are
           their only owner you will be asked to transfer ownership first.
@@ -95,8 +94,7 @@ export default function PrivacyPage() {
       <LegalSection title="Who we share data with">
         <p>
           We do not sell personal data. We use service providers to deliver
-          email and run the platform, and the alerts you configure are sent to
-          the Slack or Teams address you provide.
+          email and run the platform.
         </p>
       </LegalSection>
 

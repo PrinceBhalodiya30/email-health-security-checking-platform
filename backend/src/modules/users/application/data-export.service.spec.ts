@@ -86,10 +86,6 @@ function makePrisma(over: Record<string, unknown> = {}) {
         warning_alerts: true,
         daily_summary: false,
         weekly_summary: true,
-        slack_enabled: true,
-        teams_enabled: false,
-        slack_webhook_url_encrypted: 'CIPHERTEXT-SECRET',
-        teams_webhook_url_encrypted: null,
       }),
     },
     sessions: {
@@ -167,12 +163,14 @@ describe('DataExportService', () => {
   it('never exports secrets: webhook ciphertext, token or IP hashes', async () => {
     const { service } = build();
     const json = JSON.stringify(await service.buildExport(USER));
-    expect(json).not.toContain('CIPHERTEXT-SECRET');
     expect(json).not.toMatch(/token_hash|ip_hash|webhook_url|refresh_token/i);
     const data = await service.buildExport(USER);
-    expect(data.notificationPreferences).toMatchObject({
-      slackWebhookConfigured: true,
-      teamsWebhookConfigured: false,
+    expect(data.notificationPreferences).toEqual({
+      emailEnabled: true,
+      criticalAlerts: true,
+      warningAlerts: true,
+      dailySummary: false,
+      weeklySummary: true,
     });
     expect(data.domains[0]).toMatchObject({
       verification: { status: 'VERIFIED' },

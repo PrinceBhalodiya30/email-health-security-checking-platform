@@ -37,7 +37,7 @@ export interface UserDataExport {
  * created are exported (`user_id = userId`, their own membership rows, their
  * own audit events). Workspace data created by colleagues is not exported
  * even when the user can see it, so no other person's data can leak.
- * Secrets are never exported: no token hashes, no webhook URLs/ciphertext
+ * Secrets are never exported: no token hashes, no secrets/ciphertext
  * (only booleans), no IP hashes, no raw scan evidence.
  */
 @Injectable()
@@ -197,10 +197,6 @@ export class DataExportService {
           warning_alerts: true,
           daily_summary: true,
           weekly_summary: true,
-          slack_enabled: true,
-          teams_enabled: true,
-          slack_webhook_url_encrypted: true,
-          teams_webhook_url_encrypted: true,
         },
       }),
       this.prisma.sessions.findMany({
@@ -265,7 +261,7 @@ export class DataExportService {
       format: 'domainpulse-user-export/v1',
       notes: [
         'Contains data you own or created. Data created by other members of a shared workspace is not included.',
-        'Secrets are excluded: sign-in tokens, session token hashes, webhook addresses and IP address hashes.',
+        'Secrets are excluded: sign-in tokens, session token hashes and IP address hashes.',
         'Scans list summary results only; full DNS evidence is available from each report.',
         'Where "truncated" is true for a section, only the most recent rows are included.',
       ],
@@ -360,10 +356,6 @@ export class DataExportService {
             warningAlerts: prefs.warning_alerts,
             dailySummary: prefs.daily_summary,
             weeklySummary: prefs.weekly_summary,
-            slackEnabled: prefs.slack_enabled,
-            teamsEnabled: prefs.teams_enabled,
-            slackWebhookConfigured: Boolean(prefs.slack_webhook_url_encrypted),
-            teamsWebhookConfigured: Boolean(prefs.teams_webhook_url_encrypted),
           }
         : null,
       sessions: se.rows.map((row) => ({

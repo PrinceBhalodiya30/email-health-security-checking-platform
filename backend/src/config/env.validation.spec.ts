@@ -70,9 +70,6 @@ describe('validateEnv', () => {
         CAPTCHA_ENABLED: 'false',
         TRUST_PROXY: 'true',
         SMTP_HOST: 'smtp.example.com',
-        NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString(
-          'base64',
-        ),
         APP_PUBLIC_URL: 'https://app.example.com',
         ARTIFACT_STORAGE_DIR: '/data/artifacts',
         API_PUBLIC_URL: 'https://api.example.com',

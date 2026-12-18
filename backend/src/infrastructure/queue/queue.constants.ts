@@ -51,7 +51,6 @@ export const MONITORING_JOBS = {
 
 export const NOTIFICATION_JOBS = {
   SEND_ALERT_EMAIL: 'notifications.send-alert-email',
-  SEND_ALERT_WEBHOOK: 'notifications.send-alert-webhook',
   SEND_WEEKLY_SUMMARY: 'notifications.send-weekly-summary',
   SEND_WORKSPACE_INVITATION: 'notifications.send-workspace-invitation',
   RECOVER_PENDING: 'notifications.recover-pending',

@@ -377,7 +377,7 @@ describe('AdminOperationsService retries and delivery logs', () => {
     });
     prisma.notification_logs.findMany.mockResolvedValue([
       row('a', 'EMAIL', 'FAILED'),
-      row('b', 'SLACK', 'SENT'),
+      row('b', 'OTHER', 'SENT'),
     ]);
     const out = await service.listNotificationLogs({
       page: 1,

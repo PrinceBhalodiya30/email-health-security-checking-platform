@@ -1,17 +1,7 @@
 import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import {
-  
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 export class UpdateNotificationPreferencesDto {
   @ApiPropertyOptional()
@@ -38,30 +28,6 @@ export class UpdateNotificationPreferencesDto {
   @IsOptional()
   @StrictBoolean()
   weeklySummary?: boolean;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @StrictBoolean()
-  slackEnabled?: boolean;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @StrictBoolean()
-  teamsEnabled?: boolean;
-
-  @ApiPropertyOptional({ description: 'Slack incoming webhook HTTPS URL' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(2048)
-  slackWebhookUrl?: string;
-
-  @ApiPropertyOptional({
-    description: 'Microsoft Teams incoming webhook HTTPS URL',
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(2048)
-  teamsWebhookUrl?: string;
 }
 
 export class MarkAllAlertsReadDto {
@@ -72,9 +38,9 @@ export class MarkAllAlertsReadDto {
 }
 
 export class SendTestAlertDto {
-  @ApiPropertyOptional({ enum: ['EMAIL', 'SLACK', 'TEAMS'] })
-  @IsIn(['EMAIL', 'SLACK', 'TEAMS'])
-  channel!: 'EMAIL' | 'SLACK' | 'TEAMS';
+  @ApiPropertyOptional({ enum: ['EMAIL'] })
+  @IsIn(['EMAIL'])
+  channel!: 'EMAIL';
 }
 
 export class ListAlertsQueryDto {

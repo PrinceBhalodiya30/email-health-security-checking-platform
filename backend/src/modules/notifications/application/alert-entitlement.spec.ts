@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method -- jest mock doubles asserted by reference */
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
-import { WebhookChannelService } from './webhook-channel.service';
 import { NotificationsService } from './notifications.service';
 
 function build(
@@ -24,11 +23,9 @@ function build(
     getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
     canSendAutomatedAlerts: jest.fn().mockResolvedValue({ allowed: entitled }),
   } as unknown as EntitlementsService;
-  const webhooks = {} as WebhookChannelService;
   const service = new NotificationsService(
     prisma,
     { add: jest.fn() } as never,
-    webhooks,
     undefined,
     undefined,
     entitlements,
@@ -44,7 +41,6 @@ describe('automated alert delivery entitlements', () => {
   it('security/monitoring alerts are not delivered to Free workspaces', async () => {
     const { service, resolveRecipients } = build('SCORE_DROPPED', false);
     expect(await service.dispatchAlertNotifications('al-1')).toBe(0);
-    expect(await service.dispatchWebhookNotifications('al-1')).toBe(0);
     expect(resolveRecipients).not.toHaveBeenCalled();
   });
 

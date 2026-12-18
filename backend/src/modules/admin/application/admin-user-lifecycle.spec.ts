@@ -241,7 +241,7 @@ describe('AdminService.listAuditLogs', () => {
                   entity_id: 'u1',
                   before: null,
                   after: {
-                    webhookUrl: 'https://hooks.slack.com/T/B/secret',
+                    webhookUrl: 'https://example.com/hooks/secret',
                     note: 'mail bob@example.com',
                   },
                   created_at: new Date(),

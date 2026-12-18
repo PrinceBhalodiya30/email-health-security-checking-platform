@@ -10,13 +10,11 @@ type SendEmailMock = jest.Mock<
 import { NOTIFICATION_JOBS } from '../../../infrastructure/queue/queue.constants';
 import {
   SendAlertEmailPayload,
-  SendAlertWebhookPayload,
   SendWeeklySummaryPayload,
 } from '../../../infrastructure/queue/queue.types';
 import { WeeklySummaryService } from './weekly-summary.service';
 import { NotificationsProcessor } from '../../../worker/processors/notifications.processor';
 import { NotificationsService } from './notifications.service';
-import { WebhookChannelService } from './webhook-channel.service';
 
 /** Jest asymmetric matchers are typed `any`; keep them `unknown` when nested. */
 const asMatcher = (matcher: unknown): unknown => matcher;
@@ -90,7 +88,6 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     const service = new NotificationsService(
       prisma,
       { add: jest.fn() } as unknown as Queue<SendAlertEmailPayload>,
-      undefined,
       workspaceAccess as never,
     );
     return { service, count, logsFindMany, workspaceAccess };
@@ -240,7 +237,6 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
       prisma,
       emailProvider,
       undefined,
-      undefined,
       new WeeklySummaryService(prisma, emailProvider),
     );
     return { processor, prisma };
@@ -353,131 +349,6 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
       where: { id: 'log-1' },
       data: { status: 'FAILED', error: 'Email provider is NOT_CONFIGURED' },
     });
-  });
-
-  it('queues webhook notifications instead of delivering them in the monitoring request', async () => {
-    const add = jest.fn().mockResolvedValue({});
-    const queue = { add } as unknown as Queue<
-      SendAlertEmailPayload | SendAlertWebhookPayload
-    >;
-    const prisma = {
-      alerts: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'alert-1',
-          user_id: 'user-1',
-          type: 'DNS_RECORD_CHANGED',
-          severity: 'HIGH',
-          title: 'DNS changed',
-          body: 'SPF changed',
-          status: 'PENDING',
-        }),
-      },
-      users: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'user-1',
-          email: 'owner@example.com',
-          deleted_at: null,
-        }),
-      },
-      notification_preferences: {
-        findUnique: jest.fn().mockResolvedValue({
-          slack_enabled: true,
-          slack_webhook_url_encrypted: 'encrypted-url',
-          teams_enabled: false,
-          teams_webhook_url_encrypted: null,
-        }),
-      },
-      notification_logs: {
-        findFirst: jest.fn().mockResolvedValue(null),
-        create: jest.fn().mockResolvedValue({ id: 'log-1' }),
-        update: jest.fn().mockResolvedValue({}),
-      },
-    } as unknown as PrismaService;
-    const sendWebhook = jest.fn();
-    const webhookChannels = {
-      decryptWebhookUrl: jest
-        .fn()
-        .mockReturnValue('https://hooks.slack.com/services/example'),
-      send: sendWebhook,
-    } as unknown as WebhookChannelService;
-    const service = new NotificationsService(prisma, queue, webhookChannels);
-
-    await expect(service.dispatchWebhookNotifications('alert-1')).resolves.toBe(
-      1,
-    );
-    expect(sendWebhook).not.toHaveBeenCalled();
-    expect(add).toHaveBeenCalledWith(
-      NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
-      expect.objectContaining({
-        notificationLogId: 'log-1',
-        channel: 'SLACK',
-        encryptedUrl: 'encrypted-url',
-        text: 'DNS changed\n\nSPF changed',
-      }),
-      { jobId: 'notify-webhook-log-1' },
-    );
-  });
-
-  it('retries transient webhook delivery failures and records success after retry', async () => {
-    const update = jest.fn().mockResolvedValue({});
-    const prisma = {
-      notification_logs: {
-        findUnique: jest
-          .fn()
-          .mockResolvedValue({ id: 'log-1', status: 'QUEUED' }),
-        update,
-      },
-    } as unknown as PrismaService;
-    const webhookChannels = {
-      send: jest
-        .fn()
-        .mockRejectedValueOnce(new Error('temporary provider failure'))
-        .mockResolvedValueOnce(undefined),
-    } as unknown as WebhookChannelService;
-    const processor = new NotificationsProcessor(
-      prisma,
-      {
-        sendEmail: (jest.fn() as SendEmailMock).mockResolvedValue({
-          providerMessageId: 'unused',
-          accepted: true,
-          status: 'SENT',
-        }),
-      },
-      webhookChannels,
-    );
-    const job = {
-      name: NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
-      data: {
-        notificationLogId: 'log-1',
-        channel: 'SLACK',
-        encryptedUrl: 'encrypted-url',
-        text: 'Alert',
-        correlationId: 'correlation-1',
-        idempotencyKey: 'notify-webhook-log-1',
-        requestedAt: new Date().toISOString(),
-      } satisfies SendAlertWebhookPayload,
-      opts: { attempts: 3 },
-      attemptsMade: 0,
-    } as unknown as Job<SendAlertWebhookPayload>;
-
-    await expect(processor.process(job)).rejects.toThrow(
-      'temporary provider failure',
-    );
-    expect(update).toHaveBeenLastCalledWith({
-      where: { id: 'log-1' },
-      data: { status: 'QUEUED', error: 'temporary provider failure' },
-    });
-
-    job.attemptsMade = 1;
-    await expect(processor.process(job)).resolves.toEqual({ outcome: 'sent' });
-    expect(update).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        where: { id: 'log-1' },
-        data: asMatcher(
-          expect.objectContaining({ status: 'SENT', error: null }),
-        ),
-      }),
-    );
   });
 
   it('retries transient email-provider failures instead of completing the job', async () => {

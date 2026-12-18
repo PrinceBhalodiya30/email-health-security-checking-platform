@@ -162,7 +162,7 @@ export async function eraseUserAccount(
   });
   await tx.workspace_memberships.deleteMany({ where: { user_id: userId } });
 
-  // Secrets and credentials: outbound webhook URLs and sign-in tokens.
+  // Secrets and credentials: notification preferences and sign-in tokens.
   await tx.notification_preferences.deleteMany({ where: { user_id: userId } });
   // Tokens can be tied to the user id, the email, or both (invite flows).
   await tx.magic_link_tokens.deleteMany({
@@ -174,7 +174,6 @@ export async function eraseUserAccount(
     where: { user_id: userId },
     data: {
       email: `deleted+${userId}@deleted.invalid`,
-      destination_hash: null,
       provider_message_id: null,
       error: null,
     },

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
-  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -17,22 +16,16 @@ import {
   NOTIFICATION_JOBS,
   NOTIFICATIONS_QUEUE,
 } from '../../../infrastructure/queue/queue.constants';
-import {
-  SendAlertEmailPayload,
-  SendAlertWebhookPayload,
-} from '../../../infrastructure/queue/queue.types';
-import { sha256Hex } from '../../auth/domain/auth.types';
+import { SendAlertEmailPayload } from '../../../infrastructure/queue/queue.types';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import {
   ListAlertsQueryDto,
-  SendTestAlertDto,
   UpdateNotificationPreferencesDto,
 } from '../presentation/dto/notifications.dto';
 import {
   EMAIL_PROVIDER,
   EmailProvider,
 } from '../../../infrastructure/email/email-provider.interface';
-import { WebhookChannelService } from './webhook-channel.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { isProtectOnlyAlertType } from '../../billing/domain/entitlements';
 
@@ -43,11 +36,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue(NOTIFICATIONS_QUEUE)
-    private readonly notificationsQueue: Queue<
-      SendAlertEmailPayload | SendAlertWebhookPayload
-    >,
-    @Optional()
-    private readonly webhookChannels?: WebhookChannelService,
+    private readonly notificationsQueue: Queue<SendAlertEmailPayload>,
     // Required for injection: a module that forgot WorkspacesModule must fail at
     // boot, not silently run without workspace/role checks.
     private readonly workspaceAccess?: WorkspaceAccessService,
@@ -315,10 +304,6 @@ export class NotificationsService {
       warningAlerts: pref.warning_alerts,
       dailySummary: pref.daily_summary,
       weeklySummary: pref.weekly_summary,
-      slackEnabled: pref.slack_enabled,
-      teamsEnabled: pref.teams_enabled,
-      slackConfigured: Boolean(pref.slack_webhook_url_encrypted),
-      teamsConfigured: Boolean(pref.teams_webhook_url_encrypted),
     };
   }
 
@@ -326,16 +311,7 @@ export class NotificationsService {
     userId: string,
     dto: UpdateNotificationPreferencesDto,
   ) {
-    if (
-      (dto.slackWebhookUrl !== undefined ||
-        dto.teamsWebhookUrl !== undefined) &&
-      !this.webhookChannels
-    ) {
-      throw new ServiceUnavailableException(
-        'Webhook channel configuration is unavailable.',
-      );
-    }
-    const fields = await this.buildPreferenceUpdateFields(userId, dto);
+    const fields = this.buildPreferenceUpdateFields(dto);
     const pref = await this.prisma.notification_preferences.upsert({
       where: { user_id: userId },
       create: {
@@ -351,92 +327,13 @@ export class NotificationsService {
       warningAlerts: pref.warning_alerts,
       dailySummary: pref.daily_summary,
       weeklySummary: pref.weekly_summary,
-      slackEnabled: pref.slack_enabled,
-      teamsEnabled: pref.teams_enabled,
-      slackConfigured: Boolean(pref.slack_webhook_url_encrypted),
-      teamsConfigured: Boolean(pref.teams_webhook_url_encrypted),
     };
   }
 
   async sendTestAlert(
     userId: string,
-    dto: SendTestAlertDto,
-  ): Promise<{ sent: true; channel: 'EMAIL' | 'SLACK' | 'TEAMS' }> {
-    if (dto.channel === 'EMAIL') {
-      return this.sendTestEmail(userId);
-    }
-    if (!this.webhookChannels) {
-      throw new ServiceUnavailableException(
-        'Webhook channel delivery is unavailable.',
-      );
-    }
-    const [user, preference] = await Promise.all([
-      this.prisma.users.findUnique({
-        where: { id: userId },
-        select: { id: true, email: true, deleted_at: true },
-      }),
-      this.prisma.notification_preferences.findUnique({
-        where: { user_id: userId },
-      }),
-    ]);
-    if (!user || user.deleted_at) {
-      throw new NotFoundException('Notification owner not found.');
-    }
-
-    const encrypted =
-      dto.channel === 'SLACK'
-        ? preference?.slack_webhook_url_encrypted
-        : preference?.teams_webhook_url_encrypted;
-    const enabled =
-      dto.channel === 'SLACK'
-        ? preference?.slack_enabled
-        : preference?.teams_enabled;
-    if (!encrypted || !enabled) {
-      throw new BadRequestException(
-        `${dto.channel === 'SLACK' ? 'Slack' : 'Microsoft Teams'} is not configured.`,
-      );
-    }
-
-    const url = this.webhookChannels.decryptWebhookUrl(encrypted);
-    const log = await this.prisma.notification_logs.create({
-      data: {
-        user_id: userId,
-        alert_id: null,
-        channel: dto.channel,
-        destination_hash: sha256Hex(url),
-        email: user.email,
-        template: 'notification.test',
-        subject: `Sendora ${dto.channel} test alert`,
-        status: 'QUEUED',
-      },
-    });
-
-    try {
-      await this.webhookChannels.send(
-        dto.channel,
-        encrypted,
-        'Sendora test alert: webhook notifications are configured correctly.',
-      );
-      await this.prisma.notification_logs.update({
-        where: { id: log.id },
-        data: {
-          status: 'SENT',
-          sent_at: new Date(),
-          error: null,
-        },
-      });
-      return { sent: true, channel: dto.channel };
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Webhook delivery failed';
-      await this.prisma.notification_logs.update({
-        where: { id: log.id },
-        data: { status: 'FAILED', error: message },
-      });
-      throw new ServiceUnavailableException(
-        `${dto.channel === 'SLACK' ? 'Slack' : 'Microsoft Teams'} delivery failed: ${message}`,
-      );
-    }
+  ): Promise<{ sent: true; channel: 'EMAIL' }> {
+    return this.sendTestEmail(userId);
   }
 
   /**
@@ -568,7 +465,7 @@ export class NotificationsService {
    */
   private async enqueueBounded(
     name: string,
-    data: SendAlertEmailPayload | SendAlertWebhookPayload,
+    data: SendAlertEmailPayload,
     opts: { jobId: string },
     timeoutMs = 5_000,
   ): Promise<void> {
@@ -731,149 +628,6 @@ export class NotificationsService {
     }
   }
 
-  async dispatchWebhookNotifications(alertId: string): Promise<number> {
-    if (!this.webhookChannels) {
-      return 0;
-    }
-    const alert = await this.prisma.alerts.findUnique({
-      where: { id: alertId },
-    });
-    if (!alert || alert.status === 'SUPPRESSED') {
-      return 0;
-    }
-    if (!(await this.isAlertDeliveryEntitled(alert))) {
-      return 0;
-    }
-    const recipients = await this.resolveAlertRecipientIds(alert);
-    const counts = await Promise.all(
-      recipients.map((userId) => this.dispatchWebhookToUser(alert, userId)),
-    );
-    return counts.reduce((sum, n) => sum + n, 0);
-  }
-
-  private async dispatchWebhookToUser(
-    alert: NonNullable<
-      Awaited<ReturnType<PrismaService['alerts']['findUnique']>>
-    >,
-    targetUserId: string,
-  ): Promise<number> {
-    if (!this.webhookChannels) {
-      return 0;
-    }
-    const [user, preference] = await Promise.all([
-      this.prisma.users.findUnique({
-        where: { id: targetUserId },
-        select: { id: true, email: true, deleted_at: true },
-      }),
-      this.prisma.notification_preferences.findUnique({
-        where: { user_id: targetUserId },
-      }),
-    ]);
-    if (!user || user.deleted_at) {
-      return 0;
-    }
-
-    const channels: Array<{
-      channel: 'SLACK' | 'TEAMS';
-      enabled: boolean;
-      encrypted: string | null;
-    }> = [
-      {
-        channel: 'SLACK',
-        enabled: preference?.slack_enabled ?? false,
-        encrypted: preference?.slack_webhook_url_encrypted ?? null,
-      },
-      {
-        channel: 'TEAMS',
-        enabled: preference?.teams_enabled ?? false,
-        encrypted: preference?.teams_webhook_url_encrypted ?? null,
-      },
-    ];
-    const text = `${alert.title}\n\n${alert.body}`;
-    const enabledChannels = channels.filter((c) => c.enabled && c.encrypted);
-    const results = await Promise.all(
-      enabledChannels.map((c) =>
-        this.dispatchSingleWebhookChannel(
-          alert,
-          user,
-          c.channel,
-          c.encrypted!,
-          text,
-        ),
-      ),
-    );
-    return results.reduce((sum, n) => sum + n, 0);
-  }
-
-  private async dispatchSingleWebhookChannel(
-    alert: NonNullable<
-      Awaited<ReturnType<PrismaService['alerts']['findUnique']>>
-    >,
-    user: { id: string; email: string },
-    channel: 'SLACK' | 'TEAMS',
-    encrypted: string,
-    text: string,
-  ): Promise<number> {
-    const existing = await this.prisma.notification_logs.findFirst({
-      where: {
-        alert_id: alert.id,
-        user_id: user.id,
-        channel,
-      },
-    });
-    if (existing) {
-      return 0;
-    }
-    const url = this.webhookChannels!.decryptWebhookUrl(encrypted);
-    let log;
-    try {
-      log = await this.prisma.notification_logs.create({
-        data: {
-          user_id: user.id,
-          alert_id: alert.id,
-          channel,
-          destination_hash: sha256Hex(url),
-          email: user.email,
-          template: `alert.${alert.type.toLowerCase()}`,
-          subject: `[${alert.severity}] ${alert.title}`,
-          status: 'QUEUED',
-        },
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        return 0;
-      }
-      throw error;
-    }
-    try {
-      const idempotencyKey = `notify-webhook-${log.id}`;
-      await this.enqueueBounded(
-        NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
-        {
-          notificationLogId: log.id,
-          channel,
-          encryptedUrl: encrypted,
-          text,
-          correlationId: randomUUID(),
-          idempotencyKey,
-          requestedAt: new Date().toISOString(),
-        },
-        { jobId: idempotencyKey },
-      );
-      return 1;
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Webhook queue unavailable';
-      this.logger.warn(
-        `Webhook notification log=${log.id} not enqueued; awaiting recovery sweep: ${message}`,
-      );
-      return 0;
-    }
-  }
-
   /**
    * Recovery sweep for notification intents that were persisted (status
    * QUEUED) but never reached BullMQ, e.g. Redis was down at insertion time
@@ -928,8 +682,7 @@ export class NotificationsService {
     maxAgeHours: number,
   ): Promise<'requeued' | 'expired' | 'skipped'> {
     const expired = now - log.created_at.getTime() > maxAgeHours * 3_600_000;
-    const isWebhook = log.channel === 'SLACK' || log.channel === 'TEAMS';
-    const jobId = isWebhook ? `notify-webhook-${log.id}` : `notify-${log.id}`;
+    const jobId = `notify-${log.id}`;
     try {
       const existingJob = await this.notificationsQueue.getJob(jobId);
       if (existingJob || expired || !log.alert_id || !log.user_id) {
@@ -939,7 +692,7 @@ export class NotificationsService {
         }
         return 'skipped';
       }
-      const outcome = await this.enqueueLogDelivery(log, jobId, isWebhook);
+      const outcome = await this.enqueueLogDelivery(log, jobId);
       return outcome === 'UNDELIVERABLE' ? 'expired' : 'requeued';
     } catch (error) {
       this.logger.warn(
@@ -965,7 +718,6 @@ export class NotificationsService {
       subject: string;
     },
     jobId: string,
-    isWebhook: boolean,
   ): Promise<'ENQUEUED' | 'UNDELIVERABLE'> {
     if (!log.alert_id || !log.user_id) {
       return 'UNDELIVERABLE';
@@ -980,53 +732,21 @@ export class NotificationsService {
       });
       return 'UNDELIVERABLE';
     }
-    if (isWebhook) {
-      const pref = await this.prisma.notification_preferences.findUnique({
-        where: { user_id: log.user_id },
-      });
-      const encrypted =
-        log.channel === 'SLACK'
-          ? pref?.slack_webhook_url_encrypted
-          : pref?.teams_webhook_url_encrypted;
-      const enabled =
-        log.channel === 'SLACK' ? pref?.slack_enabled : pref?.teams_enabled;
-      if (!encrypted || !enabled) {
-        await this.prisma.notification_logs.update({
-          where: { id: log.id },
-          data: { status: 'FAILED', error: 'Channel no longer configured' },
-        });
-        return 'UNDELIVERABLE';
-      }
-      await this.enqueueBounded(
-        NOTIFICATION_JOBS.SEND_ALERT_WEBHOOK,
-        {
-          notificationLogId: log.id,
-          channel: log.channel as 'SLACK' | 'TEAMS',
-          encryptedUrl: encrypted,
-          text: `${alert.title}\n\n${alert.body}`,
-          correlationId: randomUUID(),
-          idempotencyKey: jobId,
-          requestedAt: new Date().toISOString(),
-        },
-        { jobId },
-      );
-    } else {
-      await this.enqueueBounded(
-        NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
-        {
-          notificationLogId: log.id,
-          alertId: alert.id,
-          userId: log.user_id,
-          email: log.email,
-          subject: log.subject,
-          textBody: this.buildPlainEnglishAlertEmail(alert),
-          correlationId: randomUUID(),
-          idempotencyKey: jobId,
-          requestedAt: new Date().toISOString(),
-        },
-        { jobId },
-      );
-    }
+    await this.enqueueBounded(
+      NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
+      {
+        notificationLogId: log.id,
+        alertId: alert.id,
+        userId: log.user_id,
+        email: log.email,
+        subject: log.subject,
+        textBody: this.buildPlainEnglishAlertEmail(alert),
+        correlationId: randomUUID(),
+        idempotencyKey: jobId,
+        requestedAt: new Date().toISOString(),
+      },
+      { jobId },
+    );
     return 'ENQUEUED';
   }
 
@@ -1050,8 +770,7 @@ export class NotificationsService {
         `Only FAILED notifications can be retried; this one is ${log.status}.`,
       );
     }
-    const isWebhook = log.channel === 'SLACK' || log.channel === 'TEAMS';
-    const jobId = isWebhook ? `notify-webhook-${log.id}` : `notify-${log.id}`;
+    const jobId = `notify-${log.id}`;
 
     // Atomic FAILED -> QUEUED so a double click cannot enqueue twice.
     const claimed = await this.prisma.notification_logs.updateMany({
@@ -1066,7 +785,7 @@ export class NotificationsService {
       if (existing) {
         await existing.remove();
       }
-      const outcome = await this.enqueueLogDelivery(log, jobId, isWebhook);
+      const outcome = await this.enqueueLogDelivery(log, jobId);
       if (outcome === 'UNDELIVERABLE') {
         throw new ConflictException(
           'This notification can no longer be delivered (alert or channel removed).',
@@ -1119,7 +838,6 @@ export class NotificationsService {
       orphans.map(async (alert) => {
         try {
           await this.dispatchAlertNotifications(alert.id);
-          await this.dispatchWebhookNotifications(alert.id);
         } catch (error) {
           this.logger.warn(
             `Undelivered alert=${alert.id} dispatch failed: ${error instanceof Error ? error.message : 'unknown'}`,
@@ -1129,27 +847,7 @@ export class NotificationsService {
     );
   }
 
-  private async buildPreferenceUpdateFields(
-    userId: string,
-    dto: UpdateNotificationPreferencesDto,
-  ) {
-    const slackEncrypted =
-      dto.slackWebhookUrl !== undefined
-        ? await this.webhookChannels
-            ?.validateWebhookUrl(dto.slackWebhookUrl, 'SLACK')
-            .then(() =>
-              this.webhookChannels!.encryptWebhookUrl(dto.slackWebhookUrl!),
-            )
-        : undefined;
-    const teamsEncrypted =
-      dto.teamsWebhookUrl !== undefined
-        ? await this.webhookChannels
-            ?.validateWebhookUrl(dto.teamsWebhookUrl, 'TEAMS')
-            .then(() =>
-              this.webhookChannels!.encryptWebhookUrl(dto.teamsWebhookUrl!),
-            )
-        : undefined;
-
+  private buildPreferenceUpdateFields(dto: UpdateNotificationPreferencesDto) {
     return {
       ...(dto.emailEnabled !== undefined
         ? { email_enabled: dto.emailEnabled }
@@ -1165,18 +863,6 @@ export class NotificationsService {
         : {}),
       ...(dto.weeklySummary !== undefined
         ? { weekly_summary: dto.weeklySummary }
-        : {}),
-      ...(dto.slackEnabled !== undefined
-        ? { slack_enabled: dto.slackEnabled }
-        : {}),
-      ...(dto.teamsEnabled !== undefined
-        ? { teams_enabled: dto.teamsEnabled }
-        : {}),
-      ...(slackEncrypted !== undefined
-        ? { slack_webhook_url_encrypted: slackEncrypted }
-        : {}),
-      ...(teamsEncrypted !== undefined
-        ? { teams_webhook_url_encrypted: teamsEncrypted }
         : {}),
     };
   }

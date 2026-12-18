@@ -71,7 +71,7 @@ describe('alert email recipients', () => {
     expect(users.sort()).toEqual(['admin', 'owner']);
   });
 
-  it('checks for an existing log on the EMAIL channel only (a Slack log must not suppress email)', async () => {
+  it('checks for an existing log on the EMAIL channel only (logs for other channels must not suppress email)', async () => {
     const { service, prisma } = build();
     await service.dispatchAlertNotifications('al-1');
     expect(prisma.notification_logs.findFirst).toHaveBeenCalledWith({
@@ -128,7 +128,6 @@ describe('sendTestAlert EMAIL channel', () => {
       prisma as unknown as PrismaService,
       {} as unknown as Queue,
       undefined,
-      undefined,
       { sendEmail },
     );
     return { service, sendEmail, update };
@@ -136,9 +135,10 @@ describe('sendTestAlert EMAIL channel', () => {
 
   it('sends only to the signed-in user and records SENT with the provider id', async () => {
     const { service, sendEmail, update } = buildEmail('SENT');
-    await expect(
-      service.sendTestAlert('u1', { channel: 'EMAIL' }),
-    ).resolves.toEqual({ sent: true, channel: 'EMAIL' });
+    await expect(service.sendTestAlert('u1')).resolves.toEqual({
+      sent: true,
+      channel: 'EMAIL',
+    });
     expect(sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'me@example.com' }),
     );
@@ -156,9 +156,9 @@ describe('sendTestAlert EMAIL channel', () => {
     'never reports success when the provider is %s',
     async (status) => {
       const { service, update } = buildEmail(status);
-      await expect(
-        service.sendTestAlert('u1', { channel: 'EMAIL' }),
-      ).rejects.toThrow('Test email failed');
+      await expect(service.sendTestAlert('u1')).rejects.toThrow(
+        'Test email failed',
+      );
       expect(update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: 'FAILED' }) as unknown,

@@ -219,7 +219,6 @@ function setup(
   };
   const notifications: any = {
     dispatchAlertNotifications: jest.fn(async () => undefined),
-    dispatchWebhookNotifications: jest.fn(async () => undefined),
   };
   const { access } = fakeAccess(
     {

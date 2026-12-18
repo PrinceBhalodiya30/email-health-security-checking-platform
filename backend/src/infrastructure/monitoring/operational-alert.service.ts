@@ -16,8 +16,8 @@ export interface OperationalAlert {
 }
 
 /**
- * Sends operational alerts to the team through ALERT_WEBHOOK_URL (Slack, Microsoft Teams
- * and Discord-compatible incoming webhooks all accept the `text` field).
+ * Sends operational alerts to the team through ALERT_WEBHOOK_URL (an incoming webhook
+ * that accepts a JSON `text` field).
  *
  * - Never throws: alerting must not take down the request or job that triggered it.
  * - De-duplicates per key with a Redis cooldown so an outage does not flood the channel.
