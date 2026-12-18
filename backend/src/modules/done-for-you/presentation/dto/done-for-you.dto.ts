@@ -42,6 +42,15 @@ export class CreateOrderDto {
   platforms!: string[];
 
   @ApiProperty({
+    required: false,
+    description: 'Name of the one unlisted platform. Required with OTHER.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  otherPlatformName?: string;
+
+  @ApiProperty({
     description:
       'The customer authorises Sendora to change email authentication DNS records for this domain.',
   })

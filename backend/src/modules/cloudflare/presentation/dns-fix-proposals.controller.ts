@@ -19,6 +19,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Max,
   MaxLength,
@@ -93,6 +94,10 @@ export class AdminListQuery {
   @IsString()
   @MaxLength(100)
   q?: string;
+
+  @IsOptional()
+  @IsUUID()
+  serviceJobId?: string;
 
   @IsOptional()
   @Type(() => Number)
@@ -174,6 +179,19 @@ export class DnsFixAdminController {
   @ApiOperation({ summary: 'Help requests across all workspaces (staff)' })
   list(@Query() q: AdminListQuery) {
     return this.svc.adminList(q);
+  }
+
+  @Post('from-service-job/:jobId')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Find or open a DNS fix request linked to a paid Done for You service job',
+  })
+  ensureForServiceJob(
+    @Param('jobId', new ParseUUIDPipe()) jobId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.svc.adminEnsureForServiceJob(ctx.userId, jobId);
   }
 
   @Post(':id/preview')

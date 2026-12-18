@@ -57,3 +57,35 @@ describe('scopeFromMetadata', () => {
     expect(scopeFromMetadata({ scope: 'x' })).toBeNull();
   });
 });
+
+describe('buildScopeRecord: OTHER platform', () => {
+  it('requires the other platform to be named and stores the name', () => {
+    expect(() => buildScopeRecord({ ...base, platforms: ['OTHER'] })).toThrow(
+      DfyScopeError,
+    );
+    const rec = buildScopeRecord({
+      ...base,
+      platforms: ['SHOPIFY', 'OTHER'],
+      otherPlatformName: '  Omnisend  ',
+    });
+    expect(rec.otherPlatformName).toBe('Omnisend');
+  });
+
+  it.each(['Omnisend, Drip', 'Omnisend and Drip', 'A / B', 'x & y'])(
+    'rejects %s as more than one platform',
+    (name) => {
+      expect(() =>
+        buildScopeRecord({
+          ...base,
+          platforms: ['OTHER'],
+          otherPlatformName: name,
+        }),
+      ).toThrow(/one other sending platform/);
+    },
+  );
+
+  it('ignores a stray name when OTHER is not chosen', () => {
+    const rec = buildScopeRecord({ ...base, otherPlatformName: 'Drip' });
+    expect(rec.otherPlatformName).toBeUndefined();
+  });
+});

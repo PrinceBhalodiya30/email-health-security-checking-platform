@@ -31,7 +31,8 @@ function build(
     id,
     score_total: score,
     grade: 'B',
-    completed_at: new Date('2026-01-01'),
+    // The before-scan (scan-b) is older than the after-scan, as a real before/after pair is.
+    completed_at: new Date(id === 'scan-b' ? '2026-01-01' : '2026-01-02'),
   });
   const prisma = {
     service_jobs: {
@@ -92,6 +93,7 @@ function build(
       ]),
     },
     orders: { update: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(1),
     audit_logs: { create: jest.fn().mockResolvedValue({}) },
     $transaction: jest
       .fn()
@@ -110,6 +112,16 @@ function build(
   );
   jest.spyOn(service, 'getJob').mockResolvedValue({} as never);
   return { service, prisma, jobs };
+}
+
+/** Values written with setMetadataKey: the key and its JSON, from the tagged-template call. */
+function writtenKeys(prisma: { $executeRaw: jest.Mock }) {
+  const out: Record<string, unknown> = {};
+  for (const call of prisma.$executeRaw.mock.calls as unknown[][]) {
+    const [, key, json] = call as [unknown, string, string, string];
+    out[key] = JSON.parse(json);
+  }
+  return out;
 }
 
 describe('DoneForYouStaffService.updateJob', () => {
@@ -239,7 +251,10 @@ describe('DoneForYouStaffService.updateJob', () => {
       status: 'IN_PROGRESS',
       after_scan_id: 'scan-a',
     });
-    await service.updateJob('a', 'job-1', { status: 'DONE' });
+    await service.updateJob('a', 'job-1', {
+      status: 'DONE',
+      agreedFixes: ['Publish SPF'],
+    });
     expect(jobs.enqueueStatusEmail).toHaveBeenCalledWith(
       'ord-1',
       'DONE',
@@ -268,20 +283,14 @@ describe('DoneForYouStaffService.updateJob', () => {
     ];
     expect(upd[0].data.status).toBe('DONE');
     expect(upd[0].data.completed_at).toBeInstanceOf(Date);
-    const ord = prisma.orders.update.mock.calls[0] as [
-      {
-        data: {
-          metadata: {
-            completionReport: { scoreChange: number; agreedFixes: string[] };
-          };
-        };
-      },
-    ];
-    expect(ord[0].data.metadata.completionReport.scoreChange).toBe(50);
-    expect(ord[0].data.metadata.completionReport.agreedFixes).toEqual([
-      'Publish SPF',
-      'Enable DMARC',
-    ]);
+    // Only the changed keys are written, never the whole metadata document.
+    expect(prisma.orders.update).not.toHaveBeenCalled();
+    const report = writtenKeys(prisma).completionReport as {
+      scoreChange: number;
+      agreedFixes: string[];
+    };
+    expect(report.scoreChange).toBe(50);
+    expect(report.agreedFixes).toEqual(['Publish SPF', 'Enable DMARC']);
   });
 
   it('freezes DNS, outstanding and platform evidence into the completion report', async () => {
@@ -299,22 +308,14 @@ describe('DoneForYouStaffService.updateJob', () => {
     });
     await service.updateJob('a', 'job-1', {
       status: 'DONE',
+      agreedFixes: ['Publish SPF'],
       platformEvidence: [{ platform: 'KLAVIYO', note: 'DKIM verified' }],
     });
-    const ord = prisma.orders.update.mock.calls[0] as [
-      {
-        data: {
-          metadata: {
-            completionReport: {
-              dnsEvidence: { changes: { name: string; change: string }[] };
-              outstanding: { items: { checkType: string; status: string }[] };
-              platformEvidence: { platform: string; note: string | null }[];
-            };
-          };
-        };
-      },
-    ];
-    const r = ord[0].data.metadata.completionReport;
+    const r = writtenKeys(prisma).completionReport as {
+      dnsEvidence: { changes: { name: string; change: string }[] };
+      outstanding: { items: { checkType: string; status: string }[] };
+      platformEvidence: { platform: string; note: string | null }[];
+    };
     expect(r.dnsEvidence.changes).toEqual([
       expect.objectContaining({ name: 'shop.example', change: 'ADDED' }),
     ]);
@@ -325,6 +326,46 @@ describe('DoneForYouStaffService.updateJob', () => {
       expect.objectContaining({ platform: 'KLAVIYO', note: 'DKIM verified' }),
       expect.objectContaining({ platform: 'SHOPIFY', note: null }),
     ]);
+  });
+
+  it('refuses to complete without agreed fixes recorded', async () => {
+    const { service, prisma } = build({
+      status: 'IN_PROGRESS',
+      after_scan_id: 'scan-a',
+    });
+    await expect(
+      service.updateJob('a', 'job-1', { status: 'DONE' }),
+    ).rejects.toThrow('fixes agreed with the customer');
+    expect(prisma.service_jobs.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses an after-scan that is not newer than the before-scan', async () => {
+    const { service, prisma } = build({
+      status: 'IN_PROGRESS',
+      before_scan_id: 'scan-a',
+      after_scan_id: 'scan-b',
+    });
+    await expect(
+      service.updateJob('a', 'job-1', {
+        status: 'DONE',
+        agreedFixes: ['Publish SPF'],
+      }),
+    ).rejects.toThrow('later than the before-scan');
+    expect(prisma.service_jobs.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses an after-scan taken before the work started', async () => {
+    const { service } = build({
+      status: 'IN_PROGRESS',
+      started_at: new Date('2026-02-01'),
+      after_scan_id: 'scan-a',
+    });
+    await expect(
+      service.updateJob('a', 'job-1', {
+        status: 'DONE',
+        agreedFixes: ['Publish SPF'],
+      }),
+    ).rejects.toThrow('after the work started');
   });
 
   it('shows DNS proposals and changes linked to the job', async () => {

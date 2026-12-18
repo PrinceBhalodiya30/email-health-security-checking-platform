@@ -10,7 +10,13 @@ export function getQuoteContactEmail(): string | null {
 
 export function QuoteContactLink({ className }: { className?: string }) {
   const email = getQuoteContactEmail();
-  if (!email) return null;
+  if (!email) {
+    return (
+      <span className={className}>
+        Contact our team through the support channel in your account.
+      </span>
+    );
+  }
   const subject = encodeURIComponent(
     "Done for You quote: more than 2 sending platforms",
   );

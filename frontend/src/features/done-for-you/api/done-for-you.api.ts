@@ -90,8 +90,17 @@ export interface OrderDetail extends OrderSummary {
   beforeScan: ScanView | null;
   afterScan: ScanView | null;
   agreedFixes: string[];
+  /** Customer's explicit approval of the current `agreedFixes` list (null until approved). */
+  agreedFixesApproval: {
+    approvedAt: string;
+    approvedByUserId: string;
+  } | null;
   /** Sending platforms in scope and when the customer authorised DNS changes (null for older orders). */
   platforms: string[];
+  /** The one unlisted platform the customer named when they chose Other. */
+  otherPlatformName: string | null;
+  /** The order is still payable but the last payment attempt was declined. */
+  lastPaymentFailed: boolean;
   authorisedAt: string | null;
   /** The one automated verification scan after completion; null until the job is done. */
   followUp: {
@@ -126,6 +135,7 @@ export const fetchOrder = (workspaceId: string, orderId: string) =>
 export interface CreateOrderInput {
   domainId: string;
   platforms: string[];
+  otherPlatformName?: string;
   authorisationAccepted: boolean;
 }
 
@@ -169,3 +179,9 @@ export const updateJobDetails = (
     method: "PATCH",
     body,
   });
+
+export const approveAgreedFixes = (workspaceId: string, orderId: string) =>
+  apiRequest<OrderDetail>(
+    `${base(workspaceId)}/orders/${orderId}/approve-fixes`,
+    { method: "POST" },
+  );

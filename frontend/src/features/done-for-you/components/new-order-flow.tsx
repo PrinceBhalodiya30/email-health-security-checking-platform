@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Select } from "@/components/ui/field";
+import { Input, Select } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page-header";
 import { QuoteContactLink } from "@/features/done-for-you/components/quote-contact";
 import type { PaginatedResponse } from "@/components/ui/pagination";
@@ -33,7 +33,10 @@ export function NewOrderFlow() {
   const { activeWorkspace } = useActiveWorkspace();
   const workspaceId = activeWorkspace?.id ?? "";
   const isOwner = billingPermission(activeWorkspace?.role ?? null) === "MANAGE";
-  const { pricing } = usePricing();
+  const { pricing, loaded: pricingLoaded } = usePricing();
+  // Payments are unavailable when the API reports no Done for You price (including no provider).
+  const paymentsUnavailable = pricingLoaded && !pricing.doneForYou.available;
+  const [otherName, setOtherName] = useState("");
   const [domainId, setDomainId] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [authorised, setAuthorised] = useState(false);
@@ -63,6 +66,8 @@ export function NewOrderFlow() {
       !confirmed ||
       !authorised ||
       platforms.length === 0 ||
+      (platforms.includes("OTHER") && !otherName.trim()) ||
+      paymentsUnavailable ||
       create.isPending
     )
       return;
@@ -70,6 +75,9 @@ export function NewOrderFlow() {
     const input = {
       domainId: selected.id,
       platforms,
+      ...(platforms.includes("OTHER")
+        ? { otherPlatformName: otherName.trim() }
+        : {}),
       authorisationAccepted: authorised,
     };
     create.mutate(input, {
@@ -191,6 +199,22 @@ export function NewOrderFlow() {
                 );
               })}
             </div>
+            {platforms.includes("OTHER") && (
+              <div className="mt-3 max-w-sm">
+                <label
+                  htmlFor="dfy-other"
+                  className="block text-caption font-semibold text-on-surface-subtle"
+                >
+                  Name the other platform (one only)
+                </label>
+                <Input
+                  id="dfy-other"
+                  value={otherName}
+                  maxLength={60}
+                  onChange={(ev) => setOtherName(ev.target.value)}
+                />
+              </div>
+            )}
             <p className="mt-2 text-caption text-on-surface-muted">
               Done for You covers up to {DFY_MAX_PLATFORMS} sending platforms.
               Need more? Contact us and we will quote a fixed price before
@@ -213,6 +237,11 @@ export function NewOrderFlow() {
                 2 sending platforms.
               </li>
               <li>
+                Google Workspace and Microsoft 365 are covered only for their
+                email authentication records (SPF, DKIM, DMARC), not mailbox or
+                email hosting changes.
+              </li>
+              <li>
                 DMARC starts at p=none with reporting unless your existing
                 reports already show it is safe to enforce.
               </li>
@@ -229,6 +258,11 @@ export function NewOrderFlow() {
                 Not included: a third or further sending platform (we quote a
                 fixed price before starting), email hosting changes, templates
                 or campaigns, blocklist removal, or website and hosting changes.
+              </li>
+              <li>
+                About 7 days after we finish, we run one automatic follow-up
+                scan and email you the result. This is a one-off check, not
+                monitoring.
               </li>
               <li>
                 Ongoing monitoring is not included. That is Protect, sold
@@ -282,7 +316,13 @@ export function NewOrderFlow() {
               {error}
             </Alert>
           )}
-          {!pricing.doneForYou.available && pricing.mode !== null && (
+          {(domains.data?.total ?? 0) > (domains.data?.items.length ?? 0) && (
+            <Alert variant="info" className="mt-4">
+              Only your {domains.data?.items.length} most recent domains are
+              listed here. Contact us to order for an older domain.
+            </Alert>
+          )}
+          {paymentsUnavailable && (
             <Alert variant="info" className="mt-4">
               Payments for Done for You are not available yet.
             </Alert>
@@ -295,7 +335,8 @@ export function NewOrderFlow() {
                 !confirmed ||
                 !authorised ||
                 platforms.length === 0 ||
-                (pricing.mode !== null && !pricing.doneForYou.available)
+                (platforms.includes("OTHER") && !otherName.trim()) ||
+                paymentsUnavailable
               }
               loading={create.isPending}
             >

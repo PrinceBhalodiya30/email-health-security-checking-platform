@@ -67,6 +67,7 @@ export class DoneForYouController {
   ) {
     return this.orders.createOrder(ctx.userId, workspaceId, dto.domainId, {
       platforms: dto.platforms,
+      otherPlatformName: dto.otherPlatformName ?? null,
       authorisationAccepted: dto.authorisationAccepted,
       ip: req.ip || req.socket.remoteAddress || null,
     });
@@ -164,5 +165,16 @@ export class DoneForYouController {
     @Body() dto: JobDetailsDto,
   ) {
     return this.orders.updateJobDetails(ctx.userId, workspaceId, orderId, dto);
+  }
+
+  @Post('orders/:orderId/approve-fixes')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Customer approves the agreed fixes (OWNER)' })
+  approveFixes(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('orderId', new ParseUUIDPipe()) orderId: string,
+  ) {
+    return this.orders.approveAgreedFixes(ctx.userId, workspaceId, orderId);
   }
 }

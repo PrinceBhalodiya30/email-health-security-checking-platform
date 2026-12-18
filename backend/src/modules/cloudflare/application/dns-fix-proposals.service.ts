@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { FixParams } from './cloudflare-fix.logic';
-import { AdminDnsFixListView } from '../presentation/admin-dns-fix.view';
+import {
+  AdminDnsFixItemView,
+  AdminDnsFixListView,
+} from '../presentation/admin-dns-fix.view';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { CloudflareAlertsService } from './cloudflare-alerts.service';
@@ -49,6 +52,7 @@ export function readPlan(plan: Prisma.JsonValue | null): {
 export interface AdminListInput {
   status?: string;
   q?: string;
+  serviceJobId?: string;
   page?: number;
   pageSize?: number;
 }
@@ -342,14 +346,17 @@ export class DnsFixProposalsService {
       Math.max(1, Math.floor(input.pageSize ?? ADMIN_PAGE_SIZE_DEFAULT)),
     );
     const q = input.q?.trim();
-    const search: Prisma.dns_fix_proposalsWhereInput = q
-      ? {
-          OR: [
-            { domain: { name: { contains: q, mode: 'insensitive' } } },
-            { workspace: { name: { contains: q, mode: 'insensitive' } } },
-          ],
-        }
-      : {};
+    const search: Prisma.dns_fix_proposalsWhereInput = {
+      ...(q
+        ? {
+            OR: [
+              { domain: { name: { contains: q, mode: 'insensitive' } } },
+              { workspace: { name: { contains: q, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+      ...(input.serviceJobId ? { service_job_id: input.serviceJobId } : {}),
+    };
     const where: Prisma.dns_fix_proposalsWhereInput = {
       ...search,
       ...(input.status ? { status: input.status as never } : {}),
@@ -557,6 +564,114 @@ export class DnsFixProposalsService {
     return out;
   }
 
+  private async loadActiveServiceJobForDns(jobId: string) {
+    const job = await this.prisma.service_jobs.findUnique({
+      where: { id: jobId },
+      include: {
+        orders: { select: { id: true, status: true, user_id: true } },
+        domains: {
+          select: { id: true, verification_status: true, deleted_at: true },
+        },
+      },
+    });
+    if (!job) throw new NotFoundException('Service job not found.');
+    if (job.status === 'DONE' || job.status === 'CANCELED') {
+      throw new ConflictException('This service job is closed.');
+    }
+    const orderActive =
+      job.orders.status === 'PAID' || job.orders.status === 'PARTIALLY_REFUNDED';
+    if (!orderActive) {
+      throw new ConflictException('This order is not active for DNS work.');
+    }
+    if (!job.workspace_id || !job.domain_id || !job.domains || job.domains.deleted_at) {
+      throw new ConflictException('No active domain is linked to this job.');
+    }
+    if (job.domains.verification_status !== 'VERIFIED') {
+      throw new ConflictException(
+        'The domain must be verified before DNS fixes can be prepared.',
+      );
+    }
+    return {
+      id: job.id,
+      workspaceId: job.workspace_id,
+      domainId: job.domain_id,
+      ownerUserId: job.orders.user_id,
+    };
+  }
+
+  private async findOpenProposalForDomain(domainId: string) {
+    return this.prisma.dns_fix_proposals.findFirst({
+      where: { domain_id: domainId, status: { in: ['REQUESTED', 'PROPOSED'] } },
+      orderBy: { created_at: 'desc' },
+      include,
+    });
+  }
+
+  private async findOrCreateProposalForJob(
+    staffId: string,
+    job: { id: string; workspaceId: string; domainId: string; ownerUserId: string | null },
+  ): Promise<Row> {
+    const existing = await this.findOpenProposalForDomain(job.domainId);
+    if (existing) {
+      if (existing.service_job_id === job.id) return existing;
+      return this.prisma.dns_fix_proposals.update({
+        where: { id: existing.id },
+        data: { service_job_id: job.id, updated_at: new Date() },
+        include,
+      });
+    }
+    try {
+      const created = await this.prisma.dns_fix_proposals.create({
+        data: {
+          workspace_id: job.workspaceId,
+          domain_id: job.domainId,
+          service_job_id: job.id,
+          requested_by_user_id: job.ownerUserId ?? staffId,
+          request_note: 'Opened from Done for You service job.',
+        },
+        include,
+      });
+      await this.audit(staffId, 'dns_fix.opened_for_service_job', created.id, {
+        serviceJobId: job.id,
+        domainId: job.domainId,
+        workspaceId: job.workspaceId,
+      });
+      return created;
+    } catch (e) {
+      const isDuplicate =
+        e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+      if (!isDuplicate) throw e;
+      const raced = await this.findOpenProposalForDomain(job.domainId);
+      if (raced) return raced;
+      throw new ConflictException(
+        'Could not open a DNS fix request for this service job.',
+      );
+    }
+  }
+
+  /**
+   * Finds the open DNS fix request for a paid Done for You service job, or opens
+   * a new REQUESTED row linked to that job so staff can preview/propose/apply
+   * Cloudflare DNS changes directly from the service job editor.
+   */
+  async adminEnsureForServiceJob(
+    staffId: string,
+    jobId: string,
+  ): Promise<AdminDnsFixItemView> {
+    await this.expireStale();
+    const job = await this.loadActiveServiceJobForDns(jobId);
+    const row = await this.findOrCreateProposalForJob(staffId, job);
+    const context = await this.diagnostics([row]);
+    return plainToInstance(
+      AdminDnsFixItemView,
+      {
+        ...view(row),
+        ...context.get(row.id),
+      },
+      { excludeExtraneousValues: true },
+    );
+  }
+
   /**
    * Exact before/after for a would-be proposal. Read-only: nothing is saved,
    * no customer is notified, and no token or secret is returned.
@@ -667,22 +782,11 @@ export class DnsFixProposalsService {
     return view(updated);
   }
 
-  /**
-   * Applies a fix directly, without a second customer click. Allowed only when
-   * the customer explicitly authorised it on this request. The previewed
-   * `changes` must still match live DNS, so staff never apply a diff they did
-   * not see. The token is decrypted only inside CloudflareService.
-   */
-  async adminApply(
-    staffId: string,
+  private async validateAdminApplyRequest(
     id: string,
-    input: {
-      action: CloudflareAction;
-      service?: string;
-      params?: FixParams;
-    },
+    input: { action: CloudflareAction; service?: string; params?: FixParams },
     expectedChanges: unknown,
-  ) {
+  ): Promise<Row> {
     if (!CLOUDFLARE_ACTIONS.includes(input.action)) {
       throw new UnprocessableEntityException('Unsupported fix action.');
     }
@@ -717,6 +821,26 @@ export class DnsFixProposalsService {
     if (domain?.verification_status !== 'VERIFIED') {
       throw new ConflictException('This domain is no longer verified.');
     }
+    return row;
+  }
+
+  /**
+   * Applies a fix directly, without a second customer click. Allowed only when
+   * the customer explicitly authorised it on this request. The previewed
+   * `changes` must still match live DNS, so staff never apply a diff they did
+   * not see. The token is decrypted only inside CloudflareService.
+   */
+  async adminApply(
+    staffId: string,
+    id: string,
+    input: {
+      action: CloudflareAction;
+      service?: string;
+      params?: FixParams;
+    },
+    expectedChanges: unknown,
+  ) {
+    const row = await this.validateAdminApplyRequest(id, input, expectedChanges);
     // Claim atomically so concurrent clicks cannot apply twice.
     const claim = await this.prisma.dns_fix_proposals.updateMany({
       where: {
@@ -775,13 +899,16 @@ export class DnsFixProposalsService {
         changes: result.changes,
         consentVersion: row.admin_apply_consent_version,
       });
+      const plural = result.applied === 1 ? '' : 's';
+      const verificationText =
+        result.status === 'VERIFICATION_PENDING' ? 'still pending' : 'confirmed';
       await this.alerts.notifyAdmins({
         workspaceId: done.workspace_id,
         domainId: done.domain_id,
         type: 'DNS_FIX_APPLIED',
         severity: 'LOW',
         title: `${done.domain.name}: our team applied a DNS fix`,
-        body: `Under your authorisation, we changed ${result.applied} DNS record${result.applied === 1 ? '' : 's'} in your Cloudflare zone. Verification: ${result.status === 'VERIFICATION_PENDING' ? 'still pending' : 'confirmed'}.`,
+        body: `Under your authorisation, we changed ${result.applied} DNS record${plural} in your Cloudflare zone. Verification: ${verificationText}.`,
         recommendedAction:
           'Open Cloudflare in the dashboard to review the exact change. You can roll it back from there.',
         payload: { proposalId: done.id },

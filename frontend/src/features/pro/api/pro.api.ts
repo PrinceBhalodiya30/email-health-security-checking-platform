@@ -448,17 +448,26 @@ export interface AdminDnsFixList {
 export const adminFetchDnsFixes = (q: {
   status?: FixProposalStatus;
   q?: string;
+  serviceJobId?: string;
   page?: number;
   pageSize?: number;
 }) => {
   const params = new URLSearchParams();
   if (q.status) params.set('status', q.status);
   if (q.q) params.set('q', q.q);
+  if (q.serviceJobId) params.set('serviceJobId', q.serviceJobId);
   if (q.page) params.set('page', String(q.page));
   if (q.pageSize) params.set('pageSize', String(q.pageSize));
   const qs = params.toString();
-  return apiRequest<AdminDnsFixList>(`/admin/dns-fixes${qs ? `?${qs}` : ''}`);
+  const suffix = qs ? `?${qs}` : '';
+  return apiRequest<AdminDnsFixList>(`/admin/dns-fixes${suffix}`);
 };
+
+export const adminEnsureDnsFixForJob = (jobId: string) =>
+  apiRequest<AdminDnsFix>(`/admin/dns-fixes/from-service-job/${jobId}`, {
+    method: 'POST',
+    body: {},
+  });
 
 export const adminProposeDnsFix = (
   id: string,

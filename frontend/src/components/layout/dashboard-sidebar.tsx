@@ -94,7 +94,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     label: 'Tools',
     items: [
       { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any', needsDomains: true },
-      // Cloudflare is reached from the Fix Wizard and the domain page, not the main menu.
+      // Cloudflare is reached from the Fix Wizard, domain page, and Done for You order page, not the main menu.
     ],
   },
   {

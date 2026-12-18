@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -27,8 +28,10 @@ import { DoneForYouJobsService } from './done-for-you-jobs.service';
 import { OrderMetadataWriter } from './order-metadata.writer';
 import {
   buildScopeRecord,
+  DfyFixesApprovalRecord,
   DfyScopeError,
   DfyScopeRecord,
+  fixesApprovalFromMetadata,
   scopeFromMetadata,
 } from '../domain/dfy-scope';
 import {
@@ -143,6 +146,7 @@ export class DoneForYouOrdersService {
     scopeInput: {
       platforms: readonly string[];
       authorisationAccepted: boolean;
+      otherPlatformName?: string | null;
       ip: string | null;
     },
   ) {
@@ -356,8 +360,17 @@ export class DoneForYouOrdersService {
       where: { order_id: order.id },
       select: { id: true, status: true },
     });
-    if (!job || OPEN_JOB.includes(job.status)) {
-      throw new ConflictException('This order cannot be updated now.');
+    if (!job) {
+      throw new ConflictException(
+        'Hand-over details can be added once your payment is confirmed.',
+      );
+    }
+    if (OPEN_JOB.includes(job.status)) {
+      throw new ConflictException(
+        job.status === 'DONE'
+          ? 'This job is completed, so hand-over details can no longer be changed. Contact us if something needs fixing.'
+          : 'This job was cancelled, so hand-over details can no longer be changed.',
+      );
     }
     await this.prisma.service_jobs.update({
       where: { id: job.id },
@@ -368,6 +381,53 @@ export class DoneForYouOrdersService {
           : {}),
       },
     });
+    return this.getOrder(userId, workspaceId, orderId);
+  }
+
+  /** Workspace OWNER confirms the fixes proposed by the team in `agreedFixes`. */
+  async approveAgreedFixes(
+    userId: string,
+    workspaceId: string,
+    orderId: string,
+  ) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const order = await this.requireOrder(workspaceId, orderId);
+    const job = await this.prisma.service_jobs.findUnique({
+      where: { order_id: order.id },
+      select: { id: true, status: true },
+    });
+    if (!job) {
+      throw new ConflictException(
+        'Agreed fixes can be approved once your payment is confirmed.',
+      );
+    }
+    if (OPEN_JOB.includes(job.status)) {
+      throw new ConflictException(
+        job.status === 'DONE'
+          ? 'This job is already completed.'
+          : 'This job was cancelled.',
+      );
+    }
+    const meta = metadataOf(order.metadata);
+    const agreedFixes = Array.isArray(meta.agreedFixes)
+      ? (meta.agreedFixes as string[])
+      : [];
+    if (agreedFixes.length === 0) {
+      throw new ConflictException(
+        'There are no agreed fixes recorded for this order yet.',
+      );
+    }
+    if (!fixesApprovalFromMetadata(meta, agreedFixes)) {
+      const record: DfyFixesApprovalRecord = {
+        approvedAt: new Date().toISOString(),
+        approvedByUserId: userId,
+        fixesSnapshot: [...agreedFixes],
+      };
+      await this.metadataWriter.setKey(order.id, 'fixesApproval', record);
+    }
     return this.getOrder(userId, workspaceId, orderId);
   }
 
@@ -451,7 +511,15 @@ export class DoneForYouOrdersService {
       agreedFixes: Array.isArray(meta.agreedFixes)
         ? (meta.agreedFixes as string[])
         : [],
+      agreedFixesApproval: fixesApprovalFromMetadata(
+        meta,
+        Array.isArray(meta.agreedFixes) ? (meta.agreedFixes as string[]) : [],
+      ),
       platforms: scopeFromMetadata(meta)?.platforms ?? [],
+      otherPlatformName: scopeFromMetadata(meta)?.otherPlatformName ?? null,
+      // The order stays payable after a decline; this lets the UI say the last attempt failed.
+      lastPaymentFailed:
+        order.status === 'PENDING' && order.payments[0]?.status === 'FAILED',
       authorisedAt: scopeFromMetadata(meta)?.authorisation.acceptedAt ?? null,
       followUp: this.followUpView(meta),
       fixPlanSteps: (job?.fix_plans?.fix_plan_steps ?? []).map((s) => s.title),
@@ -512,9 +580,14 @@ export class DoneForYouOrdersService {
       );
     }
     if (session.payment_status === 'paid') {
-      await this.markPaid(
+      const outcome = await this.markPaid(
         paidCheckoutInputFromSession(session, `confirm:${session.id}`),
       );
+      if (!outcome.handled && outcome.reason === 'amount mismatch') {
+        throw new ConflictException(
+          'Your payment was received but could not be matched to this order automatically. Our team has been alerted and will contact you; you do not need to pay again.',
+        );
+      }
     }
     return this.getOrder(userId, workspaceId, orderId);
   }
@@ -543,6 +616,14 @@ export class DoneForYouOrdersService {
       this.logger.error(
         `Done for You payment amount mismatch order=${order.id}: needs manual reconciliation`,
       );
+      await this.recordReconciliationAlert(order.id, {
+        sessionId: input.sessionId,
+        paymentIntentId: input.paymentIntentId,
+        paidAmountMinor: input.amountTotal,
+        paidCurrency: input.currency,
+        expectedAmountMinor: order.amount_minor,
+        expectedCurrency: order.currency,
+      });
       return { handled: false, reason: 'amount mismatch' };
     }
 
@@ -618,6 +699,40 @@ export class DoneForYouOrdersService {
     // Same event key for the webhook and the sync-on-return path, so the customer gets one email.
     await this.jobs.enqueueStatusEmail(order.id, 'ORDER_RECEIVED', 'paid');
     return { handled: true };
+  }
+
+  /**
+   * A customer was charged an amount that differs from the order. Staff must reconcile it by hand,
+   * so it is written to the audit log (once per Checkout Session) where admins can find it, not
+   * only to application logs.
+   */
+  private async recordReconciliationAlert(
+    orderId: string,
+    detail: Record<string, string | number | null>,
+  ): Promise<void> {
+    try {
+      const existing = await this.prisma.audit_logs.findFirst({
+        where: {
+          action: 'done_for_you.payment_mismatch',
+          entity_type: 'order',
+          entity_id: orderId,
+        },
+        select: { id: true },
+      });
+      if (existing) return;
+      await this.prisma.audit_logs.create({
+        data: {
+          action: 'done_for_you.payment_mismatch',
+          entity_type: 'order',
+          entity_id: orderId,
+          after: detail,
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Could not record payment mismatch for order=${orderId}: ${error instanceof Error ? error.name : 'unknown'}`,
+      );
+    }
   }
 
   /** Marks the order cancelled only when the expired session is its current one. */
@@ -696,11 +811,7 @@ export class DoneForYouOrdersService {
       order.workspace_id,
       userId,
     );
-    if (order.provider_checkout_id) {
-      await this.provider
-        .expireCheckoutSession({ sessionId: order.provider_checkout_id })
-        .catch(() => undefined);
-    }
+    await this.retirePreviousSession(order);
     const { checkoutUrl, sessionId } =
       await this.provider.createOneTimeCheckout({
         orderId: order.id,
@@ -720,6 +831,52 @@ export class DoneForYouOrdersService {
       },
     });
     return { orderId: order.id, checkoutUrl };
+  }
+
+  /**
+   * Before a new Checkout Session is created, the previous one must be provably closed. If it was
+   * already paid the order is settled instead (no second charge); if it cannot be expired the
+   * retry is refused rather than leaving two payable sessions open.
+   */
+  private async retirePreviousSession(
+    order: Prisma.ordersGetPayload<object>,
+  ): Promise<void> {
+    const previous = order.provider_checkout_id;
+    if (!previous) return;
+    if (!this.stripe) {
+      await this.provider
+        .expireCheckoutSession({ sessionId: previous })
+        .catch(() => undefined);
+      return;
+    }
+    try {
+      const session = await this.stripe.checkout.sessions.retrieve(previous, {
+        expand: ['payment_intent.latest_charge'],
+      });
+      if (session.payment_status === 'paid') {
+        await this.markPaid(
+          paidCheckoutInputFromSession(session, `confirm:${session.id}`),
+        );
+        throw new ConflictException(
+          'This order has already been paid. Refresh the page to see it.',
+        );
+      }
+      if (session.status === 'open') {
+        await this.stripe.checkout.sessions.expire(previous);
+      }
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      if (error instanceof Stripe.errors.StripeInvalidRequestError) {
+        // Unknown or already-expired session: nothing left to retire.
+        return;
+      }
+      this.logger.error(
+        `Could not retire previous checkout session for order=${order.id}: ${error instanceof Error ? error.name : 'unknown'}`,
+      );
+      throw new ServiceUnavailableException(
+        'We could not safely restart payment. Please try again in a moment.',
+      );
+    }
   }
 
   private summaryView(

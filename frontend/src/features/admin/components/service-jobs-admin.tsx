@@ -7,6 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,6 +18,11 @@ import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { StatusPill } from "@/features/billing/components/status-pill";
 import { formatDate } from "@/features/billing/billing-state";
+import { DnsFixProposalCard } from "@/features/admin/components/dns-fix-proposal-card";
+import {
+  adminEnsureDnsFixForJob,
+  adminFetchDnsFixes,
+} from "@/features/pro/api/pro.api";
 import { apiRequest } from "@/lib/api/client";
 
 export const JOB_STATUSES = [
@@ -99,14 +105,15 @@ interface JobDetail extends JobListItem {
   completedAt: string | null;
 }
 
-const tone = (s: JobStatus) =>
-  s === "DONE"
-    ? "success"
-    : s === "CANCELED"
-      ? "neutral"
-      : s === "QUEUED"
-        ? "warning"
-        : "info";
+const JOB_TONE: Record<JobStatus, "success" | "neutral" | "warning" | "info"> = {
+  DONE: "success",
+  CANCELED: "neutral",
+  QUEUED: "warning",
+  AWAITING_ACCESS: "info",
+  IN_PROGRESS: "info",
+  AWAITING_CUSTOMER: "info",
+};
+const tone = (s: JobStatus) => JOB_TONE[s];
 
 export function ServiceJobsAdmin() {
   const [status, setStatus] = useState("");
@@ -124,10 +131,18 @@ export function ServiceJobsAdmin() {
   const editorRef = useRef<HTMLDivElement>(null);
   const list = useQuery({
     queryKey: ["admin", "service-jobs", status, page, debouncedSearch],
-    queryFn: () =>
-      apiRequest<{ items: JobListItem[]; total: number }>(
-        `/admin/service-jobs?limit=${PAGE_SIZE}&page=${page}${status ? `&status=${status}` : ""}${debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch.slice(0, 120))}` : ""}`,
-      ),
+    queryFn: () => {
+      const qs = new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        page: String(page),
+      });
+      if (status) qs.set("status", status);
+      const trimmedSearch = debouncedSearch.slice(0, 120);
+      if (trimmedSearch) qs.set("search", trimmedSearch);
+      return apiRequest<{ items: JobListItem[]; total: number }>(
+        `/admin/service-jobs?${qs.toString()}`,
+      );
+    },
     placeholderData: keepPreviousData,
   });
   const visible = list.data?.items ?? [];
@@ -173,51 +188,62 @@ export function ServiceJobsAdmin() {
             }}
           />
         </div>
-        {list.isLoading ? (
-          <div className="p-4">
-            <SkeletonRows rows={4} label="Loading jobs" />
-          </div>
-        ) : list.isError ? (
-          <div className="p-4">
-            <Alert
-              variant="error"
-              action={
-                <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
-                  Retry
-                </Button>
-              }
-            >
-              Jobs could not be loaded.
-            </Alert>
-          </div>
-        ) : visible.length === 0 ? (
-          <p className="p-4 text-body-sm text-on-surface-muted">
-            No paid jobs match.
-          </p>
-        ) : (
-          <ul className="divide-y divide-outline-subtle">
-            {visible.map((j) => (
-              <li key={j.id}>
-                <button
-                  type="button"
-                  onClick={() => choose(j.id)}
-                  aria-current={selected === j.id ? "true" : undefined}
-                  className={`flex w-full flex-wrap items-center justify-between gap-2 p-4 text-left hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected === j.id ? "bg-primary-container/40 shadow-[inset_3px_0_0_0_var(--color-primary,currentColor)]" : ""}`}
+        {(() => {
+          if (list.isLoading) {
+            return (
+              <div className="p-4">
+                <SkeletonRows rows={4} label="Loading jobs" />
+              </div>
+            );
+          }
+          if (list.isError) {
+            return (
+              <div className="p-4">
+                <Alert
+                  variant="error"
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
+                      Retry
+                    </Button>
+                  }
                 >
-                  <span>
-                    <span className="block break-all font-mono text-body-sm font-semibold">
-                      {j.domainName}
+                  Jobs could not be loaded.
+                </Alert>
+              </div>
+            );
+          }
+          if (visible.length === 0) {
+            return (
+              <p className="p-4 text-body-sm text-on-surface-muted">
+                No paid jobs match.
+              </p>
+            );
+          }
+          return (
+            <ul className="divide-y divide-outline-subtle">
+              {visible.map((j) => (
+                <li key={j.id}>
+                  <button
+                    type="button"
+                    onClick={() => choose(j.id)}
+                    aria-current={selected === j.id ? "true" : undefined}
+                    className={`flex w-full flex-wrap items-center justify-between gap-2 p-4 text-left hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected === j.id ? "bg-primary-container/40 shadow-[inset_3px_0_0_0_var(--color-primary,currentColor)]" : ""}`}
+                  >
+                    <span>
+                      <span className="block break-all font-mono text-body-sm font-semibold">
+                        {j.domainName}
+                      </span>
+                      <span className="block text-caption text-on-surface-muted">
+                        {j.customerEmail} · paid {formatDate(j.paidAt)}
+                      </span>
                     </span>
-                    <span className="block text-caption text-on-surface-muted">
-                      {j.customerEmail} · paid {formatDate(j.paidAt)}
-                    </span>
-                  </span>
-                  <StatusPill tone={tone(j.status)}>{j.status}</StatusPill>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+                    <StatusPill tone={tone(j.status)}>{j.status}</StatusPill>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          );
+        })()}
         <Pagination
           page={page}
           limit={PAGE_SIZE}
@@ -423,15 +449,22 @@ function JobEditor({
             </ul>
           )}
         </div>
-        {j.followUp && (
-          <p className="text-body-sm text-on-surface-subtle">
-            <span className="font-semibold">Follow-up scan:</span>{" "}
-            {j.followUp.status}
-            {j.followUp.status === "COMPLETE"
-              ? ` (${j.followUp.followUpScore ?? "no score"} vs ${j.followUp.afterScore ?? "no score"} at handover${j.followUp.regressed ? ", REGRESSED: review it" : ""})`
-              : ` (due ${new Date(j.followUp.dueAt).toLocaleDateString()})`}
-          </p>
-        )}
+        {j.followUp && (() => {
+          const followUpRegressNote = j.followUp.regressed
+            ? ", REGRESSED: review it"
+            : "";
+          const followUpText =
+            j.followUp.status === "COMPLETE"
+              ? ` (${j.followUp.followUpScore ?? "no score"} vs ${j.followUp.afterScore ?? "no score"} at handover${followUpRegressNote})`
+              : ` (due ${new Date(j.followUp.dueAt).toLocaleDateString()})`;
+          return (
+            <p className="text-body-sm text-on-surface-subtle">
+              <span className="font-semibold">Follow-up scan:</span>{" "}
+              {j.followUp.status}
+              {followUpText}
+            </p>
+          );
+        })()}
         <Field label="Status" id="sj-status">
           <Select
             id="sj-status"
@@ -530,7 +563,7 @@ function JobEditor({
           </Button>
         )}
       </form>
-      <ConfirmDialog
+        <ConfirmDialog
         open={confirmTerminal}
         title={v.status === "DONE" ? "Mark this job as done?" : "Cancel this job?"}
         description="This closes the job and it can no longer be changed."
@@ -543,7 +576,101 @@ function JobEditor({
           submit();
         }}
       />
+      <ServiceJobDnsSection
+        jobId={j.id}
+        domainName={j.domainName}
+        closed={closed}
+        onChanged={() => {
+          void qc.invalidateQueries({ queryKey: ["admin", "service-job", jobId] });
+        }}
+      />
     </Card>
+  );
+}
+
+function ServiceJobDnsSection({
+  jobId,
+  domainName,
+  closed,
+  onChanged,
+}: Readonly<{
+  jobId: string;
+  domainName: string | null;
+  closed: boolean;
+  onChanged: () => void;
+}>) {
+  const qc = useQueryClient();
+  const fixes = useQuery({
+    queryKey: ["admin-dns-fixes", "service-job", jobId],
+    queryFn: () => adminFetchDnsFixes({ serviceJobId: jobId, pageSize: 20 }),
+  });
+  const ensure = useMutation({
+    mutationFn: () => adminEnsureDnsFixForJob(jobId),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["admin-dns-fixes"] });
+      onChanged();
+    },
+  });
+  const items = fixes.data?.items ?? [];
+  const hasOpen = items.some(
+    (p) => p.status === "REQUESTED" || p.status === "PROPOSED",
+  );
+  return (
+    <div className="mt-6 space-y-3 border-t border-outline-subtle pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-body font-semibold text-on-surface">
+            Cloudflare DNS fix workspace
+          </h3>
+          <p className="text-caption text-on-surface-muted">
+            Preview, propose, or apply Cloudflare DNS fixes for this job.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!closed && !hasOpen && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              loading={ensure.isPending}
+              onClick={() => ensure.mutate()}
+            >
+              Open DNS fix workspace
+            </Button>
+          )}
+          {domainName && (
+            <Link
+              href={`/admin/dns-fixes?q=${encodeURIComponent(domainName)}`}
+              className="text-caption text-primary underline-offset-2 hover:underline"
+            >
+              View in DNS Fix Requests →
+            </Link>
+          )}
+        </div>
+      </div>
+      {ensure.error && (
+        <Alert variant="error">
+          {ensure.error instanceof Error
+            ? ensure.error.message
+            : "Could not open DNS fix workspace."}
+        </Alert>
+      )}
+      {fixes.isLoading && (
+        <SkeletonRows rows={2} label="Loading DNS fix workspace" />
+      )}
+      {items.map((p) => (
+        <DnsFixProposalCard
+          key={p.id}
+          p={p}
+          onChanged={() => {
+            void qc.invalidateQueries({
+              queryKey: ["admin-dns-fixes", "service-job", jobId],
+            });
+            onChanged();
+          }}
+        />
+      ))}
+    </div>
   );
 }
 

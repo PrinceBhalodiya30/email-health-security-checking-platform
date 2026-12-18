@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  approveAgreedFixes,
   cancelOrder,
   confirmOrderCheckout,
   createOrder,
@@ -98,5 +99,16 @@ export function useUpdateJobDetails(workspaceId: string, orderId: string) {
     mutationFn: (body: { dnsHost?: string; customerNotes?: string }) =>
       updateJobDetails(workspaceId, orderId, body),
     onSettled: invalidate,
+  });
+}
+
+export function useApproveAgreedFixes(workspaceId: string, orderId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => approveAgreedFixes(workspaceId, orderId),
+    onSuccess: (order) => {
+      qc.setQueryData([...key(workspaceId), "order", orderId], order);
+      void qc.invalidateQueries({ queryKey: key(workspaceId) });
+    },
   });
 }

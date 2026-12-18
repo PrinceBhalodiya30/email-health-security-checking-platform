@@ -649,3 +649,50 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
     );
   });
 });
+
+describe('DnsFixProposalsService.adminEnsureForServiceJob', () => {
+  it('opens a REQUESTED proposal linked to the paid service job, or reuses an existing open one', async () => {
+    const s = setup();
+    (s as any).svc['prisma'].service_jobs = {
+      findUnique: jest.fn(async () => ({
+        id: 'job-1',
+        status: 'IN_PROGRESS',
+        workspace_id: WS,
+        domain_id: DOM,
+        orders: { id: 'ord-1', status: 'PAID', user_id: 'owner' },
+        domains: { id: DOM, verification_status: 'VERIFIED', deleted_at: null },
+      })),
+    };
+
+    const created = await s.svc.adminEnsureForServiceJob('staff', 'job-1');
+    expect(created.status).toBe('REQUESTED');
+    expect(created.domain).toBe('example.com');
+    expect(s.rows).toHaveLength(1);
+    expect(s.rows[0].service_job_id).toBe('job-1');
+    expect(s.audits.map((a) => a.action)).toContain(
+      'dns_fix.opened_for_service_job',
+    );
+
+    const reused = await s.svc.adminEnsureForServiceJob('staff', 'job-1');
+    expect(reused.id).toBe(created.id);
+    expect(s.rows).toHaveLength(1);
+  });
+
+  it('refuses closed or unpaid service jobs', async () => {
+    const s = setup();
+    (s as any).svc['prisma'].service_jobs = {
+      findUnique: jest.fn(async () => ({
+        id: 'job-done',
+        status: 'DONE',
+        workspace_id: WS,
+        domain_id: DOM,
+        orders: { id: 'ord-1', status: 'PAID', user_id: 'owner' },
+        domains: { id: DOM, verification_status: 'VERIFIED', deleted_at: null },
+      })),
+    };
+
+    await expect(
+      s.svc.adminEnsureForServiceJob('staff', 'job-done'),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+});

@@ -19,6 +19,12 @@ import { formatMoney } from "@/features/billing/money";
 import { CHECK_METADATA_BY_TYPE } from "@/lib/constants/checks";
 import { humanizeEnum } from "@/features/notifications/alert-labels";
 import { StatusPill } from "@/features/billing/components/status-pill";
+import { CloudflareCard } from "@/features/pro/components/cloudflare-card";
+import {
+  FixProposalsCard,
+  PendingFixesBanner,
+  RequestHelpCard,
+} from "@/features/pro/components/fix-proposals";
 import { DownloadButton } from "@/features/reports/components/download-button";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { platformLabel } from "../platform-options";
@@ -34,6 +40,7 @@ import {
   isSafeCheckoutUrl,
 } from "../order-labels";
 import {
+  useApproveAgreedFixes,
   useCancelOrder,
   useConfirmOrderCheckout,
   useOrder,
@@ -56,7 +63,7 @@ function useCheckoutSessionId(): string | null {
   const [id, setId] = useState<string | null>(null);
   useEffect(() => {
     const v = new URLSearchParams(window.location.search).get("session_id");
-    setId(v && /^cs_[A-Za-z0-9_]+$/.test(v) ? v : null);
+    setId(v && /^cs_\w+$/.test(v) ? v : null);
   }, []);
   return id;
 }
@@ -244,9 +251,56 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
         o.job.status !== "CANCELED" && (
           <HandoverForm workspaceId={workspaceId} order={o} />
         )}
+      {o.job &&
+        o.domainId &&
+        workspaceId &&
+        ![
+          "PENDING_PAYMENT",
+          "PAYMENT_FAILED",
+          "COMPLETED",
+          "CANCELLED",
+          "REFUNDED",
+          "PARTIALLY_REFUNDED",
+        ].includes(o.status) &&
+        o.job.status !== "DONE" &&
+        o.job.status !== "CANCELED" && (
+          <section
+            aria-label="Cloudflare DNS access"
+            className="space-y-4"
+            data-testid="dfy-cloudflare-section"
+          >
+            <PendingFixesBanner
+              workspaceId={workspaceId}
+              canDecide={isOwner}
+              domainId={o.domainId}
+            />
+            {isOwner && (
+              <>
+                <CloudflareCard
+                  workspaceId={workspaceId}
+                  domainId={o.domainId}
+                  canManage={isOwner}
+                />
+                <RequestHelpCard
+                  workspaceId={workspaceId}
+                  domainId={o.domainId}
+                />
+                <FixProposalsCard
+                  workspaceId={workspaceId}
+                  canDecide={isOwner}
+                  hideProposed
+                />
+              </>
+            )}
+          </section>
+        )}
       <ScanComparison before={o.beforeScan} after={o.afterScan} />
       {(o.agreedFixes.length > 0 || o.fixPlanSteps.length > 0) && (
-        <FixesCard order={o} />
+        <FixesCard
+          order={o}
+          workspaceId={workspaceId ?? ""}
+          isOwner={isOwner}
+        />
       )}
       {o.completionReport && workspaceId && (
         <ReportCard
@@ -310,12 +364,11 @@ function stepIndex(order: OrderDetail): number {
       return 2;
     case "COMPLETED":
       return 3;
-    default:
-      return order.job?.status === "DONE"
-        ? 3
-        : order.job?.status === "QUEUED" || !order.job
-          ? 1
-          : 2;
+    default: {
+      if (order.job?.status === "DONE") return 3;
+      if (order.job?.status === "QUEUED" || !order.job) return 1;
+      return 2;
+    }
   }
 }
 
@@ -329,19 +382,12 @@ function ProgressCard({ order }: Readonly<{ order: OrderDetail }>) {
           {order.progress.stage}
         </p>
       </div>
-      <div
-        role="progressbar"
+      <progress
         aria-label="Order progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={order.progress.percent}
-        className="mt-3 h-2 overflow-hidden rounded-full bg-surface-muted"
-      >
-        <div
-          className="h-full bg-primary transition-[width]"
-          style={{ width: `${order.progress.percent}%` }}
-        />
-      </div>
+        value={order.progress.percent}
+        max={100}
+        className="mt-3 block h-2 w-full overflow-hidden rounded-full bg-surface-muted accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-surface-muted [&::-webkit-progress-value]:bg-primary"
+      />
       <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {STEPS.map((label, i) => (
           <li
@@ -396,6 +442,16 @@ function PendingActions({
       <h2 className="text-h3 font-semibold text-on-surface">
         Complete your payment
       </h2>
+      {order.lastPaymentFailed && (
+        <Alert
+          variant="warning"
+          title="Your last payment attempt failed"
+          className="mt-3"
+        >
+          Nothing was taken for that attempt. You can try again with the same or
+          a different card; this order is still open.
+        </Alert>
+      )}
       <p className="mt-1 text-body-sm text-on-surface-muted">
         {formatMoney(order.amountMinor, order.currency)} one-time. Work starts
         after Stripe confirms the payment.
@@ -626,11 +682,8 @@ function HandoverForm({
           >
             Where is your DNS hosted?
           </label>
-          <div
-            className="mt-1 flex flex-wrap gap-2"
-            role="group"
-            aria-label="Common DNS providers"
-          >
+          <fieldset className="mt-1 flex flex-wrap gap-2">
+            <legend className="sr-only">Common DNS providers</legend>
             {DNS_PROVIDERS.map((p) => (
               <Button
                 key={p}
@@ -643,7 +696,7 @@ function HandoverForm({
                 {p}
               </Button>
             ))}
-          </div>
+          </fieldset>
           <div className="mt-2 max-w-sm">
             <Input
               id="dfy-dns-host"
@@ -776,7 +829,21 @@ function FollowUpNote({
   return <p className="mt-2 text-body-sm text-on-surface-muted">{text}</p>;
 }
 
-function FixesCard({ order }: Readonly<{ order: OrderDetail }>) {
+function FixesCard({
+  order,
+  workspaceId,
+  isOwner,
+}: Readonly<{
+  order: OrderDetail;
+  workspaceId: string;
+  isOwner: boolean;
+}>) {
+  const approve = useApproveAgreedFixes(workspaceId, order.id);
+  const jobOpen =
+    order.job !== null &&
+    order.job.status !== "DONE" &&
+    order.job.status !== "CANCELED";
+
   return (
     <Card>
       <h2 className="text-h3 font-semibold text-on-surface">Agreed fixes</h2>
@@ -784,18 +851,54 @@ function FixesCard({ order }: Readonly<{ order: OrderDetail }>) {
       {order.platforms.length > 0 && (
         <p className="mt-2 text-body-sm text-on-surface-muted">
           Sending platforms in scope:{" "}
-          {order.platforms.map(platformLabel).join(", ")}
+          {order.platforms
+            .map((p) =>
+              p === "OTHER" && order.otherPlatformName
+                ? `Other (${order.otherPlatformName})`
+                : platformLabel(p),
+            )
+            .join(", ")}
           {order.authorisedAt
             ? `. DNS changes authorised on ${new Date(order.authorisedAt).toLocaleDateString()}.`
             : "."}
         </p>
       )}
       {order.agreedFixes.length > 0 && (
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
-          {order.agreedFixes.map((f) => (
-            <li key={f}>{f}</li>
-          ))}
-        </ul>
+        <>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
+            {order.agreedFixes.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+          {order.agreedFixesApproval && (
+            <p className="mt-3 text-body-sm font-medium text-pass">
+              Approved on {formatDate(order.agreedFixesApproval.approvedAt)}.
+            </p>
+          )}
+          {!order.agreedFixesApproval && jobOpen && (
+            <div className="mt-4 space-y-2">
+              {approve.isError && (
+                <Alert variant="error">
+                  {billingErrorMessage(approve.error)}
+                </Alert>
+              )}
+              {isOwner ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => approve.mutate()}
+                  disabled={approve.isPending || !workspaceId}
+                >
+                  {approve.isPending ? "Approving..." : "Approve agreed fixes"}
+                </Button>
+              ) : (
+                <p className="text-body-sm text-on-surface-muted">
+                  Awaiting workspace owner approval of these fixes.
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
       {order.fixPlanSteps.length > 0 && (
         <>
@@ -930,7 +1033,9 @@ export function ReportCard({
                   <span className="font-medium">
                     {STATUS_TEXT[i.status] ?? i.status}
                   </span>{" "}
-                  · {CHECK_METADATA_BY_TYPE[i.checkType]?.label ?? humanizeEnum(i.checkType)}
+                  ·{" "}
+                  {CHECK_METADATA_BY_TYPE[i.checkType]?.label ??
+                    humanizeEnum(i.checkType)}
                   {i.summary ? `: ${i.summary}` : ""}
                 </li>
               ))}
@@ -960,37 +1065,37 @@ function PaymentsCard({ order }: Readonly<{ order: OrderDetail }>) {
         Payments
       </h2>
       <ul className="mt-2 divide-y divide-outline-subtle">
-        {order.payments.map((p) => (
-          <li
-            key={p.id}
-            className="flex flex-wrap items-center justify-between gap-3 p-4 text-body-sm"
-          >
-            <span>
-              {formatDate(p.createdAt)} ·{" "}
-              {p.kind === "REFUND"
-                ? "Refund"
-                : p.status === "FAILED"
-                  ? "Failed payment"
-                  : "Payment"}
-            </span>
-            <span className="flex items-center gap-3">
-              <span className="font-semibold">
-                {p.kind === "REFUND" ? "−" : ""}
-                {formatMoney(p.amountMinor, p.currency)}
+        {order.payments.map((p) => {
+          let paymentLabel = "Payment";
+          if (p.kind === "REFUND") paymentLabel = "Refund";
+          else if (p.status === "FAILED") paymentLabel = "Failed payment";
+          return (
+            <li
+              key={p.id}
+              className="flex flex-wrap items-center justify-between gap-3 p-4 text-body-sm"
+            >
+              <span>
+                {formatDate(p.createdAt)} · {paymentLabel}
               </span>
-              {isSafeCheckoutUrl(p.receiptUrl) && (
-                <a
-                  href={p.receiptUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary underline-offset-2 hover:underline"
-                >
-                  Receipt
-                </a>
-              )}
-            </span>
-          </li>
-        ))}
+              <span className="flex items-center gap-3">
+                <span className="font-semibold">
+                  {p.kind === "REFUND" ? "−" : ""}
+                  {formatMoney(p.amountMinor, p.currency)}
+                </span>
+                {isSafeCheckoutUrl(p.receiptUrl) && (
+                  <a
+                    href={p.receiptUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    Receipt
+                  </a>
+                )}
+              </span>
+            </li>
+          );
+        })}
       </ul>
       {showRefundNote && (
         <p className="border-t border-outline-subtle px-4 py-3 text-caption text-on-surface-muted">

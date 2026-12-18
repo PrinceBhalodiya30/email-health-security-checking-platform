@@ -75,6 +75,10 @@ function build(
       updateMany: jest.fn().mockResolvedValue({ count: over.claimed ?? 1 }),
     },
     payments: { create: jest.fn().mockResolvedValue({}) },
+    audit_logs: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({}),
+    },
     scans: { findFirst: jest.fn().mockResolvedValue({ id: 'scan-before' }) },
     service_jobs: {
       upsert: jest.fn().mockResolvedValue({}),
@@ -130,7 +134,10 @@ function build(
     get: (_k: string, d: number) => d,
   } as unknown as ConfigService;
   const jobs = { enqueueStatusEmail: jest.fn().mockResolvedValue(true) };
-  const metadataWriter = { mergeKey: jest.fn().mockResolvedValue(undefined) };
+  const metadataWriter = {
+    mergeKey: jest.fn().mockResolvedValue(undefined),
+    setKey: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new DoneForYouOrdersService(
     prisma as unknown as PrismaService,
     entitlements,
@@ -192,7 +199,7 @@ describe('DoneForYouOrdersService.createOrder', () => {
   });
 
   it('refreshes only the scope key (atomic mergeKey) when an unpaid order is resumed', async () => {
-    const { service, prisma, metadataWriter } = build({
+    const { service, metadataWriter } = build({
       open: { ...ORDER, metadata: { agreedFixes: ['x'] } },
     });
     await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
@@ -206,11 +213,11 @@ describe('DoneForYouOrdersService.createOrder', () => {
   it('serialises find-or-create under an advisory lock and resumes the winner on P2002', async () => {
     const { service, prisma, metadataWriter, createOneTimeCheckout } = build();
     const winner = { ...ORDER, id: 'ord-winner' };
-    (prisma.orders.findFirst as jest.Mock)
+    prisma.orders.findFirst
       .mockResolvedValueOnce(null) // fast path
       .mockResolvedValueOnce(null) // inside the tx
       .mockResolvedValueOnce(winner); // after the race
-    (prisma.orders.create as jest.Mock).mockRejectedValueOnce(
+    prisma.orders.create.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('dup', {
         code: 'P2002',
         clientVersion: 'test',
@@ -230,7 +237,7 @@ describe('DoneForYouOrdersService.createOrder', () => {
 
   it('resumes an order created by a concurrent call instead of inserting a duplicate', async () => {
     const { service, prisma, metadataWriter } = build();
-    (prisma.orders.findFirst as jest.Mock)
+    prisma.orders.findFirst
       .mockResolvedValueOnce(null) // fast path: nothing yet
       .mockResolvedValueOnce({ ...ORDER, id: 'ord-raced' }); // inside lock
     await service.createOrder('u-1', 'ws-1', 'dom-1', SCOPE);
@@ -648,5 +655,252 @@ describe('DoneForYouOrdersService.confirmCheckout (sync-on-return)', () => {
       service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_1'),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(retrieve).not.toHaveBeenCalled();
+  });
+});
+
+describe('DoneForYouOrdersService payment safety', () => {
+  const stripeWith = (retrieve: jest.Mock, expire = jest.fn()) => ({
+    checkout: { sessions: { retrieve, expire } },
+  });
+  const paidSession = (over: Record<string, unknown> = {}) => ({
+    id: 'cs_old_1',
+    mode: 'payment',
+    status: 'complete',
+    payment_status: 'paid',
+    amount_total: 14900,
+    currency: 'gbp',
+    payment_intent: 'pi_1',
+    metadata: { orderId: 'ord-1', workspaceId: 'ws-1' },
+    ...over,
+  });
+
+  it('a paid session with the wrong amount is audited and surfaced, not silently dropped', async () => {
+    const retrieve = jest
+      .fn()
+      .mockResolvedValue(paidSession({ amount_total: 9900 }));
+    const { service, prisma } = build({
+      order: ORDER,
+      stripe: stripeWith(retrieve),
+    });
+    await expect(
+      service.confirmCheckout('u-1', 'ws-1', 'ord-1', 'cs_old_1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.orders.updateMany).not.toHaveBeenCalled();
+    expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'done_for_you.payment_mismatch',
+        entity_id: 'ord-1',
+      }) as unknown,
+    });
+  });
+
+  it('records a payment mismatch only once per order', async () => {
+    const { service, prisma } = build();
+    prisma.audit_logs.findFirst.mockResolvedValue({ id: 'a1' });
+    await service.markPaid(paid({ amountTotal: 100 }));
+    expect(prisma.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it('a retry settles the order instead of opening a second session when the old one was paid', async () => {
+    const retrieve = jest.fn().mockResolvedValue(paidSession());
+    const { service, createOneTimeCheckout, prisma } = build({
+      order: { ...ORDER, provider_checkout_id: 'cs_old_1' },
+      stripe: stripeWith(retrieve),
+    });
+    await expect(
+      service.resumeCheckout('u-1', 'ws-1', 'ord-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(createOneTimeCheckout).not.toHaveBeenCalled();
+    expect(prisma.orders.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'PAID' }) as unknown,
+      }),
+    );
+  });
+
+  it('a retry is refused when the old open session cannot be expired', async () => {
+    const retrieve = jest
+      .fn()
+      .mockResolvedValue(
+        paidSession({ status: 'open', payment_status: 'unpaid' }),
+      );
+    const expire = jest.fn().mockRejectedValue(new Error('network'));
+    const { service, createOneTimeCheckout } = build({
+      order: { ...ORDER, provider_checkout_id: 'cs_old_1' },
+      stripe: stripeWith(retrieve, expire),
+    });
+    await expect(
+      service.resumeCheckout('u-1', 'ws-1', 'ord-1'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(createOneTimeCheckout).not.toHaveBeenCalled();
+  });
+
+  it('a retry expires the old open session, then creates the new one', async () => {
+    const retrieve = jest
+      .fn()
+      .mockResolvedValue(
+        paidSession({ status: 'open', payment_status: 'unpaid' }),
+      );
+    const expire = jest.fn().mockResolvedValue({});
+    const { service, createOneTimeCheckout } = build({
+      order: { ...ORDER, provider_checkout_id: 'cs_old_1' },
+      stripe: stripeWith(retrieve, expire),
+    });
+    await service.resumeCheckout('u-1', 'ws-1', 'ord-1');
+    expect(expire).toHaveBeenCalledWith('cs_old_1');
+    expect(createOneTimeCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains why hand-over details are locked on a completed job', async () => {
+    const { service, prisma } = build({ order: ORDER });
+    prisma.service_jobs.findUnique.mockResolvedValue({
+      id: 'job-1',
+      status: 'DONE',
+    });
+    await expect(
+      service.updateJobDetails('u-1', 'ws-1', 'ord-1', { dnsHost: 'x' }),
+    ).rejects.toThrow('completed');
+  });
+
+  describe('approveAgreedFixes', () => {
+    it('records approval snapshot when OWNER approves recorded agreedFixes', async () => {
+      const agreedFixes = ['Publish SPF record', 'Set DMARC to p=none'];
+      const orderWithFixes = {
+        ...ORDER,
+        status: 'PAID',
+        created_at: new Date(),
+        paid_at: new Date(),
+        metadata: { agreedFixes },
+        payments: [],
+        service_jobs: {
+          status: 'IN_PROGRESS',
+          started_at: new Date(),
+          completed_at: null,
+          dns_host: null,
+          customer_notes: null,
+          scans_service_jobs_before_scan_idToscans: null,
+          scans_service_jobs_after_scan_idToscans: null,
+          fix_plans: null,
+        },
+      };
+      const { service, metadataWriter } = build({ order: orderWithFixes });
+      await service.approveAgreedFixes('u-1', 'ws-1', 'ord-1');
+      expect(metadataWriter.setKey).toHaveBeenCalledWith(
+        'ord-1',
+        'fixesApproval',
+        expect.objectContaining({
+          approvedByUserId: 'u-1',
+          fixesSnapshot: agreedFixes,
+          approvedAt: expect.any(String),
+        }),
+      );
+    });
+
+    it('is idempotent when already approved for the same agreedFixes', async () => {
+      const agreedFixes = ['Publish SPF record'];
+      const orderAlreadyApproved = {
+        ...ORDER,
+        status: 'PAID',
+        created_at: new Date(),
+        paid_at: new Date(),
+        metadata: {
+          agreedFixes,
+          fixesApproval: {
+            approvedAt: '2026-12-18T10:00:00.000Z',
+            approvedByUserId: 'u-1',
+            fixesSnapshot: agreedFixes,
+          },
+        },
+        payments: [],
+        service_jobs: {
+          status: 'IN_PROGRESS',
+          started_at: new Date(),
+          completed_at: null,
+          dns_host: null,
+          customer_notes: null,
+          scans_service_jobs_before_scan_idToscans: null,
+          scans_service_jobs_after_scan_idToscans: null,
+          fix_plans: null,
+        },
+      };
+      const { service, metadataWriter } = build({
+        order: orderAlreadyApproved,
+      });
+      const res = await service.approveAgreedFixes('u-1', 'ws-1', 'ord-1');
+      expect(metadataWriter.setKey).not.toHaveBeenCalled();
+      expect(res.agreedFixesApproval).toEqual({
+        approvedAt: '2026-12-18T10:00:00.000Z',
+        approvedByUserId: 'u-1',
+      });
+    });
+
+    it('re-approves when agreedFixes changed since prior approval', async () => {
+      const newFixes = ['Publish SPF record', 'Rotate DKIM selector'];
+      const orderWithChangedFixes = {
+        ...ORDER,
+        status: 'PAID',
+        created_at: new Date(),
+        paid_at: new Date(),
+        metadata: {
+          agreedFixes: newFixes,
+          fixesApproval: {
+            approvedAt: '2026-12-18T10:00:00.000Z',
+            approvedByUserId: 'u-1',
+            fixesSnapshot: ['Publish SPF record'],
+          },
+        },
+        payments: [],
+        service_jobs: {
+          status: 'IN_PROGRESS',
+          started_at: new Date(),
+          completed_at: null,
+          dns_host: null,
+          customer_notes: null,
+          scans_service_jobs_before_scan_idToscans: null,
+          scans_service_jobs_after_scan_idToscans: null,
+          fix_plans: null,
+        },
+      };
+      const { service, metadataWriter } = build({
+        order: orderWithChangedFixes,
+      });
+      await service.approveAgreedFixes('u-1', 'ws-1', 'ord-1');
+      expect(metadataWriter.setKey).toHaveBeenCalledWith(
+        'ord-1',
+        'fixesApproval',
+        expect.objectContaining({
+          fixesSnapshot: newFixes,
+        }),
+      );
+    });
+
+    it('rejects when no agreedFixes are recorded yet', async () => {
+      const { service } = build({
+        order: { ...ORDER, status: 'PAID', metadata: {} },
+      });
+      await expect(
+        service.approveAgreedFixes('u-1', 'ws-1', 'ord-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('rejects when job is already completed or cancelled', async () => {
+      const { service, prisma } = build({
+        order: { ...ORDER, status: 'PAID', metadata: { agreedFixes: ['SPF'] } },
+      });
+      prisma.service_jobs.findUnique.mockResolvedValue({
+        id: 'job-1',
+        status: 'DONE',
+      });
+      await expect(
+        service.approveAgreedFixes('u-1', 'ws-1', 'ord-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('rejects non-OWNER callers', async () => {
+      const { service } = build({ role: 'ADMIN' });
+      await expect(
+        service.approveAgreedFixes('u-1', 'ws-1', 'ord-1'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
   });
 });

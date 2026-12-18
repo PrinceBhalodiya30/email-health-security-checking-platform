@@ -15,8 +15,12 @@ import {
 } from '../domain/completion-evidence';
 import { emailKindForStatus } from '../domain/dfy-emails';
 import { followUpFromMetadata } from '../domain/dfy-follow-up';
-import { scopeFromMetadata } from '../domain/dfy-scope';
+import {
+  fixesApprovalFromMetadata,
+  scopeFromMetadata,
+} from '../domain/dfy-scope';
 import { DoneForYouJobsService } from './done-for-you-jobs.service';
+import { setMetadataKey } from './order-metadata.writer';
 import {
   canTransition,
   deriveOrderStatus,
@@ -188,6 +192,10 @@ export class DoneForYouStaffService {
       afterScanId: j.after_scan_id,
       fixPlanId: j.fix_plan_id,
       agreedFixes: Array.isArray(meta.agreedFixes) ? meta.agreedFixes : [],
+      agreedFixesApproval: fixesApprovalFromMetadata(
+        meta,
+        Array.isArray(meta.agreedFixes) ? (meta.agreedFixes as string[]) : [],
+      ),
       platforms: scopeFromMetadata(meta)?.platforms ?? [],
       platformEvidence: platformNotesFromMetadata(meta),
       dnsActivity: {
@@ -351,6 +359,12 @@ export class DoneForYouStaffService {
             'Record the before-scan and the after-scan before completing the job.',
           );
         }
+        const agreed = Array.isArray(meta.agreedFixes) ? meta.agreedFixes : [];
+        if (agreed.length === 0) {
+          throw new ConflictException(
+            'Record the fixes agreed with the customer before completing the job.',
+          );
+        }
         const planId = (data.fix_plan_id ?? job.fix_plan_id) as string | null;
         const [before, after, steps, dnsRows, afterChecks] = await Promise.all([
           tx.scans.findUniqueOrThrow({ where: { id: beforeId } }),
@@ -377,6 +391,28 @@ export class DoneForYouStaffService {
             select: { check_type: true, status: true, summary: true },
           }),
         ]);
+        // The report must compare real before/after states: the after-scan has to be newer than the
+        // before-scan and taken once the work had started, not an older scan picked for convenience.
+        if (
+          before.completed_at &&
+          after.completed_at &&
+          after.completed_at.getTime() <= before.completed_at.getTime()
+        ) {
+          throw new ConflictException(
+            'The after-scan must be completed later than the before-scan.',
+          );
+        }
+        const startedAt =
+          job.started_at ?? (data.started_at as Date | undefined);
+        if (
+          startedAt &&
+          after.completed_at &&
+          after.completed_at.getTime() < startedAt.getTime()
+        ) {
+          throw new ConflictException(
+            'The after-scan must be run after the work started.',
+          );
+        }
         const observed = (scanId: string) =>
           dnsRows
             .filter((r) => r.scan_id === scanId)
@@ -419,15 +455,26 @@ export class DoneForYouStaffService {
       if (target !== job.status) {
         moved = { orderId: job.order_id, status: target, at: new Date() };
       }
-      if (
-        dto.agreedFixes !== undefined ||
-        dto.platformEvidence !== undefined ||
-        target === 'DONE'
-      ) {
-        await tx.orders.update({
-          where: { id: job.order_id },
-          data: { metadata: meta as Prisma.InputJsonValue },
-        });
+      // Only the keys changed here are written, each atomically, so a concurrent worker write to
+      // `followUp` (or the customer's `scope`) is never overwritten by this stale copy.
+      if (dto.agreedFixes !== undefined) {
+        await setMetadataKey(tx, job.order_id, 'agreedFixes', meta.agreedFixes);
+      }
+      if (dto.platformEvidence !== undefined) {
+        await setMetadataKey(
+          tx,
+          job.order_id,
+          'platformEvidence',
+          meta.platformEvidence,
+        );
+      }
+      if (target === 'DONE') {
+        await setMetadataKey(
+          tx,
+          job.order_id,
+          'completionReport',
+          meta.completionReport,
+        );
       }
       await tx.audit_logs.create({
         data: {

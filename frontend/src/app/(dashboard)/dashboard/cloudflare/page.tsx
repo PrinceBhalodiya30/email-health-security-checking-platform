@@ -89,6 +89,10 @@ function CloudflarePageContent() {
       <PageHeader
         title="Cloudflare"
         description="Connect Cloudflare once, then apply SPF and DMARC fixes in one click."
+        breadcrumbs={[
+          { label: 'Domains', href: '/dashboard/domains' },
+          { label: 'Cloudflare' },
+        ]}
       />
 
       <Card>

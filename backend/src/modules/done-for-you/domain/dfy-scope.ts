@@ -31,6 +31,8 @@ export type DfyPlatform = (typeof DFY_PLATFORMS)[number];
 
 export interface DfyScopeRecord {
   platforms: DfyPlatform[];
+  /** The one unlisted platform named by the customer when OTHER is chosen. */
+  otherPlatformName?: string;
   authorisation: {
     acceptedAt: string;
     version: string;
@@ -39,12 +41,17 @@ export interface DfyScopeRecord {
   };
 }
 
+export const MAX_OTHER_NAME = 60;
+/** Separators that suggest more than one platform in a single name. */
+const OTHER_MULTI = /[,;&/+|]|\b(and|or)\b/i;
+
 export class DfyScopeError extends Error {}
 
 /** Validates the chosen platforms and returns the record to store. Throws DfyScopeError. */
 export function buildScopeRecord(input: {
   platforms: readonly string[];
   authorisationAccepted: boolean;
+  otherPlatformName?: string | null;
   userId: string;
   ip: string | null;
   now: Date;
@@ -67,8 +74,24 @@ export function buildScopeRecord(input: {
       `Done for You covers up to ${DFY_MAX_PLATFORMS} sending platforms. Contact us for a fixed quote for more.`,
     );
   }
+  // "Other" stands for exactly one unlisted platform, which must be named, so it cannot be used
+  // to cover several platforms under one label.
+  let otherPlatformName: string | undefined;
+  if (unique.includes('OTHER')) {
+    const name = (input.otherPlatformName ?? '').replace(/\s+/g, ' ').trim();
+    if (!name) {
+      throw new DfyScopeError('Name the other sending platform.');
+    }
+    if (name.length > MAX_OTHER_NAME || OTHER_MULTI.test(name)) {
+      throw new DfyScopeError(
+        'Name one other sending platform only. Contact us for a fixed quote for more.',
+      );
+    }
+    otherPlatformName = name;
+  }
   return {
     platforms: unique as DfyPlatform[],
+    ...(otherPlatformName ? { otherPlatformName } : {}),
     authorisation: {
       acceptedAt: input.now.toISOString(),
       version: DFY_AUTHORISATION_VERSION,
@@ -87,4 +110,46 @@ export function scopeFromMetadata(
   const rec = s as Partial<DfyScopeRecord>;
   if (!Array.isArray(rec.platforms) || !rec.authorisation) return null;
   return rec as DfyScopeRecord;
+}
+
+export interface DfyFixesApprovalRecord {
+  approvedAt: string;
+  approvedByUserId: string;
+  fixesSnapshot: string[];
+}
+
+export interface DfyFixesApprovalView {
+  approvedAt: string;
+  approvedByUserId: string;
+}
+
+/**
+ * Reads the customer's approval of `agreedFixes` from order metadata. Returns null if not yet
+ * approved or if staff changed `agreedFixes` after the customer approved a different list.
+ */
+export function fixesApprovalFromMetadata(
+  meta: Record<string, unknown>,
+  currentAgreedFixes: readonly string[],
+): DfyFixesApprovalView | null {
+  if (currentAgreedFixes.length === 0) return null;
+  const raw = meta.fixesApproval;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Partial<DfyFixesApprovalRecord>;
+  if (
+    typeof rec.approvedAt !== 'string' ||
+    typeof rec.approvedByUserId !== 'string' ||
+    !Array.isArray(rec.fixesSnapshot)
+  ) {
+    return null;
+  }
+  if (
+    rec.fixesSnapshot.length !== currentAgreedFixes.length ||
+    rec.fixesSnapshot.some((f, i) => f !== currentAgreedFixes[i])
+  ) {
+    return null;
+  }
+  return {
+    approvedAt: rec.approvedAt,
+    approvedByUserId: rec.approvedByUserId,
+  };
 }
