@@ -282,6 +282,18 @@ describe("ReportPlanPanel: existing subscription and order", () => {
     expect(screen.queryByRole("link", { name: /Protect shop\.example/ })).toBeNull();
   });
 
+  it("existing Protect subscriber with this domain protected and an open order: hides pricing cards and shows compact status rows", async () => {
+    mockOrders.current = [{ id: "o7", status: "PAID", domainId: "d1", domainName: "shop.example" }];
+    renderPanel(report());
+    expect(await screen.findByText(/shop\.example is protected and monitored/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Manage protected domains" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View your order" })).toHaveAttribute("href", "/dashboard/orders/o7");
+    expect(screen.getByRole("link", { name: "Open the Fix Wizard" })).toHaveAttribute("href", "/dashboard/fix-wizard/s1");
+    expect(screen.queryByText("£9")).toBeNull();
+    expect(screen.queryByText("£149")).toBeNull();
+    expect(screen.queryByText("Worth considering")).toBeNull();
+  });
+
   it("existing subscriber, domain not monitored: does not claim protection", async () => {
     mockMonitoring.current = { enabled: false, active: false };
     renderPanel(report());

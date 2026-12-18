@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils/cn";
 
 const TABS = [
   { href: "/dashboard/billing", label: "Plan", exact: true },
-  { href: "/dashboard/protected-domains", label: "Protected domains" },
   { href: "/dashboard/billing/payments", label: "Payment history" },
   { href: "/dashboard/pricing", label: "Plans & pricing" },
 ] as const;

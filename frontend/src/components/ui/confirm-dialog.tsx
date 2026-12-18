@@ -16,6 +16,7 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: 'danger' | 'primary';
   isPending?: boolean;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -29,6 +30,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   variant = 'danger',
   isPending = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: Readonly<ConfirmDialogProps>) {
@@ -114,7 +116,7 @@ export function ConfirmDialog({
           <Button
             size="sm"
             variant={variant}
-            disabled={isPending}
+            disabled={isPending || confirmDisabled}
             onClick={onConfirm}
           >
             {isPending ? 'Processing...' : confirmLabel}

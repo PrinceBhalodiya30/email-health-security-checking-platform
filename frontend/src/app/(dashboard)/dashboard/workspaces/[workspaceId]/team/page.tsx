@@ -6,12 +6,11 @@ import { Field, Input, Select } from '@/components/ui/field';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { getButtonClassName } from '@/components/ui/button';
+import { Button, getButtonClassName } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -48,6 +47,33 @@ export default function WorkspaceTeamPage() {
       <WorkspaceTeamContent />
     </WorkspaceSettingsLayout>
   );
+}
+
+const DOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function validateInviteEmail(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Please enter an email address.';
+  if (trimmed.length > 254 || /\s/.test(trimmed)) {
+    return 'Please enter a valid email address (for example, teammate@company.com).';
+  }
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex === trimmed.length - 1) {
+    return 'Please enter a valid email address (for example, teammate@company.com).';
+  }
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex + 1);
+  const labels = domain.split('.');
+  const tld = labels.at(-1) ?? '';
+  const validDomain =
+    labels.length >= 2 &&
+    labels.every((label) => DOMAIN_LABEL_REGEX.test(label)) &&
+    tld.length >= 2 &&
+    !/^\d+$/.test(tld);
+  if (local.includes('@') || !validDomain) {
+    return 'Please enter a valid email address (for example, teammate@company.com).';
+  }
+  return null;
 }
 
 function WorkspaceTeamContent() {
@@ -249,6 +275,14 @@ function WorkspaceTeamContent() {
     );
   }
 
+  let revokeDescription = '';
+  if (revokeTarget) {
+    const retryNote = revokeMutation.isError
+      ? ' The last attempt failed, please try again.'
+      : '';
+    revokeDescription = `Revoke the invitation sent to ${revokeTarget.email}? They will no longer be able to join with that link.${retryNote}`;
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -273,17 +307,28 @@ function WorkspaceTeamContent() {
         <Card>
           <h2 className="text-h3 font-semibold text-on-surface">Invite member</h2>
           <form
+            noValidate
             className="mt-4 grid gap-3 sm:grid-cols-[1fr_180px_auto] sm:items-end"
             onSubmit={(event) => {
               event.preventDefault();
-              if (email.trim()) inviteMutation.mutate();
+              const validationError = validateInviteEmail(email);
+              if (validationError) {
+                setError(validationError);
+                return;
+              }
+              setError(null);
+              inviteMutation.mutate();
             }}
           >
             <Field label="Email address">
               <Input
                 type="email"
+                required
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  if (error) setError(null);
+                }}
                 placeholder="teammate@example.com"
                 maxLength={254}
               />
@@ -330,13 +375,7 @@ function WorkspaceTeamContent() {
       <ConfirmDialog
         open={revokeTarget !== null}
         title="Revoke invitation"
-        description={
-          revokeTarget
-            ? `Revoke the invitation sent to ${revokeTarget.email}? They will no longer be able to join with that link.${
-                revokeMutation.isError ? ' The last attempt failed, please try again.' : ''
-              }`
-            : ''
-        }
+        description={revokeDescription}
         confirmLabel="Revoke invitation"
         isPending={revokeMutation.isPending}
         onCancel={() => setRevokeTarget(null)}

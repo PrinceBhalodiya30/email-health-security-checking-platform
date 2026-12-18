@@ -85,7 +85,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     items: [
       // Independent of Protect. The API allows OWNER/ADMIN to read orders.
       { href: '/dashboard/orders', label: 'Done for You', icon: ClipboardList, access: 'admin' },
-      // One entry; Plan, Protected domains, Payments and Pricing are tabs inside (BillingTabs).
+      // One entry; Plan, Payment history and Plans & pricing are tabs inside (BillingTabs).
       { href: '/dashboard/billing', label: 'Billing & plans', icon: CreditCard, access: 'admin' },
     ],
   },

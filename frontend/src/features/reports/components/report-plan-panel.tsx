@@ -159,7 +159,9 @@ export function ReportPlanPanel({
     }
   }
 
-  // Protect footer.
+  let isProtectedDomain = false;
+  let protectStatusNote = '';
+  let protectSubNote = '';
   let protectFooter: ReactNode = ownerOnly;
   if (entitlementsFailed) {
     protectFooter = (
@@ -172,7 +174,7 @@ export function ReportPlanPanel({
     );
   } else if (entitlements && hasProtect) {
     const sub = entitlements.subscription;
-    const subNote =
+    protectSubNote =
       sub && sub.status !== 'ACTIVE' ? `Subscription status: ${SUBSCRIPTION_STATUS_LABEL[sub.status]}. ` : '';
     let status: string;
     if (!matchedDomain) {
@@ -185,6 +187,7 @@ export function ReportPlanPanel({
       status = 'We could not check whether this domain is protected.';
     } else {
       const state = deriveProtectionState(entitlements, { isVerified: true, monitoring: monitoring.data });
+      isProtectedDomain = state === 'PROTECTED';
       status =
         state === 'PROTECTED'
           ? `${report.domain} is protected and monitored.`
@@ -192,10 +195,11 @@ export function ReportPlanPanel({
             ? `Protect is active for this workspace, but ${report.domain} is not one of its protected domains.`
             : `${report.domain}: ${PROTECTION_LABEL[state].toLowerCase()}.`;
     }
+    protectStatusNote = status;
     protectFooter = (
       <div className="space-y-2">
         <p className="text-caption text-on-surface-muted">
-          {subNote}
+          {protectSubNote}
           {status}
         </p>
         <Link href="/dashboard/protected-domains" className={getButtonClassName('secondary', 'sm', 'w-full')}>
@@ -235,6 +239,45 @@ export function ReportPlanPanel({
       );
     }
   }
+
+  const protectedBanner = isProtectedDomain ? (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-3">
+      <div className="flex items-start gap-2.5">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-on-pass-container" aria-hidden="true" />
+        <div>
+          <p className="text-body-sm font-semibold text-on-surface">Protect active</p>
+          <p className="text-caption text-on-surface-muted">
+            {protectSubNote}
+            {protectStatusNote}
+          </p>
+        </div>
+      </div>
+      <Link href="/dashboard/protected-domains" className={getButtonClassName('secondary', 'sm')}>
+        Manage protected domains
+      </Link>
+    </div>
+  ) : null;
+
+  const openOrderBanner = openOrder ? (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-3">
+      <div className="flex items-start gap-2.5">
+        <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+        <div>
+          <p className="text-body-sm font-semibold text-on-surface">Done for You order</p>
+          <p className="text-caption text-on-surface-muted">
+            You already have an order for this domain:{' '}
+            <span className="font-semibold">
+              {ORDER_STATUS_LABEL[openOrder.status as keyof typeof ORDER_STATUS_LABEL] ?? openOrder.status}
+            </span>
+            .
+          </p>
+        </div>
+      </div>
+      <Link href={`/dashboard/orders/${openOrder.id}`} className={getButtonClassName('secondary', 'sm')}>
+        View your order
+      </Link>
+    </div>
+  ) : null;
 
   const protectCard = (
     <PlanOption
@@ -304,8 +347,14 @@ export function ReportPlanPanel({
             : ''}{' '}
           Protect re-checks on a schedule and alerts you if something changes. It is optional.
         </p>
-        {pricingNote && <p className="mt-2 text-caption text-on-surface-muted">{pricingNote}</p>}
-        <div className="mt-4 grid gap-4 lg:grid-cols-3">{protectCard}</div>
+        {pricingNote && !isProtectedDomain && (
+          <p className="mt-2 text-caption text-on-surface-muted">{pricingNote}</p>
+        )}
+        {protectedBanner ? (
+          <div className="mt-4">{protectedBanner}</div>
+        ) : (
+          <div className="mt-4 grid gap-4 lg:grid-cols-3">{protectCard}</div>
+        )}
       </>
     );
   } else {
@@ -359,38 +408,85 @@ export function ReportPlanPanel({
           </ul>
         )}
 
-        <div className="mt-4 grid gap-4 lg:grid-cols-3">
-          <PlanOption
-            tone="free"
-            icon={<Wrench className="h-5 w-5" aria-hidden="true" />}
-            name="Free Check: fix it yourself"
-            price={formatMoney(0)}
-            priceNote="always free"
-            points={freePoints(entitlements?.maxSavedDomains)}
-            footer={
-              <Link
-                href={`/dashboard/fix-wizard/${encodeURIComponent(report.scanId)}`}
-                className={getButtonClassName('primary', 'sm', 'w-full')}
-              >
-                Open the Fix Wizard
-              </Link>
-            }
-          />
-          {showDfyCard && (
-            <PlanOption
-              tone={severity === 'serious' || severity === 'multiple' ? 'recommended' : 'paid'}
-              badge={severity === 'serious' || severity === 'multiple' ? 'Worth considering' : undefined}
-              icon={<ClipboardList className="h-5 w-5" aria-hidden="true" />}
-              name="Done for You"
-              price={dfyPrice}
-              priceNote="one-time, per domain"
-              points={DONE_FOR_YOU_POINTS}
-              footer={dfyFooter}
-            />
-          )}
-          {protectCard}
-        </div>
-        {!showDfyCard && (
+        {(protectedBanner || openOrderBanner) && (
+          <div className="mt-4 space-y-2.5">
+            {protectedBanner}
+            {openOrderBanner}
+          </div>
+        )}
+
+        {isProtectedDomain && openOrder ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-3">
+            <div className="flex items-start gap-2.5">
+              <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-subtle" aria-hidden="true" />
+              <div>
+                <p className="text-body-sm font-semibold text-on-surface">Fix it yourself</p>
+                <p className="text-caption text-on-surface-muted">
+                  Use the Fix Wizard for step-by-step DNS instructions and record generators.
+                </p>
+              </div>
+            </div>
+            <Link
+              href={`/dashboard/fix-wizard/${encodeURIComponent(report.scanId)}`}
+              className={getButtonClassName('primary', 'sm')}
+            >
+              Open the Fix Wizard
+            </Link>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-4 lg:grid-cols-3">
+            {!isProtectedDomain && (
+              <PlanOption
+                tone="free"
+                icon={<Wrench className="h-5 w-5" aria-hidden="true" />}
+                name="Free Check: fix it yourself"
+                price={formatMoney(0)}
+                priceNote="always free"
+                points={freePoints(entitlements?.maxSavedDomains)}
+                footer={
+                  <Link
+                    href={`/dashboard/fix-wizard/${encodeURIComponent(report.scanId)}`}
+                    className={getButtonClassName('primary', 'sm', 'w-full')}
+                  >
+                    Open the Fix Wizard
+                  </Link>
+                }
+              />
+            )}
+            {isProtectedDomain && (
+              <PlanOption
+                tone="free"
+                icon={<Wrench className="h-5 w-5" aria-hidden="true" />}
+                name="Fix it yourself"
+                price={formatMoney(0)}
+                priceNote="included"
+                points={freePoints(entitlements?.maxSavedDomains)}
+                footer={
+                  <Link
+                    href={`/dashboard/fix-wizard/${encodeURIComponent(report.scanId)}`}
+                    className={getButtonClassName('primary', 'sm', 'w-full')}
+                  >
+                    Open the Fix Wizard
+                  </Link>
+                }
+              />
+            )}
+            {showDfyCard && !openOrder && (
+              <PlanOption
+                tone={severity === 'serious' || severity === 'multiple' ? 'recommended' : 'paid'}
+                badge={severity === 'serious' || severity === 'multiple' ? 'Worth considering' : undefined}
+                icon={<ClipboardList className="h-5 w-5" aria-hidden="true" />}
+                name="Done for You"
+                price={dfyPrice}
+                priceNote="one-time, per domain"
+                points={DONE_FOR_YOU_POINTS}
+                footer={dfyFooter}
+              />
+            )}
+            {!isProtectedDomain && protectCard}
+          </div>
+        )}
+        {!showDfyCard && !openOrder && (
           <div className="mt-4 rounded-lg border border-outline-subtle p-3 text-body-sm text-on-surface-muted">
             <p>
               Prefer not to edit DNS yourself? Done for You ({dfyPrice} one-time, per domain) is available. It

@@ -2,7 +2,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Alert } from '@/components/ui/alert';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -53,31 +52,26 @@ export function NotificationPreferencesCard({
     },
   });
 
-  const sendTestMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ sent: true; channel: 'EMAIL' }>('/notifications/test-alert', {
-        method: 'POST',
-        body: { channel: 'EMAIL' },
-      }),
-    onSuccess: () => {
-      setErrorMsg(null);
-      setSavedMsg('Test email sent.');
-      setTimeout(() => setSavedMsg(null), 3000);
-    },
-    onError: (err: unknown) => {
-      setSavedMsg(null);
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to send test alert.',
-      );
-    },
-  });
-
   const prefs = prefsQuery.data;
-  const preferenceFields = [
-    ['emailEnabled', 'Email Notifications Enabled'],
-    ['criticalAlerts', 'Critical & High Security Alerts'],
-    ['warningAlerts', 'Warning & Configuration Drift Alerts'],
-    ['weeklySummary', 'Weekly Posture Digest'],
+  const subPreferences = [
+    {
+      field: 'criticalAlerts',
+      label: 'Critical & High Security Alerts',
+      description:
+        'Immediate emails for urgent SPF, DKIM, DMARC, or domain security issues.',
+    },
+    {
+      field: 'warningAlerts',
+      label: 'Warning & Configuration Drift Alerts',
+      description:
+        'Alerts when non-critical DNS or configuration changes are detected.',
+    },
+    {
+      field: 'weeklySummary',
+      label: 'Weekly Posture Digest',
+      description:
+        'A weekly summary of your domains’ email health and score changes.',
+    },
   ] as const;
 
   return (
@@ -113,38 +107,59 @@ export function NotificationPreferencesCard({
         <Alert variant="error">Unable to load notification preferences.</Alert>
       ) : prefs ? (
         <>
-          {preferenceFields.map(([field, label]) => (
-            <label
-              key={field}
-              className="flex cursor-pointer items-center justify-between rounded-lg border border-outline-subtle px-4 py-3"
-            >
-              <span className="text-body font-medium text-on-surface">
-                {label}
+          <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-outline-subtle px-4 py-3">
+            <div>
+              <span className="block text-body font-medium text-on-surface">
+                Email Notifications Enabled
               </span>
-              <input
-                type="checkbox"
-                checked={prefs[field]}
-                onChange={(e) =>
-                  updatePrefMutation.mutate({ [field]: e.target.checked })
-                }
-                className="h-4 w-4 accent-primary"
-              />
-            </label>
-          ))}
+              <span className="block text-body-sm text-on-surface-subtle">
+                Master switch for all alert and digest emails sent to your
+                account.
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={prefs.emailEnabled}
+              onChange={(e) =>
+                updatePrefMutation.mutate({ emailEnabled: e.target.checked })
+              }
+              className="h-4 w-4 shrink-0 accent-primary"
+            />
+          </label>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-subtle px-4 py-3">
-            <p className="text-body-sm text-on-surface-muted">
-              Send a test email to your own account address to confirm email
-              alerts are delivered.
-            </p>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={sendTestMutation.isPending}
-              onClick={() => sendTestMutation.mutate()}
-            >
-              Send test email
-            </Button>
+          <div
+            className={`space-y-2.5 pl-4 border-l-2 border-outline-subtle transition-opacity ${
+              prefs.emailEnabled ? '' : 'opacity-50'
+            }`}
+          >
+            {subPreferences.map(({ field, label, description }) => (
+              <label
+                key={field}
+                className={`flex items-center justify-between gap-4 rounded-lg border border-outline-subtle px-4 py-3 ${
+                  prefs.emailEnabled
+                    ? 'cursor-pointer'
+                    : 'cursor-not-allowed'
+                }`}
+              >
+                <div>
+                  <span className="block text-body font-medium text-on-surface">
+                    {label}
+                  </span>
+                  <span className="block text-body-sm text-on-surface-subtle">
+                    {description}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs[field]}
+                  disabled={!prefs.emailEnabled}
+                  onChange={(e) =>
+                    updatePrefMutation.mutate({ [field]: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 accent-primary disabled:cursor-not-allowed"
+                />
+              </label>
+            ))}
           </div>
         </>
       ) : null}

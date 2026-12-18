@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { disableDeletedScopeDependents } from '../../domains/application/domain-deletion-cleanup';
@@ -17,6 +19,9 @@ import {
 } from '../../../infrastructure/queue/queue.constants';
 import { SendWorkspaceInvitationPayload } from '../../../infrastructure/queue/queue.types';
 import { ensurePersonalWorkspaceInTx } from './personal-workspace';
+import { DisposableEmailService } from '../../auth/application/disposable-email.service';
+import { EmailNormalisationService } from '../../auth/application/email-normalisation.service';
+import { InvalidEmailError } from '../../auth/domain/auth.errors';
 import {
   WorkspaceAccessService,
   WorkspaceRole,
@@ -32,6 +37,10 @@ export class WorkspacesService {
     private readonly configService: ConfigService,
     @InjectQueue(NOTIFICATIONS_QUEUE)
     private readonly notificationsQueue: Queue<SendWorkspaceInvitationPayload>,
+    @Optional()
+    private readonly emailNormalisation?: EmailNormalisationService,
+    @Optional()
+    private readonly disposableEmail?: DisposableEmailService,
   ) {}
 
   async ensureAndList(userId: string) {
@@ -328,6 +337,35 @@ export class WorkspacesService {
     return { removed: true, userId: memberUserId };
   }
 
+  private async validateInviteEmail(email: string): Promise<string> {
+    let normalizedEmail: string;
+    let domain: string;
+    if (this.emailNormalisation) {
+      try {
+        const parsed = this.emailNormalisation.normalise(email);
+        normalizedEmail = parsed.email;
+        domain = parsed.domain;
+      } catch (error) {
+        if (error instanceof InvalidEmailError) {
+          throw new BadRequestException('Please enter a valid email address.');
+        }
+        throw error;
+      }
+    } else {
+      normalizedEmail = email.trim().toLowerCase();
+      domain = normalizedEmail.split('@')[1] ?? '';
+    }
+    if (this.disposableEmail && domain) {
+      const check = await this.disposableEmail.checkDomain(domain);
+      if (check.isDisposable) {
+        throw new BadRequestException(
+          'Disposable or temporary email addresses cannot be invited.',
+        );
+      }
+    }
+    return normalizedEmail;
+  }
+
   async createInvitation(
     userId: string,
     workspaceId: string,
@@ -339,7 +377,8 @@ export class WorkspacesService {
     if (actor.role === 'ADMIN' && role === 'ADMIN') {
       throw new ConflictException('ADMIN users cannot invite another ADMIN.');
     }
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = await this.validateInviteEmail(email);
+    const inviteLockKey = `ws_invite:${workspaceId}:${normalizedEmail}`;
     const now = new Date();
     const rawToken = randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256')
@@ -354,7 +393,7 @@ export class WorkspacesService {
         // expire-stale -> duplicate check -> create must be atomic: without the lock two
         // concurrent invites for one address both pass the duplicate check. Lock is
         // transaction-scoped (released on commit/rollback) and keyed on workspace+email.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ws_invite:${workspaceId}:${normalizedEmail}`}))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${inviteLockKey}))`;
         const existingMember = await tx.workspace_memberships.findFirst({
           where: {
             workspace_id: workspaceId,

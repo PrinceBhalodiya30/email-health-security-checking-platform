@@ -1,9 +1,12 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { DisposableEmailService } from '../../auth/application/disposable-email.service';
+import { EmailNormalisationService } from '../../auth/application/email-normalisation.service';
 import { WorkspaceAccessService } from './workspace-access.service';
 import { WorkspacesService } from './workspaces.service';
 
@@ -610,5 +613,55 @@ describe('Workspace P1 authorization', () => {
     await service.acceptInvitation('user-1', 'secure-token');
     expect(memberUpdate).not.toHaveBeenCalled();
     expect(tx.workspace_memberships.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid email addresses in createInvitation', async () => {
+    const prisma = {
+      workspace_memberships: {
+        findFirst: jest.fn().mockResolvedValue({
+          role: 'OWNER',
+          workspace_id: 'ws-1',
+          workspace: { id: 'ws-1', deleted_at: null },
+        }),
+      },
+    } as unknown as PrismaService;
+    const config = { get: jest.fn((_k: string, f: unknown) => f) };
+    const service = new WorkspacesService(
+      prisma,
+      makeAccess(prisma),
+      config as never,
+      { add: jest.fn() } as never,
+      new EmailNormalisationService(),
+      new DisposableEmailService(config as never, undefined, ['mailinator.com']),
+    );
+
+    await expect(
+      service.createInvitation('user-1', 'ws-1', 'not-an-email', 'MEMBER'),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects disposable/temporary email addresses in createInvitation', async () => {
+    const prisma = {
+      workspace_memberships: {
+        findFirst: jest.fn().mockResolvedValue({
+          role: 'OWNER',
+          workspace_id: 'ws-1',
+          workspace: { id: 'ws-1', deleted_at: null },
+        }),
+      },
+    } as unknown as PrismaService;
+    const config = { get: jest.fn((_k: string, f: unknown) => f) };
+    const service = new WorkspacesService(
+      prisma,
+      makeAccess(prisma),
+      config as never,
+      { add: jest.fn() } as never,
+      new EmailNormalisationService(),
+      new DisposableEmailService(config as never, undefined, ['mailinator.com']),
+    );
+
+    await expect(
+      service.createInvitation('user-1', 'ws-1', 'temp@mailinator.com', 'MEMBER'),
+    ).rejects.toThrow(BadRequestException);
   });
 });

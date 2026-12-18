@@ -45,6 +45,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
   const [companyName, setCompanyName] = useState(user.companyName ?? '');
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -273,41 +274,72 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
 
       <NotificationPreferencesCard userId={user.id} />
 
-      {/* Danger Zone — Delete Account */}
-      <Card className="border-error/30 bg-error-container/20">
-        <h2 className="text-h3 font-semibold text-on-error-container">
-          Danger Zone — Delete Account
-        </h2>
-        <p className="mt-1 text-body-sm text-on-surface-subtle">
-          This signs you out everywhere and permanently deletes your account:
-          your name, company and linked Google identity are removed, your email
-          is anonymised, and the domains and monitoring only you had access to
-          are removed. Workspaces other people still use are kept; if you are
-          their only owner, transfer ownership first. This cannot be undone.
-        </p>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => setConfirmingDelete(true)}
-          disabled={deactivateAccount.isPending}
-          className="mt-4 border-error bg-error text-on-error hover:bg-error/90"
-        >
-          {deactivateAccount.isPending ? 'Deleting...' : 'Delete account…'}
-        </Button>
+      {/* Delete Account */}
+      <Card className="border-error/30">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-h3 font-semibold text-on-surface">
+              Delete Account
+            </h2>
+            <p className="mt-1 text-body-sm text-on-surface-subtle">
+              Permanently delete your account and personal data. This cannot be
+              undone.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="danger"
+            onClick={() => {
+              setDeleteConfirmText('');
+              setConfirmingDelete(true);
+            }}
+            disabled={deactivateAccount.isPending}
+          >
+            {deactivateAccount.isPending ? 'Deleting...' : 'Delete account'}
+          </Button>
+        </div>
         <ConfirmDialog
           open={confirmingDelete}
           title="Delete your account?"
-          description="This signs you out everywhere and permanently deletes your account and the domains only you had access to. This cannot be undone."
+          description="This action is permanent and cannot be undone. Deleting your account will:"
           confirmLabel="Delete account"
           variant="danger"
           isPending={deactivateAccount.isPending}
-          onCancel={() => setConfirmingDelete(false)}
+          confirmDisabled={deleteConfirmText.trim() !== 'DELETE'}
+          onCancel={() => {
+            setConfirmingDelete(false);
+            setDeleteConfirmText('');
+          }}
           onConfirm={() => {
             setErrMsg(null);
             setConfirmingDelete(false);
+            setDeleteConfirmText('');
             deactivateAccount.mutate();
           }}
-        />
+        >
+          <ul className="mt-3 list-disc space-y-1.5 pl-4 text-body-sm text-on-surface-subtle">
+            <li>Sign you out of all active sessions immediately</li>
+            <li>
+              Remove your profile, linked Google identity, and solo-owned
+              domains
+            </li>
+            <li>
+              Keep shared workspaces intact (transfer ownership first if you are
+              the sole owner)
+            </li>
+          </ul>
+          <div className="mt-4">
+            <Field label="Type DELETE to confirm">
+              <Input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="DELETE"
+                autoComplete="off"
+              />
+            </Field>
+          </div>
+        </ConfirmDialog>
       </Card>
     </div>
   );
