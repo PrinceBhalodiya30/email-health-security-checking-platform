@@ -1,6 +1,11 @@
+import type { Metadata } from 'next';
 import { PublicFooter } from '@/components/layout/public-footer';
 import { PublicNavbar } from '@/components/layout/public-navbar';
 import { SharedReportView } from '@/features/reports/components/shared-report-view';
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 export default async function SharedReportPage({
   params,

@@ -93,7 +93,14 @@ function AdminAbuseContent() {
       )}
 
       {abuseQuery.error && (
-        <Alert variant="error">
+        <Alert
+          variant="error"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void abuseQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        >
           {abuseQuery.error instanceof Error
             ? abuseQuery.error.message
             : 'Unable to load abuse overview.'}

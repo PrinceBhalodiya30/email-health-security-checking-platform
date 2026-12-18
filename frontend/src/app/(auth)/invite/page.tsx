@@ -67,6 +67,14 @@ function InviteContent() {
         <Card className="w-full text-center">
           <h1 className="text-h2 font-bold text-on-surface">Invitation missing</h1>
           <p className="mt-2 text-body text-on-surface-subtle">Open the complete invitation link from your email.</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <Link href="/login" className={getButtonClassName('primary', 'sm')}>
+              Sign in
+            </Link>
+            <Link href="/" className={getButtonClassName('secondary', 'sm')}>
+              Back to home
+            </Link>
+          </div>
         </Card>
       </main>
     );

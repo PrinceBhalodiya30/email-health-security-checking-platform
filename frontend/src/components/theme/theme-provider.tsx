@@ -173,7 +173,7 @@ export function ThemeSelector({
         title={`Switch to ${isDark ? 'light' : 'dark'} mode`}
         onClick={() => setPreference(isDark ? 'light' : 'dark')}
         className={cn(
-          'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-outline-subtle bg-surface text-primary transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface md:h-10 md:w-10',
+          'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent text-on-surface-subtle transition-colors hover:bg-surface-subtle hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
           className,
         )}
       >

@@ -10,27 +10,36 @@ import type { WorkspaceEntitlements } from "../api/billing.api";
 import { billingErrorMessage } from "../billing-errors";
 import { formatDate } from "../billing-state";
 import {
+  useCancelProtect,
   useCancelProtectNow,
   usePortalSession,
   useReactivateProtect,
 } from "../use-billing";
 import { isSafeCheckoutUrl } from "./workspace-billing";
 
-type Action = "reactivate" | "cancelNow";
+type Action = "reactivate" | "cancel" | "cancelNow";
+type CancelTiming = "periodEnd" | "immediate";
 
 /**
  * OWNER-only subscription controls: Stripe Customer Portal, reactivation of a scheduled
- * cancellation, and immediate cancellation. Every outcome comes from the backend response.
+ * cancellation, and consolidated cancellation (at period end or immediately).
  */
 export function SubscriptionManagement({
   workspaceId,
   e,
-}: Readonly<{ workspaceId: string; e: WorkspaceEntitlements }>) {
+  paymentsAvailable = true,
+}: Readonly<{
+  workspaceId: string;
+  e: WorkspaceEntitlements;
+  paymentsAvailable?: boolean;
+}>) {
   const sub = e.subscription;
   const portal = usePortalSession(workspaceId);
   const reactivate = useReactivateProtect(workspaceId);
+  const cancelAtPeriodEnd = useCancelProtect(workspaceId);
   const cancelNow = useCancelProtectNow(workspaceId);
   const [confirming, setConfirming] = useState<Action | null>(null);
+  const [cancelTiming, setCancelTiming] = useState<CancelTiming>("periodEnd");
   const [result, setResult] = useState<{
     kind: "success" | "error";
     text: string;
@@ -38,7 +47,12 @@ export function SubscriptionManagement({
 
   if (!sub || sub.status === "CANCELED" || sub.status === "INCOMPLETE_EXPIRED")
     return null;
-  const busy = portal.isPending || reactivate.isPending || cancelNow.isPending;
+  const busy =
+    portal.isPending ||
+    reactivate.isPending ||
+    cancelAtPeriodEnd.isPending ||
+    cancelNow.isPending;
+  const actionsDisabled = busy || !paymentsAvailable;
   const fail = (err: unknown) => {
     setResult({ kind: "error", text: billingErrorMessage(err) });
     setConfirming(null);
@@ -67,6 +81,17 @@ export function SubscriptionManagement({
         },
         onError: fail,
       });
+    } else if (confirming === "cancel" && cancelTiming === "periodEnd") {
+      cancelAtPeriodEnd.mutate(undefined, {
+        onSuccess: () => {
+          setResult({
+            kind: "success",
+            text: "Cancellation scheduled for the end of the paid period.",
+          });
+          setConfirming(null);
+        },
+        onError: fail,
+      });
     } else {
       cancelNow.mutate(undefined, {
         onSuccess: () => {
@@ -82,6 +107,25 @@ export function SubscriptionManagement({
   };
 
   const end = formatDate(sub.currentPeriodEnd);
+  const dialogTitle =
+    confirming === "reactivate"
+      ? "Reactivate Protect?"
+      : confirming === "cancelNow"
+        ? "Cancel Protect immediately?"
+        : "Cancel Protect?";
+  const dialogDescription =
+    confirming === "reactivate"
+      ? `The scheduled cancellation is removed and Protect renews${end ? ` on ${end}` : ""}.`
+      : confirming === "cancelNow"
+        ? "Protect ends now. Monitoring, continuous DMARC processing and alerts stop immediately. Reports and history are kept. No automatic refund is issued for the unused part of the period."
+        : "Choose when Protect should end. Reports and history are kept either way.";
+  const dialogConfirmLabel =
+    confirming === "reactivate"
+      ? "Reactivate"
+      : confirming === "cancelNow" || cancelTiming === "immediate"
+        ? "Cancel immediately"
+        : "Cancel at period end";
+
   return (
     <Card>
       <h2 className="text-h3 font-semibold text-on-surface">
@@ -101,49 +145,101 @@ export function SubscriptionManagement({
           variant="secondary"
           onClick={openPortal}
           loading={portal.isPending}
-          disabled={busy}
+          disabled={actionsDisabled}
         >
           <ExternalLink className="h-4 w-4" aria-hidden="true" />
           Manage payment method and invoices
         </Button>
-        {sub.cancelAtPeriodEnd && (
-          <Button onClick={() => setConfirming("reactivate")} disabled={busy}>
-            Reactivate subscription
+        {sub.cancelAtPeriodEnd ? (
+          <>
+            <Button
+              onClick={() => setConfirming("reactivate")}
+              disabled={actionsDisabled}
+            >
+              Reactivate subscription
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => setConfirming("cancelNow")}
+              disabled={actionsDisabled}
+            >
+              Cancel immediately
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="danger"
+            onClick={() => {
+              setCancelTiming("periodEnd");
+              setConfirming("cancel");
+            }}
+            disabled={actionsDisabled}
+          >
+            Cancel subscription
           </Button>
         )}
-        <Button
-          variant="danger"
-          onClick={() => setConfirming("cancelNow")}
-          disabled={busy}
-        >
-          Cancel immediately
-        </Button>
       </div>
       <p className="mt-2 text-caption text-on-surface-muted">
-        Cancelling at the end of the paid period is above. Immediate
-        cancellation stops protection now and does not issue an automatic
-        refund.
+        {sub.cancelAtPeriodEnd
+          ? "Cancellation is scheduled for the end of the paid period. You can reactivate it or end Protect immediately."
+          : "You can cancel at the end of the paid period or stop protection immediately."}
       </p>
       <ConfirmDialog
         open={confirming !== null}
-        title={
-          confirming === "reactivate"
-            ? "Reactivate Protect?"
-            : "Cancel Protect immediately?"
-        }
-        description={
-          confirming === "reactivate"
-            ? `The scheduled cancellation is removed and Protect renews${end ? ` on ${end}` : ""}.`
-            : "Protect ends now. Monitoring, continuous DMARC processing and alerts stop immediately. Reports and history are kept. No automatic refund is issued for the unused part of the period."
-        }
-        confirmLabel={
-          confirming === "reactivate" ? "Reactivate" : "Cancel immediately"
-        }
+        title={dialogTitle}
+        description={dialogDescription}
+        confirmLabel={dialogConfirmLabel}
         variant={confirming === "reactivate" ? "primary" : "danger"}
         isPending={busy}
         onConfirm={confirm}
         onCancel={() => !busy && setConfirming(null)}
-      />
+      >
+        {confirming === "cancel" && (
+          <fieldset className="mt-4 space-y-2.5">
+            <legend className="sr-only">Cancellation timing</legend>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-outline p-3 text-left hover:bg-surface-subtle">
+              <input
+                type="radio"
+                name="cancel-timing"
+                value="periodEnd"
+                checked={cancelTiming === "periodEnd"}
+                onChange={() => setCancelTiming("periodEnd")}
+                disabled={busy}
+                className="mt-0.5"
+              />
+              <div>
+                <div className="text-body-sm font-medium text-on-surface">
+                  Cancel at end of paid period
+                </div>
+                <div className="text-caption text-on-surface-muted">
+                  Protect stays active until{" "}
+                  {end ?? "the end of the paid period"}, then ends.
+                </div>
+              </div>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-outline p-3 text-left hover:bg-surface-subtle">
+              <input
+                type="radio"
+                name="cancel-timing"
+                value="immediate"
+                checked={cancelTiming === "immediate"}
+                onChange={() => setCancelTiming("immediate")}
+                disabled={busy}
+                className="mt-0.5"
+              />
+              <div>
+                <div className="text-body-sm font-medium text-on-surface">
+                  Cancel immediately
+                </div>
+                <div className="text-caption text-on-surface-muted">
+                  Monitoring, continuous DMARC processing and alerts stop now.
+                  No automatic refund is issued.
+                </div>
+              </div>
+            </label>
+          </fieldset>
+        )}
+      </ConfirmDialog>
     </Card>
   );
 }

@@ -28,7 +28,6 @@ import {
 } from "../billing-state";
 import {
   useBillingSummary,
-  useCancelProtect,
   useChangeQuantity,
   useConfirmProtectCheckout,
   useEntitlements,
@@ -160,7 +159,11 @@ export function WorkspaceBilling({
             protectedDomains={summary.usage.protectedDomains}
             eligibleDomains={summary.usage.eligibleDomains}
           />
-          <SubscriptionManagement workspaceId={workspaceId} e={e} />
+          <SubscriptionManagement
+            workspaceId={workspaceId}
+            e={e}
+            paymentsAvailable={summary.paymentsAvailable}
+          />
         </>
       )}
     </div>
@@ -524,8 +527,6 @@ export function SubscriptionNotices({
   );
 }
 
-type Action = "quantity" | "cancel";
-
 function OwnerActions({
   unitMinor,
   workspaceId,
@@ -546,19 +547,17 @@ function OwnerActions({
   const [quantityInput, setQuantityInput] = useState(
     String(sub?.quantity ?? Math.max(1, protectedDomains)),
   );
-  const [confirming, setConfirming] = useState<Action | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<{
     kind: "success" | "error";
     text: string;
   } | null>(null);
   const changeQuantity = useChangeQuantity(workspaceId);
-  const cancel = useCancelProtect(workspaceId);
 
   const quantity = Number(quantityInput);
   const validQuantity =
     Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_QUANTITY;
-  const busy =
-    changeQuantity.isPending || cancel.isPending;
+  const busy = changeQuantity.isPending;
   const quantityError = !validQuantity
     ? `Enter a whole number from 1 to ${MAX_QUANTITY}.`
     : isProtect && quantity < protectedDomains
@@ -567,57 +566,21 @@ function OwnerActions({
 
   const fail = (err: unknown) => {
     setResult({ kind: "error", text: billingErrorMessage(err) });
-    setConfirming(null);
+    setConfirming(false);
   };
 
   const confirm = () => {
-    if (busy) return;
-    if (confirming === "quantity") {
-      changeQuantity.mutate(quantity, {
-        onSuccess: () => {
-          setResult({
-            kind: "success",
-            text: `Protected-domain quantity is now ${quantity}.`,
-          });
-          setConfirming(null);
-        },
-        onError: fail,
-      });
-    } else if (confirming === "cancel") {
-      cancel.mutate(undefined, {
-        onSuccess: () => {
-          setResult({
-            kind: "success",
-            text: "Cancellation scheduled for the end of the paid period.",
-          });
-          setConfirming(null);
-        },
-        onError: fail,
-      });
-    }
-  };
-
-  const copy: Record<
-    Action,
-    {
-      title: string;
-      text: string;
-      label: string;
-      variant: "primary" | "danger";
-    }
-  > = {
-    quantity: {
-      title: "Change protected-domain quantity?",
-      text: `The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. Stripe prorates the change on your next invoice.`,
-      label: "Confirm change",
-      variant: "primary",
-    },
-    cancel: {
-      title: "Cancel Protect?",
-      text: `Protect will stay active until ${formatDate(sub?.currentPeriodEnd) ?? "the end of the paid period"} and then end. Monitoring, continuous DMARC processing and alerts will stop. Reports and history are kept.`,
-      label: "Cancel subscription",
-      variant: "danger",
-    },
+    if (busy || !confirming) return;
+    changeQuantity.mutate(quantity, {
+      onSuccess: () => {
+        setResult({
+          kind: "success",
+          text: `Protected-domain quantity is now ${quantity}.`,
+        });
+        setConfirming(false);
+      },
+      onError: fail,
+    });
   };
 
   return (
@@ -678,31 +641,19 @@ function OwnerActions({
           </div>
         ) : null}
         {isProtect && (
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setConfirming("quantity")}
-              disabled={
-                busy ||
-                !paymentsAvailable ||
-                Boolean(quantityError) ||
-                quantity === sub.quantity
-              }
-              loading={changeQuantity.isPending}
-            >
-              Update quantity
-            </Button>
-            {!sub.cancelAtPeriodEnd && (
-              <Button
-                variant="danger"
-                onClick={() => setConfirming("cancel")}
-                disabled={busy || !paymentsAvailable}
-                loading={cancel.isPending}
-              >
-                Cancel subscription
-              </Button>
-            )}
-          </>
+          <Button
+            variant="secondary"
+            onClick={() => setConfirming(true)}
+            disabled={
+              busy ||
+              !paymentsAvailable ||
+              Boolean(quantityError) ||
+              quantity === sub.quantity
+            }
+            loading={changeQuantity.isPending}
+          >
+            Update quantity
+          </Button>
         )}
       </div>
       {isProtect && (
@@ -722,13 +673,13 @@ function OwnerActions({
       {confirming && (
         <ConfirmDialog
           open
-          title={copy[confirming].title}
-          description={copy[confirming].text}
-          confirmLabel={copy[confirming].label}
-          variant={copy[confirming].variant}
+          title="Change protected-domain quantity?"
+          description={`The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. Stripe prorates the change on your next invoice.`}
+          confirmLabel="Confirm change"
+          variant="primary"
           isPending={busy}
           onConfirm={confirm}
-          onCancel={() => !busy && setConfirming(null)}
+          onCancel={() => !busy && setConfirming(false)}
         />
       )}
     </Card>

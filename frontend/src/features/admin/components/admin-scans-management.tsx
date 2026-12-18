@@ -9,6 +9,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusBadge } from '@/components/ui/badge';
@@ -387,7 +388,9 @@ const SCAN_SORT_KEYS: Record<string, string> = {
 };
 
 export function AdminScansManagement() {
-  const [search, setSearch] = useState('');
+  const searchParams = useSearchParams();
+  const urlSearch = searchParams.get('search') ?? '';
+  const [search, setSearch] = useState(() => urlSearch.slice(0, 120));
   const debouncedSearch = useDebouncedValue(search);
   const [scope, setScope] = useState<ScanScope>('all');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ScanStatus>('ALL');
@@ -397,9 +400,11 @@ export function AdminScansManagement() {
 
   // Support deep links such as /admin/scans?search=example.com (e.g. from the domains page).
   useEffect(() => {
-    const initial = new URLSearchParams(window.location.search).get('search');
-    if (initial) setSearch(initial.slice(0, 120));
-  }, []);
+    if (urlSearch) {
+      setSearch(urlSearch.slice(0, 120));
+      setPage(1);
+    }
+  }, [urlSearch]);
 
   const scansQuery = useQuery({
     queryKey: ['admin-scans', debouncedSearch, scope, statusFilter, page, sort],

@@ -204,7 +204,7 @@ describe('FreeVsAccount', () => {
     expect(screen.getByRole('heading', { name: 'Protect' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'See Done for You' })).toHaveAttribute('href', '/done-for-you');
     expect(screen.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing');
-    expect(screen.getByRole('link', { name: 'Scan your domain' })).toHaveAttribute('href', '#hero-scanner');
+    expect(screen.getByRole('link', { name: 'Scan your domain' })).toHaveAttribute('href', '/#hero-scanner');
   });
 });
 

@@ -7,12 +7,14 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input, Select } from '@/components/ui/field';
 import { Pagination } from '@/components/ui/pagination';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { Tabs } from '@/components/ui/tabs';
 import {
   ACTION_LABEL,
@@ -618,14 +620,19 @@ export default function AdminDnsFixesPage() {
         className="space-y-3"
       >
         {q.isLoading && (
-          <p role="status" className="text-body-sm">
-            Loading…
-          </p>
+          <SkeletonRows rows={3} label="Loading DNS fix requests" />
         )}
         {q.error && (
-          <p role="alert" className="text-body-sm text-error">
+          <Alert
+            variant="error"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void q.refetch()}>
+                Retry
+              </Button>
+            }
+          >
             Unable to load requests.
-          </p>
+          </Alert>
         )}
         {q.data?.items.length === 0 && (
           <p className="text-body-sm text-on-surface-muted">No requests.</p>

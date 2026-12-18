@@ -320,16 +320,6 @@ export function AdminUsersManagement({
           {errMsg}
         </div>
       )}
-      {usersQuery.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
-        >
-          {usersQuery.error instanceof Error
-            ? usersQuery.error.message
-            : 'Unable to load users.'}
-        </div>
-      )}
       {statusMsg && (
         <div className="rounded-lg border border-pass/30 bg-pass-container p-3 text-body-sm font-medium text-on-pass-container">
           {statusMsg}
@@ -741,6 +731,14 @@ export function AdminUsersManagement({
           }}
           isLoading={usersQuery.isLoading}
           loadingLabel="Loading users"
+          error={
+            usersQuery.error
+              ? usersQuery.error instanceof Error
+                ? usersQuery.error.message
+                : 'Unable to load users.'
+              : null
+          }
+          onRetry={() => void usersQuery.refetch()}
           emptyTitle="No users matched your search"
           emptyDescription="Try a different email, name or role filter."
           rowClassName={(u) => (u.id === selectedUserId ? 'bg-primary-container/40' : undefined)}

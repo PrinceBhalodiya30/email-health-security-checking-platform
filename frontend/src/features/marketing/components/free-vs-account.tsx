@@ -53,7 +53,7 @@ export function FreeVsAccount() {
         "A private report link you can share",
         "Step-by-step fix guidance",
       ],
-      href: "#hero-scanner",
+      href: "/#hero-scanner",
       cta: "Scan your domain",
     },
     {

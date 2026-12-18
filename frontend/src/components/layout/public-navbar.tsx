@@ -346,7 +346,7 @@ export function PublicNavbar() {
         </nav>
 
         <div className="flex items-center gap-2">
-          <ThemeSelector className="h-9 w-9 border-transparent bg-transparent text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface md:h-9 md:w-9" />
+          <ThemeSelector />
           {user ? (
             <Link
               href={authHref}

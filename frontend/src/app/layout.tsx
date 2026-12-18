@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import Script from 'next/script';
 import '@/styles/fonts.css';
 import '@/styles/globals.css';
 import { Providers } from './providers';
@@ -43,9 +42,8 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <Script
+        <script
           id="theme-initialization"
-          strategy="beforeInteractive"
           nonce={nonce}
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: themeInitializationScript }}

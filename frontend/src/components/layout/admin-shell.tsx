@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  ArrowLeft,
   BellRing,
   Cloud,
   Cpu,
@@ -191,6 +192,16 @@ export function AdminShell({
 
       <Dialog open={mobileOpen} onClose={() => setMobileOpen(false)} title="Admin navigation" side="left" hideTitle>
         <NavList groups={navGroups} ariaLabel="Platform admin navigation (mobile)" onNavigate={() => setMobileOpen(false)} />
+        <div className="mt-5 border-t border-outline-subtle pt-3">
+          <Link
+            href="/dashboard"
+            onClick={() => setMobileOpen(false)}
+            className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-body-sm font-medium text-on-surface-subtle transition-colors hover:bg-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Back to dashboard
+          </Link>
+        </div>
       </Dialog>
 
       <aside className="hidden w-64 shrink-0 flex-col gap-5 border-r border-outline-subtle bg-surface p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
@@ -201,6 +212,15 @@ export function AdminShell({
           </span>
         </div>
         <NavList groups={navGroups} ariaLabel="Platform admin navigation" />
+        <div className="mt-auto border-t border-outline-subtle pt-4">
+          <Link
+            href="/dashboard"
+            className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-body-sm font-medium text-on-surface-subtle transition-colors hover:bg-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Back to dashboard
+          </Link>
+        </div>
       </aside>
 
       {/* Main Content */}

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type {
   BillingSummary,
   WorkspaceEntitlements,
@@ -184,7 +184,7 @@ describe("WorkspaceBilling permissions", () => {
     ).toBeNull();
   });
 
-  it("OWNER with Protect sees quantity and cancel actions", () => {
+  it("OWNER with Protect sees quantity and a single consolidated cancel action", () => {
     setup(
       "OWNER",
       ent({
@@ -199,8 +199,41 @@ describe("WorkspaceBilling permissions", () => {
       screen.getByRole("button", { name: "Update quantity" }),
     ).toBeInTheDocument();
     expect(
+      screen.getAllByRole("button", { name: "Cancel subscription" }),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Cancel immediately" }),
+    ).toBeNull();
+
+    fireEvent.click(
       screen.getByRole("button", { name: "Cancel subscription" }),
-    ).toBeEnabled();
+    );
+    expect(
+      screen.getByRole("radio", { name: /Cancel at end of paid period/i }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: /Cancel immediately/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Subscription management actions when payments are unavailable", () => {
+    setup(
+      "OWNER",
+      ent({
+        tier: "PROTECT",
+        scheduledMonitoring: true,
+        protectedDomainQuantity: 2,
+        subscription: activeSub,
+      }),
+      { paymentsAvailable: false },
+    );
+    render(<WorkspaceBilling />);
+    expect(
+      screen.getByRole("button", { name: /manage payment method/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Cancel subscription" }),
+    ).toBeDisabled();
   });
 
   it("ADMIN is view-only", () => {

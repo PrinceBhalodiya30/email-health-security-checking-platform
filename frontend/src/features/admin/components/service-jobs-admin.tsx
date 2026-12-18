@@ -179,7 +179,16 @@ export function ServiceJobsAdmin() {
           </div>
         ) : list.isError ? (
           <div className="p-4">
-            <Alert variant="error">Jobs could not be loaded.</Alert>
+            <Alert
+              variant="error"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
+                  Retry
+                </Button>
+              }
+            >
+              Jobs could not be loaded.
+            </Alert>
           </div>
         ) : visible.length === 0 ? (
           <p className="p-4 text-body-sm text-on-surface-muted">
@@ -288,7 +297,18 @@ function JobEditor({
       </Card>
     );
   if (job.isError || !job.data)
-    return <Alert variant="error">The job could not be loaded.</Alert>;
+    return (
+      <Alert
+        variant="error"
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void job.refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        The job could not be loaded.
+      </Alert>
+    );
   const j = job.data;
   const closed = j.status === "DONE" || j.status === "CANCELED";
   const v = form ?? {
