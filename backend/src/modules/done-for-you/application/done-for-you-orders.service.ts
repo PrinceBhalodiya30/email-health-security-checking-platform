@@ -40,6 +40,7 @@ import {
   JobStatusDb,
   OrderStatusDb,
 } from '../domain/order-status';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const DONE_FOR_YOU_PRODUCT_CODE = 'DONE_FOR_YOU';
 const OPEN_JOB: JobStatusDb[] = ['DONE', 'CANCELED'];
@@ -721,12 +722,12 @@ export class DoneForYouOrdersService {
       });
       if (existing) return;
       await this.prisma.audit_logs.create({
-        data: {
+        data: withAuditContext({
           action: 'done_for_you.payment_mismatch',
           entity_type: 'order',
           entity_id: orderId,
           after: detail,
-        },
+        }),
       });
     } catch (error) {
       this.logger.error(

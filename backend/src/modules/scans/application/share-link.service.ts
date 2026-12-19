@@ -5,6 +5,7 @@ import { resolveShareLinkSecret } from '../../../config/env.validation';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { PublicScanReportView } from '../../public-scans/domain/public-scan.entity';
 import { ScanClaimService } from './scan-claim.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const SHARE_LINK_MAX_DAYS = 30;
 const REVOKE_ACTION = 'scan.share_links_revoked';
@@ -77,13 +78,13 @@ export class ShareLinkService {
     };
     const token = this.sign(payload);
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: CREATE_ACTION,
         entity_type: 'scan',
         entity_id: scanId,
         after: { expiresAt: new Date(payload.e).toISOString(), days },
-      },
+      }),
     });
     return {
       token,
@@ -100,12 +101,12 @@ export class ShareLinkService {
       'operate',
     );
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: REVOKE_ACTION,
         entity_type: 'scan',
         entity_id: scanId,
-      },
+      }),
     });
   }
 

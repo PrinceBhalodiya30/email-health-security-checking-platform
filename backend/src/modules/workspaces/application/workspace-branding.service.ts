@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { WorkspaceAccessService } from './workspace-access.service';
 import { Branding, BrandingInput, normaliseBranding } from './branding';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 /** Per-workspace brand settings (4.4). Any member may read; OWNER/ADMIN edit. */
 @Injectable()
@@ -57,14 +58,14 @@ export class WorkspaceBrandingService {
         },
       }),
       this.prisma.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: userId,
           action: 'workspace.branding_updated',
           entity_type: 'workspace',
           entity_id: workspaceId,
           before: { ...before },
           after: { ...next },
-        },
+        }),
       }),
     ]);
     return next;

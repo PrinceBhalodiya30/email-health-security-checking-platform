@@ -9,6 +9,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { WorkspaceBrandingService } from '../../workspaces/application/workspace-branding.service';
 import { Branding } from '../../workspaces/application/branding';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const REPORT_LINK_DEFAULT_DAYS = 90;
 export const REPORT_LINK_MAX_DAYS = 365;
@@ -110,13 +111,13 @@ export class ReportLinksService {
       },
     });
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'report_link.created',
         entity_type: 'report_share_link',
         entity_id: row.id,
         after: { domainId, workspaceId, expiresAt: expiresAt.toISOString() },
-      },
+      }),
     });
     // The raw token is returned exactly once and is never stored or logged.
     return { id: row.id, token, path: `/r/${token}`, expiresAt };
@@ -156,13 +157,13 @@ export class ReportLinksService {
         data: { revoked_at: new Date() },
       });
       await this.prisma.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: userId,
           action: 'report_link.revoked',
           entity_type: 'report_share_link',
           entity_id: link.id,
           after: { domainId, workspaceId },
-        },
+        }),
       });
     }
     return { id: link.id, status: 'REVOKED' as const };

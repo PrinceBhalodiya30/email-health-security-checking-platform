@@ -12,6 +12,7 @@ import {
   buildObservedVerificationHashes,
   VERIFICATION_TXT_SUBDOMAIN,
 } from './domain-verification.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 @Injectable()
 export class DomainVerificationMaintenanceService {
@@ -148,7 +149,7 @@ export class DomainVerificationMaintenanceService {
           });
 
           await tx.audit_logs.create({
-            data: {
+            data: withAuditContext({
               actor_user_id: domain.user_id,
               action: 'domain.verification_lost_suspended',
               entity_type: 'domain',
@@ -157,7 +158,7 @@ export class DomainVerificationMaintenanceService {
                 domain: domain.name,
                 failureCount: newFailureCount,
               },
-            },
+            }),
           });
         });
 

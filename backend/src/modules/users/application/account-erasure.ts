@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { disableDeletedScopeDependents } from '../../domains/application/domain-deletion-cleanup';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 type Tx = Prisma.TransactionClient;
 
@@ -217,7 +218,7 @@ export async function eraseUserAccount(
   });
 
   await tx.audit_logs.create({
-    data: {
+    data: withAuditContext({
       actor_user_id: actorUserId,
       action: 'user.account_deleted',
       entity_type: 'user',
@@ -229,7 +230,7 @@ export async function eraseUserAccount(
         domainsRemoved: doomedDomainIds.length,
         workspacesRemoved: workspacesToDelete.length,
       },
-    },
+    }),
   });
 
   return { erased: true, deletedAt: now };

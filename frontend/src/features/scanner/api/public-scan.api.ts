@@ -19,6 +19,16 @@ export async function submitPublicScan(
   });
 }
 
+/** Signed-in scan: per-user quota instead of anonymous CAPTCHA/IP limits. */
+export async function submitAuthenticatedScan(
+  domain: string,
+): Promise<CreatePublicScanResponse> {
+  return apiRequest<CreatePublicScanResponse>('/scans', {
+    method: 'POST',
+    body: { domain },
+  });
+}
+
 export async function fetchPublicScanStatus(
   scanId: string,
   scanToken: string,

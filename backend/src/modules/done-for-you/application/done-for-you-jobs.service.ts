@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
@@ -15,6 +14,7 @@ import type {
 import type { FollowUpState } from '../domain/dfy-follow-up';
 import { isWaitingStatus } from '../domain/dfy-stale';
 import { OrderMetadataWriter } from './order-metadata.writer';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
 type DoneForYouJobData =
   SendDoneForYouEmailPayload | RunDoneForYouFollowUpPayload;
@@ -45,14 +45,10 @@ export class DoneForYouJobsService {
     try {
       await this.queue.add(
         DONE_FOR_YOU_JOBS.SEND_STATUS_EMAIL,
-        {
-          orderId,
-          kind,
-          eventKey,
-          correlationId: randomUUID(),
-          idempotencyKey: jobId,
-          requestedAt: now.toISOString(),
-        },
+        buildJobPayload(
+          { orderId, kind, eventKey, idempotencyKey: jobId },
+          { now },
+        ),
         { jobId },
       );
       return true;
@@ -120,12 +116,7 @@ export class DoneForYouJobsService {
     try {
       await this.queue.add(
         DONE_FOR_YOU_JOBS.RUN_FOLLOW_UP_SCAN,
-        {
-          jobId,
-          correlationId: randomUUID(),
-          idempotencyKey: queueJobId,
-          requestedAt: now.toISOString(),
-        },
+        buildJobPayload({ jobId, idempotencyKey: queueJobId }, { now }),
         { jobId: queueJobId, delay: DONE_FOR_YOU_FOLLOW_UP_DELAY_MS },
       );
       const state: FollowUpState = {

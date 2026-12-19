@@ -178,7 +178,7 @@ export async function probeMxStartTls(
   const port = options.port ?? DEFAULT_PORT;
   const connectTimeout = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const stepTimeout = options.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
-  const ehlo = options.ehloHostname ?? 'domainpulse-scanner.local';
+  const ehlo = options.ehloHostname ?? 'scanner.sendora.local';
   const resolveHost = options.resolveHost ?? resolvePublicAddresses;
   const now = options.now ?? (() => new Date());
   const result = baseResult(host);

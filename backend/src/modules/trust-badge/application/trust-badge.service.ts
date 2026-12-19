@@ -17,6 +17,7 @@ import {
   generateBadgeId,
   isValidBadgeId,
 } from '../domain/trust-badge.logic';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export interface OwnerBadgeState {
   domainId: string;
@@ -107,7 +108,7 @@ export class TrustBadgeService {
         data: { badge_enabled: enabled },
       });
       await this.prisma.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: userId,
           action: enabled
             ? 'domain.trust_badge_enabled'
@@ -115,7 +116,7 @@ export class TrustBadgeService {
           entity_type: 'domain',
           entity_id: domain.id,
           after: { enabled },
-        },
+        }),
       });
     }
     return this.toOwnerState({

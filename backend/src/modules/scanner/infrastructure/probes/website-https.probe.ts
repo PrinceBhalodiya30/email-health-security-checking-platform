@@ -60,7 +60,7 @@ export interface WebsiteProbeOptions {
 /** HSTS max-age considered "strong": 6 months (Chrome/Mozilla guidance floor). */
 export const HSTS_MIN_MAX_AGE_SECONDS = 15_552_000;
 const MAX_HEAD_BYTES = 32 * 1024;
-const USER_AGENT = 'DomainPulse-Scanner/1.0 (+read-only configuration check)';
+const USER_AGENT = 'Sendora-Scanner/1.0 (+read-only configuration check)';
 
 interface HttpHead {
   statusCode: number;

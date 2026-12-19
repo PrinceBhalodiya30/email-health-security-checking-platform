@@ -21,6 +21,7 @@ import {
   CloudflareAction,
   CloudflareService,
 } from './cloudflare.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const PROPOSAL_TTL_DAYS = 7;
 /** Version of the consent wording shown to the customer; bump when the text changes. */
@@ -128,13 +129,13 @@ export class DnsFixProposalsService {
     after: Record<string, unknown>,
   ) {
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action,
         entity_type: 'dns_fix_proposal',
         entity_id: id,
         after: after as Prisma.InputJsonValue,
-      },
+      }),
     });
   }
 
@@ -579,11 +580,17 @@ export class DnsFixProposalsService {
       throw new ConflictException('This service job is closed.');
     }
     const orderActive =
-      job.orders.status === 'PAID' || job.orders.status === 'PARTIALLY_REFUNDED';
+      job.orders.status === 'PAID' ||
+      job.orders.status === 'PARTIALLY_REFUNDED';
     if (!orderActive) {
       throw new ConflictException('This order is not active for DNS work.');
     }
-    if (!job.workspace_id || !job.domain_id || !job.domains || job.domains.deleted_at) {
+    if (
+      !job.workspace_id ||
+      !job.domain_id ||
+      !job.domains ||
+      job.domains.deleted_at
+    ) {
       throw new ConflictException('No active domain is linked to this job.');
     }
     if (job.domains.verification_status !== 'VERIFIED') {
@@ -609,7 +616,12 @@ export class DnsFixProposalsService {
 
   private async findOrCreateProposalForJob(
     staffId: string,
-    job: { id: string; workspaceId: string; domainId: string; ownerUserId: string | null },
+    job: {
+      id: string;
+      workspaceId: string;
+      domainId: string;
+      ownerUserId: string | null;
+    },
   ): Promise<Row> {
     const existing = await this.findOpenProposalForDomain(job.domainId);
     if (existing) {
@@ -840,7 +852,11 @@ export class DnsFixProposalsService {
     },
     expectedChanges: unknown,
   ) {
-    const row = await this.validateAdminApplyRequest(id, input, expectedChanges);
+    const row = await this.validateAdminApplyRequest(
+      id,
+      input,
+      expectedChanges,
+    );
     // Claim atomically so concurrent clicks cannot apply twice.
     const claim = await this.prisma.dns_fix_proposals.updateMany({
       where: {
@@ -901,7 +917,9 @@ export class DnsFixProposalsService {
       });
       const plural = result.applied === 1 ? '' : 's';
       const verificationText =
-        result.status === 'VERIFICATION_PENDING' ? 'still pending' : 'confirmed';
+        result.status === 'VERIFICATION_PENDING'
+          ? 'still pending'
+          : 'confirmed';
       await this.alerts.notifyAdmins({
         workspaceId: done.workspace_id,
         domainId: done.domain_id,

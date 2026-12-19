@@ -16,6 +16,7 @@ import {
 import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { FixPlanService } from './fix-plan.service';
 import { renderFixEmail, sanitizeInline } from './fix-email.renderer';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export interface EmailFixesResult {
   status: 'SENT' | 'DEV_NOOP';
@@ -111,7 +112,7 @@ export class FixEmailService {
     }
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: input.userId,
         action: 'fix_plan.emailed_to_developer',
         entity_type: 'scan',
@@ -121,7 +122,7 @@ export class FixEmailService {
           recipientDomain: developerEmail.split('@')[1],
           stepCount: plan.steps.length,
         },
-      },
+      }),
     });
 
     return {

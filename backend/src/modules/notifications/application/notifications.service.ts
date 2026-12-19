@@ -28,6 +28,7 @@ import {
 } from '../../../infrastructure/email/email-provider.interface';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { isProtectOnlyAlertType } from '../../billing/domain/entitlements';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
 @Injectable()
 export class NotificationsService {
@@ -738,17 +739,15 @@ export class NotificationsService {
     }
     await this.enqueueBounded(
       NOTIFICATION_JOBS.SEND_ALERT_EMAIL,
-      {
+      buildJobPayload({
         notificationLogId: log.id,
         alertId: alert.id,
         userId: log.user_id,
         email: log.email,
         subject: log.subject,
         textBody: this.buildPlainEnglishAlertEmail(alert),
-        correlationId: randomUUID(),
         idempotencyKey: jobId,
-        requestedAt: new Date().toISOString(),
-      },
+      }),
       { jobId },
     );
     return 'ENQUEUED';

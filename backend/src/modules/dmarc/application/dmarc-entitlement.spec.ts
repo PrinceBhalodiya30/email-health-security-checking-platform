@@ -41,7 +41,12 @@ function build(opts: {
         .mockResolvedValue({ id: 'imp-1', received_at: new Date() }),
       update: jest.fn().mockResolvedValue({}),
     },
+    $executeRaw: jest.fn().mockResolvedValue(1),
+    $transaction: jest.fn(),
   } as unknown as PrismaService;
+  (prisma.$transaction as jest.Mock).mockImplementation(
+    (fn: (tx: unknown) => unknown) => fn(prisma),
+  );
   const entitlements = {
     getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
     canProcessContinuousDmarc: jest

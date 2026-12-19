@@ -1,4 +1,5 @@
-import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import {
@@ -23,10 +24,13 @@ type DiagnosticsJobData = DiagnosticsPingPayload | RecurringHeartbeatPayload;
 @Processor(DIAGNOSTICS_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
 })
-export class DiagnosticsProcessor extends WorkerHost {
+export class DiagnosticsProcessor extends InstrumentedWorkerHost<
+  Job<DiagnosticsJobData>,
+  { processedAt: string }
+> {
   private readonly logger = new Logger(DiagnosticsProcessor.name);
 
-  async process(
+  protected async runJob(
     job: Job<DiagnosticsJobData>,
   ): Promise<{ processedAt: string }> {
     this.validatePayload(job);
@@ -112,19 +116,5 @@ export class DiagnosticsProcessor extends WorkerHost {
         clearTimeout(timer);
       }
     }
-  }
-
-  @OnWorkerEvent('completed')
-  onCompleted(job: Job<DiagnosticsJobData>): void {
-    this.logger.log(
-      `Job completed: name=${job.name} id=${job.id} correlationId=${job.data?.correlationId ?? 'unknown'}`,
-    );
-  }
-
-  @OnWorkerEvent('failed')
-  onFailed(job: Job<DiagnosticsJobData> | undefined, error: Error): void {
-    this.logger.error(
-      `Job failed: name=${job?.name ?? 'unknown'} id=${job?.id ?? 'unknown'} attemptsMade=${job?.attemptsMade ?? 0} correlationId=${job?.data?.correlationId ?? 'unknown'} reason=${error.message}`,
-    );
   }
 }

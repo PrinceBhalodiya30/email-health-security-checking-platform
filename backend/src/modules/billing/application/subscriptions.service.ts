@@ -17,6 +17,7 @@ import {
   PaymentProviderPort,
   ProviderInvoice,
 } from './payment-provider.port';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const PROTECT_PRODUCT_CODE = 'PROTECT_PER_DOMAIN';
 
@@ -632,13 +633,13 @@ export class SubscriptionsService {
     after: Record<string, unknown>,
   ) {
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action,
         entity_type: 'subscription',
         entity_id: subscriptionId,
         after: after as Prisma.InputJsonValue,
-      },
+      }),
     });
   }
 }

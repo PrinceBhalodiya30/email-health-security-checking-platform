@@ -1,10 +1,12 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
   Delete,
   Get,
   HttpCode,
+  HttpException,
   HttpStatus,
   Optional,
   Param,
@@ -26,7 +28,17 @@ import {
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
+import {
+  CreatePublicScanResult,
+  CreatePublicScanUseCase,
+} from '../../public-scans/application/create-public-scan.use-case';
 import { PublicScanReportView } from '../../public-scans/domain/public-scan.entity';
+import {
+  PublicScanQueueError,
+  PublicScanRateLimitError,
+} from '../../public-scans/domain/public-scan.errors';
+import { CreatePublicScanDto } from '../../public-scans/presentation/dto/create-public-scan.dto';
+import { InvalidDomainError } from '../../../common/domain/domain-validator.service';
 import {
   CheckDkimSelectorDto,
   RecheckCheckDto,
@@ -53,6 +65,7 @@ import { enforcePdfRateLimit, sendPdf } from './pdf-response';
 export class ScansController {
   constructor(
     private readonly scanClaimService: ScanClaimService,
+    private readonly createPublicScanUseCase: CreatePublicScanUseCase,
     @Optional()
     private readonly scanRecheckService?: ScanRecheckService,
     @Optional()
@@ -62,6 +75,50 @@ export class ScansController {
     @Optional()
     private readonly rateLimit?: RateLimitService,
   ) {}
+
+  @Post()
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary:
+      'Queue a scan as a signed-in user (per-user quota, no CAPTCHA). Returns the same capability token as the public route so the existing status/report flow and claim work unchanged.',
+  })
+  async createAuthenticatedScan(
+    @Body() dto: CreatePublicScanDto,
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CreatePublicScanResult> {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    try {
+      return await this.createPublicScanUseCase.execute({
+        domain: dto.domain,
+        clientIp,
+        authenticatedUserId: ctx.userId,
+      });
+    } catch (error) {
+      if (error instanceof InvalidDomainError) {
+        throw new BadRequestException(error.message);
+      }
+      if (error instanceof PublicScanRateLimitError) {
+        if (error.retryAfterSeconds > 0) {
+          res.setHeader('Retry-After', String(error.retryAfterSeconds));
+        }
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            error: 'Too Many Requests',
+            message: error.message,
+            retryAfterSeconds: error.retryAfterSeconds,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      if (error instanceof PublicScanQueueError) {
+        throw new ServiceUnavailableException(error.message);
+      }
+      throw error;
+    }
+  }
 
   @Post(':scanId/claim')
   @HttpCode(HttpStatus.OK)

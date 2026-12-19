@@ -24,6 +24,7 @@ import {
   type StaleAction,
 } from '../domain/dfy-stale';
 import { OrderMetadataWriter } from './order-metadata.writer';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 const MARKER_MAX_AGE_MS = 7 * 24 * 3_600_000;
 /** Give the normal queue path time before the sweep steps in, and never reach back far. */
@@ -457,14 +458,14 @@ export class DoneForYouBackgroundService {
         });
         if (res.count === 0) return false;
         await tx.audit_logs.create({
-          data: {
+          data: withAuditContext({
             actor_user_id: null,
             action: 'done_for_you.job_auto_closed',
             entity_type: 'service_job',
             entity_id: job.id,
             before: { status: job.status },
             after: { status: 'CANCELED', reason: 'inactive 30 days' },
-          },
+          }),
         });
         return true;
       });

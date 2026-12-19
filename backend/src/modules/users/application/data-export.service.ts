@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const EXPORT_RATE_LIMIT = { limit: 3, windowSeconds: 24 * 60 * 60 };
 
@@ -67,7 +68,7 @@ export class DataExportService {
     }
     const data = await this.buildExport(userId);
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'user.data_exported',
         entity_type: 'user',
@@ -77,7 +78,7 @@ export class DataExportService {
           scans: data.scans.length,
           alerts: data.alerts.length,
         },
-      },
+      }),
     });
     return data;
   }

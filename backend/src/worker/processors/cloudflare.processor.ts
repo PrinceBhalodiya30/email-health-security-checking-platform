@@ -1,4 +1,5 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import {
@@ -11,14 +12,17 @@ import { CloudflareService } from '../../modules/cloudflare/application/cloudfla
 
 /** Re-checks DNS changes that Cloudflare accepted but could not be confirmed yet. */
 @Processor(CLOUDFLARE_QUEUE, { concurrency: 3 })
-export class CloudflareProcessor extends WorkerHost {
+export class CloudflareProcessor extends InstrumentedWorkerHost<
+  Job<CloudflareVerifyChangePayload>,
+  { outcome: string }
+> {
   private readonly logger = new Logger(CloudflareProcessor.name);
 
   constructor(private readonly cloudflare: CloudflareService) {
     super();
   }
 
-  async process(
+  protected async runJob(
     job: Job<CloudflareVerifyChangePayload>,
   ): Promise<{ outcome: string }> {
     if (job.name !== CLOUDFLARE_JOBS.VERIFY_CHANGE) {

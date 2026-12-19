@@ -26,6 +26,7 @@ import {
   deriveOrderStatus,
   JobStatusDb,
 } from '../domain/order-status';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export interface StaffJobUpdate {
   status?: JobStatusDb;
@@ -477,7 +478,7 @@ export class DoneForYouStaffService {
         );
       }
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: actorUserId,
           action: 'done_for_you.job_updated',
           entity_type: 'service_job',
@@ -487,7 +488,7 @@ export class DoneForYouStaffService {
             status: target,
             fields: Object.keys(dto),
           },
-        },
+        }),
       });
     });
     await this.notifyStatusChange(jobId, moved);

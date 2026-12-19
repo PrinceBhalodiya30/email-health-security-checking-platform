@@ -4,6 +4,8 @@ import { APP_FILTER } from '@nestjs/core';
 import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter';
 import { validateEnv } from '../config/env.validation';
 import { HealthModule } from '../health/health.module';
+import { AuditModule } from '../common/audit/audit.module';
+import { LoggingModule } from '../common/logger/logging.module';
 import { DatabaseModule } from '../infrastructure/database/database.module';
 import { DnsModule } from '../infrastructure/dns/dns.module';
 import { EmailModule } from '../infrastructure/email/email.module';
@@ -40,6 +42,8 @@ import { TrustBadgeModule } from '../modules/trust-badge/trust-badge.module';
       validate: validateEnv,
     }),
     DatabaseModule,
+    AuditModule,
+    LoggingModule.forProcess('api'),
     RedisModule,
     OperationalAlertModule,
     QueueModule,

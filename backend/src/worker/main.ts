@@ -1,19 +1,19 @@
 import { INestApplicationContext } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import { StructuredLoggerService } from '../common/logger/structured-logger.service';
+import { Logger } from 'nestjs-pino';
 import { WorkerModule } from './worker.module';
 
 const SHUTDOWN_TIMEOUT_MS = 20_000;
 
 export async function createWorkerContext(): Promise<{
   app: INestApplicationContext;
-  logger: StructuredLoggerService;
+  logger: Logger;
 }> {
-  const logger = new StructuredLoggerService('worker');
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     bufferLogs: true,
   });
+  const logger = app.get(Logger);
 
   app.useLogger(logger);
   app.enableShutdownHooks();

@@ -333,7 +333,7 @@ export class TlsCertificateChecker implements DomainChecker {
 
     const ehloHostname = this.configService?.get<string>(
       'SCAN_MX_PROBE_EHLO_HOSTNAME',
-      'domainpulse-scanner.local',
+      'scanner.sendora.local',
     );
     const probe =
       this.overrides.mxHost ??

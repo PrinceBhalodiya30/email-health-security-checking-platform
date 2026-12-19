@@ -10,6 +10,7 @@ import { eraseUserAccount } from '../../users/application/account-erasure';
 import { adminAuditData, AdminAuditContext } from './admin-audit';
 import { redactAuditPayload } from './redact-audit-payload';
 import { AdminWindow, BoolString } from '../presentation/dto/admin-ops.dto';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 const WINDOW_MS: Record<Exclude<AdminWindow, 'all'>, number> = {
   '24h': 24 * 3600 * 1000,
@@ -419,16 +420,18 @@ export class AdminService {
       });
 
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.user_role_updated',
-            entityType: 'user',
-            entityId: targetUserId,
-            before: { role: current.role },
-            after: trimmedReason ? { role, reason: trimmedReason } : { role },
-          },
-          ctx,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.user_role_updated',
+              entityType: 'user',
+              entityId: targetUserId,
+              before: { role: current.role },
+              after: trimmedReason ? { role, reason: trimmedReason } : { role },
+            },
+            ctx,
+          ),
         ),
       });
 
@@ -490,14 +493,16 @@ export class AdminService {
 
     if (actorUserId) {
       await this.prisma.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.user_viewed',
-            entityType: 'user',
-            entityId: userId,
-          },
-          ctx,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.user_viewed',
+              entityType: 'user',
+              entityId: userId,
+            },
+            ctx,
+          ),
         ),
       });
     }
@@ -659,19 +664,21 @@ export class AdminService {
       });
 
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.user_sessions_revoked',
-            entityType: 'user',
-            entityId: userId,
-            after: {
-              revokedCount: res.count,
-              targetRole: existing.role,
-              ...(trimmedReason ? { reason: trimmedReason } : {}),
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.user_sessions_revoked',
+              entityType: 'user',
+              entityId: userId,
+              after: {
+                revokedCount: res.count,
+                targetRole: existing.role,
+                ...(trimmedReason ? { reason: trimmedReason } : {}),
+              },
             },
-          },
-          ctx,
+            ctx,
+          ),
         ),
       });
 
@@ -743,21 +750,23 @@ export class AdminService {
         },
       });
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.user_suspended',
-            entityType: 'user',
-            entityId: targetUserId,
-            before: { status: 'ACTIVE', role: target.role },
-            after: {
-              status: 'SUSPENDED',
-              reason: trimmed,
-              sessionsRevoked: sessions.count,
-              monitorsPaused: monitors.count,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.user_suspended',
+              entityType: 'user',
+              entityId: targetUserId,
+              before: { status: 'ACTIVE', role: target.role },
+              after: {
+                status: 'SUSPENDED',
+                reason: trimmed,
+                sessionsRevoked: sessions.count,
+                monitorsPaused: monitors.count,
+              },
             },
-          },
-          ctx,
+            ctx,
+          ),
         ),
       });
       return {
@@ -800,18 +809,20 @@ export class AdminService {
         throw new ConflictException('User is not suspended.');
       }
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.user_reactivated',
-            entityType: 'user',
-            entityId: targetUserId,
-            before: { status: 'SUSPENDED' },
-            after: reason?.trim()
-              ? { status: 'ACTIVE', reason: reason.trim() }
-              : { status: 'ACTIVE' },
-          },
-          ctx,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.user_reactivated',
+              entityType: 'user',
+              entityId: targetUserId,
+              before: { status: 'SUSPENDED' },
+              after: reason?.trim()
+                ? { status: 'ACTIVE', reason: reason.trim() }
+                : { status: 'ACTIVE' },
+            },
+            ctx,
+          ),
         ),
       });
       return { userId: targetUserId, status: 'ACTIVE' as const };
@@ -858,19 +869,21 @@ export class AdminService {
         throw new NotFoundException('User not found.');
       }
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.user_deleted',
-            entityType: 'user',
-            entityId: targetUserId,
-            before: { role: target.role },
-            after: {
-              reason: input.reason.trim(),
-              deletedAt: now.toISOString(),
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.user_deleted',
+              entityType: 'user',
+              entityId: targetUserId,
+              before: { role: target.role },
+              after: {
+                reason: input.reason.trim(),
+                deletedAt: now.toISOString(),
+              },
             },
-          },
-          ctx,
+            ctx,
+          ),
         ),
       });
       return erased;
@@ -1020,12 +1033,12 @@ export class AdminService {
 
     if (actorUserId) {
       await this.prisma.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: actorUserId,
           action: 'admin.scan_viewed',
           entity_type: 'scan',
           entity_id: scan.id,
-        },
+        }),
       });
     }
 

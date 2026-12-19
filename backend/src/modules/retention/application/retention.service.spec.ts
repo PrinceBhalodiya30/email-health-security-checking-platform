@@ -1,6 +1,10 @@
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import { PROTECTED_AUDIT_ACTIONS, RetentionService } from './retention.service';
+import {
+  OPERATIONAL_AUDIT_ACTIONS,
+  PROTECTED_AUDIT_ACTIONS,
+} from '../../../common/audit/audit-retention-tiers';
+import { RetentionService } from './retention.service';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-12-12T00:00:00.000Z');
@@ -9,6 +13,7 @@ type Model = {
   findMany: jest.Mock;
   deleteMany: jest.Mock;
   updateMany: jest.Mock;
+  create: jest.Mock;
 };
 
 function model(pages: number[] = []): Model {
@@ -22,6 +27,7 @@ function model(pages: number[] = []): Model {
   findMany.mockResolvedValue([]);
   return {
     findMany,
+    create: jest.fn().mockResolvedValue({}),
     deleteMany: jest.fn((args: { where: { id: { in: string[] } } }) =>
       Promise.resolve({ count: args.where.id.in.length }),
     ),
@@ -160,23 +166,88 @@ describe('RetentionService', () => {
     expect(counts.audit_logs).toBeUndefined();
   });
 
-  it('never purges share-link revocation audit rows when audit purging is on', async () => {
+  it('never purges protected audit rows (revocations, billing) when audit purging is on', async () => {
     const audit = model([2]);
     const { service } = build(
       { RETENTION_AUDIT_LOGS_DAYS: 730 },
-      {
-        audit_logs: audit,
-      },
+      { audit_logs: audit },
     );
     const counts = await service.purge(NOW);
 
     expect(counts.audit_logs).toBe(2);
-    const where = firstFind(audit).where;
-    expect(where).toEqual({
-      created_at: { lt: new Date(NOW.getTime() - 730 * DAY) },
-      action: { notIn: ['scan.share_links_revoked'] },
-    });
+    for (const call of audit.findMany.mock.calls) {
+      const where = (call as FindArgs[])[0].where as {
+        action: { in?: string[]; notIn?: string[] };
+      };
+      expect(where.action.in ?? []).not.toContain('scan.share_links_revoked');
+      if (where.action.notIn) {
+        expect(where.action.notIn).toEqual(
+          expect.arrayContaining([
+            'scan.share_links_revoked',
+            'billing.quantity_changed',
+            'audit.purged',
+          ]),
+        );
+      }
+    }
     expect(PROTECTED_AUDIT_ACTIONS).toContain('scan.share_links_revoked');
+    expect(PROTECTED_AUDIT_ACTIONS).toContain('billing.reactivated');
+  });
+
+  it('applies separate cutoffs to the operational and security tiers', async () => {
+    const audit = model();
+    const { service } = build(
+      {
+        RETENTION_AUDIT_OPERATIONAL_DAYS: 365,
+        RETENTION_AUDIT_SECURITY_DAYS: 730,
+      },
+      { audit_logs: audit },
+    );
+    await service.purge(NOW);
+    const wheres = audit.findMany.mock.calls.map(
+      (c) => (c as FindArgs[])[0].where as Record<string, unknown>,
+    );
+    expect(wheres).toHaveLength(2);
+    expect(wheres[0].created_at).toEqual({
+      lt: new Date(NOW.getTime() - 365 * DAY),
+    });
+    expect(wheres[0].action).toEqual({ in: [...OPERATIONAL_AUDIT_ACTIONS] });
+    expect(wheres[1].created_at).toEqual({
+      lt: new Date(NOW.getTime() - 730 * DAY),
+    });
+    expect(wheres[1].action).toEqual({
+      notIn: [...PROTECTED_AUDIT_ACTIONS, ...OPERATIONAL_AUDIT_ACTIONS],
+    });
+  });
+
+  it('purges only the tier that is configured', async () => {
+    const audit = model();
+    const { service } = build(
+      { RETENTION_AUDIT_OPERATIONAL_DAYS: 365 },
+      { audit_logs: audit },
+    );
+    await service.purge(NOW);
+    expect(audit.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('records one audit.purged row when rows were deleted, none otherwise', async () => {
+    const some = model([2]);
+    await build(
+      { RETENTION_AUDIT_OPERATIONAL_DAYS: 365 },
+      { audit_logs: some },
+    ).service.purge(NOW);
+    expect(some.create).toHaveBeenCalledTimes(1);
+    const row = (
+      some.create.mock.calls[0] as [{ data: Record<string, unknown> }]
+    )[0].data;
+    expect(row.action).toBe('audit.purged');
+
+    const none = model();
+    await build(
+      { RETENTION_AUDIT_OPERATIONAL_DAYS: 365 },
+      { audit_logs: none },
+    ).service.purge(NOW);
+    expect(none.create).not.toHaveBeenCalled();
   });
 
   it('sets the transaction-local audit purge flag in the same tx as the delete (DB-04)', async () => {
@@ -190,7 +261,7 @@ describe('RetentionService', () => {
       (prisma as unknown as { $transaction: jest.Mock }).$transaction,
     ).toHaveBeenCalledTimes(1);
     expect(executeRaw).toHaveBeenCalledTimes(1);
-    const sql = (executeRaw.mock.calls[0][0] as string[]).join('');
+    const sql = (executeRaw.mock.calls as string[][][])[0][0].join('');
     expect(sql).toContain("set_config('app.allow_audit_purge', 'on', true)");
     // flag is set before the delete runs
     expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(

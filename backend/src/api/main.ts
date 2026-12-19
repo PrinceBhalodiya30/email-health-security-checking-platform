@@ -6,7 +6,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import * as express from 'express';
 import helmet from 'helmet';
-import { StructuredLoggerService } from '../common/logger/structured-logger.service';
+import { Logger } from 'nestjs-pino';
+import { requestContextMiddleware } from '../common/context/request-context.middleware';
 import { parseCorsOrigins } from '../config/app.config';
 import { ApiModule } from './api.module';
 
@@ -61,10 +62,10 @@ export function buildApiHelmetMiddleware(nodeEnv: string) {
 }
 
 async function bootstrap(): Promise<void> {
-  const logger = new StructuredLoggerService('api');
   const app = await NestFactory.create<NestExpressApplication>(ApiModule, {
     bufferLogs: true,
   });
+  const logger = app.get(Logger);
 
   app.useLogger(logger);
   app.enableShutdownHooks();
@@ -78,6 +79,8 @@ async function bootstrap(): Promise<void> {
   }
 
   app.disable('x-powered-by');
+  // First: every later middleware, guard, filter and log line sees the request id.
+  app.use(requestContextMiddleware);
   app.use(buildApiHelmetMiddleware(nodeEnv));
   app.use(cookieParser());
   // Postmark inbound JSON carries base64 attachments (<=10 MB report => ~14 MB).
@@ -109,6 +112,7 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin: corsOrigins.length > 0 ? corsOrigins : false,
     credentials: true,
+    exposedHeaders: ['X-Request-Id'],
     maxAge: 600,
   });
 

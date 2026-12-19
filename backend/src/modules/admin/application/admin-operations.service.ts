@@ -41,6 +41,8 @@ import {
   AdminWindow,
 } from '../presentation/dto/admin-ops.dto';
 import { AdminAuditContext, adminAuditData } from './admin-audit';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
 const WINDOW_MS: Record<Exclude<AdminWindow, 'all'>, number> = {
   '24h': 24 * 3600 * 1000,
@@ -263,14 +265,16 @@ export class AdminOperationsService {
       throw new NotFoundException('Domain not found.');
     }
     await this.prisma.audit_logs.create({
-      data: adminAuditData(
-        {
-          actorUserId,
-          action: 'admin.domain_viewed',
-          entityType: 'domain',
-          entityId: domainId,
-        },
-        ctx,
+      data: withAuditContext(
+        adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.domain_viewed',
+            entityType: 'domain',
+            entityId: domainId,
+          },
+          ctx,
+        ),
       ),
     });
     return {
@@ -357,20 +361,22 @@ export class AdminOperationsService {
       });
       await disableDeletedScopeDependents(tx, { domainIds: [domainId] }, now);
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.domain_removed',
-            entityType: 'domain',
-            entityId: domainId,
-            before: {
-              name: domain.name,
-              ownerUserId: domain.user_id,
-              verified: domain.verified_at !== null,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.domain_removed',
+              entityType: 'domain',
+              entityId: domainId,
+              before: {
+                name: domain.name,
+                ownerUserId: domain.user_id,
+                verified: domain.verified_at !== null,
+              },
+              after: { reason: input.reason.trim() },
             },
-            after: { reason: input.reason.trim() },
-          },
-          ctx,
+            ctx,
+          ),
         ),
       });
     });
@@ -403,15 +409,17 @@ export class AdminOperationsService {
         },
       });
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.domain_monitoring_suspended',
-            entityType: 'domain',
-            entityId: domainId,
-            after: { reason: reason.trim(), monitorsPaused: res.count },
-          },
-          ctx,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.domain_monitoring_suspended',
+              entityType: 'domain',
+              entityId: domainId,
+              after: { reason: reason.trim(), monitorsPaused: res.count },
+            },
+            ctx,
+          ),
         ),
       });
       return res.count;
@@ -474,15 +482,17 @@ export class AdminOperationsService {
         count += res.count;
       }
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.domain_monitoring_resumed',
-            entityType: 'domain',
-            entityId: domainId,
-            after: { reason: reason.trim(), monitorsResumed: count },
-          },
-          ctx,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.domain_monitoring_resumed',
+              entityType: 'domain',
+              entityId: domainId,
+              after: { reason: reason.trim(), monitorsResumed: count },
+            },
+            ctx,
+          ),
         ),
       });
       return count;
@@ -528,16 +538,18 @@ export class AdminOperationsService {
         },
       });
       await tx.audit_logs.create({
-        data: adminAuditData(
-          {
-            actorUserId,
-            action: 'admin.domain_verification_revoked',
-            entityType: 'domain',
-            entityId: domainId,
-            before: { verifiedAt: previouslyVerifiedAt },
-            after: { reason: reason.trim() },
-          },
-          ctx,
+        data: withAuditContext(
+          adminAuditData(
+            {
+              actorUserId,
+              action: 'admin.domain_verification_revoked',
+              entityType: 'domain',
+              entityId: domainId,
+              before: { verifiedAt: previouslyVerifiedAt },
+              after: { reason: reason.trim() },
+            },
+            ctx,
+          ),
         ),
       });
     });
@@ -605,13 +617,15 @@ export class AdminOperationsService {
     }
 
     const retryKey = randomUUID();
-    const payload: RunPublicScanPayload = {
-      scanId: scan.id,
-      normalizedDomain: scan.normalized_domain,
-      correlationId: scan.correlation_id ?? randomUUID(),
-      idempotencyKey: `public-scan-${scan.id}`,
-      requestedAt: new Date().toISOString(),
-    };
+    const payload: RunPublicScanPayload = buildJobPayload(
+      {
+        scanId: scan.id,
+        normalizedDomain: scan.normalized_domain,
+        idempotencyKey: `public-scan-${scan.id}`,
+      },
+      // Keep the scan's own id so the retry stays linked to its original request.
+      { correlationId: scan.correlation_id },
+    );
     try {
       await this.publicScansQueue.add(
         PUBLIC_SCAN_JOBS.RUN_PUBLIC_SCAN,
@@ -635,15 +649,17 @@ export class AdminOperationsService {
       );
     }
     await this.prisma.audit_logs.create({
-      data: adminAuditData(
-        {
-          actorUserId,
-          action: 'admin.scan_retried',
-          entityType: 'scan',
-          entityId: scanId,
-          after: reason?.trim() ? { reason: reason.trim() } : {},
-        },
-        ctx,
+      data: withAuditContext(
+        adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.scan_retried',
+            entityType: 'scan',
+            entityId: scanId,
+            after: reason?.trim() ? { reason: reason.trim() } : {},
+          },
+          ctx,
+        ),
       ),
     });
     return { scanId, status: 'QUEUED' as const };
@@ -660,15 +676,17 @@ export class AdminOperationsService {
     }
     const result = await this.queueHealth.retryFailedJob(queueName, jobId);
     await this.prisma.audit_logs.create({
-      data: adminAuditData(
-        {
-          actorUserId,
-          action: 'admin.queue_job_retried',
-          entityType: 'queue_job',
-          entityId: `${queueName}:${jobId}`,
-          after: { queueName, jobName: result.name },
-        },
-        ctx,
+      data: withAuditContext(
+        adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.queue_job_retried',
+            entityType: 'queue_job',
+            entityId: `${queueName}:${jobId}`,
+            after: { queueName, jobName: result.name },
+          },
+          ctx,
+        ),
       ),
     });
     return result;
@@ -799,15 +817,17 @@ export class AdminOperationsService {
     }
     const result = await this.notifications.retryNotificationLog(logId);
     await this.prisma.audit_logs.create({
-      data: adminAuditData(
-        {
-          actorUserId,
-          action: 'admin.notification_retried',
-          entityType: 'notification_log',
-          entityId: logId,
-          after: { channel: result.channel },
-        },
-        ctx,
+      data: withAuditContext(
+        adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.notification_retried',
+            entityType: 'notification_log',
+            entityId: logId,
+            after: { channel: result.channel },
+          },
+          ctx,
+        ),
       ),
     });
     return result;
@@ -1118,15 +1138,17 @@ export class AdminOperationsService {
     }
     const result = await this.dmarc.retryFailedImport(importId);
     await this.prisma.audit_logs.create({
-      data: adminAuditData(
-        {
-          actorUserId,
-          action: 'admin.dmarc_import_retried',
-          entityType: 'dmarc_import',
-          entityId: importId,
-          after: { enqueued: result.enqueued },
-        },
-        ctx,
+      data: withAuditContext(
+        adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.dmarc_import_retried',
+            entityType: 'dmarc_import',
+            entityId: importId,
+            after: { enqueued: result.enqueued },
+          },
+          ctx,
+        ),
       ),
     });
     return result;
@@ -1146,15 +1168,17 @@ export class AdminOperationsService {
     }
     const result = await this.dmarc.requestReprocess(input.domainId);
     await this.prisma.audit_logs.create({
-      data: adminAuditData(
-        {
-          actorUserId,
-          action: 'admin.dmarc_reprocess_requested',
-          entityType: 'dmarc_import',
-          entityId: input.domainId ?? 'all',
-          after: { ...result, reason: input.reason },
-        },
-        ctx,
+      data: withAuditContext(
+        adminAuditData(
+          {
+            actorUserId,
+            action: 'admin.dmarc_reprocess_requested',
+            entityType: 'dmarc_import',
+            entityId: input.domainId ?? 'all',
+            after: { ...result, reason: input.reason },
+          },
+          ctx,
+        ),
       ),
     });
     return result;

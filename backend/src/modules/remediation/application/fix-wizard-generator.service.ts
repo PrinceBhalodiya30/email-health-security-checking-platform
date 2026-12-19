@@ -170,33 +170,25 @@ export class FixWizardGeneratorService {
     >
   > {
     switch (checkType) {
-      case 'MTA_STS': {
-        // The id must change whenever the policy file changes, so derive it
-        // from the generation time (UTC, YYYYMMDDHHMMSS) rather than a constant.
-        const id = new Date().toISOString().replaceAll(/\D/g, '').slice(0, 14);
-        const value = `v=STSv1; id=${id}`;
+      // MTA-STS and TLS-RPT deliberately get NO pre-filled value: publishing
+      // either record before its prerequisite exists is harmful (it advertises
+      // a policy that is not served / reporting to a mailbox that bounces).
+      // Placement is shown; the value comes from the record generators once
+      // the prerequisite step is confirmed.
+      case 'MTA_STS':
         return {
           location: `DNS (TXT at _mta-sts.${domain})`,
           recordType: 'TXT',
           host: `_mta-sts.${domain}`,
-          recommendedValue: value,
           ttl: '3600',
-          copyValue: value,
-          recordText: value,
         };
-      }
-      case 'TLS_RPT': {
-        const value = `v=TLSRPTv1; rua=mailto:tls-reports@${domain}`;
+      case 'TLS_RPT':
         return {
           location: `DNS (TXT at _smtp._tls.${domain})`,
           recordType: 'TXT',
           host: `_smtp._tls.${domain}`,
-          recommendedValue: value,
           ttl: '3600',
-          copyValue: value,
-          recordText: value,
         };
-      }
       case 'CAA': {
         // Only suggest an issuer when the site's own certificate tells us which
         // CA is in use; guessing one could block the owner's real issuance.
@@ -269,7 +261,13 @@ export class FixWizardGeneratorService {
     }
 
     if (check.checkType === 'BLOCKLISTS') {
-      return this.buildBlocklistStep(stepOrder, domain, check, findingId, timing);
+      return this.buildBlocklistStep(
+        stepOrder,
+        domain,
+        check,
+        findingId,
+        timing,
+      );
     }
 
     const label = check.checkType.replaceAll('_', '-');
@@ -300,7 +298,12 @@ export class FixWizardGeneratorService {
           `Review the current ${label} record for ${domain} and update it manually in your DNS host.`,
         ...(check.checkType === 'MTA_STS'
           ? [
-              `Also host an HTTPS policy file at https://mta-sts.${domain}/.well-known/mta-sts.txt.`,
+              `Prerequisite (do this FIRST): serve a valid policy file over HTTPS at https://mta-sts.${domain}/.well-known/mta-sts.txt (start with mode: testing). Only after it loads correctly, publish the _mta-sts TXT record (v=STSv1; id=<a new value each time the policy changes>). No record value is pre-filled so you never advertise a policy that does not exist.`,
+            ]
+          : []),
+        ...(check.checkType === 'TLS_RPT'
+          ? [
+              `Prerequisite: choose a mailbox (or HTTPS endpoint) you control and confirm it can receive reports. Then publish v=TLSRPTv1; rua=mailto:<that mailbox>. No address is pre-filled because a mailbox such as tls-reports@${domain} may not exist and reports would bounce.`,
             ]
           : []),
         ...(check.checkType === 'DNSSEC'

@@ -564,6 +564,47 @@ describe('Public Scans Use Cases', () => {
       expect(get).not.toHaveBeenCalled();
     });
 
+    it('authenticated scans skip CAPTCHA/IP gates but use the per-user quota', async () => {
+      const verify = jest.fn();
+      const consume = jest.fn().mockResolvedValue({
+        allowed: true,
+        remaining: 59,
+        retryAfterSeconds: 0,
+      });
+      const { useCase } = build(
+        { ...baseConfig, CAPTCHA_ENABLED: true },
+        { consume } as unknown as RateLimitService,
+        { verify },
+      );
+      await useCase.execute({
+        domain: 'example.com',
+        clientIp: '203.0.113.10',
+        authenticatedUserId: 'user-1',
+      });
+      expect(verify).not.toHaveBeenCalled();
+      const keys = (consume.mock.calls as unknown[][]).map((c) => String(c[0]));
+      expect(keys.some((k) => k.includes(':user:user-1'))).toBe(true);
+      expect(keys.some((k) => k.includes(':ip:'))).toBe(false);
+    });
+
+    it('authenticated scans are rejected once the per-user quota is exhausted', async () => {
+      const consume = jest.fn().mockResolvedValue({
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: 30,
+      });
+      const { useCase } = build(baseConfig, {
+        consume,
+      } as unknown as RateLimitService);
+      await expect(
+        useCase.execute({
+          domain: 'example.com',
+          clientIp: '203.0.113.10',
+          authenticatedUserId: 'user-1',
+        }),
+      ).rejects.toBeInstanceOf(PublicScanRateLimitError);
+    });
+
     it('returns the cached scan once the gates pass', async () => {
       const { useCase, get } = build(
         { ...baseConfig, PUBLIC_SCAN_REUSE_WINDOW_MINUTES: 10 },

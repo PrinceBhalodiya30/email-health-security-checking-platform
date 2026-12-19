@@ -19,6 +19,7 @@ import {
   LookalikeVariant,
   generateLookalikeVariants,
 } from './lookalike-generator';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const LOOKALIKE_SCAN_ACTION = 'lookalike.weekly_scan';
 const WEEK_MS = 7 * 24 * 3_600_000;
@@ -253,7 +254,7 @@ export class LookalikeMonitorService {
       );
     }
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         action: LOOKALIKE_SCAN_ACTION,
         entity_type: 'domain',
         entity_id: domainId,
@@ -263,7 +264,7 @@ export class LookalikeMonitorService {
           new: fresh.length,
           alerted,
         },
-      },
+      }),
     });
     return {
       outcome: 'completed' as const,

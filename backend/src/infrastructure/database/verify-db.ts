@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { validateEnv } from '../../config/env.validation';
 import { DatabaseModule } from './database.module';
 import { PrismaService } from './prisma.service';
+import { scrubText } from '../../common/logger/log-scrubber';
 
 @Module({
   imports: [
@@ -47,6 +48,6 @@ async function verifyDatabase(): Promise<void> {
 void verifyDatabase().catch((error: unknown) => {
   const message =
     error instanceof Error ? error.message : 'Database verification failed';
-  process.stderr.write(`${message}\n`);
+  process.stderr.write(`${scrubText(message)}\n`);
   process.exit(1);
 });

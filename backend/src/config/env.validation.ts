@@ -4,6 +4,7 @@ import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -27,6 +28,11 @@ export enum NodeEnvironment {
 export class EnvironmentVariables {
   @IsEnum(NodeEnvironment)
   NODE_ENV: NodeEnvironment = NodeEnvironment.Development;
+
+  /** pino level; defaults: production=info, development=debug, test=silent. */
+  @IsOptional()
+  @IsIn(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+  LOG_LEVEL?: string;
 
   @Type(() => Number)
   @IsInt()
@@ -52,6 +58,15 @@ export class EnvironmentVariables {
   @IsOptional()
   REDIS_PASSWORD?: string;
 
+  /** Enable TLS for managed Redis (rediss://-style); off for local Redis. */
+  @Transform(({ obj, key }) => {
+    const raw = (obj as Record<string, unknown>)[key];
+    return raw === true || raw === 'true';
+  })
+  @IsBoolean()
+  @IsOptional()
+  REDIS_TLS: boolean = false;
+
   /** Logical Redis database index; lets integration tests isolate their queues. */
   @Type(() => Number)
   @IsInt()
@@ -76,7 +91,7 @@ export class EnvironmentVariables {
   @Min(1)
   @Max(10000)
   @IsOptional()
-  PUBLIC_SCAN_RATE_LIMIT_PER_IP_PER_HOUR: number = 40;
+  PUBLIC_SCAN_RATE_LIMIT_PER_IP_PER_HOUR: number = 20;
 
   @Type(() => Number)
   @IsInt()
@@ -156,6 +171,14 @@ export class EnvironmentVariables {
   @IsOptional()
   PUBLIC_SCAN_CAPTCHA_THRESHOLD_PER_HOUR: number = 20;
 
+  /** Hourly scan quota for a signed-in user (POST /api/scans, no CAPTCHA). */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  @IsOptional()
+  AUTH_SCAN_RATE_LIMIT_PER_USER_PER_HOUR: number = 60;
+
   @IsString()
   @IsOptional()
   IP_HASH_SECRET: string = DEV_IP_HASH_SECRET_DEFAULT;
@@ -222,7 +245,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  SCAN_MX_PROBE_EHLO_HOSTNAME: string = 'domainpulse-scanner.local';
+  SCAN_MX_PROBE_EHLO_HOSTNAME: string = 'scanner.sendora.local';
 
   @IsString()
   @IsOptional()
@@ -238,6 +261,18 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   DOH_DNSSEC_URL: string = '';
+
+  /**
+   * Scope decision: hosted DNS is NOT part of the Free/Protect launch scope.
+   * Off by default (routes 404); enable only with a real delegated zone.
+   */
+  @Transform(({ obj, key }) => {
+    const raw = (obj as Record<string, unknown>)[key];
+    return raw === true || raw === 'true';
+  })
+  @IsBoolean()
+  @IsOptional()
+  HOSTED_DNS_ENABLED: boolean = false;
 
   /** Zone DomainPulse is authoritative for; customers CNAME/redirect into it. */
   @IsString()
@@ -573,6 +608,22 @@ export class EnvironmentVariables {
   @IsOptional()
   RETENTION_AUDIT_LOGS_DAYS: number = 0;
 
+  /** OPERATIONAL-tier audit rows; 0 falls back to RETENTION_AUDIT_LOGS_DAYS. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(36500)
+  @IsOptional()
+  RETENTION_AUDIT_OPERATIONAL_DAYS: number = 0;
+
+  /** SECURITY-tier audit rows; 0 falls back to RETENTION_AUDIT_LOGS_DAYS. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(36500)
+  @IsOptional()
+  RETENTION_AUDIT_SECURITY_DAYS: number = 0;
+
   /** Rows deleted per batch by retention.purge. */
   @Type(() => Number)
   @IsInt()
@@ -773,6 +824,44 @@ export function collectProductionConfigErrors(
         `${name} must be a public https URL in production (links in emails are built from it)`,
       );
     }
+  }
+
+  if (
+    isLocalUrl(env.APP_BASE_URL) ||
+    !env.APP_BASE_URL.startsWith('https://')
+  ) {
+    problems.push(
+      'APP_BASE_URL must be a public https URL in production (Stripe return URLs are built from it)',
+    );
+  }
+
+  const smtpFromDomain = /@([^>\s]+)>?\s*$/.exec(env.SMTP_FROM)?.[1] ?? '';
+  if (
+    !smtpFromDomain ||
+    !smtpFromDomain.includes('.') ||
+    /\.(local|localhost|example|invalid|test)$/i.test(smtpFromDomain) ||
+    /^(gmail|googlemail|yahoo|outlook|hotmail)\./i.test(smtpFromDomain)
+  ) {
+    problems.push(
+      'SMTP_FROM must use a sending domain you control (not .local/.example or a free-mail provider), otherwise mail fails DMARC alignment',
+    );
+  }
+
+  if (
+    /\.(local|localhost|invalid|test)$/i.test(env.SCAN_MX_PROBE_EHLO_HOSTNAME)
+  ) {
+    problems.push(
+      'SCAN_MX_PROBE_EHLO_HOSTNAME must be a resolvable FQDN in production (mail servers may refuse .local EHLO names)',
+    );
+  }
+
+  if (
+    env.HOSTED_DNS_ENABLED &&
+    /\.(example|local|localhost|invalid|test)$/i.test(env.HOSTED_DNS_ZONE)
+  ) {
+    problems.push(
+      'HOSTED_DNS_ZONE must be a real delegated zone when HOSTED_DNS_ENABLED=true',
+    );
   }
 
   if (!(env.CORS_ORIGINS ?? '').trim()) {

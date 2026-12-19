@@ -1,14 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import { AuditAction } from '../../../common/audit/audit-actions';
+import {
+  OPERATIONAL_AUDIT_ACTIONS,
+  PROTECTED_AUDIT_ACTIONS,
+} from '../../../common/audit/audit-retention-tiers';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
 /**
- * Audit rows the product still depends on. Share-link revocation is stored as
- * an audit_log row (see ShareLinkService): deleting it would silently
- * re-enable previously revoked links, so it is excluded from every purge.
+ * Audit rows that are never auto-purged (share-link revocations are read back
+ * by ShareLinkService; billing rows are the financial trail). Defined with the
+ * per-action tier map in audit-retention-tiers.ts.
  */
-export const PROTECTED_AUDIT_ACTIONS = ['scan.share_links_revoked'] as const;
+export { PROTECTED_AUDIT_ACTIONS };
 
 /** Upper bound of batches per table per run so one job can never run away. */
 export const MAX_BATCHES_PER_TABLE = 200;
@@ -20,8 +26,12 @@ export interface RetentionSettings {
   testEmailRawDays: number;
   notificationLogsDays: number;
   monitoringHistoryDays: number;
-  /** 0 disables audit-log purging. */
+  /** Legacy single value: fallback for both tiers; 0 disables. */
   auditLogsDays: number;
+  /** OPERATIONAL-tier audit rows; 0 falls back to auditLogsDays. */
+  auditOperationalDays: number;
+  /** SECURITY-tier (and unknown-action) rows; 0 falls back to auditLogsDays. */
+  auditSecurityDays: number;
   batchSize: number;
 }
 
@@ -78,6 +88,8 @@ export class RetentionService {
         num('RETENTION_MONITORING_HISTORY_DAYS', 400),
       ),
       auditLogsDays: num('RETENTION_AUDIT_LOGS_DAYS', 0),
+      auditOperationalDays: num('RETENTION_AUDIT_OPERATIONAL_DAYS', 0),
+      auditSecurityDays: num('RETENTION_AUDIT_SECURITY_DAYS', 0),
       batchSize: Math.max(1, Math.min(Math.floor(batch), 5000)),
     };
   }
@@ -240,37 +252,69 @@ export class RetentionService {
         }),
     );
 
-    if (s.auditLogsDays > 0) {
-      const auditCutoff = cutoff(s.auditLogsDays);
-      const where: Prisma.audit_logsWhereInput = {
-        created_at: { lt: auditCutoff },
-        action: { notIn: [...PROTECTED_AUDIT_ACTIONS] },
-      };
-      counts.audit_logs = await this.deleteInBatches(
-        batch,
-        (take) =>
-          this.prisma.audit_logs.findMany({
-            where,
-            select: { id: true },
-            take,
+    const opDays = s.auditOperationalDays || s.auditLogsDays;
+    const secDays = s.auditSecurityDays || s.auditLogsDays;
+    const auditCounts: Record<string, number> = {};
+    if (opDays > 0) {
+      auditCounts.operational = await this.purgeAudit(batch, {
+        created_at: { lt: cutoff(opDays) },
+        action: { in: [...OPERATIONAL_AUDIT_ACTIONS] },
+      });
+    }
+    if (secDays > 0) {
+      // Everything that is neither protected nor operational, so actions the
+      // registry does not know about default to the longer tier.
+      auditCounts.security = await this.purgeAudit(batch, {
+        created_at: { lt: cutoff(secDays) },
+        action: {
+          notIn: [...PROTECTED_AUDIT_ACTIONS, ...OPERATIONAL_AUDIT_ACTIONS],
+        },
+      });
+    }
+    if (opDays > 0 || secDays > 0) {
+      counts.audit_logs =
+        (auditCounts.operational ?? 0) + (auditCounts.security ?? 0);
+      if (counts.audit_logs > 0) {
+        await this.prisma.audit_logs.create({
+          data: withAuditContext({
+            action: AuditAction.AUDIT_PURGED,
+            entity_type: 'audit_logs',
+            after: {
+              operationalDays: opDays,
+              securityDays: secDays,
+              deleted: auditCounts,
+            },
           }),
-        // audit_logs is append-only (trigger audit_logs_no_delete). The trigger
-        // allows a delete only when app.allow_audit_purge='on'. Set it with
-        // transaction-local scope (is_local=true == SET LOCAL) so it vanishes at
-        // commit/rollback and never leaks to other statements on the connection.
-        // Reached only when an operator enabled audit retention (auditLogsDays>0).
-        (ids) =>
-          this.prisma.$transaction(async (tx) => {
-            await tx.$executeRaw`SELECT set_config('app.allow_audit_purge', 'on', true)`;
-            return tx.audit_logs.deleteMany({ where: { id: { in: ids } } });
-          }),
-      );
+        });
+      }
     }
 
     this.logger.log(
       `retention.purge completed counts=${JSON.stringify(counts)}`,
     );
     return counts;
+  }
+
+  /**
+   * audit_logs is append-only (trigger audit_logs_no_delete). The trigger
+   * allows a delete only when app.allow_audit_purge='on'. Set it with
+   * transaction-local scope (is_local=true == SET LOCAL) so it vanishes at
+   * commit/rollback and never leaks to other statements on the connection.
+   */
+  private purgeAudit(
+    batch: number,
+    where: Prisma.audit_logsWhereInput,
+  ): Promise<number> {
+    return this.deleteInBatches(
+      batch,
+      (take) =>
+        this.prisma.audit_logs.findMany({ where, select: { id: true }, take }),
+      (ids) =>
+        this.prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT set_config('app.allow_audit_purge', 'on', true)`;
+          return tx.audit_logs.deleteMany({ where: { id: { in: ids } } });
+        }),
+    );
   }
 
   private async deleteInBatches(

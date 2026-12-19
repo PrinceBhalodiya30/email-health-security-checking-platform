@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { getCorrelationId } from '../../../common/context/request-context';
 import { resolveIpHashSecret } from '../../../config/env.validation';
 import { DomainValidatorService } from '../../../common/domain/domain-validator.service';
 import {
@@ -32,6 +33,12 @@ export interface CreatePublicScanCommand {
   domain: string;
   clientIp: string;
   captchaToken?: string;
+  /**
+   * Set only by the authenticated scan route (session already verified by
+   * AuthGuard). Replaces the anonymous CAPTCHA and per-IP gates with a
+   * per-user quota; per-domain and concurrency limits still apply.
+   */
+  authenticatedUserId?: string;
 }
 
 export interface CreatePublicScanResult {
@@ -73,52 +80,30 @@ export class CreatePublicScanUseCase {
     const ipHashSecret = resolveIpHashSecret(this.configService);
     const requesterIpHash = hashClientIp(command.clientIp, ipHashSecret);
 
-    const captchaEnabled = this.configService.get<boolean>(
-      'CAPTCHA_ENABLED',
-      false,
-    );
-    const captchaThreshold = this.configService.get<number>(
-      'PUBLIC_SCAN_CAPTCHA_THRESHOLD_PER_HOUR',
-      20,
-    );
-    let captchaRequired = captchaEnabled;
-    if (captchaEnabled) {
-      const captchaActivation = await this.rateLimitService.consume(
-        `ratelimit:public_scan:captcha_activation:${requesterIpHash}`,
-        captchaThreshold,
+    if (command.authenticatedUserId) {
+      // Signed-in users are identified, so abuse is bounded per user rather
+      // than per shared IP, and no CAPTCHA is needed. The default (60/h) lets
+      // a Free workspace (25 domains) scan all its domains within an hour.
+      const userLimit = this.configService.get<number>(
+        'AUTH_SCAN_RATE_LIMIT_PER_USER_PER_HOUR',
+        60,
+      );
+      const userRate = await this.rateLimitService.consume(
+        `ratelimit:public_scan:user:${command.authenticatedUserId}`,
+        userLimit,
         3600,
       );
-      captchaRequired = !captchaActivation.allowed;
-    }
-    if (captchaRequired) {
-      const captchaResult = await this.captchaVerifier.verify(
-        command.captchaToken,
-        command.clientIp,
-      );
-      if (!captchaResult.passed) {
-        throw new CaptchaChallengeRequiredError(
-          captchaResult.reason ?? 'CAPTCHA verification failed',
+      if (!userRate.allowed) {
+        this.logger.warn(
+          `Authenticated scan quota exceeded (userIdPrefix=${command.authenticatedUserId.slice(0, 8)})`,
+        );
+        throw new PublicScanRateLimitError(
+          'Too many scan requests from your account. Please try again later.',
+          userRate.retryAfterSeconds,
         );
       }
-    }
-
-    const ipLimit = this.configService.get<number>(
-      'PUBLIC_SCAN_RATE_LIMIT_PER_IP_PER_HOUR',
-      40,
-    );
-    const ipRate = await this.rateLimitService.consume(
-      `ratelimit:public_scan:ip:${requesterIpHash}`,
-      ipLimit,
-      3600,
-    );
-    if (!ipRate.allowed) {
-      this.logger.warn(
-        `Public scan IP rate limit exceeded (ipHashPrefix=${requesterIpHash.slice(0, 8)})`,
-      );
-      throw new PublicScanRateLimitError(
-        'Too many scan requests from this IP address. Please try again later.',
-        ipRate.retryAfterSeconds,
-      );
+    } else {
+      await this.enforceAnonymousGates(command, requesterIpHash);
     }
 
     // Reuse lookup runs only after the CAPTCHA and per-IP gates above, so a
@@ -188,7 +173,8 @@ export class CreatePublicScanUseCase {
       72,
     );
     const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000);
-    const correlationId = randomUUID();
+    // Inherit the HTTP request's id so the worker's logs trace back to it.
+    const correlationId = getCorrelationId() ?? randomUUID();
     const { rawToken, tokenHash } = generateCapabilityToken();
 
     // Durable record is created BEFORE enqueueing the background job
@@ -241,5 +227,59 @@ export class CreatePublicScanUseCase {
         .catch(() => undefined);
     }
     return result;
+  }
+
+  /** CAPTCHA escalation and per-IP limit for anonymous callers only. */
+  private async enforceAnonymousGates(
+    command: CreatePublicScanCommand,
+    requesterIpHash: string,
+  ): Promise<void> {
+    const captchaEnabled = this.configService.get<boolean>(
+      'CAPTCHA_ENABLED',
+      false,
+    );
+    const captchaThreshold = this.configService.get<number>(
+      'PUBLIC_SCAN_CAPTCHA_THRESHOLD_PER_HOUR',
+      20,
+    );
+    let captchaRequired = captchaEnabled;
+    if (captchaEnabled) {
+      const captchaActivation = await this.rateLimitService.consume(
+        `ratelimit:public_scan:captcha_activation:${requesterIpHash}`,
+        captchaThreshold,
+        3600,
+      );
+      captchaRequired = !captchaActivation.allowed;
+    }
+    if (captchaRequired) {
+      const captchaResult = await this.captchaVerifier.verify(
+        command.captchaToken,
+        command.clientIp,
+      );
+      if (!captchaResult.passed) {
+        throw new CaptchaChallengeRequiredError(
+          captchaResult.reason ?? 'CAPTCHA verification failed',
+        );
+      }
+    }
+
+    const ipLimit = this.configService.get<number>(
+      'PUBLIC_SCAN_RATE_LIMIT_PER_IP_PER_HOUR',
+      20,
+    );
+    const ipRate = await this.rateLimitService.consume(
+      `ratelimit:public_scan:ip:${requesterIpHash}`,
+      ipLimit,
+      3600,
+    );
+    if (!ipRate.allowed) {
+      this.logger.warn(
+        `Public scan IP rate limit exceeded (ipHashPrefix=${requesterIpHash.slice(0, 8)})`,
+      );
+      throw new PublicScanRateLimitError(
+        'Too many scan requests from this IP address. Please try again later.',
+        ipRate.retryAfterSeconds,
+      );
+    }
   }
 }

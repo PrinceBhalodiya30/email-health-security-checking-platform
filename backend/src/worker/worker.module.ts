@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { validateEnv } from '../config/env.validation';
+import { AuditModule } from '../common/audit/audit.module';
+import { LoggingModule } from '../common/logger/logging.module';
 import { DatabaseModule } from '../infrastructure/database/database.module';
 import { DnsModule } from '../infrastructure/dns/dns.module';
 import { EmailModule } from '../infrastructure/email/email.module';
@@ -45,6 +47,8 @@ import { DoneForYouProcessor } from './processors/done-for-you.processor';
       validate: validateEnv,
     }),
     DatabaseModule,
+    AuditModule,
+    LoggingModule.forProcess('worker'),
     RedisModule,
     OperationalAlertModule,
     QueueModule,

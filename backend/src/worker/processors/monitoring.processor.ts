@@ -1,5 +1,6 @@
 import { Logger, Optional } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Job, UnrecoverableError } from 'bullmq';
 import {
   DEFAULT_JOB_TIMEOUT_MS,
@@ -33,7 +34,10 @@ type MonitoringQueueData =
 @Processor(MONITORING_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
 })
-export class MonitoringProcessor extends WorkerHost {
+export class MonitoringProcessor extends InstrumentedWorkerHost<
+  Job<MonitoringQueueData>,
+  { outcome: string; queued?: number }
+> {
   private readonly logger = new Logger(MonitoringProcessor.name);
 
   constructor(
@@ -47,7 +51,7 @@ export class MonitoringProcessor extends WorkerHost {
     super();
   }
 
-  async process(
+  protected async runJob(
     job: Job<MonitoringQueueData>,
   ): Promise<{ outcome: string; queued?: number }> {
     const data = job.data as Partial<MonitoringQueueData> | undefined;

@@ -6,9 +6,10 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { runWithRequestContext } from '../context/request-context';
 import { AllExceptionsFilter } from './all-exceptions.filter';
 
-function run(exception: unknown) {
+function run(exception: unknown, url = '/api/x') {
   const json = jest.fn<undefined, [Record<string, unknown>]>();
   const status = jest.fn<{ json: typeof json }, [number]>(() => ({
     json,
@@ -16,7 +17,7 @@ function run(exception: unknown) {
   const host = {
     switchToHttp: () => ({
       getResponse: () => ({ status }),
-      getRequest: () => ({ method: 'POST', url: '/api/x' }),
+      getRequest: () => ({ method: 'POST', url }),
     }),
   } as unknown as ArgumentsHost;
   new AllExceptionsFilter().catch(exception, host);
@@ -42,6 +43,34 @@ describe('AllExceptionsFilter', () => {
     warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('includes the request id in the error body and keeps the query out of logs', () => {
+    const { body } = runWithRequestContext(
+      { requestId: 'req-42', correlationId: 'req-42' },
+      () => run(new Error('boom'), '/api/auth/verify?token=SECRET123'),
+    );
+    expect(body.requestId).toBe('req-42');
+    const logged = errorSpy.mock.calls
+      .map((c: unknown[]) => String(c[0]))
+      .join(' ');
+    expect(logged).toContain('/api/auth/verify');
+    expect(logged).not.toContain('SECRET123');
+  });
+
+  it('scrubs secret-shaped text and the query string from the response body', () => {
+    const { body } = run(
+      new HttpException(
+        'down postgresql://u:HUNTER2@h/x Bearer abc.def',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      ),
+      '/api/auth/verify?token=QUERYSECRET',
+    );
+    const text = JSON.stringify(body);
+    expect(text).not.toContain('HUNTER2');
+    expect(text).not.toContain('abc.def');
+    expect(text).not.toContain('QUERYSECRET');
+    expect(body.path).toBe('/api/auth/verify');
+  });
 
   it('maps P2002 on domains to a domain-specific 409 without leaking constraints', () => {
     const { status, body } = run(

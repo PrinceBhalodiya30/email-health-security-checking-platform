@@ -193,14 +193,18 @@ export class ScanOrchestratorService {
           foundSelectors.length > 0 &&
           foundSelectors.every((s) => s.validKey === false);
 
-        if (hasEmptyKey) {
+        const noSelectorsPublished = foundSelectors.length === 0;
+
+        if (hasEmptyKey || noSelectorsPublished) {
           return {
             ...result,
             logicalStatus: 'PASS',
             severity: 'LOW',
             recommendationCode: null,
             explanation:
-              'Empty DKIM key (p=) is valid for an intentional no-email domain (Null MX + SPF -all + DMARC p=reject).',
+              hasEmptyKey
+                ? 'Empty DKIM key (p=) is valid for an intentional no-email domain (Null MX + SPF -all + DMARC p=reject).'
+                : 'No DKIM key is needed: this domain is intentionally configured not to send email (Null MX + SPF -all + DMARC p=reject), so there is nothing to sign.',
             evidence: {
               ...result.evidence,
               intentionalNoEmailDomain: true,

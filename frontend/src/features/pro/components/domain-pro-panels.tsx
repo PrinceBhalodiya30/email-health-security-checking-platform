@@ -178,6 +178,9 @@ export function HostedDnsCard({
     mutationFn: (kind: 'DMARC' | 'SPF') => disableHosted(domainId, kind),
     onSuccess: done,
   });
+  // Hosted DNS is disabled server-side (404) unless explicitly enabled; hide the card then.
+  if (records.isError) return null;
+
   return (
     <Card data-testid="hosted-dns-card">
       <h2 className="text-h3 font-semibold">Hosted DMARC &amp; SPF</h2>
@@ -279,7 +282,7 @@ export function AgencyToolsSection({
         <span>
           <span className="block text-[18px] font-semibold text-on-surface">Advanced tools</span>
           <span className="block text-body-sm text-on-surface-muted">
-            Report links, hosted DMARC &amp; SPF and Cloudflare. Most stores do not need these.
+            Report links and Cloudflare. Most stores do not need these.
           </span>
         </span>
         <span className="text-body-sm font-semibold text-primary">{open ? "Hide" : "Show"}</span>

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
   BadRequestException,
@@ -76,6 +75,8 @@ import {
   validateFixParams,
   verifyApplied,
 } from './cloudflare-fix.logic';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
 export const CLOUDFLARE_ACTIONS = [
   'SPF_ADD_SERVICE',
@@ -1571,14 +1572,12 @@ export class CloudflareService {
     domainId: string,
   ): Promise<void> {
     if (!this.verifyQueue) return;
-    const payload: CloudflareVerifyChangePayload = {
+    const payload: CloudflareVerifyChangePayload = buildJobPayload({
       changeId,
       workspaceId,
       domainId,
-      correlationId: randomUUID(),
       idempotencyKey: `cf-verify-${changeId}`,
-      requestedAt: new Date().toISOString(),
-    };
+    });
     try {
       await this.verifyQueue.add(CLOUDFLARE_JOBS.VERIFY_CHANGE, payload, {
         jobId: payload.idempotencyKey,
@@ -1924,7 +1923,7 @@ export class CloudflareService {
     after: Record<string, unknown>,
   ) {
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action,
         entity_type: action.startsWith('cloudflare.dns')
@@ -1932,7 +1931,7 @@ export class CloudflareService {
           : 'workspace',
         entity_id: entityId,
         after: after as Prisma.InputJsonValue,
-      },
+      }),
     });
   }
 }

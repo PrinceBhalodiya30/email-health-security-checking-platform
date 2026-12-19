@@ -57,6 +57,7 @@ import {
 import { registrableDomain } from '../../../common/domain/registrable-domain';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
 const MAX_PTR_LOOKUPS_PER_IMPORT = 10;
 const PTR_TIMEOUT_MS = 2000;
@@ -530,15 +531,7 @@ export class DmarcService {
         },
       });
       if (recent >= this.manualUploadDailyLimit()) {
-        throw new HttpException(
-          {
-            statusCode: HttpStatus.TOO_MANY_REQUESTS,
-            error: 'Too Many Requests',
-            message: `Manual DMARC uploads are limited to ${this.manualUploadDailyLimit()} per domain per day.`,
-            code: 'DMARC_UPLOAD_LIMIT',
-          },
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
+        throw this.uploadLimitError();
       }
     }
 
@@ -552,20 +545,39 @@ export class DmarcService {
     });
     let created: { id: string; received_at: Date };
     try {
-      created = await this.prisma.dmarc_report_imports.create({
-        data: {
-          id,
-          domain_id: domainId,
-          user_id: userId,
-          source,
-          original_name: file.originalname.slice(0, 255),
-          mime_type: file.mimetype || 'application/octet-stream',
-          size_bytes: BigInt(metadata.sizeBytes),
-          sha256,
-          storage_key: metadata.storageKey,
-          status: 'QUEUED',
-        },
-      });
+      // Re-check the daily cap under a per-domain advisory lock so concurrent
+      // manual uploads cannot both pass the count-then-insert check above.
+      const data = {
+        id,
+        domain_id: domainId,
+        user_id: userId,
+        source,
+        original_name: file.originalname.slice(0, 255),
+        mime_type: file.mimetype || 'application/octet-stream',
+        size_bytes: BigInt(metadata.sizeBytes),
+        sha256,
+        storage_key: metadata.storageKey,
+        status: 'QUEUED' as const,
+      };
+      created =
+        source === 'MANUAL_UPLOAD'
+          ? await this.prisma.$transaction(async (tx) => {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'dmarc_upload:' + domainId}))`;
+              const recentLocked = await tx.dmarc_report_imports.count({
+                where: {
+                  domain_id: domainId,
+                  source: 'MANUAL_UPLOAD',
+                  received_at: {
+                    gte: new Date(Date.now() - 24 * 60 * 60 * 1000),
+                  },
+                },
+              });
+              if (recentLocked >= this.manualUploadDailyLimit()) {
+                throw this.uploadLimitError();
+              }
+              return tx.dmarc_report_imports.create({ data });
+            })
+          : await this.prisma.dmarc_report_imports.create({ data });
     } catch (error) {
       // The object was written before the row; never leave it orphaned.
       await this.storage
@@ -614,6 +626,18 @@ export class DmarcService {
     };
   }
 
+  private uploadLimitError(): HttpException {
+    return new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        error: 'Too Many Requests',
+        message: `Manual DMARC uploads are limited to ${this.manualUploadDailyLimit()} per domain per day.`,
+        code: 'DMARC_UPLOAD_LIMIT',
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
   /**
    * Adds the processing job for an import. The jobId is deterministic, so a
    * duplicate add is a no-op. `replaceFinished` (used by the recovery sweep)
@@ -642,14 +666,12 @@ export class DmarcService {
       }
       await this.queue.add(
         DMARC_REPORT_JOBS.PROCESS_IMPORT,
-        {
-          correlationId: randomUUID(),
+        buildJobPayload({
           idempotencyKey: `dmarc-import:${input.importId}`,
-          requestedAt: new Date().toISOString(),
           importId: input.importId,
           domainId: input.domainId,
           userId: input.userId,
-        },
+        }),
         {
           jobId,
           removeOnComplete: { count: 500 },
@@ -1705,14 +1727,12 @@ export class DmarcService {
   ) {
     await this.queue.add(
       DMARC_REPORT_JOBS.REPROCESS_DOMAIN,
-      {
-        correlationId: randomUUID(),
+      buildJobPayload({
         idempotencyKey: `dmarc-reprocess:${domainId}:${requestedBefore}:${batchNumber}`,
-        requestedAt: new Date().toISOString(),
         domainId,
         requestedBefore,
         batchNumber,
-      },
+      }),
       {
         jobId: `dmarc-reprocess-${domainId}-${new Date(requestedBefore).getTime()}-${batchNumber}`,
         removeOnComplete: { count: 200 },

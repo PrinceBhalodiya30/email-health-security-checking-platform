@@ -32,6 +32,6 @@ import { PublicScansController } from './presentation/public-scans.controller';
       useClass: BullmqPublicScanQueueAdapter,
     },
   ],
-  exports: [PUBLIC_SCAN_REPOSITORY],
+  exports: [PUBLIC_SCAN_REPOSITORY, CreatePublicScanUseCase],
 })
 export class PublicScansModule {}

@@ -5,6 +5,7 @@ import {
   fetchPublicScanReport,
   fetchPublicScanStatus,
   revokePublicScanAccess,
+  submitAuthenticatedScan,
   submitPublicScan,
 } from '@/features/scanner/api/public-scan.api';
 import {
@@ -29,7 +30,7 @@ export function useCreatePublicScanMutation() {
 export function useCreateUserScanMutation(userId: string) {
   return useMutation({
     mutationFn: async (domain: string) => {
-      const created = await submitPublicScan({ domain });
+      const created = await submitAuthenticatedScan(domain);
       saveScanToken(created.scanId, created.accessToken);
       if (created.enteredDomain && created.enteredDomain !== created.domain) {
         saveEnteredDomain(created.scanId, created.enteredDomain);

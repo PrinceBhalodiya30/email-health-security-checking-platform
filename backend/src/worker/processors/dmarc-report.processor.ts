@@ -1,4 +1,5 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import { withJobTimeout } from '../../infrastructure/queue/job-timeout';
@@ -33,14 +34,17 @@ interface DmarcJobResult {
 }
 
 @Processor(DMARC_REPORTS_QUEUE, { concurrency: 2 })
-export class DmarcReportProcessor extends WorkerHost {
+export class DmarcReportProcessor extends InstrumentedWorkerHost<
+  DmarcJob,
+  DmarcJobResult
+> {
   private readonly logger = new Logger(DmarcReportProcessor.name);
 
   constructor(private readonly dmarcService: DmarcService) {
     super();
   }
 
-  async process(job: DmarcJob): Promise<DmarcJobResult> {
+  protected async runJob(job: DmarcJob): Promise<DmarcJobResult> {
     const timeoutMs =
       job.name === DMARC_REPORT_JOBS.PROCESS_IMPORT
         ? DMARC_IMPORT_JOB_TIMEOUT_MS

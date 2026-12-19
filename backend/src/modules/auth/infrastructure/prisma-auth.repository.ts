@@ -20,6 +20,7 @@ import {
 } from '../domain/auth.repository.port';
 import { MagicLinkPurpose, PlatformRole } from '../domain/auth.types';
 import { selectLoginWorkspaceInTx } from '../../workspaces/application/personal-workspace';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 const ADMIN_MAX_SESSION_MS = 12 * 60 * 60 * 1000;
 const ADMIN_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
@@ -226,13 +227,13 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       });
 
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: user.id,
           actor_ip_hash: input.ipHash,
           action: 'auth.magic_link_verified',
           entity_type: 'session',
           entity_id: session.id,
-        },
+        }),
       });
 
       return {
@@ -307,13 +308,13 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
       });
 
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: user.id,
           actor_ip_hash: input.ipHash,
           action: 'auth.google_oauth_verified',
           entity_type: 'session',
           entity_id: session.id,
-        },
+        }),
       });
 
       return {
@@ -350,12 +351,12 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
             data: { revoked_at: now },
           });
           await tx.audit_logs.create({
-            data: {
+            data: withAuditContext({
               actor_user_id: reused.user_id,
               action: 'auth.refresh_token_reuse_detected',
               entity_type: 'session',
               entity_id: reused.id,
-            },
+            }),
           });
           return 'REUSE_DETECTED';
         }
@@ -404,14 +405,14 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
 
         if (revoked.count === 1) {
           await tx.audit_logs.create({
-            data: {
+            data: withAuditContext({
               actor_user_id: current.user_id,
               action: idleExpired
                 ? 'auth.admin_session_idle_timeout'
                 : 'auth.admin_session_max_lifetime',
               entity_type: 'session',
               entity_id: current.id,
-            },
+            }),
           });
         }
         return null;
@@ -508,14 +509,14 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
 
         if (revoked.count === 1) {
           await this.prisma.audit_logs.create({
-            data: {
+            data: withAuditContext({
               actor_user_id: row.user_id,
               action: idleExpired
                 ? 'auth.admin_session_idle_timeout'
                 : 'auth.admin_session_max_lifetime',
               entity_type: 'session',
               entity_id: row.id,
-            },
+            }),
           });
         }
         return null;
@@ -552,12 +553,12 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         data: { revoked_at: now },
       });
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: actorUserId,
           action: 'auth.logout',
           entity_type: 'session',
           entity_id: sessionId,
-        },
+        }),
       });
     });
   }
@@ -568,7 +569,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
 
   async recordAuditEvent(input: AuthAuditInput): Promise<void> {
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: input.actorUserId ?? null,
         actor_ip_hash: input.actorIpHash ?? null,
         action: input.action,
@@ -577,7 +578,7 @@ export class PrismaAuthRepository implements AuthRepositoryPort {
         before: (input.before ?? undefined) as
           Prisma.InputJsonValue | undefined,
         after: (input.after ?? undefined) as Prisma.InputJsonValue | undefined,
-      },
+      }),
     });
   }
 

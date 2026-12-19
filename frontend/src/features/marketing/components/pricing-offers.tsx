@@ -128,9 +128,17 @@ function OfferCard({
       </h2>
       <p className="mt-1 text-body text-on-surface-muted">{offer.tagline}</p>
       <p className="mt-4 flex flex-wrap items-baseline gap-x-2">
-        <span className="text-[32px] font-bold leading-none text-on-surface">
-          {offer.price}
-        </span>
+        {offer.price === "…" ? (
+          <span
+            role="status"
+            aria-label="Loading price"
+            className="inline-block h-8 w-20 animate-pulse rounded bg-surface-muted"
+          />
+        ) : (
+          <span className="text-[32px] font-bold leading-none text-on-surface">
+            {offer.price}
+          </span>
+        )}
         <span className="text-body-sm text-on-surface-muted">
           {offer.priceNote}
         </span>

@@ -245,7 +245,7 @@ describe('Phase 8 FixPlanService Authorisation', () => {
     });
   });
 
-  it('generates a dynamic MTA-STS id and never suggests a guessed CAA issuer', () => {
+  it('pre-fills no MTA-STS/TLS-RPT value (prerequisite first) and never suggests a guessed CAA issuer', () => {
     const plan = new FixWizardGeneratorService().generateFromScan({
       scanId: 'scan-1',
       domain: 'example.com',
@@ -253,6 +253,14 @@ describe('Phase 8 FixPlanService Authorisation', () => {
         {
           checkType: 'MTA_STS',
           status: 'FAIL',
+          summary: 'missing',
+          observedValue: null,
+          recommendationCode: null,
+          evidence: null,
+        },
+        {
+          checkType: 'TLS_RPT',
+          status: 'WARN',
           summary: 'missing',
           observedValue: null,
           recommendationCode: null,
@@ -270,8 +278,13 @@ describe('Phase 8 FixPlanService Authorisation', () => {
       findings: [],
     });
     const sts = plan.steps.find((x) => x.checkType === 'MTA_STS');
-    expect(sts?.recommendedValue).toMatch(/^v=STSv1; id=\d{14}$/);
-    expect(sts?.recommendedValue).not.toContain('20260101000000');
+    expect(sts?.copyValue).toBeNull();
+    expect(sts?.recommendedValue).toBeNull();
+    expect(sts?.host).toBe('_mta-sts.example.com');
+    expect(sts?.instructions.join(' ')).toMatch(/Prerequisite/);
+    const rpt = plan.steps.find((x) => x.checkType === 'TLS_RPT');
+    expect(rpt?.copyValue).toBeNull();
+    expect(rpt?.recommendedValue).toBeNull();
     const caa = plan.steps.find((x) => x.checkType === 'CAA');
     expect(caa).toBeDefined();
     expect(caa?.recommendedValue ?? null).toBeNull();

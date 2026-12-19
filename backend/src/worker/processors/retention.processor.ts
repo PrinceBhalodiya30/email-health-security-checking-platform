@@ -1,4 +1,5 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import {
@@ -10,14 +11,17 @@ import { RetentionPurgePayload } from '../../infrastructure/queue/queue.types';
 import { RetentionService } from '../../modules/retention/application/retention.service';
 
 @Processor(RETENTION_QUEUE, { concurrency: 1 })
-export class RetentionProcessor extends WorkerHost {
+export class RetentionProcessor extends InstrumentedWorkerHost<
+  Job<RetentionPurgePayload>,
+  { outcome: string; counts: Record<string, number> }
+> {
   private readonly logger = new Logger(RetentionProcessor.name);
 
   constructor(private readonly retention: RetentionService) {
     super();
   }
 
-  async process(
+  protected async runJob(
     job: Job<RetentionPurgePayload>,
   ): Promise<{ outcome: string; counts: Record<string, number> }> {
     if (job.name !== RETENTION_JOBS.PURGE) {

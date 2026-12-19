@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { Request } from 'express';
 import { resolveIpHashSecret } from '../../../config/env.validation';
+import { getRequestId } from '../../../common/context/request-context';
 import { hashIp } from '../../auth/domain/auth.types';
 
 /** Request-scoped metadata attached to admin audit rows. */
@@ -22,10 +23,15 @@ export function buildAuditContext(
   configService?: ConfigService,
 ): AdminAuditContext {
   if (!req) return {};
+  // Prefer the id assigned by the request-context middleware; fall back to a
+  // well-formed inbound header for callers outside that context.
   const header = req.headers?.['x-request-id'];
   const rawId = Array.isArray(header) ? header[0] : header;
   const requestId =
-    typeof rawId === 'string' && REQUEST_ID_PATTERN.test(rawId) ? rawId : null;
+    getRequestId() ??
+    (typeof rawId === 'string' && REQUEST_ID_PATTERN.test(rawId)
+      ? rawId
+      : null);
 
   let actorIpHash: string | null = null;
   if (configService && req.ip) {

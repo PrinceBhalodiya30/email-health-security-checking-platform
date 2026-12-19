@@ -11,7 +11,7 @@ import { disableDeletedScopeDependents } from '../../domains/application/domain-
 import { InjectQueue } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   NOTIFICATION_JOBS,
@@ -26,6 +26,8 @@ import {
   WorkspaceAccessService,
   WorkspaceRole,
 } from './workspace-access.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
 @Injectable()
 export class WorkspacesService {
@@ -162,13 +164,13 @@ export class WorkspacesService {
       });
       await disableDeletedScopeDependents(tx, { workspaceId }, now);
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: userId,
           action: 'workspace.deleted',
           entity_type: 'workspace',
           entity_id: workspaceId,
           after: { domainsRemoved: domains.count },
-        },
+        }),
       });
       return domains.count;
     });
@@ -458,16 +460,14 @@ export class WorkspacesService {
     try {
       await this.notificationsQueue.add(
         NOTIFICATION_JOBS.SEND_WORKSPACE_INVITATION,
-        {
+        buildJobPayload({
           invitationId: invitation.id,
           workspaceId,
           email: normalizedEmail,
           role,
           inviteUrl: `${appUrl}/invite?token=${encodeURIComponent(rawToken)}`,
-          correlationId: randomUUID(),
           idempotencyKey: `workspace-invite:${invitation.id}`,
-          requestedAt: new Date().toISOString(),
-        },
+        }),
         { jobId: `workspace-invite-${invitation.id}` },
       );
     } catch (err) {

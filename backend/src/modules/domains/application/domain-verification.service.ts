@@ -23,6 +23,7 @@ import {
 } from '../../auth/domain/auth.types';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const VERIFICATION_TXT_SUBDOMAIN = '_emailhealth-verify';
 export const VERIFICATION_TXT_PREFIX = 'emailhealth-verify=';
@@ -166,12 +167,12 @@ export class DomainVerificationService {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'domain.verification_challenge_issued',
         entity_type: 'domain',
         entity_id: domain.id,
-      },
+      }),
     });
 
     return {
@@ -206,12 +207,12 @@ export class DomainVerificationService {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'domain.verification_challenge_regenerated',
         entity_type: 'domain',
         entity_id: domainId,
-      },
+      }),
     });
 
     return challenge;
@@ -387,7 +388,7 @@ export class DomainVerificationService {
       });
       if (verifiedElsewhere) {
         throw new ConflictException(
-          `Domain ${domain.name} is already verified by another account.`,
+          `Domain ${domain.name} cannot be verified for this account. If you own it, contact support to resolve the ownership claim.`,
         );
       }
 
@@ -420,7 +421,7 @@ export class DomainVerificationService {
       });
 
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: userId,
           actor_ip_hash: ipHash,
           action: 'domain.ownership_verified',
@@ -430,7 +431,7 @@ export class DomainVerificationService {
             txtName,
             verificationId: matched.id,
           },
-        },
+        }),
       });
 
       return updatedDomain.verified_at ?? now;

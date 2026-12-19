@@ -37,6 +37,8 @@ import {
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { ProtectActivationRegistry } from '../../billing/application/protect-activation.registry';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
+import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 /** Shortest allowed cadence: each run performs many external DNS/TLS probes. */
 export const ALLOWED_INTERVAL_HOURS = [6, 12, 24, 72, 168] as const;
 /** Minimum gap between two manual "Check now" runs of the same domain. */
@@ -156,7 +158,7 @@ export class MonitoringService implements OnModuleInit {
         });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'monitoring.enabled',
         entity_type: 'monitoring_domain',
@@ -166,7 +168,7 @@ export class MonitoringService implements OnModuleInit {
           intervalHours: effectiveInterval,
           status: record.status,
         },
-      },
+      }),
     });
 
     // Enqueue the initial baseline scan only when no baseline exists yet. A
@@ -187,15 +189,16 @@ export class MonitoringService implements OnModuleInit {
       try {
         await this.monitoringQueue.add(
           MONITORING_JOBS.RUN_DOMAIN_CHECK,
-          {
-            monitoringDomainId: record.id,
-            domainId: record.domain_id,
-            userId: record.user_id,
-            domain: record.name,
-            correlationId: randomUUID(),
-            idempotencyKey,
-            requestedAt: now.toISOString(),
-          },
+          buildJobPayload(
+            {
+              monitoringDomainId: record.id,
+              domainId: record.domain_id,
+              userId: record.user_id,
+              domain: record.name,
+              idempotencyKey,
+            },
+            { now },
+          ),
           { jobId: idempotencyKey },
         );
       } catch (error) {
@@ -267,12 +270,12 @@ export class MonitoringService implements OnModuleInit {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: active ? 'monitoring.resumed' : 'monitoring.paused',
         entity_type: 'monitoring_domain',
         entity_id: updated.id,
-      },
+      }),
     });
 
     if (active) {
@@ -333,14 +336,14 @@ export class MonitoringService implements OnModuleInit {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'monitoring.schedule_updated',
         entity_type: 'monitoring_domain',
         entity_id: updated.id,
         before: { intervalHours: existing.interval_hours },
         after: { intervalHours, active: existing.active },
-      },
+      }),
     });
 
     // planNextRun() sets next_scan_at = now for an overdue monitor; run it now
@@ -407,15 +410,16 @@ export class MonitoringService implements OnModuleInit {
     try {
       await this.monitoringQueue.add(
         MONITORING_JOBS.RUN_DOMAIN_CHECK,
-        {
-          monitoringDomainId: existing.id,
-          domainId: existing.domain_id,
-          userId: existing.user_id,
-          domain: existing.name,
-          correlationId: randomUUID(),
-          idempotencyKey,
-          requestedAt: now.toISOString(),
-        },
+        buildJobPayload(
+          {
+            monitoringDomainId: existing.id,
+            domainId: existing.domain_id,
+            userId: existing.user_id,
+            domain: existing.name,
+            idempotencyKey,
+          },
+          { now },
+        ),
         { jobId: idempotencyKey },
       );
     } catch (error) {
@@ -432,12 +436,12 @@ export class MonitoringService implements OnModuleInit {
     }
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'monitoring.run_now',
         entity_type: 'monitoring_domain',
         entity_id: existing.id,
-      },
+      }),
     });
 
     return { queued: true as const, requestedAt: now.toISOString() };
@@ -462,12 +466,12 @@ export class MonitoringService implements OnModuleInit {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'monitoring.disabled',
         entity_type: 'monitoring_domain',
         entity_id: existing.id,
-      },
+      }),
     });
 
     return { disabled: true as const };
@@ -733,15 +737,16 @@ export class MonitoringService implements OnModuleInit {
       await this.clearFinishedJob(idempotencyKey);
       await this.monitoringQueue.add(
         MONITORING_JOBS.RUN_DOMAIN_CHECK,
-        {
-          monitoringDomainId: item.id,
-          domainId: item.domain_id,
-          userId: item.user_id,
-          domain: item.name,
-          correlationId: randomUUID(),
-          idempotencyKey,
-          requestedAt: now.toISOString(),
-        },
+        buildJobPayload(
+          {
+            monitoringDomainId: item.id,
+            domainId: item.domain_id,
+            userId: item.user_id,
+            domain: item.name,
+            idempotencyKey,
+          },
+          { now },
+        ),
         { jobId: idempotencyKey },
       );
       return true;
@@ -1851,14 +1856,14 @@ export class MonitoringService implements OnModuleInit {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'monitoring.lookalike_status_updated',
         entity_type: 'lookalike_domain',
         entity_id: updated.id,
         before: { status: existing.status },
         after: { status: updated.status },
-      },
+      }),
     });
 
     return {

@@ -18,6 +18,7 @@ import {
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { HostedKind, HostedZoneProvider } from '../domain/dns-wire';
 import { SpfError, buildHostedSpf } from '../domain/spf-builder';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const DMARC_POLICIES = ['none', 'quarantine', 'reject'] as const;
 export type DmarcPolicy = (typeof DMARC_POLICIES)[number];
@@ -445,13 +446,13 @@ export class HostedDnsService implements HostedZoneProvider {
     after: Record<string, unknown>,
   ) {
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action,
         entity_type: 'hosted_dns_record',
         entity_id: entityId,
         after: after as Prisma.InputJsonValue,
-      },
+      }),
     });
   }
 }

@@ -24,6 +24,7 @@ import {
   WorkspaceAccessService,
   WorkspaceRole,
 } from '../../workspaces/application/workspace-access.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 type ReportRow = Prisma.scansGetPayload<{
   include: {
@@ -165,13 +166,13 @@ export class ScanClaimService {
       // Never allow reassigning a scan already owned by another user
       if (scan.user_id !== null) {
         await tx.audit_logs.create({
-          data: {
+          data: withAuditContext({
             actor_user_id: input.userId,
             actor_ip_hash: ipHash,
             action: 'scan.claim_rejected_already_owned',
             entity_type: 'scan',
             entity_id: scan.id,
-          },
+          }),
         });
         throw new ConflictException(
           'This scan has already been claimed by another account.',
@@ -192,13 +193,13 @@ export class ScanClaimService {
 
       if (!hashMatches || isExpired || isRevoked) {
         await tx.audit_logs.create({
-          data: {
+          data: withAuditContext({
             actor_user_id: input.userId,
             actor_ip_hash: ipHash,
             action: 'scan.claim_rejected_invalid_capability',
             entity_type: 'scan',
             entity_id: scan.id,
-          },
+          }),
         });
         throw new ForbiddenException(
           'Invalid, expired, or revoked scan capability.',
@@ -229,14 +230,14 @@ export class ScanClaimService {
       await this.linkClaimedScanToWorkspaceDomain(tx, scan, activeWorkspaceId);
 
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: input.userId,
           actor_ip_hash: ipHash,
           action: 'scan.claimed',
           entity_type: 'scan',
           entity_id: scan.id,
           after: { normalizedDomain: scan.normalized_domain },
-        },
+        }),
       });
 
       return {
@@ -647,7 +648,7 @@ export class ScanClaimService {
       });
 
       await tx.audit_logs.create({
-        data: {
+        data: withAuditContext({
           actor_user_id: userId,
           action: 'scan.deleted',
           entity_type: 'scan',
@@ -656,7 +657,7 @@ export class ScanClaimService {
             domain: scan.normalized_domain,
             source: scan.source,
           },
-        },
+        }),
       });
 
       return { scanId, deleted: true };

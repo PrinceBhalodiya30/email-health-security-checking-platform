@@ -1,5 +1,8 @@
 import {
   Body,
+  CanActivate,
+  Injectable,
+  NotFoundException,
   Controller,
   Delete,
   Get,
@@ -26,6 +29,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { AuthenticatedContext } from '../../auth/domain/auth.types';
+import { ConfigService } from '@nestjs/config';
 import {
   AuthGuard,
   CurrentUser,
@@ -76,9 +80,26 @@ export class UpsertHostedSpfDto {
   linkedRecordIds?: string[];
 }
 
+/**
+ * Scope decision (audit P1-4): hosted DNS is outside the Free/Protect launch
+ * scope, so every route fails closed (404) unless HOSTED_DNS_ENABLED=true.
+ */
+@Injectable()
+export class HostedDnsEnabledGuard implements CanActivate {
+  constructor(private readonly config: ConfigService) {}
+
+  canActivate(): boolean {
+    const raw: unknown = this.config.get('HOSTED_DNS_ENABLED', false);
+    if (raw !== true && raw !== 'true') {
+      throw new NotFoundException('Hosted DNS is not enabled.');
+    }
+    return true;
+  }
+}
+
 @ApiTags('hosted-dns')
 @Controller('domains/:domainId/hosted-dns')
-@UseGuards(AuthGuard, CsrfGuard)
+@UseGuards(HostedDnsEnabledGuard, AuthGuard, CsrfGuard)
 export class HostedDnsController {
   constructor(private readonly hosted: HostedDnsService) {}
 

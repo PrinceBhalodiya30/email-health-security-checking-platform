@@ -10,6 +10,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DomainVerificationService } from './domain-verification.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 /** Fallback only. The approved limit is read from plans.max_domains via EntitlementsService. */
 export const MAX_DOMAINS_PER_ACCOUNT = 25;
@@ -81,7 +82,7 @@ export class DomainsService {
     });
     if (claimedElsewhere) {
       throw new ConflictException(
-        `Domain ${normalized} is already verified by another account.`,
+        `Domain ${normalized} cannot be added to this account. If you own it, contact support to resolve the ownership claim.`,
       );
     }
 
@@ -118,13 +119,13 @@ export class DomainsService {
     }
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: input.userId,
         action: 'domain.added',
         entity_type: 'domain',
         entity_id: created.id,
         after: { name: created.name },
-      },
+      }),
     });
 
     return {
@@ -340,12 +341,12 @@ export class DomainsService {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'domain.metadata_updated',
         entity_type: 'domain',
         entity_id: updated.id,
-      },
+      }),
     });
 
     return this.mapDomain(updated);
@@ -390,13 +391,13 @@ export class DomainsService {
     });
 
     await this.prisma.audit_logs.create({
-      data: {
+      data: withAuditContext({
         actor_user_id: userId,
         action: 'domain.removed',
         entity_type: 'domain',
         entity_id: existing.id,
         before: { name: existing.name },
-      },
+      }),
     });
 
     return { removed: true as const };

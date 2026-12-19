@@ -1,9 +1,5 @@
-import {
-  InjectQueue,
-  OnWorkerEvent,
-  Processor,
-  WorkerHost,
-} from '@nestjs/bullmq';
+import { InjectQueue, OnWorkerEvent, Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Inject, Logger, Optional } from '@nestjs/common';
 import { Job, Queue, UnrecoverableError } from 'bullmq';
 import {
@@ -35,7 +31,10 @@ type PublicScanQueueData = RunPublicScanPayload | CleanupExpiredScansPayload;
 @Processor(PUBLIC_SCANS_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
 })
-export class PublicScanProcessor extends WorkerHost {
+export class PublicScanProcessor extends InstrumentedWorkerHost<
+  Job<PublicScanQueueData>,
+  { outcome: string; deletedCount?: number }
+> {
   private readonly logger = new Logger(PublicScanProcessor.name);
 
   constructor(
@@ -49,7 +48,7 @@ export class PublicScanProcessor extends WorkerHost {
     super();
   }
 
-  async process(
+  protected async runJob(
     job: Job<PublicScanQueueData>,
   ): Promise<{ outcome: string; deletedCount?: number }> {
     this.validatePayload(job);
@@ -283,22 +282,11 @@ export class PublicScanProcessor extends WorkerHost {
     }
   }
 
-  @OnWorkerEvent('completed')
-  onCompleted(job: Job<PublicScanQueueData>): void {
-    this.logger.log(
-      `Public scan job completed: name=${job.name} id=${job.id} correlationId=${job.data?.correlationId ?? 'unknown'}`,
-    );
-  }
-
   @OnWorkerEvent('failed')
   async onFailed(
     job: Job<PublicScanQueueData> | undefined,
     error: Error,
   ): Promise<void> {
-    this.logger.error(
-      `Public scan job failed: name=${job?.name ?? 'unknown'} id=${job?.id ?? 'unknown'} attemptsMade=${job?.attemptsMade ?? 0} correlationId=${job?.data?.correlationId ?? 'unknown'} reason=${error.message}`,
-    );
-
     if (
       job?.name !== PUBLIC_SCAN_JOBS.RUN_PUBLIC_SCAN ||
       !('scanId' in job.data)

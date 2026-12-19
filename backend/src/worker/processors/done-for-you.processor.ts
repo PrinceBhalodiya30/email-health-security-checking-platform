@@ -1,4 +1,5 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import {
@@ -22,14 +23,17 @@ type Data =
   | DoneForYouSweepPayload;
 
 @Processor(DONE_FOR_YOU_QUEUE, { concurrency: DEFAULT_WORKER_CONCURRENCY })
-export class DoneForYouProcessor extends WorkerHost {
+export class DoneForYouProcessor extends InstrumentedWorkerHost<
+  Job<Data>,
+  { outcome: string }
+> {
   private readonly logger = new Logger(DoneForYouProcessor.name);
 
   constructor(private readonly background: DoneForYouBackgroundService) {
     super();
   }
 
-  async process(job: Job<Data>): Promise<{ outcome: string }> {
+  protected async runJob(job: Job<Data>): Promise<{ outcome: string }> {
     const data = job.data as Partial<Data> | undefined;
     if (!data?.correlationId || !data.idempotencyKey) {
       throw new UnrecoverableError(

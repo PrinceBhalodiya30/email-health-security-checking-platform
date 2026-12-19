@@ -1,4 +1,5 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
+import { InstrumentedWorkerHost } from '../../infrastructure/queue/instrumented-worker-host';
 import { Inject, Logger, Optional } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
@@ -35,7 +36,10 @@ type NotificationJobResult = { outcome: string; sent?: number };
 @Processor(NOTIFICATIONS_QUEUE, {
   concurrency: DEFAULT_WORKER_CONCURRENCY,
 })
-export class NotificationsProcessor extends WorkerHost {
+export class NotificationsProcessor extends InstrumentedWorkerHost<
+  NotificationJob,
+  NotificationJobResult
+> {
   private readonly logger = new Logger(NotificationsProcessor.name);
 
   constructor(
@@ -50,7 +54,7 @@ export class NotificationsProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: NotificationJob): Promise<NotificationJobResult> {
+  protected async runJob(job: NotificationJob): Promise<NotificationJobResult> {
     const base = job.data as Partial<BaseJobPayload> | undefined;
     if (!base?.correlationId || !base.idempotencyKey) {
       throw new UnrecoverableError(

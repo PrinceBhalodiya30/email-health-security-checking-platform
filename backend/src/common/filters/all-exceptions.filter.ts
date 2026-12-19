@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Request, Response } from 'express';
+import { getRequestId } from '../context/request-context';
+import { pathOnly, scrubText } from '../logger/log-scrubber';
 import { OperationalAlertService } from '../../infrastructure/monitoring/operational-alert.service';
 
 export interface ErrorResponseBody {
@@ -19,6 +21,8 @@ export interface ErrorResponseBody {
   code?: string;
   timestamp: string;
   path: string;
+  /** Correlates this response with server logs and audit rows. */
+  requestId?: string;
 }
 
 /**
@@ -118,22 +122,22 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error = mapped.error;
       message = mapped.message;
       this.logger.warn(
-        `Prisma error ${exception.code} on ${request.method} ${request.url} mapped to ${statusCode}`,
+        `Prisma error ${exception.code} on ${request.method} ${request.url.split('?')[0]} mapped to ${statusCode}`,
       );
     } else if (exception instanceof Error) {
       this.logger.error(
-        `Unhandled error on ${request.method} ${request.url}: ${exception.message}`,
+        `Unhandled error on ${request.method} ${request.url.split('?')[0]}: ${exception.message}`,
         exception.stack,
       );
     } else {
       this.logger.error(
-        `Unhandled non-Error exception on ${request.method} ${request.url}`,
+        `Unhandled non-Error exception on ${request.method} ${request.url.split('?')[0]}`,
       );
     }
 
     if (exception instanceof HttpException && Number(statusCode) >= 500) {
       this.logger.error(
-        `HTTP ${statusCode} on ${request.method} ${request.url}: ${exception.message}`,
+        `HTTP ${statusCode} on ${request.method} ${request.url.split('?')[0]}: ${exception.message}`,
         exception.stack,
       );
     }
@@ -150,13 +154,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
       });
     }
 
+    const requestId = getRequestId();
     const body: ErrorResponseBody = {
       statusCode,
       error,
-      message,
+      // Never echo secret-shaped text or the query string (it can carry tokens).
+      message: Array.isArray(message)
+        ? message.map(scrubText)
+        : scrubText(message),
       ...(code ? { code } : {}),
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: pathOnly(request.url),
+      ...(requestId ? { requestId } : {}),
     };
 
     response.status(statusCode).json(body);
