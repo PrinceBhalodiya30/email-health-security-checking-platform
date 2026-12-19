@@ -23,6 +23,11 @@ export const SPF_SERVICES: Record<string, { label: string; include: string }> =
     postmark: { label: 'Postmark', include: 'spf.mtasv.net' },
     zoho: { label: 'Zoho Mail', include: 'zoho.com' },
     shopify: { label: 'Shopify', include: 'shops.shopify.com' },
+    // Verified against vendor docs (Dec 2026). Klaviyo needs no root SPF
+    // include (its CNAME/NS records handle SPF) and HubSpot's include is
+    // per-account (`<HubID>.spf##.hubspotemail.net`), so neither is listed.
+    brevo: { label: 'Brevo', include: 'spf.brevo.com' },
+    zendesk: { label: 'Zendesk', include: 'mail.zendesk.com' },
   };
 
 export class SpfError extends Error {

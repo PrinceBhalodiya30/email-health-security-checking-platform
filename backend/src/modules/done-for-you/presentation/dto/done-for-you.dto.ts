@@ -10,6 +10,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUUID,
@@ -17,10 +18,22 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { DFY_MAX_PLATFORMS, DFY_PLATFORMS } from '../../domain/dfy-scope';
+
+export class ListOrdersQueryDto {
+  @ApiProperty({
+    required: false,
+    description:
+      'Return orders created before this ISO time (the last item of the previous page).',
+  })
+  @IsOptional()
+  @IsISO8601()
+  before?: string;
+}
 
 export class CreateOrderDto {
   @ApiProperty()
@@ -126,6 +139,16 @@ export class PlatformEvidenceDto {
   note!: string;
 }
 
+export class ReopenJobDto {
+  @ApiProperty({
+    description: 'Why the completed job is being re-opened (audited).',
+  })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  reason!: string;
+}
+
 export class StaffUpdateJobDto {
   @IsOptional()
   @IsEnum(JOB_STATUSES)
@@ -146,7 +169,7 @@ export class StaffUpdateJobDto {
   @ValidateIf((_o, v) => v !== null)
   @IsString()
   @MaxLength(4000)
-  customerNotes?: string | null;
+  teamNotes?: string | null;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
@@ -185,4 +208,15 @@ export class StaffUpdateJobDto {
   @ValidateNested({ each: true })
   @Type(() => PlatformEvidenceDto)
   platformEvidence?: PlatformEvidenceDto[];
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Audited reason for completing without a platform evidence note for every in-scope platform.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  platformEvidenceWaiver?: string;
 }

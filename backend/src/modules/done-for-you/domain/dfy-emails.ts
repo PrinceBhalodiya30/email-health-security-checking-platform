@@ -121,6 +121,17 @@ export function buildDfyEmail(input: DfyEmailInput): DfyEmail {
           ...FOOTER,
         ].join('\n'),
       };
+    case 'REFUND_PROCESSED':
+      return {
+        subject: `A refund for your Done for You order for ${domain} has been processed`,
+        textBody: [
+          `A refund for your Done for You order for ${domain} has been processed by our payments provider. It can take 5 to 10 business days to appear on your statement.`,
+          'If the whole order was refunded, no further work will be done on it. If only part was refunded, your job carries on unless we tell you otherwise.',
+          '',
+          link,
+          ...FOOTER,
+        ].join('\n'),
+      };
     case 'FOLLOW_UP_RESULT': {
       const f = input.followUp;
       const scoreLine =

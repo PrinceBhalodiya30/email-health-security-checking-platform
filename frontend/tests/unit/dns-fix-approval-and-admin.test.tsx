@@ -71,7 +71,36 @@ describe('PendingFixesBanner', () => {
     expect(m.decideFixProposal).not.toHaveBeenCalled();
     fireEvent.click(within(banner).getByRole('button', { name: 'Approve and apply' }));
     await waitFor(() =>
-      expect(m.decideFixProposal).toHaveBeenCalledWith('ws-1', 'p1', 'approve'),
+      expect(m.decideFixProposal).toHaveBeenCalledWith('ws-1', 'p1', 'approve', undefined),
+    );
+  });
+
+  it('DMARC enforcement needs an explicit tick and sends the policy and evidence snapshot', async () => {
+    m.fetchFixProposals.mockResolvedValue([
+      proposal({
+        enforcement: {
+          policy: 'reject',
+          snapshotId: 'snap-9',
+          readinessStatus: 'READY_FOR_REJECT',
+          computedAt: '2026-12-10T00:00:00Z',
+        },
+      }),
+    ]);
+    m.decideFixProposal.mockResolvedValue(proposal({ status: 'APPLIED' }));
+    wrap(<PendingFixesBanner workspaceId="ws-1" canDecide />);
+    const card = await screen.findByTestId('dmarc-enforcement-approval');
+    const approve = within(card).getByRole('button', {
+      name: 'Approve p=reject and apply',
+    });
+    expect(approve).toBeDisabled();
+    fireEvent.click(within(card).getByRole('checkbox'));
+    expect(approve).toBeEnabled();
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(m.decideFixProposal).toHaveBeenCalledWith('ws-1', 'p1', 'approve', {
+        policy: 'reject',
+        snapshotId: 'snap-9',
+      }),
     );
   });
 

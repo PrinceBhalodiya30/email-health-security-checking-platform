@@ -295,6 +295,10 @@ export class StripePaymentProvider implements PaymentProviderPort {
       const session = await this.stripe.checkout.sessions.create(
         {
           mode: 'payment',
+          // Card only: delayed methods (e.g. Bacs) complete asynchronously and are not handled here.
+          allowed_payment_method_types: ['card'],
+          // A Stripe invoice/receipt document for the one-time purchase (shown in billing history).
+          invoice_creation: { enabled: true },
           customer: input.customerId,
           line_items: [{ price: priceId, quantity: 1 }],
           client_reference_id: input.orderId,

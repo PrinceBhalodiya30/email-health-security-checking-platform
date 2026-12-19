@@ -40,6 +40,7 @@ import {
   JobStatusDb,
   OrderStatusDb,
 } from '../domain/order-status';
+import { isWaitingStatus } from '../domain/dfy-stale';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const DONE_FOR_YOU_PRODUCT_CODE = 'DONE_FOR_YOU';
@@ -55,6 +56,8 @@ export interface PaidCheckoutInput {
   amountTotal: number | null;
   currency: string | null;
   receiptUrl: string | null;
+  /** Stripe charge id (ch_...), used to match later refunds and disputes. */
+  chargeId?: string | null;
 }
 
 export interface OrderOutcome {
@@ -94,6 +97,9 @@ export function paidCheckoutInputFromSession(
     amountTotal: session.amount_total,
     currency: session.currency,
     receiptUrl: charge?.receipt_url ?? null,
+    chargeId:
+      charge?.id ??
+      (typeof intent?.latest_charge === 'string' ? intent.latest_charge : null),
   };
 }
 
@@ -220,7 +226,7 @@ export class DoneForYouOrdersService {
         // winner's order. Released automatically on commit/rollback; no schema change needed.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dfy_order:${workspaceId}:${domain.id}`}))`;
         const open = await this.findOpenOrder(tx, workspaceId, domain.id);
-        if (open?.status === 'PAID') {
+        if (open?.status === 'PAID' || open?.status === 'PARTIALLY_REFUNDED') {
           throw new ConflictException(
             'This domain already has a Done for You order in progress.',
           );
@@ -264,6 +270,18 @@ export class DoneForYouOrdersService {
       claimed = { order: winner, resumed: true };
     }
 
+    await this.auditOrder(
+      'done_for_you.order_created',
+      claimed.order.id,
+      userId,
+      {
+        after: {
+          resumed: claimed.resumed,
+          domainId: domain.id,
+          platforms: scope.platforms,
+        },
+      },
+    );
     if (claimed.resumed) {
       // An unpaid order for the same domain is resumed instead of duplicated. The customer has just
       // re-confirmed scope and authorisation, so the stored record is refreshed. Only the `scope`
@@ -305,6 +323,11 @@ export class DoneForYouOrdersService {
               { service_jobs: { is: { status: { notIn: OPEN_JOB } } } },
             ],
           },
+          // A partial refund must not free the domain while the job is still active.
+          {
+            status: 'PARTIALLY_REFUNDED',
+            service_jobs: { is: { status: { notIn: OPEN_JOB } } },
+          },
         ],
       },
       orderBy: { created_at: 'desc' },
@@ -337,6 +360,10 @@ export class DoneForYouOrdersService {
     if (result.count === 0) {
       throw new ConflictException('Only an unpaid order can be cancelled.');
     }
+    await this.auditOrder('done_for_you.order_cancelled', order.id, userId, {
+      before: { status: 'PENDING' },
+      after: { status: 'CANCELED' },
+    });
     if (order.provider_checkout_id) {
       await this.provider
         .expireCheckoutSession({ sessionId: order.provider_checkout_id })
@@ -382,6 +409,19 @@ export class DoneForYouOrdersService {
           : {}),
       },
     });
+    // The customer just responded: the wait for them starts again, so slow staff follow-up is never
+    // counted against them by the stale-job policy.
+    if (isWaitingStatus(job.status)) {
+      await this.jobs.recordWaiting(order.id, job.status, new Date());
+    }
+    await this.auditOrder('done_for_you.details_updated', order.id, userId, {
+      after: {
+        fields: [
+          ...(input.dnsHost !== undefined ? ['dnsHost'] : []),
+          ...(input.customerNotes !== undefined ? ['customerNotes'] : []),
+        ],
+      },
+    });
     return this.getOrder(userId, workspaceId, orderId);
   }
 
@@ -390,6 +430,7 @@ export class DoneForYouOrdersService {
     userId: string,
     workspaceId: string,
     orderId: string,
+    client: { ip?: string | null; userAgent?: string | null } = {},
   ) {
     await this.entitlements.assertWorkspaceBillingPermission(
       userId,
@@ -428,14 +469,27 @@ export class DoneForYouOrdersService {
         fixesSnapshot: [...agreedFixes],
       };
       await this.metadataWriter.setKey(order.id, 'fixesApproval', record);
+      // The previous approval (if staff changed the fixes since) is kept in the audit trail.
+      await this.auditOrder('done_for_you.fixes_approved', order.id, userId, {
+        before: meta.fixesApproval ?? null,
+        after: {
+          ...record,
+          userAgent: client.userAgent?.slice(0, 200) ?? null,
+        },
+        ip: client.ip ?? null,
+      });
     }
     return this.getOrder(userId, workspaceId, orderId);
   }
 
-  async listOrders(userId: string, workspaceId: string) {
+  /** Newest first, at most 100 per page; pass `before` (the last item's createdAt) for the next page. */
+  async listOrders(userId: string, workspaceId: string, before?: Date) {
     await this.entitlements.assertWorkspaceBillingView(userId, workspaceId);
     const rows = await this.prisma.orders.findMany({
-      where: { workspace_id: workspaceId },
+      where: {
+        workspace_id: workspaceId,
+        ...(before ? { created_at: { lt: before } } : {}),
+      },
       orderBy: { created_at: 'desc' },
       take: 100,
       include: { service_jobs: { select: { status: true } } },
@@ -505,6 +559,7 @@ export class DoneForYouOrdersService {
             completedAt: job.completed_at?.toISOString() ?? null,
             dnsHost: job.dns_host,
             customerNotes: job.customer_notes,
+            teamNotes: job.team_notes,
           }
         : null,
       beforeScan: scanView(job?.scans_service_jobs_before_scan_idToscans),
@@ -556,9 +611,14 @@ export class DoneForYouOrdersService {
       userId,
       workspaceId,
     );
-    await this.requireOrder(workspaceId, orderId);
+    const order = await this.requireOrder(workspaceId, orderId);
     if (!this.stripe) {
       throw new ServiceUnavailableException('Stripe is not configured.');
+    }
+    if (order.stripe_session_id && order.stripe_session_id !== sessionId) {
+      throw new ForbiddenException(
+        'This checkout session does not belong to this order.',
+      );
     }
     let session: Stripe.Checkout.Session;
     try {
@@ -574,7 +634,8 @@ export class DoneForYouOrdersService {
     if (
       session.mode !== 'payment' ||
       session.metadata?.orderId !== orderId ||
-      session.metadata?.workspaceId !== workspaceId
+      session.metadata?.workspaceId !== workspaceId ||
+      session.metadata?.product !== 'DONE_FOR_YOU'
     ) {
       throw new ForbiddenException(
         'This checkout session does not belong to this order.',
@@ -591,6 +652,66 @@ export class DoneForYouOrdersService {
       }
     }
     return this.getOrder(userId, workspaceId, orderId);
+  }
+
+  /**
+   * Platform staff: settle an order that is still unpaid in our database. The session is re-read
+   * from Stripe and must belong to this order and be paid, then the normal `markPaid` path runs
+   * (amount and currency checks, one payment row, one job). Staff cannot mark anything paid that
+   * Stripe does not report as paid. Used when the webhook has not arrived.
+   */
+  async adminConfirmCheckout(actorUserId: string, orderId: string) {
+    const order = await this.prisma.orders.findUnique({
+      where: { id: orderId },
+    });
+    if (!order) throw new NotFoundException('Order not found.');
+    if (order.status !== 'PENDING') {
+      throw new ConflictException(
+        'Only an order that is still waiting for payment can be confirmed.',
+      );
+    }
+    const sessionId = order.stripe_session_id ?? order.provider_checkout_id;
+    if (!sessionId || !this.stripe) {
+      throw new ConflictException(
+        this.stripe
+          ? 'This order has no checkout session to confirm.'
+          : 'Stripe is not configured.',
+      );
+    }
+    const session = await this.stripe.checkout.sessions.retrieve(sessionId, {
+      expand: ['payment_intent.latest_charge'],
+    });
+    if (
+      session.mode !== 'payment' ||
+      session.metadata?.orderId !== order.id ||
+      session.metadata?.workspaceId !== order.workspace_id ||
+      session.metadata?.product !== 'DONE_FOR_YOU'
+    ) {
+      throw new ForbiddenException(
+        'This checkout session does not belong to this order.',
+      );
+    }
+    await this.auditOrder(
+      'done_for_you.admin_confirm_checkout',
+      order.id,
+      actorUserId,
+      {
+        after: { sessionId, stripePaymentStatus: session.payment_status },
+      },
+    );
+    if (session.payment_status !== 'paid') {
+      return {
+        confirmed: false,
+        reason: 'Stripe reports this session as not paid.',
+      };
+    }
+    const outcome = await this.markPaid(
+      paidCheckoutInputFromSession(session, `admin-confirm:${session.id}`),
+    );
+    return {
+      confirmed: outcome.handled,
+      reason: outcome.handled ? null : (outcome.reason ?? 'not applied'),
+    };
   }
 
   // ----------------------------------------------------------------- webhooks
@@ -667,6 +788,7 @@ export class DoneForYouOrdersService {
               currency: order.currency,
               status: 'SUCCEEDED',
               receipt_url: input.receiptUrl,
+              provider_charge_id: input.chargeId ?? null,
             },
           });
         }
@@ -680,7 +802,7 @@ export class DoneForYouOrdersService {
               select: { id: true },
             })
           : null;
-        await tx.service_jobs.upsert({
+        const job = await tx.service_jobs.upsert({
           where: { order_id: order.id },
           create: {
             order_id: order.id,
@@ -691,7 +813,40 @@ export class DoneForYouOrdersService {
             before_scan_id: before?.id ?? null,
           },
           update: {},
+          select: { id: true },
         });
+        if (firstPayment) {
+          await this.auditOrder(
+            'done_for_you.payment_confirmed',
+            order.id,
+            null,
+            {
+              before: { status: order.status },
+              after: {
+                status: 'PAID',
+                amountMinor: order.amount_minor,
+                currency: order.currency,
+                jobId: job.id,
+                eventId: input.eventId,
+              },
+            },
+            tx,
+          );
+        } else if (duplicateIntent) {
+          await this.auditOrder(
+            'done_for_you.duplicate_payment',
+            order.id,
+            null,
+            {
+              after: {
+                paymentIntentId: input.paymentIntentId,
+                originalPaymentIntentId: order.provider_payment_id,
+                action: 'REFUND_REQUIRED',
+              },
+            },
+            tx,
+          );
+        }
       });
     } catch (error) {
       if (isUniqueViolation(error)) return { handled: true, reason: 'replay' };
@@ -734,6 +889,15 @@ export class DoneForYouOrdersService {
         `Could not record payment mismatch for order=${orderId}: ${error instanceof Error ? error.name : 'unknown'}`,
       );
     }
+  }
+
+  /** After a refund committed: one email per distinct refunded total (replays collapse by key). */
+  async notifyRefund(orderId: string, refundedMinor: number): Promise<void> {
+    await this.jobs.enqueueStatusEmail(
+      orderId,
+      'REFUND_PROCESSED',
+      `refunded-${refundedMinor}`,
+    );
   }
 
   /** Marks the order cancelled only when the expired session is its current one. */
@@ -792,6 +956,29 @@ export class DoneForYouOrdersService {
   }
 
   // ----------------------------------------------------------------- internals
+
+  /** One audit row for an order event. No customer free text is stored, only field names and ids. */
+  private async auditOrder(
+    action: string,
+    orderId: string,
+    actorUserId: string | null,
+    detail: { before?: unknown; after?: unknown; ip?: string | null },
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<void> {
+    await db.audit_logs.create({
+      data: withAuditContext({
+        actor_user_id: actorUserId,
+        actor_ip_hash: detail.ip
+          ? hashIp(detail.ip, resolveIpHashSecret(this.config))
+          : null,
+        action,
+        entity_type: 'order',
+        entity_id: orderId,
+        before: detail.before ?? {},
+        after: detail.after ?? {},
+      }),
+    });
+  }
 
   private async requireOrder(workspaceId: string, orderId: string) {
     const order = await this.prisma.orders.findFirst({

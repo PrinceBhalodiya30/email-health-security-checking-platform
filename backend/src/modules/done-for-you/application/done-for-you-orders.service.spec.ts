@@ -73,6 +73,7 @@ function build(
       create: jest.fn().mockResolvedValue(ORDER),
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: over.claimed ?? 1 }),
+      findMany: jest.fn().mockResolvedValue([]),
     },
     payments: { create: jest.fn().mockResolvedValue({}) },
     audit_logs: {
@@ -133,7 +134,10 @@ function build(
   const config = {
     get: (_k: string, d: number) => d,
   } as unknown as ConfigService;
-  const jobs = { enqueueStatusEmail: jest.fn().mockResolvedValue(true) };
+  const jobs = {
+    enqueueStatusEmail: jest.fn().mockResolvedValue(true),
+    recordWaiting: jest.fn().mockResolvedValue(undefined),
+  };
   const metadataWriter = {
     mergeKey: jest.fn().mockResolvedValue(undefined),
     setKey: jest.fn().mockResolvedValue(undefined),
@@ -471,6 +475,29 @@ describe('DoneForYouOrdersService.markPaid (verified webhook)', () => {
     expect(prisma.payments.create).toHaveBeenCalledTimes(1);
   });
 
+  it('audits a confirmed payment, and flags a duplicate payment for refund', async () => {
+    const first = build();
+    await first.service.markPaid(paid());
+    expect(first.prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'done_for_you.payment_confirmed',
+        entity_id: 'ord-1',
+      }),
+    });
+    const dup = build({
+      claimed: 0,
+      order: { ...ORDER, status: 'PAID', provider_payment_id: 'pi_1' },
+    });
+    await dup.service.markPaid(
+      paid({ paymentIntentId: 'pi_2', eventId: 'evt_2' }),
+    );
+    expect(dup.prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'done_for_you.duplicate_payment',
+      }),
+    });
+  });
+
   it('a concurrent duplicate that loses the unique race is treated as a replay', async () => {
     const dup = new Prisma.PrismaClientKnownRequestError('dup', {
       code: 'P2002',
@@ -658,6 +685,100 @@ describe('DoneForYouOrdersService.confirmCheckout (sync-on-return)', () => {
   });
 });
 
+describe('DoneForYouOrdersService.listOrders paging', () => {
+  it('is workspace-scoped, newest first, and a cursor only asks for older orders', async () => {
+    const { service, prisma } = build();
+    prisma.orders.findMany = jest.fn().mockResolvedValue([]);
+    await service.listOrders('u-1', 'ws-1');
+    expect(prisma.orders.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { workspace_id: 'ws-1' },
+        orderBy: { created_at: 'desc' },
+        take: 100,
+      }),
+    );
+    const before = new Date('2026-12-01T00:00:00Z');
+    await service.listOrders('u-1', 'ws-1', before);
+    expect(prisma.orders.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { workspace_id: 'ws-1', created_at: { lt: before } },
+      }),
+    );
+  });
+});
+
+describe('DoneForYouOrdersService.adminConfirmCheckout', () => {
+  const sess = (over: Record<string, unknown> = {}) => ({
+    id: 'cs_1',
+    mode: 'payment',
+    payment_status: 'paid',
+    amount_total: 14900,
+    currency: 'gbp',
+    payment_intent: 'pi_1',
+    metadata: {
+      orderId: 'ord-1',
+      workspaceId: 'ws-1',
+      product: 'DONE_FOR_YOU',
+    },
+    ...over,
+  });
+  const withStripe = (
+    session: unknown,
+    order: Record<string, unknown> = {},
+  ) => {
+    const retrieve = jest.fn().mockResolvedValue(session);
+    return {
+      retrieve,
+      ...build({
+        order: { ...ORDER, stripe_session_id: 'cs_1', ...order },
+        stripe: { checkout: { sessions: { retrieve } } },
+      }),
+    };
+  };
+
+  it('re-reads the session from Stripe and settles a paid order, audited', async () => {
+    const t = withStripe(sess());
+    const out = await t.service.adminConfirmCheckout('admin-1', 'ord-1');
+    expect(t.retrieve).toHaveBeenCalledWith('cs_1', {
+      expand: ['payment_intent.latest_charge'],
+    });
+    expect(out.confirmed).toBe(true);
+    expect(t.prisma.service_jobs.upsert).toHaveBeenCalledTimes(1);
+    expect(t.prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'done_for_you.admin_confirm_checkout',
+        actor_user_id: 'admin-1',
+      }),
+    });
+  });
+
+  it('never marks an unpaid session as paid', async () => {
+    const t = withStripe(sess({ payment_status: 'unpaid' }));
+    const out = await t.service.adminConfirmCheckout('admin-1', 'ord-1');
+    expect(out.confirmed).toBe(false);
+    expect(t.prisma.service_jobs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('refuses a session that belongs to another order, and orders that are not pending', async () => {
+    const other = withStripe(
+      sess({
+        metadata: {
+          orderId: 'ord-2',
+          workspaceId: 'ws-1',
+          product: 'DONE_FOR_YOU',
+        },
+      }),
+    );
+    await expect(
+      other.service.adminConfirmCheckout('admin-1', 'ord-1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    const paid = withStripe(sess(), { status: 'PAID' });
+    await expect(
+      paid.service.adminConfirmCheckout('admin-1', 'ord-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
 describe('DoneForYouOrdersService payment safety', () => {
   const stripeWith = (retrieve: jest.Mock, expire = jest.fn()) => ({
     checkout: { sessions: { retrieve, expire } },
@@ -670,7 +791,11 @@ describe('DoneForYouOrdersService payment safety', () => {
     amount_total: 14900,
     currency: 'gbp',
     payment_intent: 'pi_1',
-    metadata: { orderId: 'ord-1', workspaceId: 'ws-1' },
+    metadata: {
+      orderId: 'ord-1',
+      workspaceId: 'ws-1',
+      product: 'DONE_FOR_YOU',
+    },
     ...over,
   });
 
@@ -751,6 +876,39 @@ describe('DoneForYouOrdersService payment safety', () => {
     expect(createOneTimeCheckout).toHaveBeenCalledTimes(1);
   });
 
+  it('restarts the stale-job wait clock when the customer updates details while we wait on them', async () => {
+    const { service, prisma, jobs } = build({
+      order: {
+        ...ORDER,
+        status: 'PAID',
+        created_at: new Date(),
+        paid_at: new Date(),
+        metadata: {},
+        payments: [],
+        service_jobs: {
+          status: 'AWAITING_CUSTOMER',
+          started_at: new Date(),
+          completed_at: null,
+          dns_host: null,
+          customer_notes: null,
+          scans_service_jobs_before_scan_idToscans: null,
+          scans_service_jobs_after_scan_idToscans: null,
+          fix_plans: null,
+        },
+      },
+    });
+    prisma.service_jobs.findUnique.mockResolvedValue({
+      id: 'job-1',
+      status: 'AWAITING_CUSTOMER',
+    });
+    await service.updateJobDetails('u-1', 'ws-1', 'ord-1', { dnsHost: 'x' });
+    expect(jobs.recordWaiting).toHaveBeenCalledWith(
+      'ord-1',
+      'AWAITING_CUSTOMER',
+      expect.any(Date),
+    );
+  });
+
   it('explains why hand-over details are locked on a completed job', async () => {
     const { service, prisma } = build({ order: ORDER });
     prisma.service_jobs.findUnique.mockResolvedValue({
@@ -783,8 +941,20 @@ describe('DoneForYouOrdersService payment safety', () => {
           fix_plans: null,
         },
       };
-      const { service, metadataWriter } = build({ order: orderWithFixes });
-      await service.approveAgreedFixes('u-1', 'ws-1', 'ord-1');
+      const { service, metadataWriter, prisma } = build({
+        order: orderWithFixes,
+      });
+      await service.approveAgreedFixes('u-1', 'ws-1', 'ord-1', {
+        ip: '203.0.113.9',
+        userAgent: 'jest',
+      });
+      expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'done_for_you.fixes_approved',
+          actor_user_id: 'u-1',
+          actor_ip_hash: expect.any(String),
+        }),
+      });
       expect(metadataWriter.setKey).toHaveBeenCalledWith(
         'ord-1',
         'fixesApproval',

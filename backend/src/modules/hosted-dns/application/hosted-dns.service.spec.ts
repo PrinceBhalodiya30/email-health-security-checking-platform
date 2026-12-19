@@ -45,6 +45,12 @@ function build() {
   );
   const rows: any[] = [];
   const prisma = {
+    dmarc_readiness_snapshots: {
+      findFirst: jest.fn(async () => ({
+        status: 'READY_FOR_REJECT',
+        computed_at: new Date(),
+      })),
+    },
     domains: {
       findFirst: jest.fn(
         async ({ where }: any) =>
@@ -139,6 +145,16 @@ function build() {
 }
 
 describe('hosted DMARC (4.6)', () => {
+  it('refuses enforcement without readiness evidence', async () => {
+    const { service, prisma } = build();
+    (
+      prisma.dmarc_readiness_snapshots.findFirst as unknown as jest.Mock
+    ).mockResolvedValueOnce(null);
+    await expect(
+      service.upsertDmarc('owner', 'd1', { policy: 'reject' }),
+    ).rejects.toThrow(/evidence/);
+  });
+
   it('renders policy with the reporting address and exposes the CNAME to create', async () => {
     const { service } = build();
     const out = await service.upsertDmarc('owner', 'd1', {

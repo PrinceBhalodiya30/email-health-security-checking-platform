@@ -103,7 +103,7 @@ export function CheckoutReturnNotice({
       </Alert>
     );
   }
-  if (order.status === "CANCELLED") return null;
+  if (order.status === "CANCELLED" || order.status === "REFUNDED") return null;
   return (
     <Alert variant="success" title="Payment confirmed">
       Thank you
@@ -342,7 +342,7 @@ function StatusBanners({ order }: Readonly<{ order: OrderDetail }>) {
   if (order.progress.waitingOnCustomer) {
     return (
       <Alert variant="warning" title="We need something from you">
-        {order.job?.customerNotes ??
+        {order.job?.teamNotes ??
           "Our team is waiting for your reply. Add your DNS provider or notes below."}
       </Alert>
     );
@@ -1014,6 +1014,41 @@ export function ReportCard({
               The list was shortened.
             </p>
           )}
+        </section>
+      )}
+      {report.appliedChanges && report.appliedChanges.length > 0 && (
+        <section className="mt-4" aria-label="DNS edits we made">
+          <h3 className="text-body font-semibold text-on-surface">
+            DNS edits we made
+          </h3>
+          <ul className="mt-2 space-y-3 text-body-sm">
+            {report.appliedChanges.map((a) => (
+              <li key={`${a.at}-${a.action}`}>
+                <span className="font-medium text-on-surface">
+                  {a.action}
+                  {a.service ? ` (${a.service})` : ""} ·{" "}
+                  {new Date(a.at).toLocaleDateString("en-GB")}
+                </span>
+                {a.records.map((r) => (
+                  <div key={`${r.type}-${r.name}`} className="mt-1">
+                    <p className="break-all font-mono text-caption">
+                      {r.op} {r.type} {r.name}
+                    </p>
+                    {r.before && (
+                      <p className="break-all font-mono text-caption text-on-surface-muted">
+                        Before: {r.before}
+                      </p>
+                    )}
+                    {r.after && (
+                      <p className="break-all font-mono text-caption text-on-surface-muted">
+                        After: {r.after}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {report.outstanding && (

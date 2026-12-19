@@ -36,18 +36,43 @@ const RECORD_PREVIEW_CHARS = 200;
  * array; newer ones wrap it with the validated parameters so the same fix can
  * be re-planned at approval time.
  */
+export interface DmarcEnforcementEvidence {
+  policy: 'quarantine' | 'reject';
+  snapshotId: string;
+  readinessStatus: string;
+  computedAt: string;
+}
+
 export function readPlan(plan: Prisma.JsonValue | null): {
   changes: unknown;
   params: FixParams | undefined;
+  enforcement: DmarcEnforcementEvidence | null;
 } {
   if (plan && typeof plan === 'object' && !Array.isArray(plan)) {
-    const p = plan as { changes?: unknown; params?: unknown };
+    const p = plan as {
+      changes?: unknown;
+      params?: unknown;
+      enforcement?: unknown;
+    };
+    const e = p.enforcement as Partial<DmarcEnforcementEvidence> | undefined;
     return {
       changes: p.changes ?? null,
       params: p.params && typeof p.params === 'object' ? p.params : undefined,
+      enforcement:
+        e &&
+        (e.policy === 'quarantine' || e.policy === 'reject') &&
+        typeof e.snapshotId === 'string'
+          ? (e as DmarcEnforcementEvidence)
+          : null,
     };
   }
-  return { changes: plan, params: undefined };
+  return { changes: plan, params: undefined, enforcement: null };
+}
+
+/** The customer's explicit acknowledgement of a DMARC enforcement change. */
+export interface EnforcementAck {
+  policy?: string;
+  snapshotId?: string;
 }
 
 export interface AdminListInput {
@@ -75,7 +100,7 @@ type Row = Prisma.dns_fix_proposalsGetPayload<{
 }>;
 
 function view(r: Row) {
-  const { changes, params } = readPlan(r.plan);
+  const { changes, params, enforcement } = readPlan(r.plan);
   return {
     id: r.id,
     workspaceId: r.workspace_id,
@@ -89,6 +114,7 @@ function view(r: Row) {
     service: r.service,
     params: params ?? null,
     changes,
+    enforcement,
     resultNote: r.result_note,
     expiresAt: r.expires_at,
     createdAt: r.created_at,
@@ -169,6 +195,12 @@ export class DnsFixProposalsService {
     if (!workspaceId) throw new NotFoundException('Domain not found.');
     const membership = await this.access.assertMembership(userId, workspaceId);
     this.access.assertCanOperate(membership);
+    // Letting staff change DNS without a second click is an owner-level decision.
+    if (allowAdminApply && membership.role !== 'OWNER') {
+      throw new ForbiddenException(
+        'Only a workspace owner can authorise Sendora staff to apply DNS fixes directly.',
+      );
+    }
     const domain = await this.prisma.domains.findFirst({
       where: { id: domainId, workspace_id: workspaceId, deleted_at: null },
       select: { id: true, verification_status: true },
@@ -246,10 +278,33 @@ export class DnsFixProposalsService {
     return row;
   }
 
-  async approve(userId: string, workspaceId: string, id: string) {
+  async approve(
+    userId: string,
+    workspaceId: string,
+    id: string,
+    ack?: EnforcementAck,
+  ) {
     const row = await this.loadForCustomer(userId, workspaceId, id);
     if (row.status !== 'PROPOSED' || !row.action || !row.proposed_by_user_id) {
       throw new ConflictException('This proposal can no longer be approved.');
+    }
+    // DMARC enforcement needs its own, explicit approval naming the policy and the evidence.
+    const evidence = readPlan(row.plan).enforcement;
+    if (evidence) {
+      if (
+        ack?.policy !== evidence.policy ||
+        ack?.snapshotId !== evidence.snapshotId
+      ) {
+        throw new UnprocessableEntityException(
+          `This change enforces DMARC (p=${evidence.policy}). Approve it explicitly, confirming the policy and the report evidence shown.`,
+        );
+      }
+      await this.audit(userId, 'dns_fix.dmarc_enforcement_approved', id, {
+        policy: evidence.policy,
+        snapshotId: evidence.snapshotId,
+        readinessStatus: evidence.readinessStatus,
+        readinessComputedAt: evidence.computedAt,
+      });
     }
     // Claim atomically so a double click cannot apply the change twice.
     const claim = await this.prisma.dns_fix_proposals.updateMany({
@@ -754,6 +809,11 @@ export class DnsFixProposalsService {
     if (plan.changes.every((c) => c.op === 'noop')) {
       throw new ConflictException('Nothing needs to change for this fix.');
     }
+    const enforcement = await this.enforcementEvidence(
+      row.domain_id,
+      input.action,
+      plan.params,
+    );
     const expiresAt = new Date(Date.now() + PROPOSAL_TTL_DAYS * DAY_MS);
     const updated = await this.prisma.dns_fix_proposals.update({
       where: { id },
@@ -764,6 +824,7 @@ export class DnsFixProposalsService {
         plan: {
           params: plan.params ?? null,
           changes: plan.changes,
+          ...(enforcement ? { enforcement } : {}),
         } as unknown as Prisma.InputJsonValue,
         proposed_by_user_id: staffId,
         expires_at: expiresAt,
@@ -794,6 +855,37 @@ export class DnsFixProposalsService {
     return view(updated);
   }
 
+  /** Evidence a customer approves for DMARC enforcement; null for every other fix. */
+  private async enforcementEvidence(
+    domainId: string,
+    action: string,
+    params: FixParams | null | undefined,
+  ): Promise<DmarcEnforcementEvidence | null> {
+    const policy = params?.policy;
+    if (
+      action !== 'DMARC_SET_POLICY' ||
+      (policy !== 'quarantine' && policy !== 'reject')
+    ) {
+      return null;
+    }
+    const snap = await this.prisma.dmarc_readiness_snapshots.findFirst({
+      where: { domain_id: domainId },
+      orderBy: { computed_at: 'desc' },
+      select: { id: true, status: true, computed_at: true },
+    });
+    if (!snap) {
+      throw new UnprocessableEntityException(
+        'DMARC enforcement needs a readiness assessment first.',
+      );
+    }
+    return {
+      policy,
+      snapshotId: snap.id,
+      readinessStatus: snap.status,
+      computedAt: snap.computed_at.toISOString(),
+    };
+  }
+
   private async validateAdminApplyRequest(
     id: string,
     input: { action: CloudflareAction; service?: string; params?: FixParams },
@@ -805,6 +897,15 @@ export class DnsFixProposalsService {
     if (!Array.isArray(expectedChanges) || expectedChanges.length === 0) {
       throw new UnprocessableEntityException(
         'Preview the change first, then apply exactly what you previewed.',
+      );
+    }
+    if (
+      input.action === 'DMARC_SET_POLICY' &&
+      (input.params?.policy === 'quarantine' ||
+        input.params?.policy === 'reject')
+    ) {
+      throw new ForbiddenException(
+        'DMARC enforcement cannot be applied by staff directly. Propose it so the customer can approve it with the report evidence.',
       );
     }
     await this.expireStale();

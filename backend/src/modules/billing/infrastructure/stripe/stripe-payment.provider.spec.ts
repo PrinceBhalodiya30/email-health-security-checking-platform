@@ -405,5 +405,11 @@ describe('StripePaymentProvider', () => {
       'dfy-checkout-ord-1-cs_expired_1-',
     );
     expect(secondOpts?.idempotencyKey).not.toBe(firstOpts?.idempotencyKey);
+    // Card only (no delayed methods) and an invoice document for the one-time purchase.
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      mode: 'payment',
+      allowed_payment_method_types: ['card'],
+      invoice_creation: { enabled: true },
+    });
   });
 });

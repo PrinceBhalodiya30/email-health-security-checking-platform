@@ -50,8 +50,15 @@ function build(
     },
     payments: {
       create: over.paymentsCreate ?? jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
-  };
+    audit_logs: { create: jest.fn().mockResolvedValue({}) },
+    $transaction: jest
+      .fn()
+      .mockImplementation((fn: (tx: unknown) => Promise<unknown>) =>
+        fn(prisma),
+      ),
+  } as Record<string, any>;
   const stripe = {
     charges: {
       retrieve: jest.fn().mockResolvedValue({
@@ -75,6 +82,7 @@ function build(
     markPaid: jest.fn().mockResolvedValue({ handled: true }),
     markCheckoutExpired: jest.fn().mockResolvedValue({ handled: true }),
     recordPaymentFailure: jest.fn().mockResolvedValue({ handled: true }),
+    notifyRefund: jest.fn().mockResolvedValue(undefined),
   };
   const sessionsRetrieve = jest.fn().mockResolvedValue({
     id: 'cs_1',
@@ -86,7 +94,10 @@ function build(
       workspaceId: 'ws-1',
       product: 'DONE_FOR_YOU',
     },
-    payment_intent: { id: 'pi_1', latest_charge: { receipt_url: 'https://r' } },
+    payment_intent: {
+      id: 'pi_1',
+      latest_charge: { id: 'ch_1', receipt_url: 'https://r' },
+    },
   });
   (stripe as unknown as { checkout: unknown }).checkout = {
     sessions: { retrieve: sessionsRetrieve },
@@ -222,9 +233,8 @@ describe('StripeWebhookService refunds', () => {
   });
 
   it('refund.updated syncs through the charge; replays are no-ops; pending/failed refunds are not recorded', async () => {
-    const { service, prisma } = build({
+    const { service, prisma, doneForYou } = build({
       order: { id: 'ord-1' },
-      paymentsCreate: jest.fn().mockRejectedValue(dup()),
       refunds: [
         { id: 're_1', status: 'succeeded', amount: 100, currency: 'gbp' },
         { id: 're_2', status: 'failed', amount: 100, currency: 'gbp' },
@@ -236,6 +246,71 @@ describe('StripeWebhookService refunds', () => {
     );
     expect(out.handled).toBe(true);
     expect(prisma.payments.create).toHaveBeenCalledTimes(1);
+    expect(prisma.audit_logs.create).toHaveBeenCalledTimes(1);
+    expect(doneForYou.notifyRefund).toHaveBeenCalledWith('ord-1', 14900);
+
+    // Replay: the ledger row already exists, so nothing is created again.
+    prisma.payments.findFirst.mockResolvedValue({ id: 'p1' });
+    prisma.payments.create.mockClear();
+    await service.handle(ev('refund.updated', { id: 're_1', charge: 'ch_1' }));
+    expect(prisma.payments.create).not.toHaveBeenCalled();
+  });
+
+  it('does not attribute a Done for You charge to the customer subscription', async () => {
+    const { service, prisma } = build({
+      subscription: { id: 'sub-1' },
+      charge: { payment_intent: 'pi_x', metadata: { product: 'DONE_FOR_YOU' } },
+    });
+    const out = await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(out.handled).toBe(false);
+    expect(prisma.payments.create).not.toHaveBeenCalled();
+  });
+
+  it('records a dispute against the order in the audit log without changing its status', async () => {
+    const { service, prisma } = build({ order: { id: 'ord-1' } });
+    const out = await service.handle(
+      ev('charge.dispute.created', {
+        id: 'dp_1',
+        charge: 'ch_1',
+        payment_intent: 'pi_1',
+        status: 'needs_response',
+        reason: 'fraudulent',
+        amount: 14900,
+        currency: 'gbp',
+        evidence_details: { due_by: 1_800_000_000 },
+      }),
+    );
+    expect(out.handled).toBe(true);
+    expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'billing.dispute_created',
+        entity_type: 'order',
+        entity_id: 'ord-1',
+      }),
+    });
+    expect(prisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it('matches a refund to its order through the stored charge id even when nothing else links them', async () => {
+    const { service, prisma } = build({
+      order: { id: 'ord-9' },
+      charge: { payment_intent: null, customer: null, metadata: {} },
+    });
+    prisma.payments.findFirst
+      .mockResolvedValueOnce({ order_id: 'ord-9' }) // charge-id lookup
+      .mockResolvedValue(null); // refund replay checks
+    const out = await service.handle(ev('charge.refunded', { id: 'ch_1' }));
+    expect(out.handled).toBe(true);
+    expect(prisma.payments.findFirst).toHaveBeenCalledWith({
+      where: { provider_charge_id: 'ch_1', order_id: { not: null } },
+      select: { order_id: true },
+    });
+    expect(prisma.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        order_id: 'ord-9',
+        provider_charge_id: 'ch_1',
+      }),
+    });
   });
 
   it('ignores refunds it cannot tie to an order or workspace subscription', async () => {
@@ -270,6 +345,7 @@ describe('StripeWebhookService Done for You dispatch', () => {
       amountTotal: 14900,
       currency: 'gbp',
       receiptUrl: 'https://r',
+      chargeId: 'ch_1',
     });
   });
 

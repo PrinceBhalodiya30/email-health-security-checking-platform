@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { withAuditContext } from '../../../common/audit/with-audit-context';
 import Stripe from 'stripe';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
@@ -147,6 +148,10 @@ export class StripeWebhookService {
           return { handled: false, reason: 'refund without charge' };
         return this.syncChargeRefunds(chargeId);
       }
+      case 'charge.dispute.created':
+      case 'charge.dispute.updated':
+      case 'charge.dispute.closed':
+        return this.recordDispute(event.type, event.data.object);
       case 'checkout.session.completed': {
         const session = event.data.object;
         if (session.mode === 'payment') {
@@ -260,17 +265,11 @@ export class StripeWebhookService {
       invoiceSubId = this.invoiceSubscriptionId(inv);
     }
 
-    const order = paymentIntent
-      ? await this.prisma.orders.findFirst({
-          where: {
-            OR: [
-              { provider_payment_id: paymentIntent },
-              { stripe_payment_intent_id: paymentIntent },
-            ],
-          },
-          select: { id: true },
-        })
-      : null;
+    const order = await this.findOrderForCharge(
+      chargeId,
+      paymentIntent,
+      charge.metadata?.orderId ?? null,
+    );
     let subscription: { id: string } | null = null;
     if (!order && invoiceSubId) {
       subscription = await this.prisma.subscriptions.findFirst({
@@ -278,7 +277,8 @@ export class StripeWebhookService {
         select: { id: true },
       });
     }
-    if (!order && !subscription && customer) {
+    const isDfyCharge = charge.metadata?.product === 'DONE_FOR_YOU';
+    if (!order && !subscription && customer && !isDfyCharge) {
       subscription = await this.prisma.subscriptions.findFirst({
         where: { provider: 'STRIPE', provider_customer_id: customer },
         orderBy: { created_at: 'desc' },
@@ -293,10 +293,17 @@ export class StripeWebhookService {
       charge: chargeId,
       limit: 100,
     });
-    for (const refund of refunds.data) {
-      if (refund.status !== 'succeeded') continue;
-      try {
-        await this.prisma.payments.create({
+    // One transaction: ledger rows, order status, job cancellation and the audit entry commit together.
+    const notify = await this.prisma.$transaction(async (tx) => {
+      const newRefundIds: string[] = [];
+      for (const refund of refunds.data) {
+        if (refund.status !== 'succeeded') continue;
+        const seen = await tx.payments.findFirst({
+          where: { stripe_event_id: `refund:${refund.id}` },
+          select: { id: true },
+        });
+        if (seen) continue;
+        await tx.payments.create({
           data: {
             order_id: order?.id ?? null,
             subscription_id: subscription?.id ?? null,
@@ -307,36 +314,135 @@ export class StripeWebhookService {
             currency: refund.currency.toUpperCase(),
             status: 'REFUNDED',
             method: 'refund',
+            provider_charge_id: chargeId,
           },
         });
-      } catch (error) {
-        if (!(
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002'
-        )) {
-          throw error;
-        }
+        newRefundIds.push(refund.id);
       }
-    }
-
-    if (order && charge.amount_refunded > 0) {
+      if (!order || charge.amount_refunded <= 0) return false;
       const fullyRefunded = charge.amount_refunded >= charge.amount;
-      await this.prisma.orders.update({
-        where: { id: order.id },
-        data: {
-          status: fullyRefunded ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
-        },
-      });
+      const status = fullyRefunded ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
+      let cancelledJobs = 0;
+      await tx.orders.update({ where: { id: order.id }, data: { status } });
       if (fullyRefunded) {
-        await this.prisma.service_jobs.updateMany({
+        const res = await tx.service_jobs.updateMany({
           where: {
             order_id: order.id,
             status: { notIn: ['DONE', 'CANCELED'] },
           },
           data: { status: 'CANCELED' },
         });
+        cancelledJobs = res.count;
       }
+      if (newRefundIds.length > 0 || cancelledJobs > 0) {
+        await tx.audit_logs.create({
+          data: withAuditContext({
+            actor_user_id: null,
+            action: 'billing.order_refunded',
+            entity_type: 'order',
+            entity_id: order.id,
+            before: {},
+            after: {
+              orderStatus: status,
+              refundIds: newRefundIds,
+              chargeId,
+              amountRefundedMinor: charge.amount_refunded,
+              jobsCancelled: cancelledJobs,
+            },
+          }),
+        });
+        return true;
+      }
+      return false;
+    });
+    // After commit: a failed enqueue leaves a durable retry marker and never undoes the refund.
+    if (order && notify) {
+      await this.doneForYou
+        .notifyRefund(order.id, charge.amount_refunded)
+        .catch((e: unknown) =>
+          this.logger.warn(
+            `Could not queue refund email order=${order.id}: ${e instanceof Error ? e.message : 'unknown'}`,
+          ),
+        );
     }
+    return { handled: true };
+  }
+
+  /**
+   * The Done for You order a charge belongs to: by the charge id recorded when it was paid, by
+   * payment intent, or by the order id this application wrote into the Stripe metadata.
+   */
+  private async findOrderForCharge(
+    chargeId: string | null,
+    paymentIntent: string | null,
+    metaOrderId: string | null,
+  ): Promise<{ id: string } | null> {
+    const paidRow = chargeId
+      ? await this.prisma.payments.findFirst({
+          where: { provider_charge_id: chargeId, order_id: { not: null } },
+          select: { order_id: true },
+        })
+      : null;
+    const clauses: Prisma.ordersWhereInput[] = [
+      ...(paymentIntent
+        ? [
+            { provider_payment_id: paymentIntent },
+            { stripe_payment_intent_id: paymentIntent },
+          ]
+        : []),
+      ...(metaOrderId ? [{ id: metaOrderId }] : []),
+      ...(paidRow?.order_id ? [{ id: paidRow.order_id }] : []),
+    ];
+    if (clauses.length === 0) return null;
+    return this.prisma.orders.findFirst({
+      where: { OR: clauses },
+      select: { id: true },
+    });
+  }
+
+  /**
+   * A chargeback is money the business may lose and evidence it must submit by a deadline, so it
+   * is surfaced in the audit log (and as an error log line) against the order or subscription.
+   * Nothing is cancelled automatically: staff decide. Replays are collapsed by webhook dedupe.
+   */
+  private async recordDispute(
+    type: string,
+    dispute: Stripe.Dispute,
+  ): Promise<WebhookOutcome> {
+    const chargeId =
+      typeof dispute.charge === 'string' ? dispute.charge : dispute.charge?.id;
+    const paymentIntent =
+      typeof dispute.payment_intent === 'string'
+        ? dispute.payment_intent
+        : (dispute.payment_intent?.id ?? null);
+    const order = await this.findOrderForCharge(
+      chargeId ?? null,
+      paymentIntent,
+      dispute.metadata?.orderId ?? null,
+    );
+    this.logger.error(
+      `Stripe dispute ${type} id=${dispute.id} status=${dispute.status} reason=${dispute.reason} order=${order?.id ?? 'unknown'}: staff action needed`,
+    );
+    await this.prisma.audit_logs.create({
+      data: withAuditContext({
+        actor_user_id: null,
+        action: `billing.${type.replace('charge.', '').replace('.', '_')}`,
+        entity_type: order ? 'order' : 'charge',
+        entity_id: order?.id ?? chargeId ?? dispute.id,
+        before: {},
+        after: {
+          disputeId: dispute.id,
+          chargeId: chargeId ?? null,
+          status: dispute.status,
+          reason: dispute.reason,
+          amountMinor: dispute.amount,
+          currency: dispute.currency,
+          evidenceDueBy: dispute.evidence_details?.due_by
+            ? new Date(dispute.evidence_details.due_by * 1000).toISOString()
+            : null,
+        },
+      }),
+    });
     return { handled: true };
   }
 

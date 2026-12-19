@@ -375,6 +375,13 @@ export interface FixProposal {
   service: string | null;
   params?: FixParams | null;
   changes: DnsChange[] | null;
+  /** Present only when the fix enforces DMARC (quarantine/reject); the customer must acknowledge it. */
+  enforcement?: {
+    policy: 'quarantine' | 'reject';
+    snapshotId: string;
+    readinessStatus: string;
+    computedAt: string;
+  } | null;
   resultNote: string | null;
   expiresAt: string | null;
   createdAt: string;
@@ -407,10 +414,11 @@ export const decideFixProposal = (
   workspaceId: string,
   id: string,
   decision: 'approve' | 'reject',
+  ack?: { policy: string; snapshotId: string },
 ) =>
   apiRequest<FixProposal>(
     `/workspaces/${workspaceId}/fix-proposals/${id}/${decision}`,
-    { method: 'POST', body: {} },
+    { method: 'POST', body: ack ?? {} },
   );
 
 export interface AdminDnsFixCheck {

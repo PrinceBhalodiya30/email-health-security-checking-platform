@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsEmail,
   IsEnum,
   IsIn,
   IsInt,
@@ -386,6 +387,14 @@ export class EnvironmentVariables {
   @IsOptional()
   API_PUBLIC_URL: string = 'http://localhost:3000';
 
+  /** Optional: where Done for You SLA alerts (job not started / over time) are emailed. */
+  @Transform(({ value }: { value: unknown }) =>
+    value === '' ? undefined : value,
+  )
+  @IsEmail()
+  @IsOptional()
+  DFY_STAFF_ALERT_EMAIL?: string;
+
   @IsString()
   @IsOptional()
   SMTP_HOST?: string;
@@ -707,9 +716,37 @@ export function validateEnv(
         `Environment configuration validation failed for production: ${problems.join(' | ')}`,
       );
     }
+    warnOnProductionRisks(config, validatedConfig);
   }
 
   return validatedConfig;
+}
+
+/**
+ * Non-fatal production checks. Payments are allowed to stay unconfigured (the API then fails
+ * closed with 503), but running that way by accident is worth a loud log line.
+ */
+function warnOnProductionRisks(
+  raw: Record<string, unknown>,
+  env: EnvironmentVariables,
+): void {
+  const logger = new Logger('EnvValidation');
+  if (resolveStripeConfig(raw as never) === null) {
+    logger.warn(
+      'Stripe is not configured: Protect and Done for You checkout will return 503 PAYMENT_PROVIDER_NOT_CONFIGURED and the app will show "not open for orders yet".',
+    );
+  }
+  if (isLocalHost(env.REDIS_HOST)) {
+    logger.warn(
+      'REDIS_HOST points at localhost in production. The API and worker must share the same Redis (queues, rate limits).',
+    );
+  }
+}
+
+function isLocalHost(host: string): boolean {
+  return ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(
+    host.trim().toLowerCase(),
+  );
 }
 
 function isLocalUrl(value: string): boolean {

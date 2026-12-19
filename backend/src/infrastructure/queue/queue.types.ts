@@ -117,7 +117,8 @@ export type DoneForYouEmailKind =
   | 'STALE_REMINDER_1'
   | 'STALE_REMINDER_2'
   | 'CLOSED_INACTIVE'
-  | 'FOLLOW_UP_RESULT';
+  | 'FOLLOW_UP_RESULT'
+  | 'REFUND_PROCESSED';
 
 /** Sends one customer email about a Done for You order. No secrets or staff notes in the payload. */
 export interface SendDoneForYouEmailPayload extends BaseJobPayload {

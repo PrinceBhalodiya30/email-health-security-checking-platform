@@ -472,7 +472,15 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
       <OverviewPlanStatus />
 
       {/* Upgrade options appear only after the user has seen a first result. */}
-      {scanTotal > 0 && canManageWorkspace && <ServiceOptionsCard />}
+      {scanTotal > 0 && canManageWorkspace && (
+        <ServiceOptionsCard
+          verifiedDomainIds={
+            domainsTruncated
+              ? undefined
+              : domains.filter((d) => d.isVerified).map((d) => d.id)
+          }
+        />
+      )}
 
       <DashboardKpiCards cards={kpiCards} />
 

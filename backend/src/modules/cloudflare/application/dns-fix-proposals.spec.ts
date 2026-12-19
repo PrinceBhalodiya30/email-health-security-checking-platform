@@ -64,6 +64,13 @@ function setup(
         },
       ]),
     },
+    dmarc_readiness_snapshots: {
+      findFirst: jest.fn(async () => ({
+        id: 'snap-1',
+        status: 'READY_FOR_QUARANTINE',
+        computed_at: new Date('2026-12-01T00:00:00Z'),
+      })),
+    },
     audit_logs: { create: jest.fn(async ({ data }: any) => audits.push(data)) },
     cloudflare_domain_zones: {
       findMany: jest.fn(async () =>
@@ -447,8 +454,31 @@ describe('DnsFixProposalsService', () => {
     expect(s.rows[0].plan).toEqual({
       params: { policy: 'quarantine', rua: 'mailto:dmarc@example.com' },
       changes,
+      enforcement: {
+        policy: 'quarantine',
+        snapshotId: 'snap-1',
+        readinessStatus: 'READY_FOR_QUARANTINE',
+        computedAt: '2026-12-01T00:00:00.000Z',
+      },
     });
-    await s.svc.approve('owner', WS, r.id);
+    // Enforcement needs an explicit approval naming the policy and the evidence.
+    await expect(s.svc.approve('owner', WS, r.id)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    );
+    await expect(
+      s.svc.approve('owner', WS, r.id, {
+        policy: 'reject',
+        snapshotId: 'snap-1',
+      }),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(s.cloudflare.applyFor).not.toHaveBeenCalled();
+    await s.svc.approve('owner', WS, r.id, {
+      policy: 'quarantine',
+      snapshotId: 'snap-1',
+    });
+    expect(s.audits.map((a) => a.action)).toContain(
+      'dns_fix.dmarc_enforcement_approved',
+    );
     expect(s.cloudflare.applyFor).toHaveBeenCalledWith(
       WS,
       DOM,
@@ -504,16 +534,42 @@ describe('DnsFixProposalsService.adminPreview', () => {
 describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)', () => {
   const fix = { action: 'SPF_USE_HOSTED' as const };
 
+  it('only an owner can authorise direct apply', async () => {
+    const s = setup();
+    await expect(
+      s.svc.request('member', DOM, 'help', true),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      s.svc.request('admin', DOM, 'help', true),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    const ok = await s.svc.request('owner', DOM, 'help', true);
+    expect(ok.adminApplyAuthorized).toBe(true);
+  });
+
+  it('staff can never directly apply DMARC enforcement, even with customer consent', async () => {
+    const s = setup();
+    const r = await s.svc.request('owner', DOM, 'help', true);
+    await expect(
+      s.svc.adminApply(
+        'staff',
+        r.id,
+        { action: 'DMARC_SET_POLICY', params: { policy: 'reject' } },
+        changes,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(s.cloudflare.applyFor).not.toHaveBeenCalled();
+  });
+
   it('stores consent only when the customer opts in; default is no authorisation', async () => {
     const s = setup();
     const r = await s.svc.request('member', DOM, 'help');
     expect(r.adminApplyAuthorized).toBe(false);
     expect(s.rows[0].admin_apply_authorized_at).toBeNull();
     const s2 = setup();
-    const r2 = await s2.svc.request('member', DOM, 'help', true);
+    const r2 = await s2.svc.request('owner', DOM, 'help', true);
     expect(r2.adminApplyAuthorized).toBe(true);
     expect(s2.rows[0]).toMatchObject({
-      admin_apply_authorized_by_user_id: 'member',
+      admin_apply_authorized_by_user_id: 'owner',
       admin_apply_consent_version: 'v1',
     });
     expect(s2.audits[0]).toMatchObject({
@@ -524,7 +580,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
 
   it('applies directly with the staff actor, updates the proposal, audits and notifies the workspace', async () => {
     const s = setup();
-    const r = await s.svc.request('member', DOM, 'help', true);
+    const r = await s.svc.request('owner', DOM, 'help', true);
     const done = await s.svc.adminApply('staff', r.id, fix, changes);
     expect(done.status).toBe('APPLIED');
     expect(done.appliedByStaff).toBe(true);
@@ -554,7 +610,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
 
   it('works on a PROPOSED request and records a pending verification', async () => {
     const s = setup({ pending: true });
-    const r = await s.svc.request('member', DOM, 'help', true);
+    const r = await s.svc.request('owner', DOM, 'help', true);
     await s.svc.adminPropose('staff', r.id, fix);
     const done = await s.svc.adminApply('staff', r.id, fix, changes);
     expect(done.status).toBe('APPLIED');
@@ -575,7 +631,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
     'is refused (409) when the request is already %s',
     async (status) => {
       const s = setup();
-      const r = await s.svc.request('member', DOM, 'help', true);
+      const r = await s.svc.request('owner', DOM, 'help', true);
       s.rows[0].status = status;
       await expect(
         s.svc.adminApply('staff', r.id, fix, changes),
@@ -586,7 +642,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
 
   it('cannot be applied twice (atomic claim)', async () => {
     const s = setup();
-    const r = await s.svc.request('member', DOM, 'help', true);
+    const r = await s.svc.request('owner', DOM, 'help', true);
     await s.svc.adminApply('staff', r.id, fix, changes);
     await expect(
       s.svc.adminApply('staff', r.id, fix, changes),
@@ -596,7 +652,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
 
   it('loses a concurrent claim with 409 and does not apply', async () => {
     const s = setup();
-    const r = await s.svc.request('member', DOM, 'help', true);
+    const r = await s.svc.request('owner', DOM, 'help', true);
     // another staff member claims between the read and the claim
     const real = s.rows[0];
     jest
@@ -612,7 +668,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
 
   it('requires a previewed diff, Cloudflare to be connected, and a known action', async () => {
     const s = setup();
-    const r = await s.svc.request('member', DOM, 'help', true);
+    const r = await s.svc.request('owner', DOM, 'help', true);
     await expect(
       s.svc.adminApply('staff', r.id, fix, []),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
@@ -623,7 +679,7 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
       s.svc.adminApply('staff', 'missing', fix, changes),
     ).rejects.toBeInstanceOf(NotFoundException);
     const off = setup({ connected: false });
-    const r2 = await off.svc.request('member', DOM, 'help', true);
+    const r2 = await off.svc.request('owner', DOM, 'help', true);
     await expect(
       off.svc.adminApply('staff', r2.id, fix, changes),
     ).rejects.toBeInstanceOf(ConflictException);
@@ -631,14 +687,14 @@ describe('DnsFixProposalsService.adminApply (customer-authorised direct apply)',
 
   it('a stale preview marks the request EXPIRED and a Cloudflare failure marks it FAILED, both audited', async () => {
     const s = setup();
-    const r = await s.svc.request('member', DOM, 'help', true);
+    const r = await s.svc.request('owner', DOM, 'help', true);
     s.cloudflare.applyFor.mockRejectedValueOnce(new ConflictException('stale'));
     await expect(
       s.svc.adminApply('staff', r.id, fix, changes),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(s.rows[0].status).toBe('EXPIRED');
     const f = setup();
-    const r2 = await f.svc.request('member', DOM, 'help', true);
+    const r2 = await f.svc.request('owner', DOM, 'help', true);
     f.cloudflare.applyFor.mockRejectedValueOnce(new Error('boom'));
     await expect(
       f.svc.adminApply('staff', r2.id, fix, changes),

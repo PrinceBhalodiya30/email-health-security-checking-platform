@@ -444,6 +444,36 @@ function customNameAllowed(
 const str = (v: unknown): string =>
   typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 
+/**
+ * A DKIM key record is a `;`-separated tag list: an optional leading `v=DKIM1`, an optional
+ * `k=rsa|ed25519`, and a `p=` public key in base64 (an empty `p=` means revoked and is refused).
+ */
+export function isValidDkimTxt(value: string): boolean {
+  const tags = value
+    .split(';')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => {
+      const i = t.indexOf('=');
+      return i < 0
+        ? ([t.toLowerCase(), ''] as const)
+        : ([
+            t.slice(0, i).trim().toLowerCase(),
+            t.slice(i + 1).trim(),
+          ] as const);
+    });
+  if (tags.length === 0) return false;
+  const map = new Map(tags);
+  if (map.size !== tags.length) return false; // duplicate tag
+  const v = map.get('v');
+  if (v !== undefined && v.toUpperCase() !== 'DKIM1') return false;
+  if (v !== undefined && tags[0][0] !== 'v') return false; // v= must come first
+  const k = map.get('k');
+  if (k !== undefined && !/^(rsa|ed25519)$/i.test(k)) return false;
+  const p = (map.get('p') ?? '').replace(/\s+/g, '');
+  return p.length >= 16 && /^[A-Za-z0-9+/]+={0,2}$/.test(p);
+}
+
 /** Validates and normalises the parameters an action needs. Pure. */
 export function validateFixParams(
   action: string,
@@ -489,12 +519,10 @@ export function validateFixParams(
       };
     }
     const value = stripQuotes(rawValue).trim();
-    if (
-      value.length === 0 ||
-      value.length > 2048 ||
-      !(/^v=DKIM1\b/i.test(value) || /(^|;)\s*p=/i.test(value))
-    ) {
-      return fail('A DKIM TXT value must look like v=DKIM1; k=rsa; p=...');
+    if (value.length === 0 || value.length > 2048 || !isValidDkimTxt(value)) {
+      return fail(
+        'A DKIM TXT value must look like v=DKIM1; k=rsa; p=<base64 public key>',
+      );
     }
     return { ok: true, params: { selector, recordType: 'TXT', value } };
   }

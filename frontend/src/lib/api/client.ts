@@ -14,6 +14,11 @@ export class ApiError extends Error {
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!configured) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error(
+        'NEXT_PUBLIC_API_BASE_URL is not set: API calls fall back to http://localhost:3000/api. Set it at build time.',
+      );
+    }
     return 'http://localhost:3000/api';
   }
   let normalized = configured;

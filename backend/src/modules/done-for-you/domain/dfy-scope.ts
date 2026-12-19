@@ -2,7 +2,8 @@
  * Done for You service scope and DNS-change authorisation (pure, no framework).
  *
  * The £149 package covers a bounded number of sending platforms. More platforms are quoted
- * separately by the team, so the cap is enforced when the order is created, not by staff memory.
+ * separately by the team (manual fixed quote, see docs/DFY_PLATFORM_SCOPE_AND_PRICING.md), so the cap
+ * is enforced when the order is created, not by staff memory. There is intentionally no per-platform price.
  * The scope and the customer's authorisation are stored in `orders.metadata.scope`; no schema
  * change is needed.
  */

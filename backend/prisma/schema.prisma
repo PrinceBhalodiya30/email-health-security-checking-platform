@@ -666,6 +666,8 @@ model payments {
   status            payment_status
   method            String?
   receipt_url       String?
+  /// Stripe charge id (ch_...); lets refunds and disputes be matched to this payment.
+  provider_charge_id String?
   created_at        DateTime       @default(now()) @db.Timestamptz(6)
   orders            orders?        @relation(fields: [order_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   subscriptions     subscriptions? @relation(fields: [subscription_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -1005,7 +1007,10 @@ model service_jobs {
   status                                        job_status               @default(QUEUED)
   dns_host                                      String?
   access_notes                                  String?
+  /// The customer's own hand-over notes. Staff never write here.
   customer_notes                                String?
+  /// Written by staff for the customer (shown on the order and in the completion report).
+  team_notes                                    String?
   internal_notes                                String?
   before_scan_id                                String?
   after_scan_id                                 String?

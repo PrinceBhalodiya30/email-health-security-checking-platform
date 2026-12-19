@@ -1,9 +1,11 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardList } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
-import { getButtonClassName } from "@/components/ui/button";
+import { Button, getButtonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
@@ -17,13 +19,50 @@ import { formatMoney } from "@/features/billing/money";
 import { StatusPill } from "@/features/billing/components/status-pill";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE } from "../order-labels";
+import { fetchOrders, type OrderSummary } from "../api/done-for-you.api";
 import { useOrders } from "../use-done-for-you";
+
+const PAGE_SIZE = 100;
 
 export function OrdersList() {
   const { activeWorkspace } = useActiveWorkspace();
   const allowed = billingPermission(activeWorkspace?.role ?? null) !== "NONE";
   const orders = useOrders(activeWorkspace?.id, allowed);
   const isOwner = billingPermission(activeWorkspace?.role ?? null) === "MANAGE";
+  const qc = useQueryClient();
+  // Older pages are appended in local state; the first page keeps its normal query.
+  const [older, setOlder] = useState<OrderSummary[]>([]);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const [noMore, setNoMore] = useState(false);
+  const all = [...(orders.data ?? []), ...older];
+  const mayHaveMore =
+    !noMore && (orders.data ?? []).length >= PAGE_SIZE && Boolean(all.length);
+  const loadOlder = async () => {
+    if (!activeWorkspace || all.length === 0) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await qc.fetchQuery({
+        queryKey: [
+          "done-for-you",
+          activeWorkspace.id,
+          "orders",
+          "before",
+          all[all.length - 1].createdAt,
+        ],
+        queryFn: () =>
+          fetchOrders(activeWorkspace.id, all[all.length - 1].createdAt),
+        staleTime: 0,
+      });
+      setOlder((prev) => [...prev, ...page]);
+      if (page.length < PAGE_SIZE) setNoMore(true);
+    } catch (e) {
+      setOlderError(billingErrorMessage(e));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -79,7 +118,7 @@ export function OrdersList() {
       ) : (
         <Card padding="none">
           <ul className="divide-y divide-outline-subtle">
-            {(orders.data ?? []).map((o) => (
+            {all.map((o) => (
               <li key={o.id}>
                 <Link
                   href={`/dashboard/orders/${o.id}`}
@@ -106,6 +145,23 @@ export function OrdersList() {
               </li>
             ))}
           </ul>
+          {mayHaveMore && (
+            <div className="border-t border-outline-subtle p-3 text-center">
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={loadingOlder}
+                onClick={() => void loadOlder()}
+              >
+                Load older orders
+              </Button>
+              {olderError && (
+                <p role="alert" className="mt-2 text-body-sm text-error">
+                  {olderError}
+                </p>
+              )}
+            </div>
+          )}
         </Card>
       )}
     </div>

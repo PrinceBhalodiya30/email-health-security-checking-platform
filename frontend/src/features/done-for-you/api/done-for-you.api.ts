@@ -57,6 +57,19 @@ export interface CompletionReport {
       after: string[];
     }[];
   };
+  /** DNS edits made by our team and verified, with exact before/after values. */
+  appliedChanges?: {
+    at: string;
+    action: string;
+    service: string | null;
+    records: {
+      op: string;
+      type: string;
+      name: string;
+      before: string | null;
+      after: string | null;
+    }[];
+  }[];
   outstanding?: {
     truncated: boolean;
     items: {
@@ -86,6 +99,8 @@ export interface OrderDetail extends OrderSummary {
     completedAt: string | null;
     dnsHost: string | null;
     customerNotes: string | null;
+    /** Written by our team for the customer. */
+    teamNotes: string | null;
   } | null;
   beforeScan: ScanView | null;
   afterScan: ScanView | null;
@@ -126,8 +141,11 @@ export interface OrderDetail extends OrderSummary {
 
 const base = (workspaceId: string) => `/workspaces/${workspaceId}/done-for-you`;
 
-export const fetchOrders = (workspaceId: string) =>
-  apiRequest<OrderSummary[]>(`${base(workspaceId)}/orders`);
+/** Newest first, 100 per page. Pass the last item's `createdAt` as `before` for the next page. */
+export const fetchOrders = (workspaceId: string, before?: string) =>
+  apiRequest<OrderSummary[]>(
+    `${base(workspaceId)}/orders${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+  );
 
 export const fetchOrder = (workspaceId: string, orderId: string) =>
   apiRequest<OrderDetail>(`${base(workspaceId)}/orders/${orderId}`);

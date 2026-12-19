@@ -45,15 +45,30 @@ export class DoneForYouProcessor extends InstrumentedWorkerHost<
       if (!p.orderId || !p.kind || !p.eventKey) {
         throw new UnrecoverableError('Invalid Done for You email payload');
       }
-      const res = await this.withTimeout(
-        this.background.sendStatusEmail(p),
-        DONE_FOR_YOU_EMAIL_TIMEOUT_MS,
-        job.id ?? 'unknown',
-      );
-      this.logger.log(
-        `Done for You email kind=${p.kind} order=${p.orderId} outcome=${res.outcome} correlationId=${p.correlationId}`,
-      );
-      return res;
+      try {
+        const res = await this.withTimeout(
+          this.background.sendStatusEmail(p),
+          DONE_FOR_YOU_EMAIL_TIMEOUT_MS,
+          job.id ?? 'unknown',
+        );
+        this.logger.log(
+          `Done for You email kind=${p.kind} order=${p.orderId} outcome=${res.outcome} correlationId=${p.correlationId}`,
+        );
+        return res;
+      } catch (error) {
+        const maxAttempts = job.opts?.attempts ?? 1;
+        if (job.attemptsMade + 1 >= maxAttempts) {
+          // Out of attempts: hand over to the hourly sweep instead of dropping the email.
+          await this.background
+            .markEmailFailed(p.orderId, p.kind, p.eventKey)
+            .catch((e: unknown) =>
+              this.logger.error(
+                `Could not record email retry marker order=${p.orderId}: ${e instanceof Error ? e.message : 'unknown'}`,
+              ),
+            );
+        }
+        throw error;
+      }
     }
     if (job.name === DONE_FOR_YOU_JOBS.RUN_FOLLOW_UP_SCAN) {
       const p = job.data as RunDoneForYouFollowUpPayload;

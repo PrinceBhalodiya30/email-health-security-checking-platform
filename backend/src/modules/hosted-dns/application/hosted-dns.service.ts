@@ -16,6 +16,7 @@ import {
   DnsResolver,
 } from '../../../infrastructure/dns/dns-resolver.interface';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import { dmarcEnforcementBlock } from '../../cloudflare/domain/dmarc-enforcement-gate';
 import { HostedKind, HostedZoneProvider } from '../domain/dns-wire';
 import { SpfError, buildHostedSpf } from '../domain/spf-builder';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
@@ -170,6 +171,21 @@ export class HostedDnsService implements HostedZoneProvider {
       domainId,
       'operate',
     );
+    const readiness =
+      input.policy === 'none'
+        ? null
+        : await this.prisma.dmarc_readiness_snapshots.findFirst({
+            where: { domain_id: domainId },
+            orderBy: { computed_at: 'desc' },
+            select: { status: true, computed_at: true },
+          });
+    const block = dmarcEnforcementBlock(
+      input.policy,
+      readiness
+        ? { status: readiness.status, computedAt: readiness.computed_at }
+        : null,
+    );
+    if (block) throw new UnprocessableEntityException(block);
     let rua = input.rua?.trim() || null;
     if (!rua) {
       const reporting = await this.prisma.dmarc_reporting_addresses.findFirst({

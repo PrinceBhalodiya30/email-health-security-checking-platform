@@ -19,19 +19,35 @@ import { useEntitlements } from "../use-billing";
  * tier is FREE (never while loading), and only to roles that can act on it. Prices come from the
  * pricing API so they stay consistent with checkout.
  */
-export function ServiceOptionsCard() {
+export function ServiceOptionsCard({
+  verifiedDomainIds,
+}: Readonly<{
+  /**
+   * Every verified domain of the workspace, when the full list is known. The Done for You offer is
+   * hidden only once each of them already has a paid, running or finished order. Omit it (or pass
+   * a partial list) and the offer is always shown.
+   */
+  verifiedDomainIds?: readonly string[];
+}> = {}) {
   const { activeWorkspace, canManageWorkspace } = useActiveWorkspace();
   const entitlements = useEntitlements(activeWorkspace?.id);
   const { pricing } = usePricing();
   const orders = useOrders(activeWorkspace?.id, canManageWorkspace);
 
-  // Customers who already bought Done for You (paid, in progress or finished) are not upsold again.
-  const hasDoneForYou = (orders.data ?? []).some(
-    (order) =>
-      order.status === "PAID" ||
-      order.status === "IN_PROGRESS" ||
-      order.status === "COMPLETED",
+  // Done for You is sold per domain: stop offering it only when every verified domain is covered.
+  const coveredDomainIds = new Set(
+    (orders.data ?? [])
+      .filter(
+        (order) =>
+          order.status === "PAID" ||
+          order.status === "IN_PROGRESS" ||
+          order.status === "COMPLETED",
+      )
+      .map((order) => order.domainId),
   );
+  const hasDoneForYou =
+    Boolean(verifiedDomainIds?.length) &&
+    (verifiedDomainIds ?? []).every((id) => coveredDomainIds.has(id));
 
   // Wait for the orders lookup so the Done for You card does not flash for existing customers.
   if (!canManageWorkspace || entitlements.data?.tier !== "FREE" || orders.isPending) return null;

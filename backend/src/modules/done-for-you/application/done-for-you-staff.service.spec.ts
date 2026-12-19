@@ -3,9 +3,30 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DoneForYouJobsService } from './done-for-you-jobs.service';
 import { DoneForYouStaffService } from './done-for-you-staff.service';
 
+/** Order metadata where the customer approved exactly these fixes. */
+function approvedMeta(fixes: string[], extra: Record<string, unknown> = {}) {
+  return {
+    fixesApproval: {
+      approvedAt: '2026-01-01T00:00:00Z',
+      approvedByUserId: 'u1',
+      fixesSnapshot: fixes,
+    },
+    ...extra,
+  };
+}
+
+function orderWith(metadata: Record<string, unknown> | null) {
+  return { id: 'ord-1', status: 'PAID', domain_name: 'shop.example', metadata };
+}
+
 function build(
   job: Record<string, unknown> | null,
-  over: { scan?: unknown; plan?: unknown; staff?: unknown } = {},
+  over: {
+    scan?: unknown;
+    plan?: unknown;
+    staff?: unknown;
+    dns?: unknown[];
+  } = {},
 ) {
   const jobRow = job && {
     id: 'job-1',
@@ -93,7 +114,11 @@ function build(
       ]),
     },
     orders: { update: jest.fn().mockResolvedValue({}) },
+    cloudflare_dns_changes: {
+      findMany: jest.fn().mockResolvedValue(over.dns ?? []),
+    },
     $executeRaw: jest.fn().mockResolvedValue(1),
+    $queryRaw: jest.fn().mockResolvedValue([]),
     audit_logs: { create: jest.fn().mockResolvedValue({}) },
     $transaction: jest
       .fn()
@@ -140,6 +165,13 @@ describe('DoneForYouStaffService.updateJob', () => {
     expect(arg[0].data.status).toBe('IN_PROGRESS');
     expect(arg[0].data.started_at).toBeInstanceOf(Date);
     expect(prisma.audit_logs.create).toHaveBeenCalledTimes(1);
+    const audit = prisma.audit_logs.create.mock.calls[0] as [
+      { data: { after: { changes: Record<string, unknown> } } },
+    ];
+    expect(audit[0].data.after.changes.status).toEqual({
+      before: 'QUEUED',
+      after: 'IN_PROGRESS',
+    });
   });
 
   it('rejects illegal transitions and any edit of a closed job', async () => {
@@ -250,6 +282,7 @@ describe('DoneForYouStaffService.updateJob', () => {
     const { service, jobs } = build({
       status: 'IN_PROGRESS',
       after_scan_id: 'scan-a',
+      orders: orderWith(approvedMeta(['Publish SPF'])),
     });
     await service.updateJob('a', 'job-1', {
       status: 'DONE',
@@ -273,6 +306,7 @@ describe('DoneForYouStaffService.updateJob', () => {
     const { service, prisma } = build({
       status: 'IN_PROGRESS',
       after_scan_id: 'scan-a',
+      orders: orderWith(approvedMeta(['Publish SPF', 'Enable DMARC'])),
     });
     await service.updateJob('a', 'job-1', {
       status: 'DONE',
@@ -301,15 +335,16 @@ describe('DoneForYouStaffService.updateJob', () => {
         id: 'ord-1',
         status: 'PAID',
         domain_name: 'shop.example',
-        metadata: {
+        metadata: approvedMeta(['Publish SPF'], {
           scope: { platforms: ['KLAVIYO', 'SHOPIFY'], authorisation: {} },
-        },
+        }),
       },
     });
     await service.updateJob('a', 'job-1', {
       status: 'DONE',
       agreedFixes: ['Publish SPF'],
       platformEvidence: [{ platform: 'KLAVIYO', note: 'DKIM verified' }],
+      platformEvidenceWaiver: 'Shopify has no sender settings to change',
     });
     const r = writtenKeys(prisma).completionReport as {
       dnsEvidence: { changes: { name: string; change: string }[] };
@@ -366,6 +401,182 @@ describe('DoneForYouStaffService.updateJob', () => {
         agreedFixes: ['Publish SPF'],
       }),
     ).rejects.toThrow('after the work started');
+  });
+
+  describe('reopenJob', () => {
+    it('re-opens a DONE job, clears the report and audits the reason', async () => {
+      const { service, prisma } = build({
+        status: 'DONE',
+        completed_at: new Date('2026-01-03'),
+      });
+      await service.reopenJob('admin-1', 'job-1', 'Completed by mistake');
+      const upd = prisma.service_jobs.update.mock.calls[0] as [
+        { data: { status: string; completed_at: null } },
+      ];
+      expect(upd[0].data).toEqual({
+        status: 'IN_PROGRESS',
+        completed_at: null,
+      });
+      expect(writtenKeys(prisma).completionReport).toBeNull();
+      expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ action: 'done_for_you.job_reopened' }),
+      });
+    });
+
+    it('refuses jobs that are not DONE and refunded orders', async () => {
+      await expect(
+        build({ status: 'IN_PROGRESS' }).service.reopenJob(
+          'a',
+          'job-1',
+          'reason here ok',
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      await expect(
+        build({
+          status: 'DONE',
+          orders: {
+            id: 'o',
+            status: 'REFUNDED',
+            domain_name: 'd',
+            metadata: null,
+          },
+        }).service.reopenJob('a', 'job-1', 'reason here ok'),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  describe('completion gate', () => {
+    const base = {
+      status: 'IN_PROGRESS',
+      after_scan_id: 'scan-a',
+    };
+    it('409s when the customer has not approved the agreed fixes', async () => {
+      const { service, prisma } = build({
+        ...base,
+        orders: orderWith({}),
+      });
+      await expect(
+        service.updateJob('a', 'job-1', {
+          status: 'DONE',
+          agreedFixes: ['x'],
+        }),
+      ).rejects.toThrow('not approved');
+      expect(prisma.service_jobs.update).not.toHaveBeenCalled();
+    });
+
+    it('409s when staff changed the fixes after the customer approved', async () => {
+      const { service } = build({
+        ...base,
+        orders: orderWith(approvedMeta(['Publish SPF'])),
+      });
+      await expect(
+        service.updateJob('a', 'job-1', {
+          status: 'DONE',
+          agreedFixes: ['Publish SPF', 'Something new'],
+        }),
+      ).rejects.toThrow('not approved');
+    });
+
+    it('409s while a DNS change is pending or failed', async () => {
+      const { service } = build(
+        { ...base, orders: orderWith(approvedMeta(['x'])) },
+        {
+          dns: [{ status: 'FAILED', verified_at: null, completed_at: null }],
+        },
+      );
+      await expect(
+        service.updateJob('a', 'job-1', {
+          status: 'DONE',
+          agreedFixes: ['x'],
+        }),
+      ).rejects.toThrow('DNS change');
+    });
+
+    it('freezes the verified DNS edits (exact before/after) into the completion report', async () => {
+      const { service, prisma } = build(
+        { ...base, orders: orderWith(approvedMeta(['x'])) },
+        {
+          dns: [
+            {
+              status: 'VERIFIED',
+              verified_at: new Date('2026-01-01T12:00:00Z'),
+              completed_at: new Date('2026-01-01T12:00:00Z'),
+              created_at: new Date('2026-01-01T11:59:00Z'),
+              action: 'SPF_ADD_SERVICE',
+              service: 'KLAVIYO',
+              changes: [
+                {
+                  op: 'update',
+                  type: 'TXT',
+                  name: 'shop.example',
+                  before: 'v=spf1 -all',
+                  after: 'v=spf1 include:x -all',
+                },
+                { op: 'noop', type: 'TXT', name: 'ignored' },
+              ],
+            },
+            // A pending change would have blocked completion, so only verified ones are reported.
+          ],
+        },
+      );
+      await service.updateJob('a', 'job-1', {
+        status: 'DONE',
+        agreedFixes: ['x'],
+      });
+      const report = writtenKeys(prisma).completionReport as {
+        appliedChanges: { action: string; records: { before: string }[] }[];
+      };
+      expect(report.appliedChanges).toHaveLength(1);
+      expect(report.appliedChanges[0].action).toBe('SPF_ADD_SERVICE');
+      expect(report.appliedChanges[0].records).toEqual([
+        expect.objectContaining({ before: 'v=spf1 -all' }),
+      ]);
+    });
+
+    it('409s when the after-scan predates the last verified DNS change', async () => {
+      const { service } = build(
+        { ...base, orders: orderWith(approvedMeta(['x'])) },
+        {
+          dns: [
+            {
+              status: 'VERIFIED',
+              verified_at: new Date('2026-01-05'),
+              completed_at: new Date('2026-01-05'),
+            },
+          ],
+        },
+      );
+      await expect(
+        service.updateJob('a', 'job-1', {
+          status: 'DONE',
+          agreedFixes: ['x'],
+        }),
+      ).rejects.toThrow('after the last verified DNS change');
+    });
+
+    it('409s without platform evidence, and an audited waiver lets it through', async () => {
+      const orders = orderWith(
+        approvedMeta(['x'], {
+          scope: { platforms: ['KLAVIYO'], authorisation: {} },
+        }),
+      );
+      await expect(
+        build({ ...base, orders }).service.updateJob('a', 'job-1', {
+          status: 'DONE',
+          agreedFixes: ['x'],
+        }),
+      ).rejects.toThrow('KLAVIYO');
+      const ok = build({ ...base, orders });
+      await ok.service.updateJob('a', 'job-1', {
+        status: 'DONE',
+        agreedFixes: ['x'],
+        platformEvidenceWaiver: 'Customer handled it themselves',
+      });
+      const actions = ok.prisma.audit_logs.create.mock.calls.map(
+        (c: unknown[]) => (c[0] as { data: { action: string } }).data.action,
+      );
+      expect(actions).toContain('done_for_you.platform_evidence_waived');
+    });
   });
 
   it('shows DNS proposals and changes linked to the job', async () => {

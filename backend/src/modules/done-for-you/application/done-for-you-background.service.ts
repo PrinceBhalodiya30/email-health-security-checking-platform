@@ -5,6 +5,7 @@ import {
   EMAIL_PROVIDER,
   EmailProvider,
 } from '../../../infrastructure/email/email-provider.interface';
+import { DONE_FOR_YOU_FOLLOW_UP_DELAY_MS } from '../../../infrastructure/queue/queue.constants';
 import type {
   DoneForYouEmailKind,
   DoneForYouSweepPayload,
@@ -12,6 +13,7 @@ import type {
   SendDoneForYouEmailPayload,
 } from '../../../infrastructure/queue/queue.types';
 import { ScanOrchestratorService } from '../../scanner/application/scan-orchestrator.service';
+import { ABANDONED_ORDER_DAYS, evaluateSla } from '../domain/dfy-sla';
 import { buildDfyEmail } from '../domain/dfy-emails';
 import {
   evaluateFollowUp,
@@ -20,12 +22,17 @@ import {
 import {
   evaluateStale,
   isWaitingStatus,
+  reminderGraceElapsed,
   waitingSince,
   type StaleAction,
 } from '../domain/dfy-stale';
 import { OrderMetadataWriter } from './order-metadata.writer';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
 
+/** Upper bound on pages per sweep step so a huge backlog cannot hold the worker. */
+const MAX_SWEEP_PAGES = 20;
+/** Never reach back further than this when recovering a missed follow-up scan. */
+const FOLLOW_UP_RECOVERY_MAX_MS = 30 * 24 * 3_600_000;
 const MARKER_MAX_AGE_MS = 7 * 24 * 3_600_000;
 /** Give the normal queue path time before the sweep steps in, and never reach back far. */
 const ORDER_RECEIVED_RECOVERY_MIN_MS = 15 * 60_000;
@@ -57,6 +64,21 @@ export class DoneForYouBackgroundService {
     return `${base}/dashboard/orders/${orderId}`;
   }
 
+  /**
+   * The email job ran out of attempts. Leave a durable marker so the hourly sweep sends it later
+   * with the same event key (no duplicate if an earlier attempt actually went out).
+   */
+  async markEmailFailed(
+    orderId: string,
+    kind: DoneForYouEmailKind,
+    eventKey: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    await this.metadata.mergeKey(orderId, 'emailRetry', {
+      [kind]: { eventKey, failedAt: now.toISOString() },
+    });
+  }
+
   /** Sends one status email unless it is stale, already sent for this occurrence, or not due. */
   async sendStatusEmail(
     payload: SendDoneForYouEmailPayload,
@@ -77,6 +99,13 @@ export class DoneForYouBackgroundService {
     ) {
       if (!jobStatus || !isWaitingStatus(jobStatus)) {
         return { outcome: 'skipped_status_changed' };
+      }
+    } else if (payload.kind === 'REFUND_PROCESSED') {
+      if (
+        order.status !== 'REFUNDED' &&
+        order.status !== 'PARTIALLY_REFUNDED'
+      ) {
+        return { outcome: 'skipped_not_refunded' };
       }
     } else if (payload.kind === 'CLOSED_INACTIVE') {
       if (jobStatus !== 'CANCELED')
@@ -272,6 +301,9 @@ export class DoneForYouBackgroundService {
     recovered: number;
     reminded: number;
     closed: number;
+    followUps: number;
+    overdue: number;
+    abandoned: number;
     failed: number;
   }> {
     const counts = {
@@ -279,6 +311,9 @@ export class DoneForYouBackgroundService {
       recovered: 0,
       reminded: 0,
       closed: 0,
+      followUps: 0,
+      overdue: 0,
+      abandoned: 0,
       failed: 0,
     };
     const batch = Math.max(1, Math.min(payload.batchSize, 500));
@@ -286,7 +321,12 @@ export class DoneForYouBackgroundService {
     await this.step(counts, () =>
       this.recoverOrderReceived(batch, now, counts),
     );
+    await this.step(counts, () => this.recoverFollowUps(batch, now, counts));
     await this.step(counts, () => this.applyStalePolicy(batch, now, counts));
+    await this.step(counts, () => this.alertOverdueJobs(batch, now, counts));
+    await this.step(counts, () =>
+      this.cancelAbandonedOrders(batch, now, counts),
+    );
     return {
       outcome: counts.failed ? 'completed_with_failures' : 'completed',
       ...counts,
@@ -407,34 +447,201 @@ export class DoneForYouBackgroundService {
     }
   }
 
+  /**
+   * The follow-up scan is normally a delayed queue job. If it was never scheduled (Redis was down
+   * when the job completed) or the delayed job was lost, run it here once it is due. `runFollowUp`
+   * is idempotent and skips finished or refunded work, so this cannot double-send.
+   */
+  private async recoverFollowUps(
+    batch: number,
+    now: Date,
+    counts: { followUps: number; failed: number },
+  ): Promise<void> {
+    const dueBefore = new Date(
+      now.getTime() - DONE_FOR_YOU_FOLLOW_UP_DELAY_MS - 3_600_000,
+    );
+    const reachBack = new Date(now.getTime() - FOLLOW_UP_RECOVERY_MAX_MS);
+    const rows =
+      (await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT j.id FROM service_jobs j
+      JOIN orders o ON o.id = j.order_id
+      WHERE j.status = 'DONE'
+        AND j.completed_at BETWEEN ${reachBack} AND ${dueBefore}
+        AND (
+          COALESCE(o.metadata -> 'followUp', 'null'::jsonb) = 'null'::jsonb
+          OR (o.metadata -> 'followUp' ->> 'status' = 'SCHEDULED'
+              AND (o.metadata -> 'followUp' ->> 'dueAt')::timestamptz < ${new Date(now.getTime() - 24 * 3_600_000)})
+        )
+      ORDER BY j.completed_at ASC
+      LIMIT ${batch}`) ?? [];
+    for (const { id } of rows) {
+      try {
+        const res = await this.runFollowUp({
+          jobId: id,
+          correlationId: `dfy-sweep-followup-${id}`,
+          idempotencyKey: `dfy-followup-${id}`,
+          requestedAt: now.toISOString(),
+        });
+        this.logger.log(
+          `Done for You sweep recovered follow-up job=${id} outcome=${res.outcome}`,
+        );
+        counts.followUps += 1;
+      } catch (error) {
+        counts.failed += 1;
+        this.logger.warn(
+          `Done for You sweep could not run follow-up job=${id}: ${error instanceof Error ? error.message : 'unknown'}`,
+        );
+      }
+    }
+  }
+
   /** Reminds at 5 and 10 days and closes at 30 days of waiting on the customer. */
   private async applyStalePolicy(
     batch: number,
     now: Date,
     counts: { reminded: number; closed: number; failed: number },
   ): Promise<void> {
+    // Page through every waiting job (oldest first). A single capped page would let a backlog of
+    // not-yet-due jobs hide the ones that are due.
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_SWEEP_PAGES; page += 1) {
+      const jobs = await this.prisma.service_jobs.findMany({
+        where: {
+          status: { in: ['AWAITING_ACCESS', 'AWAITING_CUSTOMER'] },
+          orders: { status: { in: ['PAID', 'PARTIALLY_REFUNDED'] } },
+        },
+        include: { orders: { select: { metadata: true } } },
+        orderBy: [{ updated_at: 'asc' }, { id: 'asc' }],
+        take: batch,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const job of jobs) {
+        const meta = metadataOf(job.orders.metadata);
+        const since = waitingSince(meta, job.status, job.updated_at);
+        const action = evaluateStale(job.status, since, now);
+        if (!action) continue;
+        try {
+          await this.applyStaleAction(job, action, since, now, counts, meta);
+        } catch (error) {
+          counts.failed += 1;
+          this.logger.warn(
+            `Done for You stale action ${action} failed job=${job.id}: ${error instanceof Error ? error.message : 'unknown'}`,
+          );
+        }
+      }
+      if (jobs.length < batch) break;
+      cursor = jobs[jobs.length - 1].id;
+    }
+  }
+
+  /**
+   * Paid jobs that nobody started, or that ran past the promised window. One audit row per job and
+   * breach (found again on later sweeps, never repeated), an error log, and an optional email to
+   * DFY_STAFF_ALERT_EMAIL.
+   */
+  private async alertOverdueJobs(
+    batch: number,
+    now: Date,
+    counts: { overdue: number; failed: number },
+  ): Promise<void> {
     const jobs = await this.prisma.service_jobs.findMany({
       where: {
-        status: { in: ['AWAITING_ACCESS', 'AWAITING_CUSTOMER'] },
+        status: { in: ['QUEUED', 'IN_PROGRESS'] },
         orders: { status: { in: ['PAID', 'PARTIALLY_REFUNDED'] } },
       },
-      include: { orders: { select: { metadata: true } } },
-      orderBy: { updated_at: 'asc' },
+      select: {
+        id: true,
+        order_id: true,
+        status: true,
+        created_at: true,
+        started_at: true,
+      },
+      orderBy: { created_at: 'asc' },
       take: batch,
     });
     for (const job of jobs) {
-      const meta = metadataOf(job.orders.metadata);
-      const since = waitingSince(meta, job.status, job.updated_at);
-      const action = evaluateStale(job.status, since, now);
-      if (!action) continue;
-      try {
-        await this.applyStaleAction(job, action, since, now, counts);
-      } catch (error) {
-        counts.failed += 1;
-        this.logger.warn(
-          `Done for You stale action ${action} failed job=${job.id}: ${error instanceof Error ? error.message : 'unknown'}`,
-        );
-      }
+      const breach = evaluateSla(job, now);
+      if (!breach) continue;
+      const action = `done_for_you.sla_${breach.toLowerCase()}`;
+      const seen = await this.prisma.audit_logs.findFirst({
+        where: { action, entity_type: 'service_job', entity_id: job.id },
+        select: { id: true },
+      });
+      if (seen) continue;
+      await this.prisma.audit_logs.create({
+        data: withAuditContext({
+          actor_user_id: null,
+          action,
+          entity_type: 'service_job',
+          entity_id: job.id,
+          before: {},
+          after: { status: job.status, orderId: job.order_id },
+        }),
+      });
+      counts.overdue += 1;
+      this.logger.error(
+        `Done for You SLA ${breach} job=${job.id} order=${job.order_id} status=${job.status}`,
+      );
+      await this.emailStaff(
+        `Done for You job needs attention (${breach})`,
+        `Job ${job.id} (order ${job.order_id}) is ${job.status} and ${
+          breach === 'NOT_STARTED'
+            ? 'has not been started within 24 hours of payment'
+            : 'has been in progress longer than the promised 2 to 3 business days'
+        }.`,
+      );
+    }
+  }
+
+  private async emailStaff(subject: string, textBody: string): Promise<void> {
+    const to = this.config.get<string>('DFY_STAFF_ALERT_EMAIL', '').trim();
+    if (!to) return;
+    try {
+      await this.email.sendEmail({
+        to,
+        subject,
+        textBody,
+        correlationId: `dfy-staff-${Date.now()}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not send staff alert: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+  }
+
+  /** Unpaid checkouts nobody completed are closed after a few days so the domain is free again. */
+  private async cancelAbandonedOrders(
+    batch: number,
+    now: Date,
+    counts: { abandoned: number },
+  ): Promise<void> {
+    const cutoff = new Date(
+      now.getTime() - ABANDONED_ORDER_DAYS * 24 * 3_600_000,
+    );
+    const stale = await this.prisma.orders.findMany({
+      where: { status: 'PENDING', created_at: { lt: cutoff } },
+      select: { id: true },
+      take: batch,
+    });
+    for (const { id } of stale) {
+      // Conditional update: an order paid a moment ago is left alone.
+      const res = await this.prisma.orders.updateMany({
+        where: { id, status: 'PENDING' },
+        data: { status: 'CANCELED' },
+      });
+      if (res.count === 0) continue;
+      counts.abandoned += 1;
+      await this.prisma.audit_logs.create({
+        data: withAuditContext({
+          actor_user_id: null,
+          action: 'done_for_you.order_abandoned',
+          entity_type: 'order',
+          entity_id: id,
+          before: { status: 'PENDING' },
+          after: { status: 'CANCELED', reason: 'unpaid checkout abandoned' },
+        }),
+      });
     }
   }
 
@@ -444,10 +651,24 @@ export class DoneForYouBackgroundService {
     since: Date,
     now: Date,
     counts: { reminded: number; closed: number },
+    meta: Record<string, unknown>,
   ): Promise<void> {
     // Reminder keys include the wait start so a later, separate wait is reminded afresh.
     const eventKey = `waiting-${since.getTime()}`;
     if (action === 'CLOSE') {
+      // Never cancel a paid job on silence alone: a reminder must have been delivered, with time to reply.
+      if (
+        !reminderGraceElapsed(metadataOf(meta.notifications), eventKey, now)
+      ) {
+        const res = await this.send(
+          job.order_id,
+          'STALE_REMINDER_2',
+          eventKey,
+          now,
+        );
+        if (res.outcome === 'sent') counts.reminded += 1;
+        return;
+      }
       const closed = await this.prisma.$transaction(async (tx) => {
         const res = await tx.service_jobs.updateMany({
           where: {
@@ -464,7 +685,12 @@ export class DoneForYouBackgroundService {
             entity_type: 'service_job',
             entity_id: job.id,
             before: { status: job.status },
-            after: { status: 'CANCELED', reason: 'inactive 30 days' },
+            after: {
+              status: 'CANCELED',
+              reason: 'inactive 30 days',
+              // The customer paid: staff should decide on a full or partial refund.
+              refundReviewNeeded: true,
+            },
           }),
         });
         return true;

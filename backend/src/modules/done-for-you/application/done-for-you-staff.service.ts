@@ -8,11 +8,13 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { buildCompletionReport, ReportScan } from '../domain/completion-report';
 import {
   answersToStrings,
+  appliedDnsChanges,
   buildPlatformEvidence,
   diffDnsRecords,
   outstandingFromChecks,
   platformNotesFromMetadata,
 } from '../domain/completion-evidence';
+import { completionBlockers } from '../domain/dfy-completion-gate';
 import { emailKindForStatus } from '../domain/dfy-emails';
 import { followUpFromMetadata } from '../domain/dfy-follow-up';
 import {
@@ -32,12 +34,14 @@ export interface StaffJobUpdate {
   status?: JobStatusDb;
   assignedToUserId?: string | null;
   internalNotes?: string | null;
-  customerNotes?: string | null;
+  /** Written by staff for the customer. The customer's own notes (customer_notes) are never edited here. */
+  teamNotes?: string | null;
   beforeScanId?: string | null;
   afterScanId?: string | null;
   fixPlanId?: string | null;
   agreedFixes?: string[];
   platformEvidence?: { platform: string; note: string }[];
+  platformEvidenceWaiver?: string;
 }
 
 const SCAN_DONE = ['COMPLETE', 'PARTIAL'] as const;
@@ -187,7 +191,9 @@ export class DoneForYouStaffService {
       assignedToUserId: j.assigned_to_user_id,
       dnsHost: j.dns_host,
       accessNotes: j.access_notes,
+      /** Read-only for staff: what the customer wrote. */
       customerNotes: j.customer_notes,
+      teamNotes: j.team_notes,
       internalNotes: j.internal_notes,
       beforeScanId: j.before_scan_id,
       afterScanId: j.after_scan_id,
@@ -231,6 +237,9 @@ export class DoneForYouStaffService {
   async updateJob(actorUserId: string, jobId: string, dto: StaffJobUpdate) {
     let moved: { orderId: string; status: JobStatusDb; at: Date } | null = null;
     await this.prisma.$transaction(async (tx) => {
+      // Serialise concurrent staff edits of one job: the second waits, re-reads the new state and
+      // fails the transition check instead of both passing it and double-sending emails.
+      await tx.$queryRaw`SELECT id FROM service_jobs WHERE id = ${jobId} FOR UPDATE`;
       const job = await tx.service_jobs.findUnique({
         where: { id: jobId },
         include: { orders: true },
@@ -317,8 +326,7 @@ export class DoneForYouStaffService {
       }
       if (dto.internalNotes !== undefined)
         data.internal_notes = dto.internalNotes;
-      if (dto.customerNotes !== undefined)
-        data.customer_notes = dto.customerNotes;
+      if (dto.teamNotes !== undefined) data.team_notes = dto.teamNotes;
 
       const meta =
         job.orders.metadata &&
@@ -414,6 +422,70 @@ export class DoneForYouStaffService {
             'The after-scan must be run after the work started.',
           );
         }
+        const dnsChanges = await tx.cloudflare_dns_changes.findMany({
+          where: {
+            reverted_at: null,
+            OR: [
+              { service_job_id: job.id },
+              ...(job.domain_id
+                ? [
+                    {
+                      domain_id: job.domain_id,
+                      created_at: { gte: job.created_at },
+                    },
+                  ]
+                : []),
+            ],
+          },
+          select: {
+            status: true,
+            verified_at: true,
+            completed_at: true,
+            created_at: true,
+            action: true,
+            service: true,
+            changes: true,
+          },
+          orderBy: { created_at: 'asc' },
+        });
+        const waiver = dto.platformEvidenceWaiver?.trim() || null;
+        const blockers = completionBlockers({
+          approvalPresent:
+            fixesApprovalFromMetadata(
+              meta,
+              Array.isArray(meta.agreedFixes)
+                ? (meta.agreedFixes as string[])
+                : [],
+            ) !== null,
+          dnsChanges: dnsChanges.map((c) => ({
+            status: c.status,
+            verifiedAt: c.verified_at,
+            completedAt: c.completed_at,
+          })),
+          afterScanCompletedAt: after.completed_at,
+          scopePlatforms: scopeFromMetadata(meta)?.platforms ?? [],
+          evidencePlatforms: platformNotesFromMetadata(meta).map(
+            (n) => n.platform,
+          ),
+          platformWaiver: waiver,
+        });
+        if (blockers.length > 0) {
+          throw new ConflictException(
+            `This job cannot be completed yet: ${blockers.join(' ')}`,
+          );
+        }
+        if (waiver) {
+          await tx.audit_logs.create({
+            data: withAuditContext({
+              actor_user_id: actorUserId,
+              action: 'done_for_you.platform_evidence_waived',
+              entity_type: 'service_job',
+              entity_id: job.id,
+              before: {},
+              after: { reason: waiver },
+            }),
+          });
+        }
         const observed = (scanId: string) =>
           dnsRows
             .filter((r) => r.scan_id === scanId)
@@ -434,8 +506,7 @@ export class DoneForYouStaffService {
             : [],
           fixPlanSteps: steps.map((s) => s.title),
           teamNotes:
-            (data.customer_notes as string | null | undefined) ??
-            job.customer_notes,
+            (data.team_notes as string | null | undefined) ?? job.team_notes,
           now: completedAt,
           dnsEvidence: diffDnsRecords(observed(beforeId), observed(afterId)),
           outstanding: outstandingFromChecks(
@@ -444,6 +515,9 @@ export class DoneForYouStaffService {
               status: c.status,
               summary: c.summary,
             })),
+          ),
+          appliedChanges: appliedDnsChanges(
+            dnsChanges.filter((c) => c.status === 'VERIFIED'),
           ),
           platformEvidence: buildPlatformEvidence(
             scopeFromMetadata(meta)?.platforms ?? [],
@@ -477,6 +551,48 @@ export class DoneForYouStaffService {
           meta.completionReport,
         );
       }
+      // Before/after values for structured fields. Free-text notes are recorded by name only.
+      const priorMeta =
+        job.orders.metadata &&
+        typeof job.orders.metadata === 'object' &&
+        !Array.isArray(job.orders.metadata)
+          ? (job.orders.metadata as Record<string, unknown>)
+          : {};
+      const changed: Record<
+        string,
+        {
+          before: Prisma.InputJsonValue | null;
+          after: Prisma.InputJsonValue | null;
+        }
+      > = {};
+      const track = (
+        key: string,
+        before: Prisma.InputJsonValue | null | undefined,
+        after: Prisma.InputJsonValue | null | undefined,
+      ) => {
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+          changed[key] = { before: before ?? null, after: after ?? null };
+        }
+      };
+      track('status', job.status, target);
+      if (dto.assignedToUserId !== undefined)
+        track(
+          'assignedToUserId',
+          job.assigned_to_user_id,
+          dto.assignedToUserId,
+        );
+      if (dto.beforeScanId !== undefined)
+        track('beforeScanId', job.before_scan_id, dto.beforeScanId);
+      if (dto.afterScanId !== undefined)
+        track('afterScanId', job.after_scan_id, dto.afterScanId);
+      if (dto.fixPlanId !== undefined)
+        track('fixPlanId', job.fix_plan_id, dto.fixPlanId);
+      if (dto.agreedFixes !== undefined)
+        track(
+          'agreedFixes',
+          (priorMeta.agreedFixes as string[] | undefined) ?? [],
+          dto.agreedFixes,
+        );
       await tx.audit_logs.create({
         data: withAuditContext({
           actor_user_id: actorUserId,
@@ -487,11 +603,58 @@ export class DoneForYouStaffService {
           after: {
             status: target,
             fields: Object.keys(dto),
+            changes: changed,
           },
         }),
       });
     });
     await this.notifyStatusChange(jobId, moved);
+    return this.getJob(jobId);
+  }
+
+  /**
+   * Re-opens a mistakenly completed job (DONE only). The old completion report is cleared so the
+   * customer never sees "complete" for work that is not, and the reason is audited. Cancelled
+   * jobs and refunded orders stay closed.
+   */
+  async reopenJob(actorUserId: string, jobId: string, reason: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM service_jobs WHERE id = ${jobId} FOR UPDATE`;
+      const job = await tx.service_jobs.findUnique({
+        where: { id: jobId },
+        include: { orders: { select: { status: true } } },
+      });
+      if (!job) throw new NotFoundException('Service job not found.');
+      if (job.status !== 'DONE') {
+        throw new ConflictException('Only a completed job can be re-opened.');
+      }
+      if (
+        job.orders.status === 'REFUNDED' ||
+        job.orders.status === 'PARTIALLY_REFUNDED'
+      ) {
+        throw new ConflictException(
+          'A refunded order cannot be re-opened. Review the refund first.',
+        );
+      }
+      await tx.service_jobs.update({
+        where: { id: job.id },
+        data: { status: 'IN_PROGRESS', completed_at: null },
+      });
+      await setMetadataKey(tx, job.order_id, 'completionReport', null);
+      await tx.audit_logs.create({
+        data: withAuditContext({
+          actor_user_id: actorUserId,
+          action: 'done_for_you.job_reopened',
+          entity_type: 'service_job',
+          entity_id: job.id,
+          before: {
+            status: 'DONE',
+            completedAt: job.completed_at?.toISOString() ?? null,
+          },
+          after: { status: 'IN_PROGRESS', reason: reason.trim() },
+        }),
+      });
+    });
     return this.getJob(jobId);
   }
 

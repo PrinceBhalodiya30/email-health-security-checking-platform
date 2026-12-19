@@ -49,7 +49,12 @@ export class DoneForYouJobsService {
           { orderId, kind, eventKey, idempotencyKey: jobId },
           { now },
         ),
-        { jobId },
+        {
+          jobId,
+          // Provider outages last minutes, not seconds; the sweep covers anything longer.
+          attempts: 6,
+          backoff: { type: 'exponential', delay: 30_000 },
+        },
       );
       return true;
     } catch (error) {

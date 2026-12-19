@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Optional,
   Req,
   Res,
@@ -31,7 +32,11 @@ import {
   sendPdf,
 } from '../../scans/presentation/pdf-response';
 import { ConfirmCheckoutDto } from '../../billing/presentation/dto/billing.dto';
-import { CreateOrderDto, JobDetailsDto } from './dto/done-for-you.dto';
+import {
+  CreateOrderDto,
+  JobDetailsDto,
+  ListOrdersQueryDto,
+} from './dto/done-for-you.dto';
 
 /** Customer-facing Done for You. Purchases are OWNER-only; reading is OWNER/ADMIN. */
 @ApiTags('done-for-you')
@@ -49,8 +54,13 @@ export class DoneForYouController {
   list(
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Query() query: ListOrdersQueryDto,
   ) {
-    return this.orders.listOrders(ctx.userId, workspaceId);
+    return this.orders.listOrders(
+      ctx.userId,
+      workspaceId,
+      query.before ? new Date(query.before) : undefined,
+    );
   }
 
   @Post('orders')
@@ -174,7 +184,11 @@ export class DoneForYouController {
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
     @Param('orderId', new ParseUUIDPipe()) orderId: string,
+    @Req() req: Request,
   ) {
-    return this.orders.approveAgreedFixes(ctx.userId, workspaceId, orderId);
+    return this.orders.approveAgreedFixes(ctx.userId, workspaceId, orderId, {
+      ip: req.ip || req.socket.remoteAddress || null,
+      userAgent: req.get('user-agent') ?? null,
+    });
   }
 }

@@ -49,3 +49,31 @@ export function waitingSince(
   }
   return fallback;
 }
+
+/** A job is only auto-closed once a reminder for this wait was delivered at least this long ago. */
+export const STALE_CLOSE_GRACE_DAYS = 3;
+
+/**
+ * True when the customer was told (a delivered reminder for this wait, `eventKey`) long enough
+ * ago to have had a fair chance to respond. `notifications` is the order's stored send record.
+ */
+export function reminderGraceElapsed(
+  notifications: Record<string, unknown>,
+  eventKey: string,
+  now: Date,
+): boolean {
+  for (const kind of ['STALE_REMINDER_2', 'STALE_REMINDER_1']) {
+    const rec = notifications[kind];
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue;
+    const r = rec as Record<string, unknown>;
+    if (r.key !== eventKey || typeof r.sentAt !== 'string') continue;
+    const sent = new Date(r.sentAt);
+    if (
+      !Number.isNaN(sent.getTime()) &&
+      now.getTime() - sent.getTime() >= STALE_CLOSE_GRACE_DAYS * DAY_MS
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

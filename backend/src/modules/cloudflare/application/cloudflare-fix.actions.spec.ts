@@ -1,4 +1,5 @@
 import {
+  isValidDkimTxt,
   CfRecord,
   PlanOp,
   checkApplied,
@@ -59,6 +60,7 @@ describe('validateFixParams', () => {
     );
   });
 
+  const KEY = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDabcdefghij';
   it('validates DKIM selector, type and value', () => {
     expect(
       validateFixParams(
@@ -77,7 +79,11 @@ describe('validateFixParams', () => {
     expect(
       validateFixParams(
         'DKIM_ADD_RECORD',
-        { selector: 'k1', recordType: 'TXT', value: '"v=DKIM1; k=rsa; p=ABC"' },
+        {
+          selector: 'k1',
+          recordType: 'TXT',
+          value: `"v=DKIM1; k=rsa; p=${KEY}"`,
+        },
         D,
       ),
     ).toEqual({
@@ -85,7 +91,7 @@ describe('validateFixParams', () => {
       params: {
         selector: 'k1',
         recordType: 'TXT',
-        value: 'v=DKIM1; k=rsa; p=ABC',
+        value: `v=DKIM1; k=rsa; p=${KEY}`,
       },
     });
     for (const bad of [
@@ -447,5 +453,23 @@ describe('verification helpers for delete ops and re-checks', () => {
     const a: PlanOp = { op: 'create', type: 'TXT', name: D, after: '1' };
     const b: PlanOp = { op: 'create', type: 'TXT', name: D, after: '2' };
     expect(queriesForOps([a, b, del])).toEqual([['TXT', D]]);
+  });
+});
+
+describe('isValidDkimTxt', () => {
+  const key = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC' + 'A'.repeat(20);
+  it('accepts a normal key record', () => {
+    expect(isValidDkimTxt(`v=DKIM1; k=rsa; p=${key}`)).toBe(true);
+    expect(isValidDkimTxt(`k=rsa; p=${key}`)).toBe(true);
+  });
+  it('refuses revoked, malformed, duplicate or misordered records', () => {
+    expect(isValidDkimTxt('v=DKIM1; k=rsa; p=')).toBe(false);
+    expect(isValidDkimTxt('v=DKIM1')).toBe(false);
+    expect(isValidDkimTxt(`v=DKIM2; p=${key}`)).toBe(false);
+    expect(isValidDkimTxt(`k=dsa; p=${key}`)).toBe(false);
+    expect(isValidDkimTxt(`p=${key}; p=${key}`)).toBe(false);
+    expect(isValidDkimTxt(`k=rsa; v=DKIM1; p=${key}`)).toBe(false);
+    expect(isValidDkimTxt('hello p= world')).toBe(false);
+    expect(isValidDkimTxt('v=DKIM1; p=not base64!!')).toBe(false);
   });
 });

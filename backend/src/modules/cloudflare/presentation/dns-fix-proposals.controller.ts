@@ -14,7 +14,6 @@ import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import {
   ArrayMinSize,
   IsArray,
-  
   IsIn,
   IsInt,
   IsOptional,
@@ -42,6 +41,24 @@ import {
   CLOUDFLARE_ACTIONS,
   CloudflareAction,
 } from '../application/cloudflare.service';
+
+export class ApproveFixDto {
+  @ApiPropertyOptional({
+    description: 'DMARC enforcement only: the policy being approved.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  policy?: string;
+
+  @ApiPropertyOptional({
+    description: 'DMARC enforcement only: the readiness snapshot reviewed.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  snapshotId?: string;
+}
 
 export class RequestHelpDto {
   @ApiPropertyOptional()
@@ -152,8 +169,9 @@ export class DnsFixCustomerController {
     @Param('workspaceId', new ParseUUIDPipe()) id: string,
     @Param('proposalId', new ParseUUIDPipe()) proposalId: string,
     @CurrentUser() ctx: AuthenticatedContext,
+    @Body() body: ApproveFixDto,
   ) {
-    return this.svc.approve(ctx.userId, id, proposalId);
+    return this.svc.approve(ctx.userId, id, proposalId, body);
   }
 
   @Post('workspaces/:workspaceId/fix-proposals/:proposalId/reject')

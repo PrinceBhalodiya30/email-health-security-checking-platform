@@ -1,4 +1,5 @@
 import type {
+  AppliedDnsChange,
   DnsEvidence,
   OutstandingItem,
   PlatformEvidence,
@@ -27,6 +28,8 @@ export interface CompletionReport {
   dnsEvidence?: DnsEvidence;
   outstanding?: { items: OutstandingItem[]; truncated: boolean };
   platformEvidence?: PlatformEvidence[];
+  /** DNS edits we made and verified (exact before/after), not just what the scans observed. */
+  appliedChanges?: AppliedDnsChange[];
 }
 
 export function buildCompletionReport(input: {
@@ -40,6 +43,7 @@ export function buildCompletionReport(input: {
   dnsEvidence?: DnsEvidence;
   outstanding?: { items: OutstandingItem[]; truncated: boolean };
   platformEvidence?: PlatformEvidence[];
+  appliedChanges?: AppliedDnsChange[];
 }): CompletionReport {
   const b = input.before?.score ?? null;
   const a = input.after?.score ?? null;
@@ -66,6 +70,9 @@ export function buildCompletionReport(input: {
     ...(input.outstanding ? { outstanding: input.outstanding } : {}),
     ...(input.platformEvidence
       ? { platformEvidence: input.platformEvidence }
+      : {}),
+    ...(input.appliedChanges?.length
+      ? { appliedChanges: input.appliedChanges }
       : {}),
   };
 }

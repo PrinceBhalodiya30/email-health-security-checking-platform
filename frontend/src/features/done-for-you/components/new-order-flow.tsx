@@ -60,6 +60,9 @@ export function NewOrderFlow() {
   }, []);
 
   const selected = verified.find((d) => d.id === domainId);
+  // A ?domainId= link to a domain that is not verified (or not in this workspace) must say so
+  // instead of leaving a silently disabled button.
+  const presetNotUsable = domainId !== "" && !domains.isLoading && !selected;
   const submit = () => {
     if (
       !selected ||
@@ -165,6 +168,13 @@ export function NewOrderFlow() {
                 </option>
               ))}
             </Select>
+            {presetNotUsable && (
+              <p role="alert" className="mt-2 text-body-sm text-error">
+                That domain cannot be ordered yet. Only verified domains in this
+                workspace can be selected; verify ownership first, or choose
+                another domain.
+              </p>
+            )}
           </div>
 
           <fieldset className="mt-6">
@@ -172,6 +182,9 @@ export function NewOrderFlow() {
               2. Which platforms do you send email from? (choose up to{" "}
               {DFY_MAX_PLATFORMS})
             </legend>
+            <p className="sr-only" role="status" aria-live="polite">
+              {platforms.length} of {DFY_MAX_PLATFORMS} platforms selected
+            </p>
             <div className="mt-2 grid gap-2 sm:grid-cols-3">
               {DFY_PLATFORM_OPTIONS.map((p) => {
                 const checked = platforms.includes(p.id);

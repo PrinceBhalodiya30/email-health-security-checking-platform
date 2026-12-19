@@ -183,6 +183,26 @@ export class DoneForYouHandoverPdfService {
         text('The list was shortened.', { size: 8 });
     }
 
+    if (report.appliedChanges?.length) {
+      heading('DNS edits we made');
+      for (const a of report.appliedChanges) {
+        text(
+          `${clean(a.action, 40)}${a.service ? ` (${clean(a.service, 30)})` : ''}  ${a.at.slice(0, 10)}`,
+          { bold: true, size: 9 },
+        );
+        for (const r of a.records) {
+          text(
+            `  ${clean(r.op, 10)} ${clean(r.type, 10)} ${clean(r.name, 120)}`,
+            {
+              size: 8,
+            },
+          );
+          if (r.before) text(`    Before: ${clean(r.before)}`, { size: 8 });
+          if (r.after) text(`    After:  ${clean(r.after)}`, { size: 8 });
+        }
+      }
+    }
+
     heading('Still outstanding');
     if (!report.outstanding) {
       text('Outstanding items were not recorded for this report.', {

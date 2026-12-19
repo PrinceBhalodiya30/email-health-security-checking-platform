@@ -11,17 +11,21 @@ function build(
   opts: {
     retryOrders?: string[];
     recoverOrders?: string[];
+    followUpJobs?: string[];
     jobs?: Record<string, unknown>[];
     orderMeta?: unknown;
     jobStatus?: string;
     accepted?: boolean;
     closeCount?: number;
+    slaSeen?: boolean;
+    abandoned?: { id: string }[];
   } = {},
 ) {
   const queryRaw = jest
     .fn()
     .mockResolvedValueOnce((opts.retryOrders ?? []).map((id) => ({ id })))
-    .mockResolvedValueOnce((opts.recoverOrders ?? []).map((id) => ({ id })));
+    .mockResolvedValueOnce((opts.recoverOrders ?? []).map((id) => ({ id })))
+    .mockResolvedValueOnce((opts.followUpJobs ?? []).map((id) => ({ id })));
   const tx = {
     service_jobs: {
       updateMany: jest.fn().mockResolvedValue({ count: opts.closeCount ?? 1 }),
@@ -31,7 +35,13 @@ function build(
   const prisma = {
     $queryRaw: queryRaw,
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    audit_logs: {
+      findFirst: jest.fn().mockResolvedValue(opts.slaSeen ? { id: 'a' } : null),
+      create: jest.fn().mockResolvedValue({}),
+    },
     orders: {
+      findMany: jest.fn().mockResolvedValue(opts.abandoned ?? []),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn().mockResolvedValue({
         id: 'o1',
         status: 'PAID',
@@ -65,12 +75,29 @@ const payload = {
   requestedAt: NOW.toISOString(),
   batchSize: 100,
 };
-const waitingJob = (days: number, status = 'AWAITING_ACCESS') => ({
+const waitingJob = (
+  days: number,
+  status = 'AWAITING_ACCESS',
+  /** Days ago a reminder for this wait was delivered, if any. */
+  reminderSentDaysAgo?: number,
+) => ({
   id: 'j1',
   order_id: 'o1',
   status,
   updated_at: daysAgo(days),
-  orders: { metadata: null },
+  orders: {
+    metadata:
+      reminderSentDaysAgo === undefined
+        ? null
+        : {
+            notifications: {
+              STALE_REMINDER_2: {
+                key: `waiting-${daysAgo(days).getTime()}`,
+                sentAt: daysAgo(reminderSentDaysAgo).toISOString(),
+              },
+            },
+          },
+  },
 });
 
 describe('DoneForYouBackgroundService.runSweep', () => {
@@ -193,7 +220,10 @@ describe('DoneForYouBackgroundService.runSweep', () => {
   });
 
   it('closes a job after 30 days, audits it and emails once', async () => {
-    const t = build({ jobs: [waitingJob(31)], jobStatus: 'CANCELED' });
+    const t = build({
+      jobs: [waitingJob(31, 'AWAITING_ACCESS', 20)],
+      jobStatus: 'CANCELED',
+    });
     const res = await t.service.runSweep(payload, NOW);
     expect(t.tx.service_jobs.updateMany).toHaveBeenCalledWith({
       where: {
@@ -207,8 +237,98 @@ describe('DoneForYouBackgroundService.runSweep', () => {
     expect(res.closed).toBe(1);
   });
 
+  it('does not auto-close without a delivered reminder: it sends one first and waits', async () => {
+    const t = build({ jobs: [waitingJob(31)], jobStatus: 'AWAITING_ACCESS' });
+    const res = await t.service.runSweep(payload, NOW);
+    expect(t.tx.service_jobs.updateMany).not.toHaveBeenCalled();
+    expect(t.email.sendEmail).toHaveBeenCalledTimes(1);
+    expect(res.closed).toBe(0);
+  });
+
+  it('does not close until the reminder has had its grace period', async () => {
+    const t = build({ jobs: [waitingJob(31, 'AWAITING_ACCESS', 1)] });
+    const res = await t.service.runSweep(payload, NOW);
+    expect(t.tx.service_jobs.updateMany).not.toHaveBeenCalled();
+    expect(res.closed).toBe(0);
+  });
+
+  it('alerts once for a paid job nobody started, and never repeats the alert', async () => {
+    const queued = {
+      id: 'j9',
+      order_id: 'o9',
+      status: 'QUEUED',
+      created_at: daysAgo(2),
+      started_at: null,
+      updated_at: daysAgo(2),
+      orders: { metadata: null },
+    };
+    const t = build({ jobs: [queued] });
+    const res = await t.service.runSweep(payload, NOW);
+    expect(res.overdue).toBe(1);
+    expect(t.prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'done_for_you.sla_not_started',
+        entity_id: 'j9',
+      }),
+    });
+    const again = build({ jobs: [queued], slaSeen: true });
+    expect((await again.service.runSweep(payload, NOW)).overdue).toBe(0);
+  });
+
+  it('does not alert for a fresh QUEUED job or one in a waiting status', async () => {
+    const fresh = {
+      id: 'j8',
+      order_id: 'o8',
+      status: 'QUEUED',
+      created_at: daysAgo(0),
+      started_at: null,
+      updated_at: daysAgo(0),
+      orders: { metadata: null },
+    };
+    const t = build({ jobs: [fresh, waitingJob(2)] });
+    expect((await t.service.runSweep(payload, NOW)).overdue).toBe(0);
+  });
+
+  it('cancels abandoned unpaid checkouts, audited, and leaves paid ones alone', async () => {
+    const t = build({ abandoned: [{ id: 'o-old' }] });
+    const res = await t.service.runSweep(payload, NOW);
+    expect(res.abandoned).toBe(1);
+    expect(t.prisma.orders.updateMany).toHaveBeenCalledWith({
+      where: { id: 'o-old', status: 'PENDING' },
+      data: { status: 'CANCELED' },
+    });
+    const raced = build({ abandoned: [{ id: 'o-paid' }] });
+    raced.prisma.orders.updateMany.mockResolvedValue({ count: 0 });
+    expect((await raced.service.runSweep(payload, NOW)).abandoned).toBe(0);
+  });
+
+  it('runs a follow-up scan that was never scheduled once it is due, and only through runFollowUp', async () => {
+    const t = build({ followUpJobs: ['j-late'] });
+    const run = jest
+      .spyOn(t.service, 'runFollowUp')
+      .mockResolvedValue({ outcome: 'completed' });
+    const res = await t.service.runSweep(payload, NOW);
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({ jobId: 'j-late' }),
+    );
+    expect(res.followUps).toBe(1);
+  });
+
+  it('counts a failing follow-up recovery without stopping the other steps', async () => {
+    const t = build({ followUpJobs: ['j-late'], jobs: [waitingJob(6)] });
+    jest
+      .spyOn(t.service, 'runFollowUp')
+      .mockRejectedValue(new Error('scan down'));
+    const res = await t.service.runSweep(payload, NOW);
+    expect(res.failed).toBe(1);
+    expect(res.reminded).toBe(1);
+  });
+
   it('does not close or email when the job moved on concurrently', async () => {
-    const t = build({ jobs: [waitingJob(31)], closeCount: 0 });
+    const t = build({
+      jobs: [waitingJob(31, 'AWAITING_ACCESS', 20)],
+      closeCount: 0,
+    });
     const res = await t.service.runSweep(payload, NOW);
     expect(t.tx.audit_logs.create).not.toHaveBeenCalled();
     expect(t.email.sendEmail).not.toHaveBeenCalled();
@@ -219,7 +339,7 @@ describe('DoneForYouBackgroundService.runSweep', () => {
     const t = build({ jobs: [waitingJob(6)] });
     t.prisma.$queryRaw.mockReset().mockRejectedValue(new Error('db'));
     const res = await t.service.runSweep(payload, NOW);
-    expect(res.failed).toBe(2);
+    expect(res.failed).toBe(3);
     expect(res.reminded).toBe(1);
   });
 });

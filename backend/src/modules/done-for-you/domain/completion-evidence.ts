@@ -37,6 +37,53 @@ export interface DnsEvidence {
   note: string;
 }
 
+/** One DNS edit made by us in the customer's Cloudflare zone and verified (before/after values). */
+export interface AppliedDnsChange {
+  at: string;
+  action: string;
+  service: string | null;
+  records: {
+    op: string;
+    type: string;
+    name: string;
+    before: string | null;
+    after: string | null;
+  }[];
+}
+
+/** Turns stored `cloudflare_dns_changes` rows into a bounded, sanitised list for the report. */
+export function appliedDnsChanges(
+  rows: readonly {
+    created_at: Date;
+    action: string;
+    service: string | null;
+    changes: unknown;
+  }[],
+): AppliedDnsChange[] {
+  return rows.slice(0, 20).map((r) => ({
+    at: r.created_at.toISOString(),
+    action: r.action,
+    service: r.service,
+    records: (Array.isArray(r.changes) ? r.changes : [])
+      .slice(0, 20)
+      .flatMap((c: unknown) => {
+        if (!c || typeof c !== 'object') return [];
+        const o = c as Record<string, unknown>;
+        if (o.op === 'noop') return [];
+        const str = (v: unknown) => (typeof v === 'string' ? clean(v) : null);
+        return [
+          {
+            op: typeof o.op === 'string' ? o.op : 'change',
+            type: typeof o.type === 'string' ? o.type : '',
+            name: typeof o.name === 'string' ? clean(o.name) : '',
+            before: str(o.before),
+            after: str(o.after),
+          },
+        ];
+      }),
+  }));
+}
+
 export const DNS_EVIDENCE_NOTE =
   'Compares the DNS records seen by the before-scan and the after-scan. It shows what changed in public DNS between the two scans, which may include changes not made by us.';
 

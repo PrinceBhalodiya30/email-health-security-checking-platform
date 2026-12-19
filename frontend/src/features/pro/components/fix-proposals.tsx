@@ -17,6 +17,72 @@ import {
   type FixProposal,
 } from '@/features/pro/api/pro.api';
 
+type Ack = { policy: string; snapshotId: string };
+
+/** Approve / reject buttons. DMARC enforcement shows its evidence and needs an explicit tick first. */
+export function DecideControls({
+  proposal,
+  pending,
+  onDecide,
+}: Readonly<{
+  proposal: FixProposal;
+  pending: boolean;
+  onDecide: (decision: 'approve' | 'reject', ack?: Ack) => void;
+}>) {
+  const [ticked, setTicked] = useState(false);
+  const e = proposal.enforcement;
+  return (
+    <div className="mt-3" data-testid={e ? 'dmarc-enforcement-approval' : undefined}>
+      {e && (
+        <div className="mb-3 rounded border border-outline-subtle bg-surface-muted p-3">
+          <p className="font-semibold">Approve DMARC enforcement (p={e.policy})</p>
+          <p className="mt-1 text-on-surface-muted">
+            Receivers will {e.policy === 'reject' ? 'reject' : 'quarantine'} mail
+            that fails DMARC. Our readiness check was{' '}
+            <strong>{e.readinessStatus.replaceAll('_', ' ').toLowerCase()}</strong>{' '}
+            on {new Date(e.computedAt).toLocaleDateString('en-GB')}, based on the
+            DMARC reports we received. Legitimate mail from a sender that is not
+            set up correctly could be affected.
+          </p>
+          <label className="mt-2 flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={ticked}
+              onChange={(ev) => setTicked(ev.target.checked)}
+            />
+            <span>
+              I have reviewed the report evidence and approve p={e.policy} for{' '}
+              {proposal.domain}.
+            </span>
+          </label>
+        </div>
+      )}
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={pending || (!!e && !ticked)}
+          onClick={() =>
+            onDecide(
+              'approve',
+              e ? { policy: e.policy, snapshotId: e.snapshotId } : undefined,
+            )
+          }
+        >
+          {e ? `Approve p=${e.policy} and apply` : 'Approve and apply'}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          onClick={() => onDecide('reject')}
+        >
+          Reject
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 const errText = (e: unknown, fallback: string) =>
   e instanceof Error ? e.message : fallback;
 
@@ -94,8 +160,8 @@ export function PendingFixesBanner({
     queryFn: () => fetchFixProposals(workspaceId),
   });
   const decide = useMutation({
-    mutationFn: (v: { id: string; decision: 'approve' | 'reject' }) =>
-      decideFixProposal(workspaceId, v.id, v.decision),
+    mutationFn: (v: { id: string; decision: 'approve' | 'reject'; ack?: Ack }) =>
+      decideFixProposal(workspaceId, v.id, v.decision, v.ack),
     onSettled: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: key }),
@@ -144,23 +210,13 @@ export function PendingFixesBanner({
             <p className="mt-2">Only these records will change:</p>
             {p.changes && <ChangeList changes={p.changes} />}
             {canDecide ? (
-              <div className="mt-3 flex gap-2">
-                <Button
-                  size="sm"
-                  disabled={decide.isPending}
-                  onClick={() => decide.mutate({ id: p.id, decision: 'approve' })}
-                >
-                  Approve and apply
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={decide.isPending}
-                  onClick={() => decide.mutate({ id: p.id, decision: 'reject' })}
-                >
-                  Reject
-                </Button>
-              </div>
+              <DecideControls
+                proposal={p}
+                pending={decide.isPending}
+                onDecide={(decision, ack) =>
+                  decide.mutate({ id: p.id, decision, ack })
+                }
+              />
             ) : (
               <p className="mt-2 text-caption text-on-surface-muted">
                 Ask a workspace owner or admin to review and approve this.
@@ -231,7 +287,7 @@ export function RequestHelpCard({
         <span>
           {ADMIN_APPLY_CONSENT_TEXT}
           <span className="block text-caption text-on-surface-muted">
-            Optional. We preview the exact change first, record it in your DNS
+            Optional, and only a workspace owner can tick this. We preview the exact change first, record it in your DNS
             history, and you can roll it back.
           </span>
         </span>
@@ -276,8 +332,8 @@ export function FixProposalsCard({
     queryFn: () => fetchFixProposals(workspaceId),
   });
   const decide = useMutation({
-    mutationFn: (v: { id: string; decision: 'approve' | 'reject' }) =>
-      decideFixProposal(workspaceId, v.id, v.decision),
+    mutationFn: (v: { id: string; decision: 'approve' | 'reject'; ack?: Ack }) =>
+      decideFixProposal(workspaceId, v.id, v.decision, v.ack),
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
   const items = (list.data ?? []).filter(
@@ -315,23 +371,13 @@ export function FixProposalsCard({
                   </p>
                 )}
                 {canDecide ? (
-                  <div className="mt-2 flex gap-2">
-                    <Button
-                      size="sm"
-                      disabled={decide.isPending}
-                      onClick={() => decide.mutate({ id: p.id, decision: 'approve' })}
-                    >
-                      Approve and apply
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={decide.isPending}
-                      onClick={() => decide.mutate({ id: p.id, decision: 'reject' })}
-                    >
-                      Reject
-                    </Button>
-                  </div>
+                  <DecideControls
+                    proposal={p}
+                    pending={decide.isPending}
+                    onDecide={(decision, ack) =>
+                      decide.mutate({ id: p.id, decision, ack })
+                    }
+                  />
                 ) : (
                   <p className="mt-2 text-caption text-on-surface-muted">
                     A workspace owner or admin must approve this.

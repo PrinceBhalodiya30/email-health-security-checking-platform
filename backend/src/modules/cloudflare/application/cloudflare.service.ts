@@ -75,6 +75,7 @@ import {
   validateFixParams,
   verifyApplied,
 } from './cloudflare-fix.logic';
+import { dmarcEnforcementBlock } from '../domain/dmarc-enforcement-gate';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
 import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
 
@@ -1062,7 +1063,37 @@ export class CloudflareService {
       );
     }
     if (req.action === 'DMARC_SET_POLICY') {
-      return planDmarcPolicy(domain.name, snap, req.params ?? {});
+      const params = { ...(req.params ?? {}) };
+      // Enforcement (quarantine/reject) needs recent report evidence; p=none never does.
+      const readiness =
+        (params.policy ?? 'none') === 'none'
+          ? null
+          : await this.prisma.dmarc_readiness_snapshots.findFirst({
+              where: { domain_id: domain.id },
+              orderBy: { computed_at: 'desc' },
+              select: { status: true, computed_at: true },
+            });
+      const block = dmarcEnforcementBlock(
+        params.policy ?? 'none',
+        readiness
+          ? { status: readiness.status, computedAt: readiness.computed_at }
+          : null,
+      );
+      if (block) return { blocked: block, changes: [] };
+      // Always collect aggregate reports: default `rua` to the domain's reporting address.
+      const hasRua = snap.some(
+        (r) => r.type === 'TXT' && /(^|;)\s*rua\s*=/i.test(r.content),
+      );
+      if (!params.rua && !hasRua) {
+        const reporting = await this.prisma.dmarc_reporting_addresses.findFirst(
+          {
+            where: { domain_id: domain.id, active: true },
+            select: { reporting_address: true },
+          },
+        );
+        if (reporting) params.rua = `mailto:${reporting.reporting_address}`;
+      }
+      return planDmarcPolicy(domain.name, snap, params);
     }
     if (req.action === 'DKIM_ADD_RECORD') {
       return planDkimRecord(domain.name, snap, req.params ?? {});

@@ -59,7 +59,10 @@ interface JobListItem {
   paidAt: string | null;
 }
 interface JobDetail extends JobListItem {
+  /** What the customer wrote. Read-only for staff. */
   customerNotes: string | null;
+  /** What staff write for the customer. */
+  teamNotes: string | null;
   internalNotes: string | null;
   dnsHost: string | null;
   beforeScanId: string | null;
@@ -316,6 +319,24 @@ function JobEditor({
       }),
   });
 
+  const reopen = useMutation({
+    mutationFn: (reason: string) =>
+      apiRequest<JobDetail>(`/admin/service-jobs/${jobId}/reopen`, {
+        method: "POST",
+        body: { reason },
+      }),
+    onSuccess: () => {
+      setMsg({ kind: "success", text: "Job re-opened." });
+      setForm(null);
+      void qc.invalidateQueries({ queryKey: ["admin"] });
+    },
+    onError: (e) =>
+      setMsg({
+        kind: "error",
+        text: e instanceof Error ? e.message : "Could not re-open.",
+      }),
+  });
+
   if (job.isLoading)
     return (
       <Card>
@@ -339,7 +360,9 @@ function JobEditor({
   const closed = j.status === "DONE" || j.status === "CANCELED";
   const v = form ?? {
     status: j.status,
-    customerNotes: j.customerNotes ?? "",
+    teamNotes: j.teamNotes ?? "",
+    waiver: "",
+    reopenReason: "",
     internalNotes: j.internalNotes ?? "",
     beforeScanId: j.beforeScanId ?? "",
     afterScanId: j.afterScanId ?? "",
@@ -365,7 +388,10 @@ function JobEditor({
     const nul = (s: string) => (s.trim() === "" ? null : s.trim());
     save.mutate({
       status: v.status,
-      customerNotes: nul(v.customerNotes),
+      teamNotes: nul(v.teamNotes),
+      ...(v.status === "DONE" && v.waiver.trim()
+        ? { platformEvidenceWaiver: v.waiver.trim() }
+        : {}),
       internalNotes: nul(v.internalNotes),
       beforeScanId: nul(v.beforeScanId),
       afterScanId: nul(v.afterScanId),
@@ -394,6 +420,27 @@ function JobEditor({
         <Alert variant="info" className="mt-3">
           This job is closed and can no longer be changed.
         </Alert>
+      )}
+      {j.status === "DONE" && (
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <Field label="Re-open reason (audited)" id="sj-reopen">
+            <Input
+              id="sj-reopen"
+              maxLength={500}
+              value={v.reopenReason}
+              onChange={(e) => set("reopenReason", e.target.value)}
+            />
+          </Field>
+          <Button
+            type="button"
+            variant="secondary"
+            loading={reopen.isPending}
+            disabled={v.reopenReason.trim().length < 10}
+            onClick={() => reopen.mutate(v.reopenReason.trim())}
+          >
+            Re-open job
+          </Button>
+        </div>
       )}
       {msg && (
         <Alert variant={msg.kind} className="mt-3">
@@ -530,13 +577,21 @@ function JobEditor({
             />
           </Field>
         </div>
-        <Field label="Notes shown to the customer" id="sj-cnotes">
+        {j.customerNotes && (
+          <div className="rounded border border-outline-subtle p-3 text-body-sm">
+            <p className="text-caption font-semibold text-on-surface-subtle">
+              Customer&apos;s own notes (read-only)
+            </p>
+            <p className="mt-1 whitespace-pre-wrap">{j.customerNotes}</p>
+          </div>
+        )}
+        <Field label="Notes shown to the customer" id="sj-tnotes">
           <Textarea
-            id="sj-cnotes"
+            id="sj-tnotes"
             rows={2}
             disabled={closed}
-            value={v.customerNotes}
-            onChange={(e) => set("customerNotes", e.target.value)}
+            value={v.teamNotes}
+            onChange={(e) => set("teamNotes", e.target.value)}
           />
         </Field>
         <Field
@@ -552,10 +607,26 @@ function JobEditor({
           />
         </Field>
         {v.status === "DONE" && (
-          <Alert variant="warning">
-            Completing needs both scan IDs. It freezes the completion report the
-            customer sees and closes the job.
-          </Alert>
+          <>
+            <Alert variant="warning">
+              Completing needs both scan IDs, the customer&apos;s approval of
+              the agreed fixes, no pending or failed DNS changes, an after-scan
+              newer than the last DNS change, and a platform note for each
+              platform. It freezes the completion report the customer sees and
+              closes the job.
+            </Alert>
+            <Field
+              label="Waiver reason (only if a platform note cannot be recorded; audited)"
+              id="sj-waiver"
+            >
+              <Input
+                id="sj-waiver"
+                maxLength={500}
+                value={v.waiver}
+                onChange={(e) => set("waiver", e.target.value)}
+              />
+            </Field>
+          </>
         )}
         {!closed && (
           <Button type="submit" loading={save.isPending}>

@@ -130,7 +130,14 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
       code: 'P2002',
       clientVersion: 'test',
     });
+  const readinessRow: { v: any } = {
+    v: { status: 'READY_FOR_REJECT', computed_at: new Date() },
+  };
   const prisma: any = {
+    dmarc_readiness_snapshots: {
+      findFirst: jest.fn(async () => readinessRow.v),
+    },
+    dmarc_reporting_addresses: { findFirst: jest.fn(async () => null) },
     domains: {
       findFirst: jest.fn(
         async ({ where }: any) =>
@@ -376,6 +383,7 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
     : undefined;
   const hosted = new HostedDnsService(prisma, access, config, resolver);
   return {
+    readinessRow,
     service: new CloudflareService(
       prisma,
       access,
@@ -1283,6 +1291,31 @@ describe('Cloudflare upgrade: new actions, rollback, OAuth, background verificat
   } as const;
 
   describe('expanded fix actions', () => {
+    it('DMARC_SET_POLICY refuses quarantine/reject without readiness evidence, but allows p=none', async () => {
+      const t = await bound(build([]));
+      t.readinessRow.v = null;
+      await expect(
+        t.service.apply('owner', 'd1', POLICY as any),
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      expect(t.calls.created).toHaveLength(0);
+      t.readinessRow.v = {
+        status: 'READY_FOR_QUARANTINE',
+        computed_at: new Date(),
+      };
+      await expect(
+        t.service.apply('owner', 'd1', {
+          action: 'DMARC_SET_POLICY',
+          params: { policy: 'reject' },
+        } as any),
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      t.readinessRow.v = null;
+      const ok = await t.service.apply('owner', 'd1', {
+        action: 'DMARC_SET_POLICY',
+        params: { policy: 'none', rua: 'dmarc@shop.example' },
+      } as any);
+      expect(ok.status).toBe('VERIFIED');
+    });
+
     it('DMARC_SET_POLICY creates a policy record when none exists and audits it', async () => {
       const t = await bound(build([]));
       const res = await t.service.apply('owner', 'd1', POLICY as any);
