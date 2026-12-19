@@ -8,6 +8,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -35,6 +36,7 @@ import {
 } from './monitoring-change-detector.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
+import { ProtectActivationRegistry } from '../../billing/application/protect-activation.registry';
 /** Shortest allowed cadence: each run performs many external DNS/TLS probes. */
 export const ALLOWED_INTERVAL_HOURS = [6, 12, 24, 72, 168] as const;
 /** Minimum gap between two manual "Check now" runs of the same domain. */
@@ -60,7 +62,7 @@ export function extractNameservers(summary: unknown): string[] {
 }
 
 @Injectable()
-export class MonitoringService {
+export class MonitoringService implements OnModuleInit {
   private readonly logger = new Logger(MonitoringService.name);
 
   constructor(
@@ -80,7 +82,16 @@ export class MonitoringService {
     private readonly workspaceAccess?: WorkspaceAccessService,
     // Required for injection: recurring monitoring is a paid (Protect) capability.
     private readonly entitlements?: EntitlementsService,
+    @Optional()
+    private readonly protectActivation?: ProtectActivationRegistry,
   ) {}
+
+  onModuleInit(): void {
+    this.protectActivation?.register({
+      enableProtection: (domainId, userId) =>
+        this.enableMonitoring(domainId, userId),
+    });
+  }
 
   async enableMonitoring(
     domainId: string,

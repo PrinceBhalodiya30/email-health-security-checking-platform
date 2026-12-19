@@ -166,8 +166,11 @@ function ScanDomainCell({ scan }: Readonly<{ scan: ScanHistoryItem }>) {
         {scan.domain}
       </span>
       {scan.source === 'MONITOR' && (
-        <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-sans text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
-          Monitor
+        <span
+          title="Scan created by scheduled monitoring"
+          className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-sans text-caption font-semibold uppercase tracking-wide text-on-surface-muted"
+        >
+          Scheduled
         </span>
       )}
     </div>

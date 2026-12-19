@@ -12,7 +12,10 @@ import { usePricing } from "../api/pricing.api";
 import { formatMoney, monthlyEstimateMinor } from "../money";
 import { useEntitlements } from "../use-billing";
 import { ProtectSetup } from "./protect-setup";
-import { WorkspaceProtectionPanel, type PanelDomain } from "./workspace-protection-panel";
+import {
+  WorkspaceProtectionPanel,
+  type PanelDomain,
+} from "./workspace-protection-panel";
 
 interface DomainRow {
   id: string;
@@ -60,8 +63,10 @@ export function ProtectedDomainsPage() {
             </span>
           </p>
           <p className="mt-1 text-caption text-on-surface-muted">
-            This is an estimate. Your invoice shows the exact amount, and
-            mid-month changes are charged only for the days they apply.
+            This is an estimate. Your invoice shows the exact amount. Adding
+            domains mid-month is charged only for the days remaining; reducing
+            the quantity takes effect immediately but does not give a credit for
+            the current period.
           </p>
         </Card>
       )}

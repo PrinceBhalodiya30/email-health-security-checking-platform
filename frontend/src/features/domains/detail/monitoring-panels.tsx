@@ -233,11 +233,12 @@ export function MonitoringControlCard({
 }>) {
   const { activeWorkspace } = useActiveWorkspace();
   const entitlements = useEntitlements(activeWorkspace?.id).data;
+  const unentitled =
+    entitlements !== undefined && !entitlements.scheduledMonitoring;
   // Locked preview: the plan is confirmed Free and nothing was ever set up, so show the benefit
   // and the upgrade path instead of controls that can only fail.
   const locked =
-    entitlements !== undefined &&
-    !entitlements.scheduledMonitoring &&
+    unentitled &&
     !mon?.enabled &&
     !mon?.monitoringDomainId;
   if (locked) {
@@ -278,18 +279,22 @@ export function MonitoringControlCard({
             Continuous Domain Monitoring
           </h2>
         </div>
-        {!mon?.enabled && <MonitoringProtectNotice className="w-full" />}
-        <MonitoringActionControls
-          isVerified={isVerified}
-          canEdit={canEdit}
-          mon={mon}
-          isMonitorPending={isMonitorPending}
-          isPreflightPending={isPreflightPending}
-          schedule={schedule}
-          onScheduleChange={onScheduleChange}
-          onPreflight={onPreflight}
-          onMonitorAction={onMonitorAction}
-        />
+        {(!mon?.enabled || unentitled) && (
+          <MonitoringProtectNotice className="w-full" />
+        )}
+        {!unentitled && (
+          <MonitoringActionControls
+            isVerified={isVerified}
+            canEdit={canEdit}
+            mon={mon}
+            isMonitorPending={isMonitorPending}
+            isPreflightPending={isPreflightPending}
+            schedule={schedule}
+            onScheduleChange={onScheduleChange}
+            onPreflight={onPreflight}
+            onMonitorAction={onMonitorAction}
+          />
+        )}
       </div>
 
       {(mon?.enabled || mon?.monitoringDomainId) && (
@@ -333,7 +338,7 @@ export function MonitoringControlCard({
               Next Scheduled
             </p>
             <p className="mt-1 text-body-sm text-on-surface">
-              {formatNextScan(mon.nextScanAt)}
+              {mon.active && !unentitled ? formatNextScan(mon.nextScanAt) : "—"}
             </p>
           </div>
         </div>

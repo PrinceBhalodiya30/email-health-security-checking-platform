@@ -188,10 +188,15 @@ export class EntitlementsService {
     return this.recurringDecision(workspaceId, 'scheduledMonitoring');
   }
 
+  /**
+   * With a domainId the check is per protected domain: the workspace needs live Protect AND the
+   * domain must be an active monitor on that subscription (paying for 1 domain covers 1 domain).
+   */
   async canProcessContinuousDmarc(
     workspaceId: string,
+    domainId?: string,
   ): Promise<EntitlementDecision> {
-    return this.recurringDecision(workspaceId, 'continuousDmarc');
+    return this.recurringDecision(workspaceId, 'continuousDmarc', domainId);
   }
 
   async canEnableLookalikeMonitoring(
@@ -202,8 +207,9 @@ export class EntitlementsService {
 
   async canSendAutomatedAlerts(
     workspaceId: string,
+    domainId?: string,
   ): Promise<EntitlementDecision> {
-    return this.recurringDecision(workspaceId, 'automatedAlerts');
+    return this.recurringDecision(workspaceId, 'automatedAlerts', domainId);
   }
 
   /**
@@ -375,11 +381,27 @@ export class EntitlementsService {
       | 'continuousDmarc'
       | 'lookalikeMonitoring'
       | 'automatedAlerts',
+    domainId?: string,
   ): Promise<EntitlementDecision> {
-    return this.decide(
-      await this.getWorkspaceEntitlements(workspaceId),
-      feature,
-    );
+    const e = await this.getWorkspaceEntitlements(workspaceId);
+    const decision = this.decide(e, feature);
+    if (!decision.allowed || !domainId || !e.subscription) return decision;
+    const protectedMonitor = await this.prisma.monitoring_domains.findFirst({
+      where: {
+        domain_id: domainId,
+        active: true,
+        subscription_id: e.subscription.id,
+      },
+      select: { id: true },
+    });
+    if (!protectedMonitor) {
+      return {
+        allowed: false,
+        code: 'PROTECT_REQUIRED',
+        reason: PROTECT_REQUIRED_MESSAGE,
+      };
+    }
+    return decision;
   }
 
   private decide(

@@ -57,7 +57,9 @@ function build(opts: { retrieve?: jest.Mock; configured?: boolean } = {}) {
           webhooks: realStripe.webhooks,
           subscriptions: { retrieve },
         } as unknown as Stripe);
-  const applyProviderState = jest.fn().mockResolvedValue({ created: true });
+  const applyProviderState = jest
+    .fn()
+    .mockResolvedValue({ created: true, subscriptionId: 'sub-1' });
   const paymentsCreate = jest.fn().mockResolvedValue({});
   const prisma = {
     subscriptions: {
@@ -75,7 +77,10 @@ function build(opts: { retrieve?: jest.Mock; configured?: boolean } = {}) {
   } as const;
   const service = new StripeWebhookService(
     prisma,
-    { applyProviderState } as unknown as SubscriptionsService,
+    {
+      applyProviderState,
+      autoActivateChosenDomains: jest.fn().mockResolvedValue(0),
+    } as unknown as SubscriptionsService,
     config,
     stripe,
     {} as DoneForYouOrdersService,

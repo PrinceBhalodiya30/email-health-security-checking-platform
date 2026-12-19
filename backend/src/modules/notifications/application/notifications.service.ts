@@ -61,8 +61,12 @@ export class NotificationsService {
       alert.domain_id,
     );
     if (!workspaceId) return false;
-    return (await this.entitlements.canSendAutomatedAlerts(workspaceId))
-      .allowed;
+    return (
+      await this.entitlements.canSendAutomatedAlerts(
+        workspaceId,
+        alert.domain_id,
+      )
+    ).allowed;
   }
 
   private async resolveAlertWhereScope(

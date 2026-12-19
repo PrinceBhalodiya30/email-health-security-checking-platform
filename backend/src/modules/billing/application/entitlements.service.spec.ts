@@ -117,6 +117,36 @@ describe('EntitlementsService', () => {
     expect((await service.canSendAutomatedAlerts('ws-1')).allowed).toBe(true);
   });
 
+  it('continuous DMARC and alerts are per protected domain, not per workspace', async () => {
+    const unprotected = build({ subs: [activeSub()] });
+    const dmarc = await unprotected.service.canProcessContinuousDmarc(
+      'ws-1',
+      'dom-1',
+    );
+    expect(dmarc.allowed).toBe(false);
+    expect(dmarc.code).toBe('PROTECT_REQUIRED');
+    expect(
+      (await unprotected.service.canSendAutomatedAlerts('ws-1', 'dom-1'))
+        .allowed,
+    ).toBe(false);
+    expect(
+      unprotected.prisma.monitoring_domains.findFirst,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { domain_id: 'dom-1', active: true, subscription_id: 'sub-1' },
+      }),
+    );
+
+    const protectedDomain = build({
+      subs: [activeSub()],
+      alreadyProtected: { id: 'mon-1' },
+    });
+    expect(
+      (await protectedDomain.service.canProcessContinuousDmarc('ws-1', 'dom-1'))
+        .allowed,
+    ).toBe(true);
+  });
+
   it('past_due beyond grace reports PAYMENT_GRACE_EXPIRED; canceled falls back to Free', async () => {
     const old = new Date(Date.now() - 30 * 86_400_000);
     expect(

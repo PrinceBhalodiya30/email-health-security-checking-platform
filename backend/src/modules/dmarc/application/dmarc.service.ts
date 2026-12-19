@@ -187,8 +187,9 @@ export class DmarcService {
     const workspaceId =
       await this.entitlements.getWorkspaceIdForDomain(domainId);
     if (!workspaceId) return false;
-    return (await this.entitlements.canProcessContinuousDmarc(workspaceId))
-      .allowed;
+    return (
+      await this.entitlements.canProcessContinuousDmarc(workspaceId, domainId)
+    ).allowed;
   }
 
   private getInboundAddressPrefix(): string | null {

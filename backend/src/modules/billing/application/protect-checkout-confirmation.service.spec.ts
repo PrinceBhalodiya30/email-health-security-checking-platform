@@ -33,7 +33,9 @@ function build(
     checkout: { sessions: { retrieve: sessionsRetrieve } },
     subscriptions: { retrieve: subRetrieve },
   } as unknown as Stripe;
-  const applyProviderState = jest.fn().mockResolvedValue({ created: true });
+  const applyProviderState = jest
+    .fn()
+    .mockResolvedValue({ created: true, subscriptionId: 'sub-1' });
   const getWorkspaceEntitlements = jest.fn().mockResolvedValue({ tier: 'X' });
   const assertPerm = jest
     .fn()
@@ -47,7 +49,10 @@ function build(
       assertWorkspaceBillingPermission: assertPerm,
       getWorkspaceEntitlements,
     } as unknown as EntitlementsService,
-    { applyProviderState } as unknown as SubscriptionsService,
+    {
+      applyProviderState,
+      autoActivateChosenDomains: jest.fn().mockResolvedValue(0),
+    } as unknown as SubscriptionsService,
     stripe,
   );
   return { service, sessionsRetrieve, applyProviderState, assertPerm };

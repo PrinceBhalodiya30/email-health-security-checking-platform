@@ -32,7 +32,7 @@ export async function syncStripeSubscription(
     );
     return { handled: false, reason: 'no workspace metadata' };
   }
-  await subscriptions.applyProviderState({
+  const applied = await subscriptions.applyProviderState({
     workspaceId: mapped.workspaceId,
     provider: 'STRIPE',
     providerSubscriptionId: mapped.providerSubscriptionId,
@@ -46,5 +46,6 @@ export async function syncStripeSubscription(
     canceledAt: mapped.canceledAt,
     purchaserUserId: mapped.purchaserUserId ?? undefined,
   });
+  await subscriptions.autoActivateChosenDomains(applied.subscriptionId);
   return { handled: true };
 }

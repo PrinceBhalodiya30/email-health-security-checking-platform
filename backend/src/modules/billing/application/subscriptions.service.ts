@@ -11,6 +11,7 @@ import { WorkspaceAccessService } from '../../workspaces/application/workspace-a
 import { SubscriptionStatus } from '../domain/entitlements';
 import { BillingCustomerService } from './billing-customer.service';
 import { EntitlementsService } from './entitlements.service';
+import { ProtectActivationRegistry } from './protect-activation.registry';
 import {
   PAYMENT_PROVIDER,
   PaymentProviderPort,
@@ -51,6 +52,7 @@ export class SubscriptionsService {
     private readonly entitlements: EntitlementsService,
     private readonly customers: BillingCustomerService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProviderPort,
+    private readonly activation?: ProtectActivationRegistry,
   ) {}
 
   /** Any workspace member may read what their workspace is entitled to. */
@@ -115,6 +117,7 @@ export class SubscriptionsService {
       );
     }
     this.assertQuantityWithinCap(quantity, e.maxSavedDomains);
+    await this.assertQuantityWithinEligible(workspaceId, quantity);
     if (domainIds && domainIds.length > 0) {
       if (domainIds.length !== quantity) {
         throw new ConflictException(
@@ -166,6 +169,83 @@ export class SubscriptionsService {
     };
   }
 
+  /** Nobody can pay for more protected slots than the workspace has verified domains to protect. */
+  private async assertQuantityWithinEligible(
+    workspaceId: string,
+    quantity: number,
+  ): Promise<void> {
+    const eligible = await this.prisma.domains.count({
+      where: {
+        workspace_id: workspaceId,
+        deleted_at: null,
+        verified_at: { not: null },
+      },
+    });
+    if (quantity > eligible) {
+      throw new ConflictException(
+        `Only ${eligible} verified ${eligible === 1 ? 'domain is' : 'domains are'} available to protect. Verify more domains or choose a smaller quantity.`,
+      );
+    }
+  }
+
+  /**
+   * First activation only: once a paid subscription has never covered any domain, protect the
+   * domains the owner picked at checkout (read back from the provider, re-validated against the
+   * workspace). It never repeats, so a domain the owner later un-protects stays un-protected, and
+   * every enable goes through the normal entitlement checks. Failures are logged, never thrown:
+   * the manual activation step remains available.
+   */
+  async autoActivateChosenDomains(subscriptionId: string): Promise<number> {
+    const port = this.activation?.get();
+    if (!port) return 0;
+    try {
+      const sub = await this.prisma.subscriptions.findUnique({
+        where: { id: subscriptionId },
+      });
+      if (!sub || !['ACTIVE', 'TRIALING'].includes(sub.status)) return 0;
+      const providerId =
+        sub.provider_subscription_id ?? sub.stripe_subscription_id;
+      if (!providerId) return 0;
+      const everCovered = await this.prisma.monitoring_domains.count({
+        where: { subscription_id: sub.id },
+      });
+      if (everCovered > 0) return 0;
+      const chosen = await this.provider.getSelectedDomainIds({
+        providerSubscriptionId: providerId,
+      });
+      const eligible = (
+        await this.verifiedWorkspaceDomainIds(sub.workspace_id, chosen)
+      ).slice(0, sub.domain_count);
+      let activated = 0;
+      for (const domainId of eligible) {
+        try {
+          await port.enableProtection(domainId, sub.user_id);
+          activated += 1;
+        } catch (error) {
+          this.logger.warn(
+            `Auto-activation skipped subscription=${sub.id} domain=${domainId}: ${error instanceof Error ? error.message : 'unknown'}`,
+          );
+        }
+      }
+      if (activated > 0) {
+        await this.audit(
+          sub.user_id,
+          'billing.protect_auto_activated',
+          sub.id,
+          {
+            domains: activated,
+          },
+        );
+      }
+      return activated;
+    } catch (error) {
+      this.logger.warn(
+        `Auto-activation failed subscription=${subscriptionId}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      return 0;
+    }
+  }
+
   private async verifiedWorkspaceDomainIds(
     workspaceId: string,
     domainIds: string[],
@@ -197,6 +277,7 @@ export class SubscriptionsService {
       );
     }
     this.assertQuantityWithinCap(quantity, e.maxSavedDomains);
+    await this.assertQuantityWithinEligible(workspaceId, quantity);
     const protectedNow = await this.prisma.monitoring_domains.count({
       where: { subscription_id: sub.id, active: true },
     });

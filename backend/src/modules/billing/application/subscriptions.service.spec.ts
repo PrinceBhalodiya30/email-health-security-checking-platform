@@ -283,13 +283,21 @@ describe('SubscriptionsService', () => {
     );
   });
 
-  it('checkout: allows purchasing 1..25 slots even with 0 verified domains, while enforcing the 25-domain cap and single-subscription rule', async () => {
-    const zeroDomains = build({ tier: 'FREE', eligible: 0 });
+  it('checkout: quantity may not exceed verified domains, the 25-domain cap or the single-subscription rule', async () => {
     await expect(
-      zeroDomains.service.startCheckout('u', 'ws-1', 3),
+      build({ tier: 'FREE', eligible: 5 }).service.startCheckout(
+        'u',
+        'ws-1',
+        3,
+      ),
     ).resolves.toEqual({
       checkoutUrl: 'https://pay.example.test/c/1',
     });
+    const tooMany = build({ tier: 'FREE', eligible: 1 });
+    await expect(
+      tooMany.service.startCheckout('u', 'ws-1', 3),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(tooMany.provider.createSubscriptionCheckout).not.toHaveBeenCalled();
     await expect(
       build({ tier: 'FREE', eligible: 0 }).service.startCheckout(
         'u',
