@@ -13,6 +13,8 @@ const EMAIL =
   /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 const URL_WITH_PATH = /(https?:\/\/[^\s/?#"']+)[^\s"']*/gi;
 const LONG_TOKEN = /\b[A-Za-z0-9_-]{32,}\b/g;
+/** Standard 8-4-4-4-12 UUID: an identifier, not a secret. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_DEPTH = 8;
 
 export function maskEmail(value: string): string {
@@ -23,7 +25,7 @@ export function maskEmail(value: string): string {
 export function redactFreeText(value: string, maxLength = 300): string {
   const redacted = maskEmail(value)
     .replace(URL_WITH_PATH, '$1/[redacted]')
-    .replace(LONG_TOKEN, REDACTED);
+    .replace(LONG_TOKEN, (match) => (UUID.test(match) ? match : REDACTED));
   return redacted.length > maxLength
     ? `${redacted.slice(0, maxLength)}...`
     : redacted;
