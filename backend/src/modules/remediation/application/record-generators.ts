@@ -1,5 +1,8 @@
 import { isIP } from 'node:net';
 
+/** RFC 7208 §4.6.4 limit on DNS-querying SPF terms. */
+const SPF_LOOKUP_LIMIT = 10;
+
 /**
  * Pure DNS-record generators for SPF, DMARC, MTA-STS and TLS-RPT. They only
  * build text from validated input; they never publish anything and never touch
@@ -484,7 +487,10 @@ export function generateTlsRptRecord(
  * sender. The final qualifier is -all only if every source record used -all;
  * +all, ?all and a missing all are never carried over.
  */
-export function mergeSpfRecords(records: string[]): string {
+export function mergeSpfRecords(records: string[]): string | null {
+  // A redirect= modifier is only evaluated when there is no all term, so it
+  // cannot be combined with other records without changing its meaning.
+  if (records.some(hasSpfRedirect)) return null;
   const mechanisms: string[] = [];
   let allStrict = true;
   for (const record of records) {
@@ -499,7 +505,27 @@ export function mergeSpfRecords(records: string[]): string {
     }
     if (!sawAll) allStrict = false;
   }
+  // The merged record must still fit the 10-lookup limit. Only the terms
+  // written directly in the record are visible here (nested includes are not
+  // resolved), so this is a lower bound; exceeding it means no safe value.
+  if (countDirectSpfLookups(mechanisms) > SPF_LOOKUP_LIMIT) return null;
   return ['v=spf1', ...mechanisms, allStrict ? '-all' : '~all'].join(' ');
+}
+
+function hasSpfRedirect(record: string): boolean {
+  return record
+    .trim()
+    .split(/\s+/)
+    .slice(1)
+    .some((t) => /^redirect=/i.test(t));
+}
+
+function countDirectSpfLookups(terms: string[]): number {
+  return terms.filter((t) =>
+    /^[+\-~?]?(include:|a(?::|\/|$)|mx(?::|\/|$)|ptr(?::|$)|exists:|redirect=)/i.test(
+      t,
+    ),
+  ).length;
 }
 
 /**
@@ -521,6 +547,9 @@ export function proposeSpfFix(
   }
   if (existing.length > 1) return mergeSpfRecords(existing);
   const record = existing[0].trim();
+  // redirect= supplies the policy from another domain; appending an all term
+  // would make receivers ignore it, so there is nothing safe to propose.
+  if (hasSpfRedirect(record) && !/\s[+\-~?]?all$/i.test(record)) return null;
   if (/\s[+\-~?]?all$/i.test(record)) {
     const fixed = record.replace(/\s[+?]?all$/i, ' ~all');
     return fixed === record ? null : fixed;
@@ -532,7 +561,8 @@ const DMARC_KEPT_TAGS = ['rua', 'ruf', 'sp', 'pct', 'adkim', 'aspf', 'fo'];
 
 /**
  * The exact DMARC value to publish. A record that already enforces
- * (quarantine/reject) is never downgraded: null means "keep it as is".
+ * (quarantine/reject) is never downgraded, and a p=none record is never
+ * upgraded automatically: null means "keep it as is".
  */
 export function proposeDmarcFix(
   observedValue: string | null,
@@ -556,9 +586,9 @@ export function proposeDmarcFix(
     return null;
   }
   if (policy === 'none' && observedValue) {
-    return observedValue
-      .replace(/(^|;)\s*p\s*=\s*none(?=\s*(?:;|$))/i, '$1 p=quarantine')
-      .replace(/;\s+p=/i, '; p=');
+    // Never hand out a ready-to-paste p=quarantine: enforcement must follow a
+    // review of aggregate reports, so a monitoring record is left as is.
+    return null;
   }
   const kept = DMARC_KEPT_TAGS.filter(
     (key) => typeof tags?.[key] === 'string' && String(tags[key]).trim() !== '',

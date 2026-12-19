@@ -7,6 +7,7 @@ const mockPricing = {
   current: {
     pricing: {
       currency: 'GBP',
+      free: { maxSavedDomains: 25 },
       protect: { unitAmountMinor: 900, interval: 'month', maxDomains: 25, available: true },
       doneForYou: { amountMinor: 14900, available: true },
       mode: 'test',

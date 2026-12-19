@@ -446,9 +446,13 @@ export class FixPlanService {
       headline: plan.headline,
       createdAt: plan.created_at.toISOString(),
       steps: plan.fix_plan_steps.map((s) => {
-        const generated = generatedSteps.find(
-          (item) => item.stepOrder === s.step_order,
-        );
+        // Match by check type (stable); step order is only a fallback for
+        // legacy rows that predate the persisted check_type.
+        const generated =
+          (s.check_type
+            ? generatedSteps.find((item) => item.checkType === s.check_type)
+            : undefined) ??
+          generatedSteps.find((item) => item.stepOrder === s.step_order);
         const latestVerification = s.scan_recheck_results.find(
           (result) => result.result_kind === 'SINGLE_CHECK',
         );
@@ -470,6 +474,10 @@ export class FixPlanService {
             generated?.copyValue ?? generated?.recordText ?? s.record_text,
           instructions: generated?.instructions ?? [],
           providerInstructions: generated?.providerInstructions ?? [],
+          prerequisites: generated?.prerequisites ?? [],
+          risk: generated?.risk ?? null,
+          expectedImpact: generated?.expectedImpact ?? null,
+          verificationSteps: generated?.verificationSteps ?? [],
           userConfirmed: s.unlocked,
           technicallyVerified:
             s.unlocked &&

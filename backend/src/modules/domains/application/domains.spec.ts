@@ -207,13 +207,15 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
   });
 
   it('enforces the 25-domain limit before creating another managed domain', async () => {
+    const txDomains = {
+      count: jest.fn().mockResolvedValue(25),
+      create: jest.fn(),
+    };
+    const tx = { domains: txDomains, $executeRaw: jest.fn() };
     const prisma = {
-      domains: {
-        count: jest.fn().mockResolvedValue(25),
-        findFirst: jest.fn(),
-        create: jest.fn(),
-      },
+      domains: { findFirst: jest.fn(), create: jest.fn() },
       audit_logs: { create: jest.fn() },
+      $transaction: jest.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     } as unknown as PrismaService;
     const stubs = workspaceStubs();
     const domains = new DomainsService(
@@ -230,8 +232,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
         rawDomain: 'new-store.com',
       }),
     ).rejects.toThrow('You can manage up to 25 domains per account.');
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(prisma.domains.create).not.toHaveBeenCalled();
+    expect(txDomains.create).not.toHaveBeenCalled();
   });
 
   it('returns score trends, DMARC policy, urgent fixes and unread alerts for the multi-domain dashboard', async () => {

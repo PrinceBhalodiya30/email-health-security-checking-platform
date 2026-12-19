@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { buildCspHeader } from './src/lib/csp';
 
 export { buildCspHeader };
@@ -28,6 +29,26 @@ export function buildSecurityHeaders(
   return headers;
 }
 
+/**
+ * NEXT_PUBLIC_* values are inlined at build time. Without them a production
+ * build would call localhost and publish a localhost sitemap/robots file, so
+ * the build fails instead of silently falling back.
+ */
+export function assertProductionBuildEnv(
+  phase: string,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (phase !== PHASE_PRODUCTION_BUILD) return;
+  const missing = ['NEXT_PUBLIC_API_BASE_URL', 'NEXT_PUBLIC_APP_URL'].filter(
+    (name) => !env[name]?.trim(),
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `Production build requires ${missing.join(' and ')} to be set at build time.`,
+    );
+  }
+}
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   // The repository root also has a package-lock.json; pin tracing to this app
@@ -45,4 +66,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string): NextConfig {
+  assertProductionBuildEnv(phase);
+  return nextConfig;
+}

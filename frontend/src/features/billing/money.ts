@@ -1,5 +1,6 @@
 /** GBP is the only approved currency. Amounts always travel as integer pence. */
 export function formatMoney(minor: number, currency = "GBP"): string {
+  if (!Number.isFinite(minor)) return "…"; // price not loaded yet
   return new Intl.NumberFormat("en-GB", {
     style: "currency",
     currency,

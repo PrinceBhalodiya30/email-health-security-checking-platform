@@ -1,6 +1,7 @@
 import { Controller, Get, Header, Inject } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { DEFAULT_MAX_SAVED_DOMAINS } from '../domain/entitlements';
 import {
   STRIPE_CONFIG,
   StripeConfig,
@@ -21,13 +22,14 @@ export class PricingController {
   pricing() {
     return {
       currency: 'GBP',
+      free: { maxSavedDomains: DEFAULT_MAX_SAVED_DOMAINS },
       protect: {
         unitAmountMinor: this.config.get<number>(
           'BILLING_PROTECT_UNIT_MINOR',
           900,
         ),
         interval: 'month',
-        maxDomains: 25,
+        maxDomains: DEFAULT_MAX_SAVED_DOMAINS,
         available: Boolean(this.stripe?.protectPriceId),
       },
       doneForYou: {

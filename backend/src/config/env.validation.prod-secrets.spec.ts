@@ -61,6 +61,10 @@ describe('Item 5: Production default secret validation', () => {
       API_PUBLIC_URL: 'https://api.example.com',
       CORS_ORIGINS: 'https://app.example.com',
       ARTIFACT_STORAGE_DIR: '/data/artifacts',
+      CAPTCHA_ENABLED: 'true',
+      CAPTCHA_PROVIDER: 'turnstile',
+      CAPTCHA_SITE_KEY: 'site-key',
+      CAPTCHA_SECRET_KEY: 'secret-key',
     });
 
     expect(result.NODE_ENV).toBe(NodeEnvironment.Production);
@@ -95,6 +99,10 @@ describe('Production deployment settings', () => {
   };
   const validProd = {
     ...prodBase,
+    CAPTCHA_ENABLED: 'true',
+    CAPTCHA_PROVIDER: 'turnstile',
+    CAPTCHA_SITE_KEY: 'site-key',
+    CAPTCHA_SECRET_KEY: 'secret-key',
     TRUST_PROXY: 'true',
     SMTP_HOST: 'smtp.example.com',
     APP_PUBLIC_URL: 'https://app.example.com',

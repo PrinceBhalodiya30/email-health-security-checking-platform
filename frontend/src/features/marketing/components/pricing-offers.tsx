@@ -29,6 +29,7 @@ function buildOffers(
   unitMinor: number,
   dfyMinor: number,
   maxDomains: number,
+  freeMaxDomains: number,
 ): Record<"free" | "doneForYou" | "protect", Offer> {
   return {
     free: {
@@ -39,7 +40,9 @@ function buildOffers(
       priceNote: "always free",
       billing: "No payment needed",
       features: [
-        `Save up to ${maxDomains} domains per workspace`,
+        Number.isFinite(freeMaxDomains)
+          ? `Save up to ${freeMaxDomains} domains per workspace`
+          : "Save domains per workspace",
         "Manual scans, scores and shareable reports",
         "Fix Wizard, DNS instructions and record generators",
         "Cloudflare self-service and manual DMARC upload",
@@ -72,7 +75,7 @@ function buildOffers(
       tagline: "Ongoing protection for the domains you choose to protect.",
       price: formatMoney(unitMinor),
       priceNote: "per protected domain, per month",
-      billing: `One subscription per workspace. The quantity matches your protected domains (up to ${maxDomains}).`,
+      billing: `One subscription per workspace. The quantity matches your protected domains${Number.isFinite(maxDomains) ? ` (up to ${maxDomains})` : ""}.`,
       highlight: true,
       features: [
         "Scheduled monitoring",
@@ -161,6 +164,7 @@ export function PricingOffers({
     pricing.protect.unitAmountMinor,
     pricing.doneForYou.amountMinor,
     pricing.protect.maxDomains,
+    pricing.free.maxSavedDomains,
   );
   const FREE = offers.free;
   const DONE_FOR_YOU = offers.doneForYou;

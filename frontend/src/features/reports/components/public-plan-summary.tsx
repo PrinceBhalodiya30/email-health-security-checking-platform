@@ -43,7 +43,9 @@ export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) 
           priceNote="always free"
           points={[
             FREE_SUMMARY,
-            'PDF export, report sharing, and up to 25 saved domains per workspace.',
+            Number.isFinite(pricing.free.maxSavedDomains)
+              ? `PDF export, report sharing, and up to ${pricing.free.maxSavedDomains} saved domains per workspace.`
+              : 'PDF export, report sharing, and saved domains per workspace.',
           ]}
         />
         <PlanOption
@@ -66,7 +68,9 @@ export function PublicPlanSummary({ footer }: Readonly<{ footer?: ReactNode }>) 
           priceNote="per protected domain, per month"
           points={[
             PROTECT_SUMMARY,
-            `Up to ${pricing.protect.maxDomains} protected domains per workspace.`,
+            Number.isFinite(pricing.protect.maxDomains)
+              ? `Up to ${pricing.protect.maxDomains} protected domains per workspace.`
+              : 'Protected domains are limited per workspace.',
             ...(loaded && !protectAvailable ? ['Online subscriptions are not enabled yet.'] : []),
           ]}
         />

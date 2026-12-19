@@ -17,6 +17,7 @@ describe('PricingController', () => {
     }).pricing();
     expect(out).toEqual({
       currency: 'GBP',
+      free: { maxSavedDomains: 25 },
       protect: {
         unitAmountMinor: 900,
         interval: 'month',

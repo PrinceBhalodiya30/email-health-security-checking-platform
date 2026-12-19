@@ -11,6 +11,7 @@ const live = {
   isError: false,
   pricing: {
     currency: "GBP",
+    free: { maxSavedDomains: 25 },
     protect: {
       unitAmountMinor: 900,
       interval: "month",
@@ -144,5 +145,24 @@ describe("safe post-login redirect helpers", () => {
     );
     expect(resolvePostLoginTarget(false, "ADMIN", null)).toBe("/admin");
     expect(resolvePostLoginTarget(false, "USER", null)).toBe("/dashboard");
+  });
+});
+
+describe("before pricing loads", () => {
+  it("shows no invented prices or limits", () => {
+    const nan = Number.NaN;
+    mockPricing.mockReturnValue({
+      loaded: false,
+      isError: false,
+      pricing: {
+        currency: "GBP",
+        free: { maxSavedDomains: nan },
+        protect: { unitAmountMinor: nan, interval: "month", maxDomains: nan, available: false },
+        doneForYou: { amountMinor: nan, available: false },
+        mode: null,
+      },
+    });
+    const { container } = render(<PricingOffers />);
+    expect(container.textContent).not.toMatch(/£9|£149|up to 25/i);
   });
 });

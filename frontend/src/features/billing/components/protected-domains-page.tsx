@@ -49,7 +49,7 @@ export function ProtectedDomainsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Protected domains"
-        description={`Choose which saved domains are monitored and billed. Protect is ${formatMoney(unit)} per protected domain per month, up to ${pricing.protect.maxDomains} per workspace.`}
+        description={`Choose which saved domains are monitored and billed. Protect is ${formatMoney(unit)} per protected domain per month${Number.isFinite(pricing.protect.maxDomains) ? `, up to ${pricing.protect.maxDomains} per workspace` : ""}.`}
       />
       {e && isProtect && (
         <Card>

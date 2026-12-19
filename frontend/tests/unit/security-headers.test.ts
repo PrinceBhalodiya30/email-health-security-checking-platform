@@ -38,3 +38,22 @@ describe('Item 3: Frontend Next.js security headers', () => {
     expect(map.get('Strict-Transport-Security')).toBe('max-age=15552000');
   });
 });
+
+describe('assertProductionBuildEnv', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { assertProductionBuildEnv } = require('../../next.config');
+  it('fails a production build when a public URL is missing', () => {
+    expect(() =>
+      assertProductionBuildEnv('phase-production-build', { NEXT_PUBLIC_API_BASE_URL: 'https://api.x.com/api' }),
+    ).toThrow(/NEXT_PUBLIC_APP_URL/);
+  });
+  it('passes when both are set, and ignores other phases', () => {
+    expect(() =>
+      assertProductionBuildEnv('phase-production-build', {
+        NEXT_PUBLIC_API_BASE_URL: 'https://api.x.com/api',
+        NEXT_PUBLIC_APP_URL: 'https://x.com',
+      }),
+    ).not.toThrow();
+    expect(() => assertProductionBuildEnv('phase-development-server', {})).not.toThrow();
+  });
+});

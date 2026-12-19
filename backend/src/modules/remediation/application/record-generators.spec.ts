@@ -258,14 +258,32 @@ describe('record generators', () => {
       ).toBeNull();
     });
 
-    it('DMARC: upgrades p=none while keeping rua and other tags', () => {
+    it('SPF: never appends an all term to a redirect= record', () => {
+      expect(
+        proposeSpfFix(['v=spf1 redirect=_spf.example.com'], []),
+      ).toBeNull();
+      expect(
+        mergeSpfRecords([
+          'v=spf1 redirect=_spf.example.com',
+          'v=spf1 include:a.example -all',
+        ]),
+      ).toBeNull();
+    });
+
+    it('SPF: refuses a merged record that exceeds the lookup limit', () => {
+      const many = (prefix: string) =>
+        `v=spf1 ${Array.from({ length: 6 }, (_, i) => `include:${prefix}${i}.example`).join(' ')} -all`;
+      expect(mergeSpfRecords([many('a'), many('b')])).toBeNull();
+    });
+
+    it('DMARC: never proposes enforcement for a p=none record', () => {
       expect(
         proposeDmarcFix('v=DMARC1; p=none; rua=mailto:r@shop.co.uk; pct=50', {
           p: 'none',
           rua: 'mailto:r@shop.co.uk',
           pct: '50',
         }),
-      ).toBe('v=DMARC1; p=quarantine; rua=mailto:r@shop.co.uk; pct=50');
+      ).toBeNull();
     });
 
     it('DMARC: never downgrades an enforcing policy', () => {

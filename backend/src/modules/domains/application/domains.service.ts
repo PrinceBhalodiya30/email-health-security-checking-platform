@@ -159,15 +159,6 @@ export class DomainsService {
       deleted_at: null,
       ...(workspaceId ? { workspace_id: workspaceId } : { user_id: userId }),
     };
-    if (typeof this.prisma.$transaction !== 'function') {
-      if (
-        typeof this.prisma.domains.count === 'function' &&
-        (await this.prisma.domains.count({ where: countWhere })) >= limit
-      ) {
-        throw limitError();
-      }
-      return this.prisma.domains.create({ data });
-    }
     try {
       return await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`domain-limit:${workspaceId ?? userId}`}))`;

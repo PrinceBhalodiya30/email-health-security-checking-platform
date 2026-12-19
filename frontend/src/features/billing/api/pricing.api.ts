@@ -3,6 +3,7 @@ import { apiRequest } from "@/lib/api/client";
 
 export interface PricingInfo {
   currency: string;
+  free: { maxSavedDomains: number };
   protect: {
     unitAmountMinor: number;
     interval: "month";
@@ -14,20 +15,23 @@ export interface PricingInfo {
 }
 
 /**
- * Approved launch prices, used only until the live price list loads (and if the API is
- * unreachable) so public pages never render blank. The API is authoritative.
+ * Placeholder used until the live price list loads (or if the API is unreachable). It deliberately
+ * carries no amounts: every figure is NaN, which `formatMoney` renders as a placeholder and
+ * components check with `Number.isFinite`, so a price or limit is never invented client-side. The API is authoritative.
  */
-export const DEFAULT_PRICING: PricingInfo = {
+export const UNLOADED_PRICING: PricingInfo = {
   currency: "GBP",
+  free: { maxSavedDomains: Number.NaN },
   protect: {
-    unitAmountMinor: 900,
+    unitAmountMinor: Number.NaN,
     interval: "month",
-    maxDomains: 25,
+    maxDomains: Number.NaN,
     available: false,
   },
-  doneForYou: { amountMinor: 14900, available: false },
+  doneForYou: { amountMinor: Number.NaN, available: false },
   mode: null,
 };
+
 
 export const fetchPricing = () => apiRequest<PricingInfo>("/billing/pricing");
 
@@ -39,7 +43,7 @@ export function usePricing() {
     retry: 1,
   });
   return {
-    pricing: q.data ?? DEFAULT_PRICING,
+    pricing: q.data ?? UNLOADED_PRICING,
     loaded: Boolean(q.data),
     isError: q.isError,
   };

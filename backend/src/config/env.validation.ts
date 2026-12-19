@@ -160,6 +160,16 @@ export class EnvironmentVariables {
   @IsOptional()
   IP_HASH_SECRET: string = DEV_IP_HASH_SECRET_DEFAULT;
 
+  /**
+   * Optional dedicated signing secret for shared report links. When empty the
+   * links are signed with a key derived from IP_HASH_SECRET (so rotating one
+   * invalidates the other). Setting it decouples the two; links signed before
+   * it is set stop verifying, so set it before or together with a rotation.
+   */
+  @IsString()
+  @IsOptional()
+  SHARE_LINK_SECRET: string = '';
+
   @Type(() => Number)
   @IsInt()
   @Min(500)
@@ -648,15 +658,6 @@ export function validateEnv(
     }
   }
 
-  if (
-    validatedConfig.NODE_ENV === NodeEnvironment.Production &&
-    !validatedConfig.CAPTCHA_ENABLED
-  ) {
-    new Logger('EnvValidation').warn(
-      'CAPTCHA is disabled. Public scans rely on rate limits only.',
-    );
-  }
-
   return validatedConfig;
 }
 
@@ -683,6 +684,15 @@ export function collectProductionConfigErrors(
   env: EnvironmentVariables,
 ): string[] {
   const problems: string[] = [];
+
+  // The anonymous scan endpoint triggers outbound DNS, HTTPS and STARTTLS
+  // probes against third-party domains; per-IP rate limits alone are not an
+  // adequate guard. Key presence is validated separately when enabled.
+  if (!env.CAPTCHA_ENABLED) {
+    problems.push(
+      'CAPTCHA_ENABLED must be true in production (with CAPTCHA_PROVIDER=turnstile and its site/secret keys) to protect the anonymous scan endpoint',
+    );
+  }
 
   // Behind a reverse proxy/CDN every client shares the proxy IP unless
   // trust proxy is on, which collapses all per-IP rate limits (login lockout
@@ -791,4 +801,17 @@ export function resolveIpHashSecret(configService: ConfigService): string {
   }
 
   return trimmed || DEV_IP_HASH_SECRET_DEFAULT;
+}
+
+/** Secret used to sign shared report links: SHARE_LINK_SECRET, else IP_HASH_SECRET. */
+export function resolveShareLinkSecret(configService: ConfigService): string {
+  const dedicated = configService.get<string>('SHARE_LINK_SECRET', '');
+  const trimmed = typeof dedicated === 'string' ? dedicated.trim() : '';
+  if (!trimmed) return resolveIpHashSecret(configService);
+  if (trimmed.length < 32) {
+    throw new Error(
+      'SHARE_LINK_SECRET must be at least 32 characters when set',
+    );
+  }
+  return trimmed;
 }

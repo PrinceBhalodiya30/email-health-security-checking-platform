@@ -1,5 +1,9 @@
-import { Logger } from '@nestjs/common';
-import { NodeEnvironment, validateEnv } from './env.validation';
+import { ConfigService } from '@nestjs/config';
+import {
+  NodeEnvironment,
+  resolveShareLinkSecret,
+  validateEnv,
+} from './env.validation';
 
 describe('validateEnv', () => {
   const validEnv = {
@@ -57,12 +61,8 @@ describe('validateEnv', () => {
     expect(result.CAPTCHA_ENABLED).toBe(false);
   });
 
-  it('logs one warning in production when CAPTCHA is disabled', () => {
-    const warnSpy = jest
-      .spyOn(Logger.prototype, 'warn')
-      .mockImplementation(() => undefined);
-
-    try {
+  it('rejects production when CAPTCHA is disabled', () => {
+    expect(() =>
       validateEnv({
         ...validEnv,
         NODE_ENV: 'production',
@@ -74,15 +74,8 @@ describe('validateEnv', () => {
         ARTIFACT_STORAGE_DIR: '/data/artifacts',
         API_PUBLIC_URL: 'https://api.example.com',
         CORS_ORIGINS: 'https://app.example.com',
-      });
-
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(warnSpy).toHaveBeenCalledWith(
-        'CAPTCHA is disabled. Public scans rely on rate limits only.',
-      );
-    } finally {
-      warnSpy.mockRestore();
-    }
+      }),
+    ).toThrow(/CAPTCHA_ENABLED must be true in production/);
   });
 
   it('accepts Stripe TEST credentials, treats empty values as unset, and rejects live keys in test mode', () => {
@@ -105,5 +98,38 @@ describe('validateEnv', () => {
     expect(() =>
       validateEnv({ ...validEnv, STRIPE_TEST_PROTECT_PRICE_ID: 'prod_1' }),
     ).toThrow(/price_/);
+  });
+});
+
+describe('resolveShareLinkSecret', () => {
+  const cfg = (values: Record<string, string>) => new ConfigService(values);
+
+  it('falls back to IP_HASH_SECRET when no dedicated secret is set', () => {
+    expect(
+      resolveShareLinkSecret(cfg({ IP_HASH_SECRET: 'i'.repeat(40) })),
+    ).toBe('i'.repeat(40));
+  });
+
+  it('uses SHARE_LINK_SECRET when set, independent of IP_HASH_SECRET', () => {
+    const a = resolveShareLinkSecret(
+      cfg({
+        IP_HASH_SECRET: 'i'.repeat(40),
+        SHARE_LINK_SECRET: 's'.repeat(40),
+      }),
+    );
+    const b = resolveShareLinkSecret(
+      cfg({
+        IP_HASH_SECRET: 'j'.repeat(40),
+        SHARE_LINK_SECRET: 's'.repeat(40),
+      }),
+    );
+    expect(a).toBe('s'.repeat(40));
+    expect(b).toBe(a);
+  });
+
+  it('rejects a short dedicated secret', () => {
+    expect(() =>
+      resolveShareLinkSecret(cfg({ SHARE_LINK_SECRET: 'short' })),
+    ).toThrow(/at least 32/);
   });
 });

@@ -28,7 +28,9 @@ export function protectPoints(maxDomains: number): string[] {
     'Continuous DMARC report processing.',
     'Lookalike-domain monitoring and security alerts.',
     'Score history and reports.',
-    `One subscription per workspace, up to ${maxDomains} protected domains.`,
+    Number.isFinite(maxDomains)
+      ? `One subscription per workspace, up to ${maxDomains} protected domains.`
+      : 'One subscription per workspace.',
     'Protect watches your domain. It does not repair DNS problems that already exist; use the Fix Wizard or Done for You for that.',
     'Starts only after your payment is confirmed.',
   ];

@@ -59,7 +59,7 @@ export function ProtectSetup({
   }, [domains, isOwner]);
 
   const unit = pricing.protect.unitAmountMinor;
-  const max = Math.min(25, pricing.protect.maxDomains);
+  const max = pricing.protect.maxDomains;
   const verified = domains.filter((d) => d.isVerified);
   const unverified = domains.filter((d) => !d.isVerified);
   const summary = summariseProtectSelection(selected.size, unit, max);

@@ -1,7 +1,7 @@
 import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
 import { GoneException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { resolveIpHashSecret } from '../../../config/env.validation';
+import { resolveShareLinkSecret } from '../../../config/env.validation';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { PublicScanReportView } from '../../public-scans/domain/public-scan.entity';
 import { ScanClaimService } from './scan-claim.service';
@@ -138,7 +138,7 @@ export class ShareLinkService {
   }
 
   private key(): Buffer {
-    const secret = resolveIpHashSecret(this.configService);
+    const secret = resolveShareLinkSecret(this.configService);
     return createHash('sha256').update(`share-link:v1:${secret}`).digest();
   }
 

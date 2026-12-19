@@ -268,6 +268,10 @@ export class FixWizardGeneratorService {
       return this.buildDkimStep(stepOrder, domain, check, findingId, timing);
     }
 
+    if (check.checkType === 'BLOCKLISTS') {
+      return this.buildBlocklistStep(stepOrder, domain, check, findingId, timing);
+    }
+
     const label = check.checkType.replaceAll('_', '-');
     const defaults = this.defaultCheckMetadata(
       check.checkType,
@@ -340,6 +344,7 @@ export class FixWizardGeneratorService {
     knownSenders: string[],
   ): FixPlanStepDomain {
     const hasMultiple = check.recommendationCode === 'MERGE_SPF_RECORDS';
+    const isMissing = check.recommendationCode === 'ADD_SPF_RECORD';
     const existingRecords = Array.isArray(check.evidence?.spfRecords)
       ? check.evidence.spfRecords.filter(
           (r): r is string => typeof r === 'string',
@@ -354,7 +359,9 @@ export class FixWizardGeneratorService {
       findingId,
       title: hasMultiple
         ? 'Merge duplicate SPF records into one v=spf1 record'
-        : 'Audit and update SPF TXT record safely',
+        : isMissing
+          ? 'Publish an SPF record for your domain'
+          : 'Audit and update SPF TXT record safely',
       location: `TXT @ (${domain})`,
       timing,
       status: 'PENDING',
@@ -368,9 +375,12 @@ export class FixWizardGeneratorService {
       expectedImpact:
         'Establishes a single RFC-compliant SPF policy authorizing only legitimate senders.',
       instructions: [
+        ...(check.summary ? [check.summary] : []),
         hasMultiple
           ? 'Combine all required include:/ip4:/ip6: mechanisms from the existing SPF records into a single TXT record.'
-          : 'Review your current apex TXT record and add/refine mechanisms for all verified sending services.',
+          : isMissing
+            ? 'No SPF record was found. Create one TXT record at the apex starting with v=spf1, add an include: for each service that sends mail for you (your mail provider, storefront, marketing tool), and finish with ~all. No value is pre-filled because the platform has not detected which services send your mail.'
+            : 'Review your current apex TXT record and add/refine mechanisms for all verified sending services.',
         'End with ~all during validation, and move to -all only after confirming no legitimate senders are omitted.',
         'Apply the change manually in your DNS provider; the platform never edits DNS automatically.',
       ],
@@ -462,16 +472,32 @@ export class FixWizardGeneratorService {
     findingId: string | null,
     timing: FixTiming,
   ): FixPlanStepDomain {
-    const exactKey =
-      typeof check.evidence?.publicKey === 'string'
-        ? check.evidence.publicKey
-        : null;
+    // DKIM public keys are issued by the mail provider and are never derivable
+    // from scan evidence, so no value is pre-filled. Use a detected selector
+    // for the host when the scan found one.
+    const selectors = Array.isArray(check.evidence?.foundSelectors)
+      ? check.evidence.foundSelectors
+          .map((s) =>
+            s && typeof s === 'object'
+              ? (s as { selector?: unknown }).selector
+              : null,
+          )
+          .filter((v): v is string => typeof v === 'string' && v.length > 0)
+      : [];
+    const selectorHost = selectors[0]
+      ? `${selectors[0]}._domainkey.${domain}`
+      : `<selector>._domainkey.${domain}`;
+    const isRotation = check.recommendationCode === 'ROTATE_DKIM_KEY';
+    const isMissing = check.recommendationCode === 'ADD_DKIM_RECORD';
+    let title = 'Verify DKIM key publication and mail-server signing';
+    if (isRotation) title = 'Replace the revoked or empty DKIM key';
+    else if (isMissing) title = 'Set up DKIM signing for your domain';
     return {
       stepOrder,
       checkType: 'DKIM',
       findingId,
-      title: 'Verify DKIM key publication and mail-server signing',
-      location: `TXT <selector>._domainkey.${domain}`,
+      title,
+      location: `TXT ${selectorHost}`,
       timing,
       status: 'PENDING',
       prerequisites: [
@@ -481,6 +507,12 @@ export class FixWizardGeneratorService {
       expectedImpact:
         'Ensures outgoing messages carry valid cryptographic DKIM signatures.',
       instructions: [
+        ...(check.summary ? [check.summary] : []),
+        ...(isRotation
+          ? [
+              `The published key for ${selectors[0] ?? 'your selector'} is revoked or empty, so mail signed with it fails DKIM. Generate a new key in your email provider and publish it at the same selector (or a new one).`,
+            ]
+          : []),
         'Copy the exact selector and public key (or CNAME) provided by your mail service.',
         'Publish the DNS record and activate DKIM signing in your mail provider dashboard.',
       ],
@@ -490,11 +522,62 @@ export class FixWizardGeneratorService {
       ],
       recordText: null,
       recordType: 'TXT',
-      host: `<selector>._domainkey.${domain}`,
+      host: selectorHost,
       currentValue: check.observedValue,
-      recommendedValue: exactKey,
+      recommendedValue: null,
       ttl: null,
-      copyValue: exactKey,
+      copyValue: null,
+      userConfirmedAt: null,
+      verifiedResolvedAt: null,
+      verificationScanId: null,
+    };
+  }
+
+  private buildBlocklistStep(
+    stepOrder: number,
+    domain: string,
+    check: BasicRecommendationCheckInput,
+    findingId: string | null,
+    timing: FixTiming,
+  ): FixPlanStepDomain {
+    const isFail = check.status === 'FAIL';
+    return {
+      stepOrder,
+      checkType: 'BLOCKLISTS',
+      findingId,
+      title: isFail
+        ? 'Resolve blocklist listings for your mail servers'
+        : 'Review incomplete blocklist coverage',
+      location: `Blocklist providers & mail server (not a DNS change for ${domain})`,
+      timing,
+      status: 'PENDING',
+      prerequisites: [
+        'Access to your mail provider or the server that sends your mail.',
+      ],
+      risk: isFail
+        ? 'Listed sending IPs or domains can cause mail to be rejected or sent to spam.'
+        : 'Some blocklists could not be checked, so listings may exist that were not detected.',
+      expectedImpact:
+        'Improves inbound acceptance of your mail by mailbox providers.',
+      instructions: [
+        ...(check.summary ? [check.summary] : []),
+        isFail
+          ? 'Find the cause first (compromised account, open relay, spam from a shared service), fix it, then request delisting from each blocklist that lists you.'
+          : 'Some blocklist lookups did not complete. Re-run the scan later; if the result persists, check your sending IPs manually with the blocklist providers.',
+        'Blocklist delisting is done with each provider; no DNS record on your domain needs to change.',
+        'This platform never modifies your DNS records automatically.',
+      ],
+      verificationSteps: [
+        'Wait for the provider to confirm delisting.',
+        'Run a verification re-scan to confirm the listing is gone.',
+      ],
+      recordText: null,
+      recordType: null,
+      host: null,
+      currentValue: check.observedValue,
+      recommendedValue: null,
+      ttl: null,
+      copyValue: null,
       userConfirmedAt: null,
       verifiedResolvedAt: null,
       verificationScanId: null,

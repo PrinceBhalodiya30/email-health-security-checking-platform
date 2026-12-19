@@ -19,6 +19,7 @@ import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { Select } from '@/components/ui/field';
+import { NoRecordNotice } from '@/features/reports/components/no-record-notice';
 import { stepIdForCheck } from '@/features/reports/utils/wizard-link';
 
 interface FixPlanStep {
@@ -37,6 +38,11 @@ interface FixPlanStep {
   ttl: string | null;
   copyValue: string | null;
   providerInstructions?: string[];
+  instructions?: string[];
+  prerequisites?: string[];
+  risk?: string | null;
+  expectedImpact?: string | null;
+  verificationSteps?: string[];
   userConfirmed: boolean;
   technicallyVerified: boolean;
   requiresRescan: boolean;
@@ -255,7 +261,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                     </span>
                     {step.timing && (
                       <span className="rounded bg-surface-muted px-2 py-0.5 text-caption font-semibold text-on-surface-muted">
-                        {step.timing}
+                        {({ NOW: 'Fix now', THIS_WEEK: 'Fix this week', LATER: 'Fix later' } as Record<string, string>)[step.timing] ?? step.timing}
                       </span>
                     )}
                     <StatusBadge status={stepBadgeStatus} />
@@ -263,7 +269,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                 <h3 className="mt-1.5 text-h3 font-semibold text-on-surface">{step.title}</h3>
                 {step.location && (
                   <p className="mt-0.5 font-mono text-caption text-on-surface-muted">
-                    Target: {step.location}
+                    Where: {step.location}
                   </p>
                 )}
               </div>
@@ -282,6 +288,147 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                 {step.userConfirmed ? 'Confirmed (Undo)' : 'Mark as Applied'}
               </Button>
             </div>
+
+            {(step.risk || step.expectedImpact) && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {step.risk && (
+                  <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-3">
+                    <p className="text-caption font-semibold text-on-surface">Why this matters</p>
+                    <p className="mt-1 text-body-sm text-on-surface-subtle">{step.risk}</p>
+                  </div>
+                )}
+                {step.expectedImpact && (
+                  <div className="rounded-lg border border-outline-subtle bg-surface-subtle p-3">
+                    <p className="text-caption font-semibold text-on-surface">What you gain</p>
+                    <p className="mt-1 text-body-sm text-on-surface-subtle">{step.expectedImpact}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {step.instructions && step.instructions.length > 0 && (
+              <div className="mt-4 rounded-lg border border-outline-subtle p-3">
+                <p className="text-caption font-semibold text-on-surface">What to do, step by step</p>
+                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-body-sm text-on-surface-subtle">
+                  {step.instructions.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ol>
+                {step.prerequisites && step.prerequisites.length > 0 && (
+                  <>
+                    <p className="mt-4 text-caption font-semibold text-on-surface">Before you start (have ready)</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
+                      {step.prerequisites.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {step.verificationSteps && step.verificationSteps.length > 0 && (
+                  <>
+                    <p className="mt-4 text-caption font-semibold text-on-surface">How you will know it worked</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-subtle">
+                      {step.verificationSteps.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
+
+            {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
+              <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-caption sm:grid-cols-2">
+                {step.recordType && (
+                  <div>
+                    <dt className="text-on-surface-muted">Record type</dt>
+                    <dd className="mt-1 font-mono font-semibold text-on-surface">
+                      {step.recordType}
+                    </dd>
+                  </div>
+                )}
+                {step.host && (
+                  <div>
+                    <dt className="text-on-surface-muted">Host/name</dt>
+                    <dd className="mt-1 break-all font-mono font-semibold text-on-surface">
+                      {step.host}
+                    </dd>
+                  </div>
+                )}
+                {step.currentValue && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-on-surface-muted">Current value</dt>
+                    <dd className="mt-1 break-all font-mono text-on-surface">
+                      {step.currentValue}
+                    </dd>
+                  </div>
+                )}
+                {step.recommendedValue && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-on-surface-muted">Recommended value</dt>
+                    <dd className="mt-1 break-all font-mono font-semibold text-on-surface">
+                      {step.recommendedValue}
+                    </dd>
+                  </div>
+                )}
+                {step.ttl && (
+                  <div>
+                    <dt className="text-on-surface-muted">TTL</dt>
+                    <dd className="mt-1 font-mono text-on-surface">{step.ttl}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            <NoRecordNotice
+              checkType={step.checkType}
+              hasValue={Boolean(step.recordText || step.recommendedValue)}
+            />
+
+            {step.recordText && (
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
+                <code className="overflow-x-auto font-mono text-caption text-on-surface">
+                  {step.recordText}
+                </code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setCopyErr(null);
+                    try {
+                      if (!navigator.clipboard?.writeText) {
+                        throw new Error('Clipboard unavailable');
+                      }
+                      await navigator.clipboard.writeText(step.copyValue ?? step.recordText ?? '');
+                      setCopiedId(step.id);
+                      setStepStatusMsg('DNS record copied to clipboard.');
+                      setTimeout(() => setCopiedId(null), 1500);
+                    } catch {
+                      setCopyErr('Unable to copy to clipboard. Copy the DNS record manually.');
+                    }
+                  }}
+                  className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded border border-outline bg-surface text-on-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-label="Copy DNS record"
+                >
+                  {copiedId === step.id ? (
+                    <Check className="h-3.5 w-3.5 text-pass" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+            {step.providerInstructions && step.providerInstructions.length > 0 && (
+              <details className="mt-4 rounded-lg border border-outline-subtle p-3" open>
+                <summary className="cursor-pointer text-caption font-semibold text-on-surface">
+                  How to do this in {plan?.dnsProvider?.selectedLabel ?? 'your DNS provider'}
+                </summary>
+                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-body-sm text-on-surface-subtle">
+                  {step.providerInstructions.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ol>
+              </details>
+            )}
 
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Button
@@ -332,94 +479,6 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
               </details>
             )}
 
-            {step.providerInstructions && step.providerInstructions.length > 0 && (
-              <details className="mt-4 rounded-lg border border-outline-subtle p-3" open>
-                <summary className="cursor-pointer text-caption font-semibold text-on-surface">
-                  How to do this in {plan?.dnsProvider?.selectedLabel ?? 'your DNS provider'}
-                </summary>
-                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-body-sm text-on-surface-subtle">
-                  {step.providerInstructions.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ol>
-              </details>
-            )}
-
-            {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
-              <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-caption sm:grid-cols-2">
-                {step.recordType && (
-                  <div>
-                    <dt className="text-on-surface-muted">Record type</dt>
-                    <dd className="mt-1 font-mono font-semibold text-on-surface">
-                      {step.recordType}
-                    </dd>
-                  </div>
-                )}
-                {step.host && (
-                  <div>
-                    <dt className="text-on-surface-muted">Host/name</dt>
-                    <dd className="mt-1 break-all font-mono font-semibold text-on-surface">
-                      {step.host}
-                    </dd>
-                  </div>
-                )}
-                {step.currentValue && (
-                  <div className="sm:col-span-2">
-                    <dt className="text-on-surface-muted">Current value</dt>
-                    <dd className="mt-1 break-all font-mono text-on-surface">
-                      {step.currentValue}
-                    </dd>
-                  </div>
-                )}
-                {step.recommendedValue && (
-                  <div className="sm:col-span-2">
-                    <dt className="text-on-surface-muted">Recommended value</dt>
-                    <dd className="mt-1 break-all font-mono font-semibold text-on-surface">
-                      {step.recommendedValue}
-                    </dd>
-                  </div>
-                )}
-                {step.ttl && (
-                  <div>
-                    <dt className="text-on-surface-muted">TTL</dt>
-                    <dd className="mt-1 font-mono text-on-surface">{step.ttl}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-
-            {step.recordText && (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
-                <code className="overflow-x-auto font-mono text-caption text-on-surface">
-                  {step.recordText}
-                </code>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setCopyErr(null);
-                    try {
-                      if (!navigator.clipboard?.writeText) {
-                        throw new Error('Clipboard unavailable');
-                      }
-                      await navigator.clipboard.writeText(step.copyValue ?? step.recordText ?? '');
-                      setCopiedId(step.id);
-                      setStepStatusMsg('DNS record copied to clipboard.');
-                      setTimeout(() => setCopiedId(null), 1500);
-                    } catch {
-                      setCopyErr('Unable to copy to clipboard. Copy the DNS record manually.');
-                    }
-                  }}
-                  className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded border border-outline bg-surface text-on-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  aria-label="Copy DNS record"
-                >
-                  {copiedId === step.id ? (
-                    <Check className="h-3.5 w-3.5 text-pass" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-            )}
             </Card>
           );
         })}
