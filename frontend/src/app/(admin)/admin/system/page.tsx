@@ -7,15 +7,16 @@ import {
   ChevronUp,
   RefreshCw,
   Send,
+  X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
-import { apiRequest } from '@/lib/api/client';
-import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
 import { SkeletonRows } from '@/components/ui/skeleton';
+import { SystemHealthPanel } from '@/features/admin/components/system-health-panel';
+import { apiRequest } from '@/lib/api/client';
 
 interface FailedJob {
   id?: string;
@@ -35,13 +36,356 @@ interface AllQueuesHealthSnapshot {
   }>;
 }
 
+interface PingReceipt {
+  jobId?: string;
+  queueName?: string;
+  correlationId?: string;
+  queuedAt: string;
+}
+
+interface PingJobStatus {
+  jobId: string;
+  queueName: string;
+  state:
+    | 'waiting'
+    | 'waiting-children'
+    | 'prioritized'
+    | 'active'
+    | 'delayed'
+    | 'completed'
+    | 'failed'
+    | 'unknown';
+  attemptsMade: number;
+  queuedAt: string;
+  processedAt: string | null;
+  finishedAt: string | null;
+  failedReason: string | null;
+}
+
+type RetryFeedback = { kind: 'success' | 'error'; text: string };
+
+const QUEUE_STATE_ORDER = [
+  'waiting',
+  'active',
+  'completed',
+  'delayed',
+  'failed',
+] as const;
+
+const QUEUE_STATE_META: Record<
+  string,
+  { label: string; box: string; labelClass: string; valueClass: string }
+> = {
+  waiting: {
+    label: 'Waiting',
+    box: 'border-info/30 bg-info-container/40',
+    labelClass: 'text-on-info-container',
+    valueClass: 'text-on-surface',
+  },
+  active: {
+    label: 'Active',
+    box: 'border-primary/30 bg-primary-container/40',
+    labelClass: 'text-on-primary-container',
+    valueClass: 'text-on-surface',
+  },
+  completed: {
+    label: 'Completed',
+    box: 'border-pass/30 bg-pass-container/40',
+    labelClass: 'text-on-pass-container',
+    valueClass: 'text-on-surface',
+  },
+  delayed: {
+    label: 'Delayed',
+    box: 'border-warn/30 bg-warn-container/40',
+    labelClass: 'text-on-warn-container',
+    valueClass: 'text-on-surface',
+  },
+  failed: {
+    label: 'Failed',
+    box: 'border-outline-subtle bg-surface-subtle',
+    labelClass: 'text-on-surface-muted',
+    valueClass: 'text-on-surface',
+  },
+};
+
+function getQueueStateStyle(state: string, count: number) {
+  if (state === 'failed' && count > 0) {
+    return {
+      label: 'Failed',
+      box: 'border-error/30 bg-error-container',
+      labelClass: 'text-on-error-container',
+      valueClass: 'text-error',
+    };
+  }
+  return (
+    QUEUE_STATE_META[state] ?? {
+      label: state.replaceAll('_', ' '),
+      box: 'border-outline-subtle bg-surface-subtle',
+      labelClass: 'text-on-surface-muted',
+      valueClass: 'text-on-surface',
+    }
+  );
+}
+
+function getOrderedCountEntries(counts: Record<string, number>) {
+  const ordered: Array<[string, number]> = [];
+  const seen = new Set<string>();
+  for (const key of QUEUE_STATE_ORDER) {
+    if (key in counts) {
+      ordered.push([key, counts[key]]);
+      seen.add(key);
+    }
+  }
+  for (const [key, value] of Object.entries(counts)) {
+    if (!seen.has(key)) {
+      ordered.push([key, value]);
+    }
+  }
+  return ordered;
+}
+
+function jobKey(queueName: string, jobId: string) {
+  return `${queueName}:${jobId}`;
+}
+
+function FeedbackMessage({
+  feedback,
+  className,
+}: Readonly<{ feedback: RetryFeedback; className: string }>) {
+  if (feedback.kind === 'error') {
+    return (
+      <span role="alert" className={`${className} text-error`}>
+        {feedback.text}
+      </span>
+    );
+  }
+  return (
+    <output className={`${className} text-pass`}>
+      {feedback.text}
+    </output>
+  );
+}
+
+function FailedJobReasonCell({ job }: Readonly<{ job: FailedJob }>) {
+  return (
+    // Errors can be long multi-line stack text or unbroken IDs: clamp and allow breaking anywhere.
+    <span
+      className="line-clamp-3 break-words [overflow-wrap:anywhere]"
+      title={job.failedReason}
+    >
+      {job.failedReason.replace(/\s+/g, ' ').trim()}
+    </span>
+  );
+}
+
+function FailedJobTimeCell({ job }: Readonly<{ job: FailedJob }>) {
+  const date = new Date(job.timestamp);
+  return (
+    <time dateTime={date.toISOString()}>
+      <span className="block whitespace-nowrap">{date.toLocaleDateString()}</span>
+      <span className="block whitespace-nowrap">
+        {date.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}
+      </span>
+    </time>
+  );
+}
+
+function FailedJobActionCell({
+  job,
+  isRetrying,
+  feedback,
+  onRetry,
+}: Readonly<{
+  job: FailedJob;
+  isRetrying: boolean;
+  feedback?: RetryFeedback;
+  onRetry: (queueName: string, jobId: string) => void;
+}>) {
+  if (!job.id || !job.queueName) return null;
+  const qName = job.queueName;
+  const jId = job.id;
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={isRetrying}
+        onClick={() => onRetry(qName, jId)}
+      >
+        {isRetrying ? 'Retrying…' : 'Retry'}
+      </Button>
+      {feedback && (
+        <FeedbackMessage
+          feedback={feedback}
+          className="max-w-[14rem] text-right text-caption font-medium break-words"
+        />
+      )}
+    </div>
+  );
+}
+
+function buildFailedJobColumns(params: {
+  isRetryingJob: (queueName: string, jobId: string) => boolean;
+  retryFeedbackByJob: Record<string, RetryFeedback>;
+  onRetry: (queueName: string, jobId: string) => void;
+}): DataTableColumn<FailedJob>[] {
+  return [
+    {
+      id: 'queue',
+      header: 'Queue',
+      className:
+        'align-top font-mono text-caption text-on-surface-muted xl:whitespace-nowrap',
+      cell: (job) => job.queueName ?? '—',
+    },
+    {
+      id: 'job',
+      header: 'Job',
+      primary: true,
+      className:
+        'align-top font-mono text-caption font-medium text-on-surface xl:whitespace-nowrap',
+      cell: (job) => job.name,
+    },
+    {
+      id: 'attempts',
+      header: 'Attempts',
+      className:
+        'align-top font-mono text-caption tabular-nums text-on-surface xl:whitespace-nowrap',
+      cell: (job) => job.attemptsMade,
+    },
+    {
+      id: 'reason',
+      header: 'Reason',
+      block: true,
+      className: 'min-w-[16rem] max-w-md align-top text-caption text-error',
+      cell: (job) => <FailedJobReasonCell job={job} />,
+    },
+    {
+      id: 'time',
+      header: 'Time',
+      align: 'right',
+      className:
+        'align-top text-caption tabular-nums text-on-surface-muted xl:whitespace-nowrap',
+      cell: (job) => <FailedJobTimeCell job={job} />,
+    },
+    {
+      id: 'action',
+      header: 'Action',
+      align: 'right',
+      emptyText: null,
+      className: 'min-w-[9rem] align-top',
+      cell: (job) => (
+        <FailedJobActionCell
+          job={job}
+          isRetrying={
+            Boolean(job.id && job.queueName) &&
+            params.isRetryingJob(job.queueName as string, job.id as string)
+          }
+          feedback={
+            job.id && job.queueName
+              ? params.retryFeedbackByJob[jobKey(job.queueName, job.id)]
+              : undefined
+          }
+          onRetry={params.onRetry}
+        />
+      ),
+    },
+  ];
+}
+
+function PingStatusAlert({
+  receipt,
+  statusData,
+  isError,
+  error,
+  onRetryCheck,
+  onDismiss,
+}: Readonly<{
+  receipt: PingReceipt;
+  statusData?: PingJobStatus;
+  isError: boolean;
+  error: unknown;
+  onRetryCheck: () => void;
+  onDismiss: () => void;
+}>) {
+  const jobSuffix = receipt.jobId ? ` (job ${receipt.jobId})` : '';
+  let variant: 'info' | 'success' | 'warning' | 'error' = 'info';
+  let title = 'Worker ping queued — waiting for worker…';
+  let detail = `Queued in ${receipt.queueName}${jobSuffix} at ${receipt.queuedAt}.`;
+
+  if (isError) {
+    const errText =
+      error instanceof Error ? error.message : 'status lookup failed.';
+    variant = 'warning';
+    title = 'Worker ping queued (status check failed)';
+    detail = `${detail} Unable to confirm execution: ${errText}`;
+  } else if (statusData?.state === 'completed') {
+    const finishedSuffix = statusData.finishedAt
+      ? ` at ${new Date(statusData.finishedAt).toLocaleTimeString()}`
+      : '';
+    variant = 'success';
+    title = 'Worker ping processed';
+    detail = `Job ${statusData.jobId} in ${statusData.queueName} was processed by the worker${finishedSuffix} (attempts: ${statusData.attemptsMade}).`;
+  } else if (statusData?.state === 'failed') {
+    const attemptWord = statusData.attemptsMade === 1 ? 'attempt' : 'attempts';
+    const reasonSuffix = statusData.failedReason
+      ? `: ${statusData.failedReason}`
+      : '.';
+    variant = 'error';
+    title = 'Worker ping failed';
+    detail = `Job ${statusData.jobId} in ${statusData.queueName} failed after ${statusData.attemptsMade} ${attemptWord}${reasonSuffix}`;
+  } else if (statusData?.state === 'active') {
+    title = 'Worker ping processing…';
+    detail = `Job ${statusData.jobId} in ${statusData.queueName} is currently being processed by a worker.`;
+  } else if (statusData?.state === 'delayed') {
+    variant = 'warning';
+    title = 'Worker ping delayed';
+    detail = `Job ${statusData.jobId} in ${statusData.queueName} is delayed in the queue (attempts: ${statusData.attemptsMade}).`;
+  }
+
+  return (
+    <Alert
+      variant={variant}
+      title={title}
+      action={
+        <div className="flex items-center gap-1.5">
+          {isError && receipt.jobId && (
+            <Button size="sm" variant="secondary" onClick={onRetryCheck}>
+              Retry check
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={onDismiss}
+            aria-label="Dismiss ping status"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      }
+    >
+      <p>{detail}</p>
+    </Alert>
+  );
+}
+
 function AdminSystemContent() {
   const queryClient = useQueryClient();
-  const [pingMsg, setPingMsg] = useState<string | null>(null);
+  const [pingReceipt, setPingReceipt] = useState<PingReceipt | null>(null);
   const [pingErr, setPingErr] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const [retryMsg, setRetryMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [retryFeedbackByJob, setRetryFeedbackByJob] = useState<
+    Record<string, RetryFeedback>
+  >({});
+  const [lastRetrySummary, setLastRetrySummary] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const retryJobMutation = useMutation({
     mutationFn: ({ queueName, jobId }: { queueName: string; jobId: string }) =>
@@ -49,23 +393,42 @@ function AdminSystemContent() {
         `/admin/system/queues/${encodeURIComponent(queueName)}/jobs/${encodeURIComponent(jobId)}/retry`,
         { method: 'POST' },
       ),
-    onMutate: () => setRetryMsg(null),
-    onSuccess: () => {
-      setRetryMsg({ kind: 'success', text: 'Job re-queued.' });
+    onMutate: ({ queueName, jobId }) => {
+      const key = jobKey(queueName, jobId);
+      setLastRetrySummary(null);
+      setRetryFeedbackByJob((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    },
+    onSuccess: (_res, { queueName, jobId }) => {
+      const key = jobKey(queueName, jobId);
+      const text = 'Re-queued';
+      setRetryFeedbackByJob((prev) => ({
+        ...prev,
+        [key]: { kind: 'success', text },
+      }));
+      setLastRetrySummary({
+        kind: 'success',
+        text: `Job ${jobId} in ${queueName} was re-queued.`,
+      });
       void queryClient.invalidateQueries({ queryKey: ['admin-queue-health'] });
     },
-    onError: (err: unknown) =>
-      setRetryMsg({
+    onError: (err: unknown, { queueName, jobId }) => {
+      const key = jobKey(queueName, jobId);
+      const text =
+        err instanceof Error ? err.message : 'Unable to retry job.';
+      setRetryFeedbackByJob((prev) => ({
+        ...prev,
+        [key]: { kind: 'error', text },
+      }));
+      setLastRetrySummary({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to retry job.',
-      }),
+        text: `Failed to retry job ${jobId} in ${queueName}: ${text}`,
+      });
+    },
   });
-
-  useEffect(() => {
-    if (!pingMsg) return;
-    const timer = setTimeout(() => setPingMsg(null), 5000);
-    return () => clearTimeout(timer);
-  }, [pingMsg]);
 
   const healthQuery = useQuery({
     queryKey: ['admin-queue-health'],
@@ -89,115 +452,71 @@ function AdminSystemContent() {
 
   const pingMutation = useMutation({
     mutationFn: () =>
-      apiRequest<Record<string, unknown>>('/diagnostics/ping', {
+      apiRequest<{
+        jobId?: string;
+        queueName?: string;
+        correlationId?: string;
+      }>('/diagnostics/ping', {
         method: 'POST',
         body: { message: 'admin-console-health-ping' },
       }),
     onMutate: () => {
       setPingErr(null);
-      setPingMsg(null);
+      setPingReceipt(null);
     },
     onSuccess: (res) => {
       setPingErr(null);
-      setPingMsg(`Diagnostics job queued: ${JSON.stringify(res)}`);
+      setPingReceipt({
+        jobId: res.jobId,
+        queueName: res.queueName ?? 'diagnostics',
+        correlationId: res.correlationId,
+        queuedAt: new Date().toLocaleTimeString(),
+      });
       void queryClient.invalidateQueries({ queryKey: ['admin-queue-health'] });
     },
     onError: (err: unknown) => {
-      setPingMsg(null);
+      setPingReceipt(null);
       setPingErr(
         err instanceof Error ? err.message : 'Unable to enqueue ping job.',
       );
     },
   });
 
+  const pingStatusQuery = useQuery({
+    queryKey: ['admin-ping-status', pingReceipt?.jobId],
+    enabled: Boolean(pingReceipt?.jobId),
+    queryFn: () =>
+      apiRequest<PingJobStatus>(
+        `/diagnostics/ping/${encodeURIComponent(pingReceipt!.jobId!)}`,
+      ),
+    retry: false,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      if (state === 'completed' || state === 'failed') return false;
+      if (query.state.error) return false;
+      return 1_500;
+    },
+  });
+
+  const pingState = pingStatusQuery.data?.state;
+
+  useEffect(() => {
+    if (pingState === 'completed' || pingState === 'failed') {
+      void queryClient.invalidateQueries({ queryKey: ['admin-queue-health'] });
+    }
+  }, [pingState, queryClient]);
+
   const allFailedJobs =
     healthQuery.data?.queues.flatMap((q) => q.recentFailedJobs) ?? [];
 
-  const failedJobColumns: DataTableColumn<FailedJob>[] = [
-    {
-      id: 'queue',
-      header: 'Queue',
-      className: 'align-top font-mono text-caption text-on-surface-muted xl:whitespace-nowrap',
-      cell: (job) => job.queueName ?? '—',
-    },
-    {
-      id: 'job',
-      header: 'Job',
-      primary: true,
-      className: 'align-top font-mono text-caption font-medium text-on-surface xl:whitespace-nowrap',
-      cell: (job) => job.name,
-    },
-    {
-      id: 'attempts',
-      header: 'Attempts',
-      className: 'align-top font-mono text-caption tabular-nums text-on-surface xl:whitespace-nowrap',
-      cell: (job) => job.attemptsMade,
-    },
-    {
-      id: 'reason',
-      header: 'Reason',
-      block: true,
-      className: 'min-w-[16rem] max-w-md align-top text-caption text-error',
-      cell: (job) => (
-        // Errors can be long multi-line stack text or unbroken IDs: clamp and allow breaking anywhere.
-        <span
-          className="line-clamp-3 break-words [overflow-wrap:anywhere]"
-          title={job.failedReason}
-        >
-          {job.failedReason.replace(/\s+/g, ' ').trim()}
-        </span>
-      ),
-    },
-    {
-      id: 'time',
-      header: 'Time',
-      align: 'right',
-      className: 'align-top text-caption tabular-nums text-on-surface-muted xl:whitespace-nowrap',
-      cell: (job) => (
-        <time dateTime={new Date(job.timestamp).toISOString()}>
-          <span className="block whitespace-nowrap">
-            {new Date(job.timestamp).toLocaleDateString()}
-          </span>
-          <span className="block whitespace-nowrap">
-            {new Date(job.timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          </span>
-        </time>
-      ),
-    },
-    {
-      id: 'action',
-      header: 'Action',
-      align: 'right',
-      emptyText: null,
-      className: 'align-top xl:whitespace-nowrap',
-      cell: (job) =>
-        job.id && job.queueName ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={
-              retryJobMutation.isPending &&
-              retryJobMutation.variables?.jobId === job.id &&
-              retryJobMutation.variables?.queueName === job.queueName
-            }
-            onClick={() =>
-              retryJobMutation.mutate({
-                queueName: job.queueName as string,
-                jobId: job.id as string,
-              })
-            }
-          >
-            {retryJobMutation.isPending &&
-            retryJobMutation.variables?.jobId === job.id
-              ? 'Retrying…'
-              : 'Retry'}
-          </Button>
-        ) : null,
-    },
-  ];
+  const failedJobColumns = buildFailedJobColumns({
+    isRetryingJob: (queueName, jobId) =>
+      retryJobMutation.isPending &&
+      retryJobMutation.variables?.jobId === jobId &&
+      retryJobMutation.variables?.queueName === queueName,
+    retryFeedbackByJob,
+    onRetry: (queueName, jobId) => retryJobMutation.mutate({ queueName, jobId }),
+  });
 
   let healthSection: React.ReactNode = null;
   if (healthQuery.isLoading) {
@@ -208,51 +527,85 @@ function AdminSystemContent() {
     );
   } else if (healthQuery.error) {
     healthSection = (
-      <Card>
-        <p className="text-body-sm text-error">
-          {healthQuery.error instanceof Error
-            ? healthQuery.error.message
-            : 'Unable to load queue health.'}
-        </p>
-      </Card>
+      <Alert
+        variant="error"
+        action={
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void healthQuery.refetch()}
+          >
+            Retry
+          </Button>
+        }
+      >
+        {healthQuery.error instanceof Error
+          ? healthQuery.error.message
+          : 'Unable to load queue health.'}
+      </Alert>
     );
   } else if (healthQuery.data) {
     healthSection = (
       <>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {healthQuery.data.queues.map((q) => (
-            <Card key={q.queueName} className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-mono text-body font-semibold text-on-surface">
-                  {q.queueName}
-                </h2>
-                <span className="text-caption text-on-surface-muted">
-                  {q.counts.failed ?? '—'} failed
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                {Object.entries(q.counts).map(([key, value]) => (
-                  <div
-                    key={key}
-                    className="rounded-lg border border-outline-subtle bg-surface-subtle p-2.5 text-center"
+          {healthQuery.data.queues.map((q) => {
+            const failedCount = q.counts.failed ?? 0;
+            const orderedCounts = getOrderedCountEntries(q.counts);
+            return (
+              <Card key={q.queueName} className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-mono text-body font-semibold text-on-surface">
+                    {q.queueName}
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-caption font-semibold tabular-nums ${
+                      failedCount > 0
+                        ? 'bg-error-container text-on-error-container'
+                        : 'bg-surface-subtle text-on-surface-muted'
+                    }`}
                   >
-                    <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
-                      {key}
-                    </p>
-                    <p className="mt-0.5 font-display text-[18px] font-bold tabular-nums text-on-surface">
-                      {value}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          ))}
+                    {q.counts.failed ?? '—'} failed
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                  {orderedCounts.map(([key, value]) => {
+                    const style = getQueueStateStyle(key, value);
+                    return (
+                      <div
+                        key={key}
+                        className={`rounded-lg border p-2.5 text-center ${style.box}`}
+                      >
+                        <p
+                          className={`text-caption font-semibold uppercase tracking-wide ${style.labelClass}`}
+                        >
+                          {style.label}
+                        </p>
+                        <p
+                          className={`mt-0.5 font-display text-[18px] font-bold tabular-nums ${style.valueClass}`}
+                        >
+                          {value}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            );
+          })}
         </div>
 
         <Card className="space-y-3">
-          <h2 className="text-h3 font-semibold text-on-surface">
-            Recent Failed Jobs ({allFailedJobs.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-h3 font-semibold text-on-surface">
+              Recent Failed Jobs ({allFailedJobs.length})
+            </h2>
+            {lastRetrySummary && (
+              <FeedbackMessage
+                feedback={lastRetrySummary}
+                className="text-caption font-medium"
+              />
+            )}
+          </div>
           <div className="overflow-hidden rounded-lg border border-outline-subtle">
             <DataTable
               caption="Recent failed jobs"
@@ -340,19 +693,36 @@ function AdminSystemContent() {
         </div>
       </div>
 
-      {pingErr && (
-        <div
-          role="alert"
-          className="rounded-lg border border-error/30 bg-error-container p-3 text-body-sm font-medium text-on-error-container"
+      {pingErr && <Alert variant="error">{pingErr}</Alert>}
+      {pingReceipt && (
+        <PingStatusAlert
+          receipt={pingReceipt}
+          statusData={pingStatusQuery.data}
+          isError={pingStatusQuery.isError}
+          error={pingStatusQuery.error}
+          onRetryCheck={() => void pingStatusQuery.refetch()}
+          onDismiss={() => setPingReceipt(null)}
+        />
+      )}
+
+      {healthQuery.data && !healthQuery.data.redisConnected && (
+        <Alert variant="error" title="Redis unreachable">
+          Live queue counts and failed jobs cannot be fetched until Redis
+          connectivity is restored.
+        </Alert>
+      )}
+
+      {allFailedJobs.length > 0 && (
+        <Alert
+          variant="warning"
+          title={`${allFailedJobs.length} recent failed job${allFailedJobs.length === 1 ? '' : 's'} detected`}
         >
-          {pingErr}
-        </div>
+          Review the Recent Failed Jobs table below to inspect failure reasons
+          or retry affected jobs.
+        </Alert>
       )}
-      {pingMsg && (
-        <div className="rounded-lg border border-pass/30 bg-pass-container p-3 font-mono text-caption text-on-pass-container">
-          {pingMsg}
-        </div>
-      )}
+
+      <SystemHealthPanel autoRefresh={autoRefresh} />
 
       {outcomesQuery.isLoading && (
         <Card className="p-4">
@@ -362,7 +732,11 @@ function AdminSystemContent() {
       {outcomesQuery.isError && !outcomesQuery.data && (
         <Alert variant="error">
           24h outcome figures could not be loaded.{' '}
-          <Button size="sm" variant="secondary" onClick={() => void outcomesQuery.refetch()}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void outcomesQuery.refetch()}
+          >
             Retry
           </Button>
         </Alert>
@@ -390,7 +764,8 @@ function AdminSystemContent() {
               Active Monitors
             </p>
             <p className="mt-1 font-mono text-[18px] font-bold text-on-surface">
-              {outcomesQuery.data.activeMonitors} ({outcomesQuery.data.pendingAlerts} alerts)
+              {outcomesQuery.data.activeMonitors} (
+              {outcomesQuery.data.pendingAlerts} alerts)
             </p>
           </div>
           <div>
@@ -399,19 +774,13 @@ function AdminSystemContent() {
             </p>
             <p className="mt-1 text-body-sm font-medium text-on-surface">
               {outcomesQuery.data.lastMonitoringRunAt
-                ? new Date(outcomesQuery.data.lastMonitoringRunAt).toLocaleString()
+                ? new Date(
+                    outcomesQuery.data.lastMonitoringRunAt,
+                  ).toLocaleString()
                 : 'No scheduled runs yet'}
             </p>
           </div>
         </Card>
-      )}
-
-      <SystemHealthPanel autoRefresh={autoRefresh} />
-
-      {retryMsg && (
-        <Alert variant={retryMsg.kind === 'error' ? 'error' : 'success'}>
-          {retryMsg.text}
-        </Alert>
       )}
 
       {healthSection}
@@ -420,7 +789,5 @@ function AdminSystemContent() {
 }
 
 export default function AdminSystemPage() {
-  return (
-    <AdminSystemContent />
-  );
+  return <AdminSystemContent />;
 }

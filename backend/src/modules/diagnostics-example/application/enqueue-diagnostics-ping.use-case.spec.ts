@@ -24,6 +24,7 @@ describe('EnqueueDiagnosticsPingUseCase', () => {
 
     useCase = new EnqueueDiagnosticsPingUseCase({
       enqueuePing: enqueuePingMock,
+      getPingStatus: jest.fn().mockResolvedValue(null),
     });
   });
 

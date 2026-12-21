@@ -3,6 +3,7 @@
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { useQuery } from '@tanstack/react-query';
 import { Alert } from '@/components/ui/alert';
+import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DateCell } from '@/components/ui/table-cells';
@@ -45,10 +46,10 @@ interface QueuePerformance {
   };
 }
 
-const STATUS_STYLE: Record<SystemHealth['status'], string> = {
-  OK: 'text-pass',
-  WARNING: 'text-warn',
-  DEGRADED: 'text-error',
+const STATUS_BADGE_MAP: Record<SystemHealth['status'], string> = {
+  OK: 'PASS',
+  WARNING: 'WARN',
+  DEGRADED: 'FAILED',
 };
 
 function formatUptime(seconds: number | null): string {
@@ -67,6 +68,20 @@ function formatEvery(ms: number | null): string {
   if (sec % 60 === 0) return `Every ${sec / 60} min`;
   return `Every ${sec} s`;
 }
+
+const SCHEDULER_COLUMNS: DataTableColumn<SystemHealth['schedulers'][number]>[] = [
+  { id: 'job', header: 'Job', primary: true, sortable: true, sortValue: (r) => r.name, className: 'break-all font-mono text-caption font-semibold text-on-surface', cell: (r) => r.name },
+  { id: 'queue', header: 'Queue', sortable: true, sortValue: (r) => r.queueName, className: 'text-on-surface', cell: (r) => r.queueName },
+  { id: 'runs', header: 'Runs', className: 'text-on-surface-muted', cell: (r) => r.pattern ?? formatEvery(r.everyMs) },
+  {
+    id: 'next',
+    header: 'Next run',
+    align: 'right',
+    sortable: true,
+    sortValue: (r) => (r.nextRunAt ? new Date(r.nextRunAt).getTime() : null),
+    cell: (r) => <DateCell value={r.nextRunAt} fallback="Unknown" />,
+  },
+];
 
 export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boolean }>) {
   const healthQuery = useQuery({
@@ -106,27 +121,35 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
   }
   const perf = perfQuery.data?.scans24h;
 
-  const schedulerColumns: DataTableColumn<(typeof h.schedulers)[number]>[] = [
-    { id: 'job', header: 'Job', primary: true, sortable: true, sortValue: (r) => r.name, className: 'break-all font-mono text-caption font-semibold text-on-surface', cell: (r) => r.name },
-    { id: 'queue', header: 'Queue', sortable: true, sortValue: (r) => r.queueName, className: 'text-on-surface', cell: (r) => r.queueName },
-    { id: 'runs', header: 'Runs', className: 'text-on-surface-muted', cell: (r) => r.pattern ?? formatEvery(r.everyMs) },
-    {
-      id: 'next',
-      header: 'Next run',
-      align: 'right',
-      sortable: true,
-      sortValue: (r) => (r.nextRunAt ? new Date(r.nextRunAt).getTime() : null),
-      cell: (r) => <DateCell value={r.nextRunAt} fallback="Unknown" />,
-    },
-  ];
+  let scansMetric: React.ReactNode;
+  if (perfQuery.isError) {
+    scansMetric = (
+      <p className="mt-1 text-body-sm font-medium text-error">
+        Failed to load
+      </p>
+    );
+  } else if (perfQuery.isLoading) {
+    scansMetric = (
+      <p className="mt-1 text-body-sm text-on-surface-muted">Loading…</p>
+    );
+  } else {
+    scansMetric = (
+      <p className="mt-1 text-body font-medium tabular-nums text-on-surface">
+        {perf?.avgDurationSeconds ?? '—'}s / {perf?.p95DurationSeconds ?? '—'}s
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-4" data-testid="system-health-panel">
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-h3 font-semibold text-on-surface">System status</h2>
-          <span className={`font-mono text-body font-bold ${STATUS_STYLE[h.status]}`}>
-            {h.status}
+          <span className="inline-flex items-center gap-2">
+            <StatusBadge status={STATUS_BADGE_MAP[h.status]} />
+            <span className="font-mono text-caption font-semibold text-on-surface-muted">
+              {h.status}
+            </span>
           </span>
         </div>
         {h.problems.length > 0 && (
@@ -135,6 +158,25 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
               <li key={p}>{p}</li>
             ))}
           </ul>
+        )}
+        {perfQuery.isError && (
+          <Alert
+            variant="error"
+            title="Queue performance data failed to load"
+            action={
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void perfQuery.refetch()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {perfQuery.error instanceof Error
+              ? perfQuery.error.message
+              : 'Unable to load 24h scan duration metrics.'}
+          </Alert>
         )}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div>
@@ -161,9 +203,7 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
             <p className="text-caption font-semibold uppercase text-on-surface-muted">
               Scans 24h (avg / p95)
             </p>
-            <p className="mt-1 text-body font-medium tabular-nums text-on-surface">
-              {perf?.avgDurationSeconds ?? '—'}s / {perf?.p95DurationSeconds ?? '—'}s
-            </p>
+            {scansMetric}
           </div>
         </div>
         <p className="text-caption text-on-surface-muted">{h.email.detail}</p>
@@ -200,7 +240,7 @@ export function SystemHealthPanel({ autoRefresh }: Readonly<{ autoRefresh: boole
           <div className="overflow-hidden rounded-lg border border-outline-subtle">
             <DataTable
               caption="Recurring job schedulers"
-              columns={schedulerColumns}
+              columns={SCHEDULER_COLUMNS}
               rows={h.schedulers}
               getRowKey={(s) => `${s.queueName}-${s.id}`}
             />
