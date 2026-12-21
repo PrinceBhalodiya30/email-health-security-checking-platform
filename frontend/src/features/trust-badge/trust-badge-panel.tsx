@@ -125,7 +125,12 @@ function BadgeCard({ state, canEdit }: Readonly<{ state: TrustBadgeState; canEdi
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element -- remote SVG badge served by the API */}
-            <img src={state.imageUrl} alt={`Trust badge preview for ${state.domain}`} width={220} height={64} />
+            <img
+              src={`${state.imageUrl}?v=${encodeURIComponent(state.preview?.scannedAt ?? 'none')}`}
+              alt={`Trust badge preview for ${state.domain}`}
+              width={220}
+              height={64}
+            />
             {state.landingUrl && (
               <a
                 href={state.landingUrl}
@@ -144,7 +149,8 @@ function BadgeCard({ state, canEdit }: Readonly<{ state: TrustBadgeState; canEdi
       )}
       {state.enabled === false && state.eligible && (
         <p className="text-body-sm text-on-surface-muted">
-          Enabling shows only your domain, grade, score and latest scan date publicly. Nothing about your account, findings or email is shared.
+          Optional: show shoppers that order and support emails from your domain are protected against fake or spoofed emails. Only your domain,
+          grade, score, and latest scan date are shown publicly — nothing about your account, findings, or emails is shared.
         </p>
       )}
     </Card>
@@ -168,9 +174,10 @@ export function TrustBadgePanel() {
   }
   return (
     <div className="space-y-4">
-      <Alert variant="info" title="How the badge stays honest">
-        It shows your latest successful (complete) scan. After 30 days it is marked &quot;may be outdated&quot;; after 90 days the grade is
-        hidden until you scan again. Only verified domains can publish a badge.
+      <Alert variant="info" title="Best for verified stores with an A or B grade">
+        It reassures shoppers that emails from your domain are checked for spoofing protection. Only verified domains can publish a badge. It
+        shows your latest complete scan: after 30 days it is marked &quot;may be outdated&quot;, and after 90 days the grade is hidden until you
+        scan again.
       </Alert>
       {data.map((state) => (
         <BadgeCard key={state.domainId} state={state} canEdit={canEdit} />

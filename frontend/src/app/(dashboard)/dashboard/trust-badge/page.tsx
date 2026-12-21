@@ -9,7 +9,7 @@ export default function TrustBadgePage() {
     <div className="space-y-6">
       <PageHeader
         title="Store Trust Badge"
-        description="Show customers your email security grade. Add the badge to your Shopify footer or any website; it updates automatically after every successful scan."
+        description="Optional footer badge showing shoppers that order and support emails from your store are verified and protected against spoofing. Updates automatically after every successful scan."
       />
       <TrustBadgePanel />
     </div>

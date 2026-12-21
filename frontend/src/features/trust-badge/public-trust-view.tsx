@@ -17,6 +17,21 @@ interface PublicBadge {
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{22,64}$/;
 
+const GRADE_COLOURS: Record<string, string> = {
+  A: '#15803d',
+  B: '#4d7c0f',
+  C: '#a16207',
+  D: '#c2410c',
+  E: '#b91c1c',
+  F: '#7f1d1d',
+};
+const MUTED_GRADE_COLOUR = '#6b7280';
+
+function getGradeBadgeColor(badge: PublicBadge): string {
+  if (badge.freshness !== 'current' || !badge.grade) return MUTED_GRADE_COLOUR;
+  return GRADE_COLOURS[badge.grade] ?? MUTED_GRADE_COLOUR;
+}
+
 /** Public, unauthenticated fetch: no cookies, no credentials. 404 and invalid ids look identical. */
 async function fetchBadge(badgeId: string): Promise<PublicBadge | null> {
   if (!ID_PATTERN.test(badgeId)) return null;
@@ -62,13 +77,14 @@ export function PublicTrustView({ badgeId }: Readonly<{ badgeId: string }>) {
   return (
     <div className="space-y-6" data-testid="badge-result">
       <div>
-        <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">Email security check</p>
+        <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">Verified store emails</p>
         <h1 className="break-all font-mono text-[28px] font-bold text-on-surface">{data.domain}</h1>
       </div>
       <div className="flex items-center gap-5 rounded-xl border border-outline-subtle bg-surface p-5">
         <span
           aria-label={data.grade ? `Grade ${data.grade}` : 'Grade not shown'}
-          className="flex h-20 w-20 items-center justify-center rounded-xl bg-primary text-[44px] font-bold text-on-primary"
+          style={{ backgroundColor: getGradeBadgeColor(data) }}
+          className="flex h-20 w-20 items-center justify-center rounded-xl text-[44px] font-bold text-white"
         >
           {data.grade ?? '?'}
         </span>
@@ -89,8 +105,9 @@ export function PublicTrustView({ badgeId }: Readonly<{ badgeId: string }>) {
       </div>
       <p className="text-body text-on-surface-subtle">{note}</p>
       <p className="text-body-sm text-on-surface-muted">
-        Based on an automated check of the domain&apos;s public email-security DNS records (SPF, DKIM, DMARC and related settings) by Sendora.
-        It describes the domain&apos;s email configuration only; it is not a guarantee about the business or its products.
+        Sendora automatically checked this store&apos;s public email-security settings (SPF, DKIM, DMARC, and related records) to see how well
+        order and support emails are protected against fake or spoofed senders. This reflects email configuration only — not a guarantee about
+        the business or its products.
       </p>
       <Link href="/" className={getButtonClassName('primary', 'md')}>
         Check your own domain free

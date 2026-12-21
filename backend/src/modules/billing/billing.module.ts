@@ -91,6 +91,7 @@ import { UnconfiguredPaymentProvider } from './infrastructure/unconfigured-payme
   ],
   exports: [
     EntitlementsService,
+    ProtectActivationRegistry,
     SubscriptionsService,
     ProtectCheckoutConfirmationService,
     BillingCustomerService,
