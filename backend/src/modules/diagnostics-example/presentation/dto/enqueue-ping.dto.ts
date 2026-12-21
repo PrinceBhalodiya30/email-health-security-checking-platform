@@ -1,12 +1,6 @@
 import { StrictBoolean } from '../../../../common/dto/strict-boolean.decorator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  
-  IsNotEmpty,
-  IsOptional,
-  IsString,
-  MaxLength,
-} from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class EnqueuePingDto {
   @ApiProperty({ example: 'hello-worker' })

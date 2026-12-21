@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method -- jest mock doubles asserted by reference */
+import { Prisma } from '@prisma/client';
 import {
   ConflictException,
   ForbiddenException,
@@ -9,7 +10,10 @@ import { WorkspaceAccessService } from '../../workspaces/application/workspace-a
 import { UnconfiguredPaymentProvider } from '../infrastructure/unconfigured-payment.provider';
 import { EntitlementsService } from './entitlements.service';
 import { BillingCustomerService } from './billing-customer.service';
-import { PaymentProviderPort } from './payment-provider.port';
+import {
+  domainSelectionKey,
+  PaymentProviderPort,
+} from './payment-provider.port';
 import { SubscriptionsService } from './subscriptions.service';
 
 function build(
@@ -21,6 +25,9 @@ function build(
     eligible?: number;
     protectedNow?: number;
     existingByProvider?: Record<string, unknown> | null;
+    /** A different live subscription already on the workspace (duplicate-checkout scenario). */
+    otherLive?: Record<string, unknown> | null;
+    openCheckouts?: Array<Record<string, unknown>>;
     provider?: PaymentProviderPort;
     customerId?: string | null;
     paymentRows?: Array<Record<string, unknown>>;
@@ -35,8 +42,17 @@ function build(
     stripe_subscription_id: null,
   };
   const tx = {
+    $executeRaw: jest.fn().mockResolvedValue(1),
     subscriptions: {
-      findFirst: jest.fn().mockResolvedValue(over.existingByProvider ?? null),
+      findFirst: jest
+        .fn()
+        .mockImplementation(({ where }: { where: Record<string, unknown> }) =>
+          Promise.resolve(
+            where.status
+              ? (over.otherLive ?? null)
+              : (over.existingByProvider ?? null),
+          ),
+        ),
       update: jest
         .fn()
         .mockImplementation(({ data }: { data: Record<string, unknown> }) =>
@@ -112,7 +128,10 @@ function build(
       .mockResolvedValue({ status: 'APPLIED' }),
     cancelSubscriptionAtPeriodEnd: jest.fn().mockResolvedValue(undefined),
     createOneTimeCheckout: jest.fn(),
-    expireCheckoutSession: jest.fn(),
+    expireCheckoutSession: jest.fn().mockResolvedValue(undefined),
+    findOpenSubscriptionCheckout: jest
+      .fn()
+      .mockResolvedValue(over.openCheckouts ?? []),
     reactivateSubscription: jest.fn().mockResolvedValue(undefined),
     cancelSubscriptionImmediately: jest.fn().mockResolvedValue(undefined),
     createPortalSession: jest
@@ -474,7 +493,7 @@ describe('SubscriptionsService', () => {
   });
 
   describe('startCheckout duplicate subscription guard (P1-01)', () => {
-    it.each(['INCOMPLETE', 'UNPAID', 'PAUSED', 'PAST_DUE'] as const)(
+    it.each(['UNPAID', 'PAUSED', 'PAST_DUE'] as const)(
       'refuses a second Protect checkout when an existing subscription has status %s even if tier is FREE',
       async (status) => {
         const { service, entitlements, provider } = build({ tier: 'FREE' });
@@ -490,7 +509,7 @@ describe('SubscriptionsService', () => {
       },
     );
 
-    it.each(['CANCELED', 'INCOMPLETE_EXPIRED'] as const)(
+    it.each(['CANCELED', 'INCOMPLETE_EXPIRED', 'INCOMPLETE'] as const)(
       'allows a new Protect checkout when the previous subscription is terminal (%s)',
       async (status) => {
         const { service, entitlements, provider } = build({ tier: 'FREE' });
@@ -505,5 +524,243 @@ describe('SubscriptionsService', () => {
         expect(provider.createSubscriptionCheckout).toHaveBeenCalledTimes(1);
       },
     );
+  });
+
+  describe('past_due_since lifecycle (unit tests, mocked Prisma)', () => {
+    const base = {
+      workspaceId: 'ws-1',
+      provider: 'TESTPAY',
+      providerSubscriptionId: 'ps_9',
+      quantity: 2,
+      purchaserUserId: 'owner-1',
+    };
+    const updateData = (tx: { subscriptions: { update: jest.Mock } }) =>
+      (
+        tx.subscriptions.update.mock.calls[0] as [
+          { data: { past_due_since: Date | null } },
+        ]
+      )[0].data;
+
+    it('sets past_due_since from the failed-invoice hint on the first PAST_DUE transition', async () => {
+      const hint = new Date(Date.now() - 2 * 86_400_000);
+      const { service, tx } = build({
+        existingByProvider: {
+          id: 'sub-1',
+          workspace_id: 'ws-1',
+          status: 'ACTIVE',
+          past_due_since: null,
+        },
+      });
+      await service.applyProviderState({
+        ...base,
+        status: 'PAST_DUE',
+        pastDueSinceHint: hint,
+      });
+      expect(updateData(tx).past_due_since).toEqual(hint);
+    });
+
+    it('uses the sync time when there is no hint and ignores a future hint', async () => {
+      const { service, tx } = build({
+        existingByProvider: {
+          id: 'sub-1',
+          workspace_id: 'ws-1',
+          status: 'ACTIVE',
+          past_due_since: null,
+        },
+      });
+      const before = Date.now();
+      await service.applyProviderState({
+        ...base,
+        status: 'PAST_DUE',
+        pastDueSinceHint: new Date(Date.now() + 5 * 86_400_000),
+      });
+      const since = updateData(tx).past_due_since as Date;
+      expect(since.getTime()).toBeGreaterThanOrEqual(before);
+      expect(since.getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('never resets past_due_since while still PAST_DUE', async () => {
+      const original = new Date('2027-01-10T09:00:00Z');
+      const { service, tx } = build({
+        existingByProvider: {
+          id: 'sub-1',
+          workspace_id: 'ws-1',
+          status: 'PAST_DUE',
+          past_due_since: original,
+        },
+      });
+      await service.applyProviderState({
+        ...base,
+        status: 'PAST_DUE',
+        pastDueSinceHint: new Date(),
+      });
+      expect(updateData(tx).past_due_since).toEqual(original);
+    });
+
+    it('clears past_due_since when the subscription leaves PAST_DUE', async () => {
+      const { service, tx } = build({
+        existingByProvider: {
+          id: 'sub-1',
+          workspace_id: 'ws-1',
+          status: 'PAST_DUE',
+          past_due_since: new Date('2027-01-10T09:00:00Z'),
+        },
+      });
+      await service.applyProviderState({ ...base, status: 'ACTIVE' });
+      expect(updateData(tx).past_due_since).toBeNull();
+    });
+  });
+
+  describe('duplicate and racing provider subscriptions (unit tests, mocked)', () => {
+    const state = {
+      workspaceId: 'ws-1',
+      provider: 'TESTPAY',
+      providerSubscriptionId: 'ps_extra',
+      status: 'ACTIVE' as const,
+      quantity: 2,
+      purchaserUserId: 'owner-1',
+    };
+
+    it('cancels the extra provider subscription, audits it and does not throw', async () => {
+      const { service, tx, provider, prisma } = build({
+        otherLive: { id: 'sub-keep', status: 'ACTIVE' },
+      });
+      const res = await service.applyProviderState(state);
+      expect(res).toMatchObject({
+        subscriptionId: 'sub-keep',
+        duplicateCanceled: true,
+      });
+      expect(provider.cancelSubscriptionImmediately).toHaveBeenCalledWith({
+        providerSubscriptionId: 'ps_extra',
+      });
+      expect(tx.subscriptions.create).not.toHaveBeenCalled();
+      expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'billing.duplicate_subscription_canceled',
+          entity_id: 'sub-keep',
+        }) as unknown,
+      });
+    });
+
+    it('re-reads and updates when a racing creator wins the unique index (P2002)', async () => {
+      const { service, tx } = build();
+      const p2002 = new Prisma.PrismaClientKnownRequestError('dup', {
+        code: 'P2002',
+        clientVersion: 'x',
+      });
+      let first = true;
+      tx.subscriptions.create.mockImplementation(() => {
+        if (first) {
+          first = false;
+          return Promise.reject(p2002);
+        }
+        return Promise.resolve({ id: 'x', status: 'ACTIVE' });
+      });
+      // On retry the winner's row is visible.
+      tx.subscriptions.findFirst.mockImplementation(
+        ({ where }: { where: Record<string, unknown> }) =>
+          Promise.resolve(
+            where.status
+              ? null
+              : first
+                ? null
+                : { id: 'sub-winner', workspace_id: 'ws-1', status: 'ACTIVE' },
+          ),
+      );
+      const res = await service.applyProviderState({
+        ...state,
+        providerSubscriptionId: 'ps_9',
+      });
+      expect(res).toMatchObject({ created: false });
+      expect(tx.subscriptions.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'sub-winner' } }),
+      );
+    });
+
+    it('serialises through a Postgres advisory lock', async () => {
+      const { service, tx } = build();
+      const out = await service.withProviderSubscriptionLock('ps_1', () =>
+        Promise.resolve('ok'),
+      );
+      expect(out).toBe('ok');
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('startCheckout open-session handling (unit tests, mocked provider)', () => {
+    const open = (over: Record<string, unknown> = {}) => ({
+      sessionId: 'cs_open',
+      checkoutUrl: 'https://pay.example.test/c/open',
+      quantity: 1,
+      selectionKey: domainSelectionKey([]),
+      ...over,
+    });
+
+    it('reuses an identical open session instead of creating another', async () => {
+      const { service, provider, tx } = build({
+        tier: 'FREE',
+        openCheckouts: [open()],
+      });
+      await expect(service.startCheckout('u-1', 'ws-1', 1)).resolves.toEqual({
+        checkoutUrl: 'https://pay.example.test/c/open',
+      });
+      expect(provider.createSubscriptionCheckout).not.toHaveBeenCalled();
+      expect(tx.$executeRaw).toHaveBeenCalled(); // workspace lock taken
+    });
+
+    it('expires a non-matching open session and creates a new one', async () => {
+      const { service, provider } = build({
+        tier: 'FREE',
+        openCheckouts: [open({ quantity: 4 })],
+      });
+      await service.startCheckout('u-1', 'ws-1', 1);
+      expect(provider.expireCheckoutSession).toHaveBeenCalledWith({
+        sessionId: 'cs_open',
+      });
+      expect(provider.createSubscriptionCheckout).toHaveBeenCalledWith(
+        expect.objectContaining({ replacesSessionId: 'cs_open' }),
+      );
+    });
+  });
+
+  describe('changeQuantity atomicity (unit tests, mocked)', () => {
+    it('rolls the provider back when the local write fails', async () => {
+      const { service, prisma, provider } = build();
+      (prisma.subscriptions.update as jest.Mock).mockRejectedValue(
+        new Error('quantity exceeds the limit'),
+      );
+      await expect(
+        service.changeQuantity('u-1', 'ws-1', 2),
+      ).rejects.toBeInstanceOf(ConflictException);
+      const calls = (provider.updateSubscriptionQuantity as jest.Mock).mock
+        .calls as Array<[{ quantity: number }]>;
+      expect(calls.map((c) => c[0].quantity)).toEqual([2, 3]);
+      expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'billing.quantity_rolled_back',
+        }) as unknown,
+      });
+    });
+
+    it('flags reconciliation when the rollback is not possible', async () => {
+      const { service, prisma, provider } = build();
+      (prisma.subscriptions.update as jest.Mock).mockRejectedValue(
+        new Error('quantity exceeds the limit'),
+      );
+      (provider.updateSubscriptionQuantity as jest.Mock)
+        .mockResolvedValueOnce({ status: 'APPLIED' })
+        .mockResolvedValueOnce({
+          status: 'REQUIRES_PAYMENT',
+          paymentUrl: null,
+        });
+      await expect(
+        service.changeQuantity('u-1', 'ws-1', 2),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'billing.quantity_reconciliation_required',
+        }) as unknown,
+      });
+    });
   });
 });

@@ -6,8 +6,8 @@ import {
 } from '../../../infrastructure/email/email-provider.interface';
 
 const DAY_MS = 24 * 3_600_000;
-/** A summary is never re-sent inside this window (the cadence is 7 days). */
-const DEDUPE_WINDOW_MS = 6 * DAY_MS;
+/** A QUEUED claim older than this is treated as a crashed attempt and may be retried. */
+const STALE_CLAIM_MS = 60 * 60_000;
 const SUMMARY_TEMPLATE = 'notification.weekly-summary';
 const SUMMARY_SUBJECT = 'Sendora weekly security summary';
 
@@ -58,8 +58,21 @@ export function buildWeeklySummaryText(domains: WeeklySummaryDomain[]): string {
   return lines.join('\n');
 }
 
+/** Monday 00:00 UTC of the ISO week containing `now`. */
+export function isoWeekStart(now: Date): Date {
+  const d = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
+  const dayFromMonday = (d.getUTCDay() + 6) % 7;
+  return new Date(d.getTime() - dayFromMonday * DAY_MS);
+}
+
 /**
- * Weekly summary email. Runs only in the worker. Idempotent: a recipient who
+ * Weekly summary email.
+ * Product decision: the summary stays a FREE feature (no entitlement flag exists for it
+ * and the plan docs do not list it as Protect-only); it only reports data the user can
+ * already see.
+ *  Runs only in the worker. Idempotent: a recipient who
  * already has a summary logged inside the dedupe window is skipped, so a
  * scheduler re-registration or retry never produces a second email.
  */
@@ -107,21 +120,73 @@ export class WeeklySummaryService {
   private async sendPage(
     users: Array<{ id: string; email: string }>,
   ): Promise<number> {
-    const recent = await this.prisma.notification_logs.findMany({
-      where: {
-        template: SUMMARY_TEMPLATE,
-        status: { in: ['QUEUED', 'SENT', 'DELIVERED'] },
-        created_at: { gt: new Date(Date.now() - DEDUPE_WINDOW_MS) },
-        user_id: { in: users.map((u) => u.id) },
-      },
-      select: { user_id: true },
-    });
-    const done = new Set(recent.map((r) => r.user_id));
-    const pendingUsers = users.filter((u) => !done.has(u.id));
     const results = await Promise.all(
-      pendingUsers.map((user) => this.sendToUser(user)),
+      users.map(async (user) => {
+        const logId = await this.claimWeeklySlot(user);
+        return logId ? this.sendToUser(user, logId) : false;
+      }),
     );
     return results.filter(Boolean).length;
+  }
+
+  /**
+   * Race-safe, deterministic once-per-user-per-ISO-week claim. A transaction-scoped
+   * advisory lock keyed on user + ISO week serialises concurrent workers; inside it we
+   * either skip (a QUEUED/SENT/DELIVERED row already exists this week) or take the claim
+   * by creating a QUEUED row / re-queueing this week's FAILED (or stale QUEUED) row, so a
+   * failed delivery is retried within the same week without ever creating a second email.
+   * The email itself is sent after the lock is released.
+   */
+  private async claimWeeklySlot(user: {
+    id: string;
+    email: string;
+  }): Promise<string | null> {
+    const weekStart = isoWeekStart(new Date());
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`weekly-summary:${user.id}:${weekStart.toISOString()}`}))`;
+      const rows = await tx.notification_logs.findMany({
+        where: {
+          user_id: user.id,
+          template: SUMMARY_TEMPLATE,
+          created_at: { gte: weekStart },
+        },
+        orderBy: { created_at: 'desc' },
+        select: { id: true, status: true, updated_at: true },
+      });
+      const staleBefore = Date.now() - STALE_CLAIM_MS;
+      if (
+        rows.some(
+          (r) =>
+            r.status === 'SENT' ||
+            r.status === 'DELIVERED' ||
+            (r.status === 'QUEUED' && r.updated_at.getTime() > staleBefore),
+        )
+      ) {
+        return null;
+      }
+      const retry = rows.find(
+        (r) => r.status === 'FAILED' || r.status === 'QUEUED',
+      );
+      if (retry) {
+        await tx.notification_logs.update({
+          where: { id: retry.id },
+          data: { status: 'QUEUED', error: null, email: user.email },
+        });
+        return retry.id;
+      }
+      const created = await tx.notification_logs.create({
+        data: {
+          user_id: user.id,
+          alert_id: null,
+          channel: 'EMAIL',
+          email: user.email,
+          template: SUMMARY_TEMPLATE,
+          subject: SUMMARY_SUBJECT,
+          status: 'QUEUED',
+        },
+      });
+      return created.id;
+    });
   }
 
   async collectDomains(userId: string): Promise<WeeklySummaryDomain[]> {
@@ -214,28 +279,21 @@ export class WeeklySummaryService {
     );
   }
 
-  private async sendToUser(user: {
-    id: string;
-    email: string;
-  }): Promise<boolean> {
-    const textBody = buildWeeklySummaryText(await this.collectDomains(user.id));
-    const log = await this.prisma.notification_logs.create({
-      data: {
-        user_id: user.id,
-        alert_id: null,
-        channel: 'EMAIL',
-        email: user.email,
-        template: SUMMARY_TEMPLATE,
-        subject: SUMMARY_SUBJECT,
-        status: 'QUEUED',
-      },
-    });
+  private async sendToUser(
+    user: { id: string; email: string },
+    logId: string,
+  ): Promise<boolean> {
+    const log = { id: logId };
     try {
+      const textBody = buildWeeklySummaryText(
+        await this.collectDomains(user.id),
+      );
       const delivery = await this.emailProvider.sendEmail({
         to: user.email,
         subject: SUMMARY_SUBJECT,
         textBody,
         correlationId: log.id,
+        idempotencyKey: `notify-${log.id}`,
       });
       if (!delivery.accepted || delivery.status === 'NOT_CONFIGURED') {
         await this.prisma.notification_logs.update({

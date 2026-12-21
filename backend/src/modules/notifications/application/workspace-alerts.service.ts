@@ -11,7 +11,10 @@ export interface WorkspaceAlertInput {
     | 'DNS_FIX_PROPOSED'
     | 'DNS_FIX_APPLIED'
     | 'DNS_CHANGE_VERIFICATION_FAILED'
-    | 'DMARC_READY_TO_ENFORCE';
+    | 'DMARC_READY_TO_ENFORCE'
+    | 'SENDER_FAILING'
+    | 'DELIVERY_FAILURE'
+    | 'SPOOFING_ATTEMPT';
   severity: 'LOW' | 'MEDIUM' | 'HIGH';
   title: string;
   body: string;
@@ -23,7 +26,9 @@ export interface WorkspaceAlertInput {
 
 /**
  * Raises one alert per workspace OWNER/ADMIN and dispatches the configured
- * notifications. Failures are logged and swallowed: a notification problem must
+ * notifications. Each per-admin alert is marked `recipientScope: 'USER'` so that
+ * dispatch emails only that alert's own user (otherwise every admin would get one
+ * email per admin-alert). Failures are logged and swallowed: a notification problem must
  * never undo or fail the operation that triggered it (a DNS change, DMARC processing).
  */
 @Injectable()
@@ -56,7 +61,7 @@ export class WorkspaceAlertsService {
             title: input.title,
             body: input.body,
             recommended_action: input.recommendedAction,
-            payload: input.payload,
+            payload: { ...input.payload, recipientScope: 'USER' },
             dedupe_key: createHash('sha256')
               .update(`${input.type}:${input.dedupeSeed}:${a.user_id}`)
               .digest('hex'),

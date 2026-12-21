@@ -15,7 +15,13 @@ import {
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { CloudflareAlertsService } from './cloudflare-alerts.service';
-import { openServiceJobIdForDomain } from './service-job-link';
+import {
+  ACTIVE_DFY_ORDER_STATUSES,
+  CLOSED_DFY_JOB_STATUSES,
+  doneForYouRequiredException,
+  findPaidServiceJobForDomain,
+  paidOpenServiceJobWhere,
+} from './service-job-link';
 import {
   CLOUDFLARE_ACTIONS,
   CloudflareAction,
@@ -75,8 +81,13 @@ export interface EnforcementAck {
   snapshotId?: string;
 }
 
+/** Whether a request is tied to a Done for You job (paid work) or not. */
+export type AdminBillingFilter = 'LINKED' | 'UNLINKED';
+export type AdminBillingState = 'DFY' | 'INACTIVE' | 'UNLINKED';
+
 export interface AdminListInput {
   status?: string;
+  billing?: AdminBillingFilter;
   q?: string;
   serviceJobId?: string;
   page?: number;
@@ -210,7 +221,15 @@ export class DnsFixProposalsService {
       throw new ConflictException('Verify ownership of this domain first.');
     }
     await this.expireStale(workspaceId);
-    const serviceJobId = await openServiceJobIdForDomain(this.prisma, domainId);
+    // Staff-assisted DNS work is a Done for You benefit. Fail closed: no paid,
+    // open job for this domain means no request (a lookup error is a 500, not a 402).
+    const paidJob = await findPaidServiceJobForDomain(
+      this.prisma,
+      domainId,
+      workspaceId,
+    );
+    if (!paidJob) throw doneForYouRequiredException();
+    const serviceJobId = paidJob.id;
     try {
       const row = await this.prisma.dns_fix_proposals.create({
         data: {
@@ -247,6 +266,35 @@ export class DnsFixProposalsService {
       }
       throw e;
     }
+  }
+
+  /**
+   * Whether this domain may ask staff for DNS help (an open, paid Done for You
+   * job covers it). Read-only; lets the UI show a Done for You CTA instead of a
+   * button that would be refused. The request endpoint re-checks independently.
+   */
+  async helpEligibility(
+    userId: string,
+    domainId: string,
+  ): Promise<{ eligible: boolean; serviceJobId: string | null }> {
+    const workspaceId = await this.access.getWorkspaceIdForDomain(
+      userId,
+      domainId,
+    );
+    if (!workspaceId) throw new NotFoundException('Domain not found.');
+    const membership = await this.access.assertMembership(userId, workspaceId);
+    this.access.assertCanView(membership);
+    const domain = await this.prisma.domains.findFirst({
+      where: { id: domainId, workspace_id: workspaceId, deleted_at: null },
+      select: { id: true },
+    });
+    if (!domain) throw new NotFoundException('Domain not found.');
+    const job = await findPaidServiceJobForDomain(
+      this.prisma,
+      domainId,
+      workspaceId,
+    );
+    return { eligible: job !== null, serviceJobId: job?.id ?? null };
   }
 
   async list(userId: string, workspaceId: string) {
@@ -412,6 +460,12 @@ export class DnsFixProposalsService {
           }
         : {}),
       ...(input.serviceJobId ? { service_job_id: input.serviceJobId } : {}),
+      ...(!input.serviceJobId && input.billing === 'LINKED'
+        ? { service_job_id: { not: null } }
+        : {}),
+      ...(!input.serviceJobId && input.billing === 'UNLINKED'
+        ? { service_job_id: null }
+        : {}),
     };
     const where: Prisma.dns_fix_proposalsWhereInput = {
       ...search,
@@ -457,6 +511,10 @@ export class DnsFixProposalsService {
       string,
       {
         domainVerified: boolean;
+        serviceJobId: string | null;
+        jobStatus: string | null;
+        orderStatus: string | null;
+        billing: AdminBillingState;
         cloudflare: {
           connected: boolean;
           connectionCount: number;
@@ -480,7 +538,12 @@ export class DnsFixProposalsService {
     if (rows.length === 0) return out;
     const domainIds = [...new Set(rows.map((r) => r.domain_id))];
     const workspaceIds = [...new Set(rows.map((r) => r.workspace_id))];
-    const [domains, zones, connections] = await Promise.all([
+    const jobIds = [
+      ...new Set(
+        rows.map((r) => r.service_job_id).filter((v): v is string => !!v),
+      ),
+    ];
+    const [domains, zones, connections, jobs] = await Promise.all([
       this.prisma.domains.findMany({
         where: { id: { in: domainIds } },
         select: {
@@ -502,6 +565,16 @@ export class DnsFixProposalsService {
         },
         select: { id: true, workspace_id: true, label: true },
       }),
+      jobIds.length
+        ? this.prisma.service_jobs.findMany({
+            where: { id: { in: jobIds } },
+            select: {
+              id: true,
+              status: true,
+              orders: { select: { status: true } },
+            },
+          })
+        : Promise.resolve([]),
     ]);
     const scanIds = domains
       .map((d) => d.last_scan_id)
@@ -588,8 +661,19 @@ export class DnsFixProposalsService {
         DKIM: dkim,
         DMARC: dmarc,
       } as const;
+      const job = jobs.find((j) => j.id === r.service_job_id) ?? null;
+      const jobActive =
+        job !== null &&
+        !(CLOSED_DFY_JOB_STATUSES as readonly string[]).includes(job.status) &&
+        (ACTIVE_DFY_ORDER_STATUSES as readonly string[]).includes(
+          job.orders.status,
+        );
       out.set(r.id, {
         domainVerified: d?.verification_status === 'VERIFIED',
+        serviceJobId: r.service_job_id,
+        jobStatus: job?.status ?? null,
+        orderStatus: job?.orders.status ?? null,
+        billing: jobActive ? 'DFY' : job ? 'INACTIVE' : 'UNLINKED',
         cloudflare: {
           connected: wsConns.length > 0,
           connectionCount: wsConns.length,
@@ -631,12 +715,12 @@ export class DnsFixProposalsService {
       },
     });
     if (!job) throw new NotFoundException('Service job not found.');
-    if (job.status === 'DONE' || job.status === 'CANCELED') {
+    if ((CLOSED_DFY_JOB_STATUSES as readonly string[]).includes(job.status)) {
       throw new ConflictException('This service job is closed.');
     }
-    const orderActive =
-      job.orders.status === 'PAID' ||
-      job.orders.status === 'PARTIALLY_REFUNDED';
+    const orderActive = (
+      ACTIVE_DFY_ORDER_STATUSES as readonly string[]
+    ).includes(job.orders.status);
     if (!orderActive) {
       throw new ConflictException('This order is not active for DNS work.');
     }
@@ -740,6 +824,30 @@ export class DnsFixProposalsService {
   }
 
   /**
+   * Staff DNS work (propose/apply) is covered only while the request is linked
+   * to an open, paid Done for You job. Preview is read-only and stays open.
+   * Customer-side approve/reject/rollback are deliberately NOT gated.
+   */
+  private async assertCoveredByDoneForYou(row: {
+    service_job_id: string | null;
+  }): Promise<void> {
+    if (!row.service_job_id) {
+      throw new ConflictException(
+        'This request is not linked to a paid Done for You job. Close it, or wait until the customer orders Done for You.',
+      );
+    }
+    const job = await this.prisma.service_jobs.findFirst({
+      where: { id: row.service_job_id, ...paidOpenServiceJobWhere() },
+      select: { id: true },
+    });
+    if (!job) {
+      throw new ConflictException(
+        'The linked Done for You job is closed or no longer paid. Close this request or reopen it from an active job.',
+      );
+    }
+  }
+
+  /**
    * Exact before/after for a would-be proposal. Read-only: nothing is saved,
    * no customer is notified, and no token or secret is returned.
    */
@@ -795,6 +903,7 @@ export class DnsFixProposalsService {
         'This request is closed. The customer must open a new one.',
       );
     }
+    await this.assertCoveredByDoneForYou(row);
     if (!(await this.cloudflare.isConnected(row.workspace_id))) {
       throw new ConflictException(
         'This customer has not connected Cloudflare. Handle it manually and close the request.',
@@ -917,6 +1026,7 @@ export class DnsFixProposalsService {
     if (row.status !== 'REQUESTED' && row.status !== 'PROPOSED') {
       throw new ConflictException('This request is closed.');
     }
+    await this.assertCoveredByDoneForYou(row);
     if (!row.admin_apply_authorized_at) {
       throw new ForbiddenException(
         'The customer has not authorised direct apply for this request. Propose the fix instead.',

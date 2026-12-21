@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -18,6 +19,7 @@ import {
   DoneForYouOrdersService,
   paidCheckoutInputFromSession,
 } from '../../done-for-you/application/done-for-you-orders.service';
+import { UnexpectedSubscriptionShapeError } from '../infrastructure/stripe/stripe-mapping';
 import { syncStripeSubscription } from './stripe-subscription-sync';
 import { SubscriptionsService } from './subscriptions.service';
 
@@ -119,19 +121,93 @@ export class StripeWebhookService {
       });
       return outcome;
     } catch (error) {
+      const message = (
+        error instanceof Error ? error.message : 'unknown'
+      ).slice(0, 500);
+      if (isPermanentReconciliationFailure(error)) {
+        return this.recordPermanentFailure(recordId, event, message);
+      }
       await this.prisma.billing_webhook_events
-        .update({
-          where: { id: recordId },
-          data: {
-            error: (error instanceof Error ? error.message : 'unknown').slice(
-              0,
-              500,
-            ),
-          },
-        })
+        .update({ where: { id: recordId }, data: { error: message } })
         .catch(() => undefined);
-      throw error; // 500 => Stripe retries
+      throw error; // transient => 500 => Stripe retries
     }
+  }
+
+  /**
+   * A paid event that can never be applied as-is (e.g. the validate_subscription trigger rejects
+   * the row: quantity above verified domains, purchaser no longer OWNER, over the cap; or an
+   * unexpected subscription shape). Retrying would fail identically forever, so the event is
+   * terminal: it is marked processed with reconciliation_status NEEDS_REVIEW (acknowledged with
+   * 200 so Stripe stops retrying), logged at error level and written to the audit log for staff.
+   * It stays replayable through replayStoredEvent.
+   */
+  private async recordPermanentFailure(
+    recordId: string,
+    event: Stripe.Event,
+    message: string,
+  ): Promise<WebhookOutcome> {
+    this.logger.error(
+      `Stripe event ${event.id} (${event.type}) cannot be applied and needs staff reconciliation: ${message}`,
+    );
+    await this.prisma.billing_webhook_events.update({
+      where: { id: recordId },
+      data: {
+        processed_at: new Date(),
+        error: message,
+        reconciliation_status: 'NEEDS_REVIEW',
+      },
+    });
+    await this.prisma.audit_logs
+      .create({
+        data: withAuditContext({
+          actor_user_id: null,
+          action: 'billing.webhook_reconciliation_required',
+          entity_type: 'billing_webhook_event',
+          entity_id: recordId,
+          before: {},
+          after: {
+            providerEventId: event.id,
+            eventType: event.type,
+            reason: message,
+          },
+        }),
+      })
+      .catch((e: unknown) =>
+        this.logger.error(
+          `Could not write reconciliation audit entry event=${event.id}: ${e instanceof Error ? e.message : 'unknown'}`,
+        ),
+      );
+    return { handled: false, reason: 'reconciliation required' };
+  }
+
+  /**
+   * Replays a stored event after staff fixed the cause (e.g. verified more domains). Handlers
+   * re-read current Stripe state, so replay is safe and idempotent. Throws when the stored payload
+   * was already redacted by the retention job.
+   */
+  async replayStoredEvent(recordId: string): Promise<WebhookOutcome> {
+    const row = await this.prisma.billing_webhook_events.findUnique({
+      where: { id: recordId },
+    });
+    if (!row || row.provider !== 'STRIPE') {
+      throw new BadRequestException('Unknown webhook event.');
+    }
+    if (row.payload_redacted_at) {
+      throw new BadRequestException(
+        'The stored event payload was redacted and cannot be replayed.',
+      );
+    }
+    const outcome = await this.handle(row.payload as unknown as Stripe.Event);
+    await this.prisma.billing_webhook_events.update({
+      where: { id: recordId },
+      data: {
+        processed_at: row.processed_at ?? new Date(),
+        error: null,
+        reconciliation_status: 'RESOLVED',
+      },
+    });
+    return outcome;
   }
 
   async handle(event: Stripe.Event): Promise<WebhookOutcome> {
@@ -192,13 +268,20 @@ export class StripeWebhookService {
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted':
         return this.syncSubscription(event.data.object.id);
+      case 'invoice.payment_action_required':
+        return this.recordPaymentActionRequired(event, event.data.object);
       case 'invoice.paid':
       case 'invoice.payment_failed': {
         const invoice = event.data.object;
         const subId = this.invoiceSubscriptionId(invoice);
         if (!subId)
           return { handled: false, reason: 'invoice without subscription' };
-        const outcome = await this.syncSubscription(subId);
+        const outcome = await this.syncSubscription(
+          subId,
+          event.type === 'invoice.payment_failed'
+            ? this.failedInvoiceDate(invoice)
+            : null,
+        );
         if (outcome.handled) {
           await this.recordInvoicePayment(event, invoice, subId);
         }
@@ -456,13 +539,62 @@ export class StripeWebhookService {
     return null;
   }
 
-  private syncSubscription(subscriptionId: string): Promise<WebhookOutcome> {
+  private syncSubscription(
+    subscriptionId: string,
+    pastDueSinceHint: Date | null = null,
+  ): Promise<WebhookOutcome> {
     // Current state from Stripe, not the event payload (ordering safety).
     return syncStripeSubscription(
       this.stripe,
       this.subscriptions,
       subscriptionId,
+      { pastDueSinceHint },
     );
+  }
+
+  /** When the renewal invoice fell due (grace anchor hint); never used to extend an existing anchor. */
+  private failedInvoiceDate(invoice: Stripe.Invoice): Date | null {
+    const seconds = invoice.due_date ?? invoice.created;
+    return typeof seconds === 'number' ? new Date(seconds * 1000) : null;
+  }
+
+  /**
+   * The customer must complete authentication (SCA/3DS) for an invoice. Nothing is granted or
+   * revoked here; the current subscription state is synced and the occurrence is persisted to the
+   * audit log (and logged) so support can see why a renewal is stuck. No customer notification
+   * mechanism exists for billing events yet: Stripe's own hosted emails prompt the customer.
+   */
+  private async recordPaymentActionRequired(
+    event: Stripe.Event,
+    invoice: Stripe.Invoice,
+  ): Promise<WebhookOutcome> {
+    const subId = this.invoiceSubscriptionId(invoice);
+    if (!subId)
+      return { handled: false, reason: 'invoice without subscription' };
+    const outcome = await this.syncSubscription(subId);
+    const local = await this.prisma.subscriptions.findFirst({
+      where: { provider: 'STRIPE', provider_subscription_id: subId },
+      select: { id: true, workspace_id: true },
+    });
+    this.logger.warn(
+      `Payment action required invoice=${invoice.id} subscription=${subId} workspace=${local?.workspace_id ?? 'unknown'}`,
+    );
+    await this.prisma.audit_logs.create({
+      data: withAuditContext({
+        actor_user_id: null,
+        action: 'billing.payment_action_required',
+        entity_type: local ? 'subscription' : 'invoice',
+        entity_id: local?.id ?? invoice.id ?? event.id,
+        before: {},
+        after: {
+          invoiceId: invoice.id ?? null,
+          providerSubscriptionId: subId,
+          amountDueMinor: invoice.amount_due,
+          currency: invoice.currency.toUpperCase(),
+        },
+      }),
+    });
+    return outcome;
   }
 
   private async recordInvoicePayment(
@@ -503,4 +635,16 @@ export class StripeWebhookService {
       throw error;
     }
   }
+}
+
+/**
+ * Failures retrying cannot fix: a billing rule rejected the change (ConflictException from the
+ * database-rule translation) or the Stripe subscription is not a Protect subscription. Everything
+ * else (network, Stripe 5xx, DB outage) is transient and keeps returning 5xx.
+ */
+export function isPermanentReconciliationFailure(error: unknown): boolean {
+  return (
+    error instanceof ConflictException ||
+    error instanceof UnexpectedSubscriptionShapeError
+  );
 }

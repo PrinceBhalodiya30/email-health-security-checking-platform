@@ -11,9 +11,9 @@ export type BillingErrorKind =
  * Classifies an API error.
  *
  * The backend sends a machine-readable `code` (PROTECT_REQUIRED, PAYMENT_GRACE_EXPIRED,
- * NO_PROTECTED_CAPACITY, DMARC_UPLOAD_LIMIT, PAYMENT_PROVIDER_NOT_CONFIGURED) but its global
- * exception filter currently strips it from the response body. Until that is fixed we rely on the
- * HTTP status (402 plan, 429 quota, 503 payments, 403 permission), and prefer `code` when present.
+ * NO_PROTECTED_CAPACITY, DMARC_UPLOAD_LIMIT, PAYMENT_PROVIDER_NOT_CONFIGURED) and the global
+ * exception filter preserves it in the response body, so `code` is preferred. The HTTP status
+ * (402 plan, 429 quota, 503 payments, 403 permission) is the fallback when no code is present.
  * The human-readable message always comes from the backend.
  */
 export function classifyBillingError(error: unknown): BillingErrorKind {

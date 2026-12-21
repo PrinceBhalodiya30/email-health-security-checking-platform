@@ -3,6 +3,12 @@ import { JobsOptions } from 'bullmq';
 export const DIAGNOSTICS_QUEUE = 'diagnostics';
 export const PUBLIC_SCANS_QUEUE = 'public-scans';
 export const MONITORING_QUEUE = 'monitoring';
+/**
+ * Scheduler ticks, recovery sweeps and hosted-DNS/look-alike maintenance run on
+ * their own queue so a slow maintenance job can never sit in front of (or
+ * occupy a worker slot needed by) a per-domain RUN_DOMAIN_CHECK job.
+ */
+export const MONITORING_MAINTENANCE_QUEUE = 'monitoring-maintenance';
 export const NOTIFICATIONS_QUEUE = 'notifications';
 export const DMARC_REPORTS_QUEUE = 'dmarc-reports';
 export const RETENTION_QUEUE = 'retention';
@@ -13,6 +19,7 @@ export const DONE_FOR_YOU_QUEUE = 'done-for-you';
 export const ALL_QUEUE_NAMES = [
   PUBLIC_SCANS_QUEUE,
   MONITORING_QUEUE,
+  MONITORING_MAINTENANCE_QUEUE,
   NOTIFICATIONS_QUEUE,
   DMARC_REPORTS_QUEUE,
   DIAGNOSTICS_QUEUE,
@@ -102,6 +109,65 @@ export const DMARC_BATCH_JOB_TIMEOUT_MS = 5 * 60_000;
 export const NOTIFICATION_BATCH_JOB_TIMEOUT_MS = 5 * 60_000;
 
 export const DEFAULT_WORKER_CONCURRENCY = 5;
+
+/**
+ * Recurring job scheduler IDs and the queue each lives on. This is the single
+ * source of truth for "which schedulers must exist": the worker registers them,
+ * the deep health check asserts them, and registration removes any scheduler on
+ * these queues that is not listed here (orphans from renamed/moved jobs).
+ */
+export const DIAGNOSTICS_HEARTBEAT_SCHEDULER_ID =
+  'diagnostics-heartbeat-scheduler';
+export const PUBLIC_SCANS_RECOVERY_SCHEDULER_ID =
+  'public-scans-queued-recovery-scheduler';
+export const PUBLIC_SCANS_CLEANUP_SCHEDULER_ID =
+  'public-scans-cleanup-scheduler';
+export const MONITORING_SCAN_TICK_SCHEDULER_ID =
+  'monitoring-scan-tick-scheduler';
+export const VERIFICATION_RECHECK_SCHEDULER_ID =
+  'verification-recheck-scheduler';
+export const MONITORING_RECOVERY_SCHEDULER_ID = 'monitoring-recovery-scheduler';
+export const WEEKLY_SUMMARY_SCHEDULER_ID = 'weekly-summary-scheduler';
+export const NOTIFICATION_RECOVERY_SCHEDULER_ID =
+  'notification-recovery-scheduler';
+export const DMARC_PURGE_SCHEDULER_ID = 'dmarc-purge-scheduler';
+export const DMARC_RECOVERY_SCHEDULER_ID = 'dmarc-recovery-scheduler';
+export const RETENTION_PURGE_SCHEDULER_ID = 'retention-purge-scheduler';
+export const HOSTED_SPF_REFRESH_SCHEDULER_ID = 'hosted-spf-refresh-scheduler';
+export const HOSTED_CONNECTION_SCHEDULER_ID = 'hosted-connection-scheduler';
+export const DONE_FOR_YOU_SWEEP_SCHEDULER_ID = 'done-for-you-sweep-scheduler';
+export const LOOKALIKE_WEEKLY_SCHEDULER_ID = 'lookalike-weekly-scheduler';
+
+export const EXPECTED_SCHEDULER_IDS_BY_QUEUE: Record<
+  KnownQueueName,
+  readonly string[]
+> = {
+  [DIAGNOSTICS_QUEUE]: [DIAGNOSTICS_HEARTBEAT_SCHEDULER_ID],
+  [PUBLIC_SCANS_QUEUE]: [
+    PUBLIC_SCANS_CLEANUP_SCHEDULER_ID,
+    PUBLIC_SCANS_RECOVERY_SCHEDULER_ID,
+  ],
+  [MONITORING_QUEUE]: [],
+  [MONITORING_MAINTENANCE_QUEUE]: [
+    MONITORING_SCAN_TICK_SCHEDULER_ID,
+    VERIFICATION_RECHECK_SCHEDULER_ID,
+    MONITORING_RECOVERY_SCHEDULER_ID,
+    HOSTED_SPF_REFRESH_SCHEDULER_ID,
+    HOSTED_CONNECTION_SCHEDULER_ID,
+    LOOKALIKE_WEEKLY_SCHEDULER_ID,
+  ],
+  [NOTIFICATIONS_QUEUE]: [
+    WEEKLY_SUMMARY_SCHEDULER_ID,
+    NOTIFICATION_RECOVERY_SCHEDULER_ID,
+  ],
+  [DMARC_REPORTS_QUEUE]: [
+    DMARC_PURGE_SCHEDULER_ID,
+    DMARC_RECOVERY_SCHEDULER_ID,
+  ],
+  [RETENTION_QUEUE]: [RETENTION_PURGE_SCHEDULER_ID],
+  [CLOUDFLARE_QUEUE]: [],
+  [DONE_FOR_YOU_QUEUE]: [DONE_FOR_YOU_SWEEP_SCHEDULER_ID],
+};
 export const DEFAULT_JOB_TIMEOUT_MS = 30_000;
 export const PUBLIC_SCAN_JOB_TIMEOUT_MS = 120_000;
 /**

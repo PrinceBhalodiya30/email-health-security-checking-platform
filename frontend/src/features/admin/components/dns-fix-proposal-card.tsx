@@ -103,6 +103,51 @@ function buildBody(
   }
 }
 
+const BILLING_LABEL = {
+  DFY: 'Done for You (paid)',
+  INACTIVE: 'Done for You job closed or unpaid',
+  UNLINKED: 'No paid Done for You order',
+} as const;
+
+function BillingBadge({ p }: Readonly<{ p: AdminDnsFix }>) {
+  const paid = p.billing === 'DFY';
+  return (
+    <p className="mt-2 text-caption" data-testid="dns-fix-billing">
+      <span
+        className={
+          paid
+            ? 'rounded bg-pass-container px-2 py-0.5 font-semibold text-on-pass-container'
+            : 'rounded bg-warn-container px-2 py-0.5 font-semibold text-on-warn-container'
+        }
+      >
+        {BILLING_LABEL[p.billing]}
+      </span>
+      {p.serviceJobId && (
+        <>
+          {' · '}job {p.jobStatus ?? '—'}, order {p.orderStatus ?? '—'}
+        </>
+      )}
+      {!paid && (
+        <span className="block text-on-surface-muted">
+          Staff cannot propose or apply for this request until the customer
+          orders Done for You. Close it with a note, or leave it open.
+        </span>
+      )}
+    </p>
+  );
+}
+
+function EnforcementNote({ p }: Readonly<{ p: AdminDnsFix }>) {
+  if (!p.enforcement) return null;
+  return (
+    <p className="mt-2 text-caption" data-testid="dns-fix-enforcement">
+      Enforces DMARC <strong>p={p.enforcement.policy}</strong> (readiness:{' '}
+      {p.enforcement.readinessStatus}). The customer must approve naming the
+      policy and the report evidence; staff cannot apply it directly.
+    </p>
+  );
+}
+
 function Diagnostics({ p }: Readonly<{ p: AdminDnsFix }>) {
   const connectionSuffix = p.cloudflare.connectionLabel
     ? ` (${p.cloudflare.connectionLabel})`
@@ -119,7 +164,9 @@ function Diagnostics({ p }: Readonly<{ p: AdminDnsFix }>) {
       className="mt-2 rounded bg-surface-subtle p-3 text-caption"
       data-testid="dns-fix-diagnostics"
     >
-      <p>
+      <BillingBadge p={p} />
+      <EnforcementNote p={p} />
+      <p className="mt-2">
         Domain ownership:{' '}
         <strong>{p.domainVerified ? 'verified' : 'not verified'}</strong>
         {' · '}Cloudflare: <strong>{cloudflareLabel}</strong>

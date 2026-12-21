@@ -34,7 +34,7 @@ export function ProtectSetup({
   const { activeWorkspace, role } = useActiveWorkspace();
   const workspaceId = activeWorkspace?.id ?? "";
   const isOwner = billingPermission(role) === "MANAGE";
-  const { pricing } = usePricing();
+  const { pricing, isError: pricingError, refetch: refetchPricing } = usePricing();
   const entitlements = useEntitlements(workspaceId).data;
   const summaryQuery = useBillingSummary(workspaceId, isOwner);
   const checkout = useStartCheckout(workspaceId);
@@ -155,6 +155,21 @@ export function ProtectSetup({
           has been charged.
         </Alert>
       )}
+      {pricingError && (
+        <Alert
+          variant="error"
+          title="Pricing unavailable"
+          className="mt-4"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => refetchPricing?.()}>
+              Retry
+            </Button>
+          }
+        >
+          We could not load the Protect price and domain limit, so domains
+          cannot be selected right now. Nothing has been charged.
+        </Alert>
+      )}
       {error && (
         <Alert variant="error" className="mt-4">
           {error}
@@ -188,7 +203,7 @@ export function ProtectSetup({
                       type="checkbox"
                       className="h-4 w-4"
                       checked={checked}
-                      disabled={atLimit || checkout.isPending}
+                      disabled={atLimit || checkout.isPending || pricingError}
                       onChange={() => toggle(d.id)}
                     />
                     <span className="min-w-0 flex-1 break-all font-mono text-body-sm font-semibold text-on-surface">
@@ -232,7 +247,7 @@ export function ProtectSetup({
           </div>
           <Button
             onClick={() => setConfirming(true)}
-            disabled={!summary.valid || !paymentsAvailable || checkout.isPending}
+            disabled={!summary.valid || !paymentsAvailable || checkout.isPending || pricingError}
           >
             Review and continue
           </Button>

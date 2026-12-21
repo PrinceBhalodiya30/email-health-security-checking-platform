@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChartFrame } from "@/components/ui/chart-frame";
 import { SkeletonRows } from "@/components/ui/skeleton";
@@ -149,7 +150,15 @@ export function DmarcAnalyticsCard({ domainId }: Readonly<{ domainId: string }>)
         </div>
       )}
       {query.isError && (
-        <Alert variant="error" className="mt-4">
+        <Alert
+          variant="error"
+          className="mt-4"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
+              Retry
+            </Button>
+          }
+        >
           Could not load DMARC analytics.
         </Alert>
       )}

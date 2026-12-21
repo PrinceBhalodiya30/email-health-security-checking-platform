@@ -8,6 +8,8 @@ import {
   PendingFixesBanner,
   RequestHelpCard,
 } from '@/features/pro/components/fix-proposals';
+import { DnsHelpSection } from '@/features/pro/components/done-for-you-help-cta';
+import { DnsFixPanel } from '@/features/pro/components/dns-fix-panel';
 
 jest.mock('@/features/pro/api/pro.api', () => ({
   ...jest.requireActual('@/features/pro/api/pro.api'),
@@ -19,6 +21,7 @@ jest.mock('@/features/pro/api/pro.api', () => ({
   adminCloseDnsFix: jest.fn(),
   adminApplyDnsFix: jest.fn(),
   requestDnsHelp: jest.fn(),
+  fetchHelpEligibility: jest.fn(),
 }));
 const m = api as jest.Mocked<typeof api>;
 
@@ -133,6 +136,10 @@ describe('PendingFixesBanner', () => {
 const adminFix = (over: Partial<api.AdminDnsFix> = {}): api.AdminDnsFix => ({
   ...proposal({ status: 'REQUESTED', action: null, changes: null, expiresAt: null }),
   domainVerified: true,
+  serviceJobId: 'job-1',
+  jobStatus: 'IN_PROGRESS',
+  orderStatus: 'PAID',
+  billing: 'DFY',
   cloudflare: { connected: true, connectionCount: 1, connectionLabel: 'Main', zoneBound: true, zoneName: 'shop.example' },
   scan: {
     score: 61,
@@ -289,5 +296,72 @@ describe('Direct apply (customer-authorised)', () => {
     const note = await screen.findByTestId('applied-by-staff');
     expect(note).toHaveTextContent('Applied by Sendora staff under your authorisation');
     expect(note).toHaveTextContent('+ v=DMARC1; p=reject');
+  });
+});
+
+describe('Done for You gate on help requests (UI)', () => {
+  it('shows the request form when a paid Done for You job covers the domain', async () => {
+    m.fetchHelpEligibility.mockResolvedValue({ eligible: true, serviceJobId: 'job-1' });
+    wrap(<DnsHelpSection workspaceId="ws-1" domainId="d1" />);
+    expect(await screen.findByTestId('request-help-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('dfy-help-cta')).not.toBeInTheDocument();
+  });
+
+  it('replaces the request form with a Done for You CTA when unpaid', async () => {
+    m.fetchHelpEligibility.mockResolvedValue({ eligible: false, serviceJobId: null });
+    wrap(<DnsHelpSection workspaceId="ws-1" domainId="d1" />);
+    const cta = await screen.findByTestId('dfy-help-cta');
+    expect(screen.queryByRole('button', { name: 'Request our help' })).not.toBeInTheDocument();
+    expect(within(cta).getByRole('link', { name: 'Get Done for You' })).toHaveAttribute(
+      'href',
+      '/dashboard/orders/new?domainId=d1',
+    );
+  });
+
+  it('keeps Fix with Cloudflare available while gating team help', async () => {
+    m.fetchHelpEligibility.mockResolvedValue({ eligible: false, serviceJobId: null });
+    m.fetchFixProposals.mockResolvedValue([]);
+    wrap(<DnsFixPanel workspaceId="ws-1" domainId="d1" canManage canRequest />);
+    expect(screen.getByRole('link', { name: 'Fix with Cloudflare' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Request team help' }));
+    expect(await screen.findByTestId('dfy-help-cta')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-help-card')).not.toBeInTheDocument();
+  });
+});
+
+describe('admin DNS fix billing context', () => {
+  it('shows paid Done for You context', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(list([adminFix()]));
+    wrap(<AdminDnsFixesPage />);
+    expect(await screen.findByTestId('dns-fix-billing')).toHaveTextContent('Done for You (paid)');
+    expect(screen.getByTestId('dns-fix-billing')).toHaveTextContent('order PAID');
+  });
+
+  it('flags a request with no paid order and explains staff cannot act', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(
+      list([adminFix({ billing: 'UNLINKED', serviceJobId: null, jobStatus: null, orderStatus: null })]),
+    );
+    wrap(<AdminDnsFixesPage />);
+    const badge = await screen.findByTestId('dns-fix-billing');
+    expect(badge).toHaveTextContent('No paid Done for You order');
+    expect(badge).toHaveTextContent(/cannot propose or apply/i);
+  });
+
+  it('shows DMARC enforcement evidence and can filter to unpaid requests', async () => {
+    m.adminFetchDnsFixes.mockResolvedValue(
+      list([
+        adminFix({
+          enforcement: { policy: 'reject', snapshotId: 'snap-1', readinessStatus: 'READY', computedAt: '2026-12-01T00:00:00Z' },
+        }),
+      ]),
+    );
+    wrap(<AdminDnsFixesPage />);
+    expect(await screen.findByTestId('dns-fix-enforcement')).toHaveTextContent('p=reject');
+    fireEvent.click(screen.getByTestId('dns-fixes-unpaid-filter'));
+    await waitFor(() =>
+      expect(m.adminFetchDnsFixes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ billing: 'UNLINKED' }),
+      ),
+    );
   });
 });

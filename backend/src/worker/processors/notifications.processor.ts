@@ -152,6 +152,7 @@ export class NotificationsProcessor extends InstrumentedWorkerHost<
       subject,
       textBody,
       correlationId,
+      idempotencyKey,
     } = job.data;
 
     if (!notificationLogId || !email || !subject) {
@@ -174,6 +175,7 @@ export class NotificationsProcessor extends InstrumentedWorkerHost<
       subject,
       textBody,
       correlationId,
+      idempotencyKey: idempotencyKey ?? `notify-${notificationLogId}`,
     });
 
     if (!delivery.accepted || delivery.status === 'NOT_CONFIGURED') {
@@ -191,10 +193,7 @@ export class NotificationsProcessor extends InstrumentedWorkerHost<
       if (retryable) {
         throw new TransientJobError(errMsg);
       }
-      await this.prisma.alerts.updateMany({
-        where: { id: alertId, status: 'PENDING' },
-        data: { status: 'FAILED' },
-      });
+      await this.refreshAlertStatus(alertId);
       this.logger.warn(
         `Notification log=${notificationLogId} failed: ${errMsg}`,
       );
@@ -212,11 +211,42 @@ export class NotificationsProcessor extends InstrumentedWorkerHost<
         error: null,
       },
     });
-    await this.prisma.alerts.updateMany({
-      where: { id: alertId, status: 'PENDING' },
-      data: { status: 'SENT', sent_at: now },
-    });
+    await this.refreshAlertStatus(alertId, now);
 
     return { outcome: 'sent' };
+  }
+
+  /**
+   * An alert can have several recipients. Its status reflects the aggregate of
+   * all its notification logs, not whichever delivery finished first: SENT as
+   * soon as any recipient was reached, FAILED only when every recipient's
+   * delivery is terminally failed (no log still QUEUED and none sent).
+   * Only PENDING/FAILED alerts are touched, so SUPPRESSED stays terminal.
+   */
+  private async refreshAlertStatus(
+    alertId: string,
+    sentAt: Date = new Date(),
+  ): Promise<void> {
+    const logs = await this.prisma.notification_logs.findMany({
+      where: { alert_id: alertId },
+      select: { status: true },
+    });
+    const anySent = logs.some(
+      (l) => l.status === 'SENT' || l.status === 'DELIVERED',
+    );
+    if (anySent) {
+      await this.prisma.alerts.updateMany({
+        where: { id: alertId, status: { in: ['PENDING', 'FAILED'] } },
+        data: { status: 'SENT', sent_at: sentAt },
+      });
+      return;
+    }
+    const anyOpen = logs.some((l) => l.status === 'QUEUED');
+    if (!anyOpen && logs.length > 0) {
+      await this.prisma.alerts.updateMany({
+        where: { id: alertId, status: 'PENDING' },
+        data: { status: 'FAILED' },
+      });
+    }
   }
 }

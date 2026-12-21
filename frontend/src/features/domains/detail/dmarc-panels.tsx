@@ -4,6 +4,7 @@ import {
   dmarcReadinessCopy,
   reportImportStatusLabel,
 } from "@/features/notifications/alert-labels";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DmarcProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { Card } from "@/components/ui/card";
@@ -20,13 +21,48 @@ import { useState } from "react";
 
 import { DmarcImport,DmarcReadiness,DmarcReportingAddress,DmarcSender,DmarcSetup } from "./types";
 
+function ListError({
+  title,
+  onRetry,
+  className,
+}: Readonly<{ title: string; onRetry?: () => void; className: string }>) {
+  return (
+    <Alert
+      variant="error"
+      title={title}
+      className={className}
+      action={
+        onRetry ? (
+          <Button size="sm" variant="secondary" onClick={onRetry}>
+            Retry
+          </Button>
+        ) : undefined
+      }
+    >
+      This is a loading problem, not an empty result. Please try again.
+    </Alert>
+  );
+}
+
 export function DmarcImportsList({
   isLoading,
+  isError = false,
+  onRetry,
   imports,
-}: Readonly<{ isLoading: boolean; imports: DmarcImport[] }>) {
+}: Readonly<{
+  isLoading: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
+  imports: DmarcImport[];
+}>) {
   if (isLoading) {
     return (
       <div className="mt-4"><SkeletonRows rows={2} label="Loading import status" /></div>
+    );
+  }
+  if (isError) {
+    return (
+      <ListError title="Could not load imported reports" onRetry={onRetry} className="mt-4" />
     );
   }
   if (imports.length === 0) {
@@ -183,6 +219,8 @@ export function formatSenderStatusLabel(status: DmarcSender["status"]): string {
 
 export function DmarcSendersList({
   isLoading,
+  isError = false,
+  onRetry,
   senders,
   canEdit,
   isPending,
@@ -190,6 +228,8 @@ export function DmarcSendersList({
   onBulkDecision,
 }: Readonly<{
   isLoading: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
   senders: DmarcSender[];
   canEdit: boolean;
   isPending: boolean;
@@ -214,6 +254,9 @@ export function DmarcSendersList({
     return (
       <div className="mt-3"><SkeletonRows rows={2} label="Loading senders" /></div>
     );
+  }
+  if (isError) {
+    return <ListError title="Could not load senders" onRetry={onRetry} className="mt-3" />;
   }
   if (senders.length === 0) {
     return (
@@ -569,6 +612,7 @@ export function DmarcReportsPanel({
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["dmarc-senders", domainId] });
       void queryClient.invalidateQueries({ queryKey: ["dmarc-readiness", domainId] });
+      void queryClient.invalidateQueries({ queryKey: ["dmarc-analytics", domainId] });
     },
     onSuccess: () => setDecisionError(null),
     onError: (error) =>
@@ -674,6 +718,8 @@ export function DmarcReportsPanel({
         {uploadError && <p role="alert" className="mt-3 text-body-sm text-error">{uploadError}</p>}
         <DmarcImportsList
           isLoading={importsQuery.isLoading}
+          isError={importsQuery.isError}
+          onRetry={() => void importsQuery.refetch()}
           imports={imports}
         />
       </Card>
@@ -696,6 +742,8 @@ export function DmarcReportsPanel({
         )}
         <DmarcSendersList
           isLoading={sendersQuery.isLoading}
+          isError={sendersQuery.isError}
+          onRetry={() => void sendersQuery.refetch()}
           senders={senders}
           canEdit={canEdit}
           isPending={decisionMutation.isPending || bulkDecisionMutation.isPending}

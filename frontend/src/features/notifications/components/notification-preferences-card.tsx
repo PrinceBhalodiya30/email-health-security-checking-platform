@@ -67,6 +67,12 @@ export function NotificationPreferencesCard({
         'Alerts when non-critical DNS or configuration changes are detected.',
     },
     {
+      field: 'dailySummary',
+      label: 'Daily Summary',
+      description:
+        'Your choice is saved with your account. Daily summary emails are not being sent yet.',
+    },
+    {
       field: 'weeklySummary',
       label: 'Weekly Posture Digest',
       description:

@@ -1,4 +1,5 @@
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { StripeWebhookService } from '../../billing/application/stripe-webhook.service';
 import { AdminBillingService } from './admin-billing.service';
 
 describe('AdminBillingService', () => {
@@ -63,7 +64,10 @@ describe('AdminBillingService', () => {
     };
     return {
       prisma,
-      service: new AdminBillingService(prisma as unknown as PrismaService),
+      service: new AdminBillingService(
+        prisma as unknown as PrismaService,
+        { replayStoredEvent: jest.fn() } as unknown as StripeWebhookService,
+      ),
     };
   };
 

@@ -494,6 +494,7 @@ model monitoring_domains {
   suspended_at                                       DateTime?                   @db.Timestamptz(6)
   suspended_reason                                   String?
   last_manual_run_at                                 DateTime?                   @db.Timestamptz(6)
+  last_lookalike_scan_at                             DateTime?                   @db.Timestamptz(6)
   user_id                                            String
   workspace_id                                       String?
   workspaces                                         workspaces?                 @relation(fields: [workspace_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -1105,6 +1106,7 @@ model subscriptions {
   provider_subscription_id String?
   provider_customer_id     String?
   provider_price_id        String?
+  past_due_since           DateTime?            @db.Timestamptz(6)
   monitoring_domains       monitoring_domains[]
   payments                 payments[]
   products                 products             @relation(fields: [product_id, product_type, plan_id], references: [id, type, plan_id], onUpdate: NoAction)
@@ -1878,6 +1880,8 @@ model billing_webhook_events {
   processed_at        DateTime? @db.Timestamptz(6)
   payload_redacted_at DateTime? @db.Timestamptz(6)
   error               String?
+  /// NEEDS_REVIEW | RESOLVED (CHECK constraint + partial index live in SQL migration 20261220000002).
+  reconciliation_status String?
 
   @@unique([provider, provider_event_id], map: "billing_webhook_events_provider_event_key")
 }

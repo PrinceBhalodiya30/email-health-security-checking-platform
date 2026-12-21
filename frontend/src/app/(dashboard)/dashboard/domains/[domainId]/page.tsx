@@ -58,7 +58,7 @@ const DmarcReportsPanel = dynamic(
     ),
   { loading: () => <SkeletonRows rows={3} label="Loading DMARC reports" /> },
 );
-import { DomainHealthTimelineCard,FindingsCard,RelatedScansCard } from "@/features/domains/detail/history-panels";
+import { DomainHealthTimelineCard,FindingsCard,RelatedScansCard,SCORE_CHART_LIMIT } from "@/features/domains/detail/history-panels";
 import { LookalikeWatchCard,MonitorAction,MonitoringControlCard,MonitoringHistoryCard,MonitorNotice } from "@/features/domains/detail/monitoring-panels";
 import { ChallengeResponse,DomainAlertItem,DomainDetail,MonitoringHistoryItem,MonitoringStatus,RelatedScanItem,VerifyResponse } from "@/features/domains/detail/types";
 import { VerificationCard } from "@/features/domains/detail/verification-panels";
@@ -246,6 +246,17 @@ function DomainDetailContent({
     queryFn: () =>
       apiRequest<PaginatedResponse<MonitoringHistoryItem>>(
         `/domains/${domainId}/monitoring/history?page=${historyPage}&limit=20`,
+      ),
+    refetchInterval: LIST_POLL_MS,
+    ...LIVE_QUERY_OPTIONS,
+  });
+
+  // Chart data is its own query so paging the run list never changes the chart.
+  const historyChartQuery = useQuery({
+    queryKey: ["monitoring-history", userId, domainId, "chart"],
+    queryFn: () =>
+      apiRequest<PaginatedResponse<MonitoringHistoryItem>>(
+        `/domains/${domainId}/monitoring/history?page=1&limit=${SCORE_CHART_LIMIT}`,
       ),
     refetchInterval: LIST_POLL_MS,
     ...LIVE_QUERY_OPTIONS,
@@ -723,6 +734,10 @@ function DomainDetailContent({
 
           <MonitoringHistoryCard
             history={history}
+            chartHistory={historyChartQuery.data?.items}
+            chartLoading={historyChartQuery.isLoading}
+            chartError={historyChartQuery.isError}
+            onChartRetry={() => void historyChartQuery.refetch()}
             error={historyQuery.error}
             isLoading={historyQuery.isLoading}
             isFetching={historyQuery.isFetching}

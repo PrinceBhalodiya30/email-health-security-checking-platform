@@ -36,12 +36,19 @@ export default function AdminDnsFixesPage() {
   const [search, setSearch] = useState(initialQuery);
   const [term, setTerm] = useState(initialQuery);
   const [page, setPage] = useState(1);
+  const [unpaidOnly, setUnpaidOnly] = useState(false);
   const status: FixProposalStatus | undefined =
     tab === 'ALL' ? undefined : tab;
   const q = useQuery({
-    queryKey: ['admin-dns-fixes', status ?? 'ALL', term, page],
+    queryKey: ['admin-dns-fixes', status ?? 'ALL', term, page, unpaidOnly],
     queryFn: () =>
-      adminFetchDnsFixes({ status, q: term || undefined, page, pageSize: PAGE_SIZE }),
+      adminFetchDnsFixes({
+        status,
+        q: term || undefined,
+        billing: unpaidOnly ? 'UNLINKED' : undefined,
+        page,
+        pageSize: PAGE_SIZE,
+      }),
     placeholderData: keepPreviousData,
   });
   const counts = q.data?.counts ?? {};
@@ -87,6 +94,18 @@ export default function AdminDnsFixesPage() {
           Search
         </Button>
       </form>
+      <label className="flex items-center gap-2 text-body-sm">
+        <input
+          type="checkbox"
+          checked={unpaidOnly}
+          onChange={(e) => {
+            setUnpaidOnly(e.target.checked);
+            setPage(1);
+          }}
+          data-testid="dns-fixes-unpaid-filter"
+        />
+        Only requests with no Done for You order
+      </label>
       {(term || search) && (
         <ClearFiltersButton
           onClick={() => {

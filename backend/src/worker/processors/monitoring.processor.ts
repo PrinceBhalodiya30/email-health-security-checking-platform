@@ -6,6 +6,7 @@ import {
   DEFAULT_JOB_TIMEOUT_MS,
   DEFAULT_WORKER_CONCURRENCY,
   MONITORING_JOBS,
+  MONITORING_MAINTENANCE_QUEUE,
   MONITORING_RUN_JOB_TIMEOUT_MS,
   MONITORING_QUEUE,
 } from '../../infrastructure/queue/queue.constants';
@@ -31,8 +32,17 @@ type MonitoringQueueData =
   | HostedDnsMaintenancePayload
   | LookalikeWeeklyDomainPayload;
 
+/** MONITORING_WORKER_CONCURRENCY (validated in env.validation) tunes per-domain run throughput. */
+function runConcurrency(): number {
+  const raw = Number(process.env.MONITORING_WORKER_CONCURRENCY);
+  return Number.isInteger(raw) && raw >= 1 && raw <= 50
+    ? raw
+    : DEFAULT_WORKER_CONCURRENCY;
+}
+
+/** Per-domain runs only (RUN_DOMAIN_CHECK, LOOKALIKE_WEEKLY_DOMAIN). */
 @Processor(MONITORING_QUEUE, {
-  concurrency: DEFAULT_WORKER_CONCURRENCY,
+  concurrency: runConcurrency(),
 })
 export class MonitoringProcessor extends InstrumentedWorkerHost<
   Job<MonitoringQueueData>,
@@ -65,6 +75,8 @@ export class MonitoringProcessor extends InstrumentedWorkerHost<
       return await this.withTimeout(
         this.handleJob(job),
         job.name === MONITORING_JOBS.RUN_DOMAIN_CHECK ||
+          job.name === MONITORING_JOBS.SCAN_TICK ||
+          job.name === MONITORING_JOBS.RECOVER_STALE_RUNS ||
           job.name === MONITORING_JOBS.LOOKALIKE_WEEKLY_DOMAIN ||
           job.name === MONITORING_JOBS.HOSTED_CONNECTION_CHECK ||
           job.name === MONITORING_JOBS.HOSTED_SPF_REFRESH
@@ -115,12 +127,15 @@ export class MonitoringProcessor extends InstrumentedWorkerHost<
   ): Promise<{ outcome: string; queued?: number }> {
     if (job.name === MONITORING_JOBS.SCAN_TICK) {
       const payload = job.data as MonitoringScanTickPayload;
-      const queued = await this.monitoringService.enqueueDueMonitoringScans(
-        payload.batchSize || 25,
-      );
+      const { queued, batches, exhausted } =
+        await this.monitoringService.drainDueMonitoringScans(
+          payload.batchSize || 25,
+          payload.maxBatches || 8,
+        );
       this.logger.log(
-        `Monitoring tick queued=${queued} correlationId=${payload.correlationId}`,
+        `Monitoring tick queued=${queued} batches=${batches} drained=${exhausted} correlationId=${payload.correlationId}`,
       );
+      await this.monitoringService.reportOverdueLag();
       return { outcome: 'tick_complete', queued };
     }
 
@@ -151,6 +166,13 @@ export class MonitoringProcessor extends InstrumentedWorkerHost<
       const recovered = await this.monitoringService.recoverStaleMonitoringRuns(
         payload.maxAgeMinutes || 30,
       );
+      // Resubscribe sweep: monitors paused by the subscription trigger resume
+      // once the workspace holds a live Protect subscription again.
+      const resumed =
+        await this.monitoringService.resumeSubscriptionPausedMonitorsSweep();
+      if (resumed > 0) {
+        this.logger.log(`Recovery resumed ${resumed} paused monitor(s)`);
+      }
       return { outcome: 'recovery_complete', queued: recovered };
     }
 
@@ -168,7 +190,10 @@ export class MonitoringProcessor extends InstrumentedWorkerHost<
     }
 
     if (job.name === MONITORING_JOBS.LOOKALIKE_WEEKLY_TICK) {
-      const queued = (await this.lookalikes?.enqueueDue(50)) ?? 0;
+      const queued =
+        (await this.lookalikes?.enqueueDue(
+          (job.data as { batchSize?: number }).batchSize || 200,
+        )) ?? 0;
       return { outcome: 'lookalike_tick_complete', queued };
     }
 
@@ -213,3 +238,13 @@ export class MonitoringProcessor extends InstrumentedWorkerHost<
     }
   }
 }
+
+/**
+ * Maintenance jobs (scheduler tick, recovery, re-verification, hosted DNS,
+ * look-alike tick) on a dedicated queue and worker so they never wait behind,
+ * or occupy a slot needed by, per-domain monitoring runs. Same handlers and
+ * dependencies; only the queue and concurrency differ. Reflect metadata
+ * (constructor injection) is inherited from MonitoringProcessor.
+ */
+@Processor(MONITORING_MAINTENANCE_QUEUE, { concurrency: 2 })
+export class MonitoringMaintenanceProcessor extends MonitoringProcessor {}

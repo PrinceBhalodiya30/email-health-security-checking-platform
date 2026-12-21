@@ -10,5 +10,6 @@ import { StripeWebhookController } from './presentation/stripe-webhook.controlle
   imports: [DoneForYouModule],
   controllers: [BillingController, PricingController, StripeWebhookController],
   providers: [StripeWebhookService],
+  exports: [StripeWebhookService],
 })
 export class BillingApiModule {}

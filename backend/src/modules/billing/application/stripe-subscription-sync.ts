@@ -19,12 +19,28 @@ export async function syncStripeSubscription(
   stripe: Stripe | null,
   subscriptions: SubscriptionsService,
   subscriptionId: string,
+  options: { pastDueSinceHint?: Date | null } = {},
 ): Promise<SubscriptionSyncOutcome> {
   if (!stripe) {
     throw new ServiceUnavailableException('Stripe is not configured.');
   }
+  // Serialised per provider subscription: fetch + apply happen under one advisory lock, so a slow
+  // webhook cannot overwrite the newer state a concurrent sync (e.g. checkout confirmation) wrote.
+  return subscriptions.withProviderSubscriptionLock(subscriptionId, () =>
+    syncLocked(stripe, subscriptions, subscriptionId, options),
+  );
+}
+
+async function syncLocked(
+  stripe: Stripe,
+  subscriptions: SubscriptionsService,
+  subscriptionId: string,
+  options: { pastDueSinceHint?: Date | null },
+): Promise<SubscriptionSyncOutcome> {
   const remote = await stripe.subscriptions.retrieve(subscriptionId);
-  const mapped = mapStripeSubscription(remote);
+  const mapped = mapStripeSubscription(remote, {
+    expectedPriceId: subscriptions.expectedProtectPriceId(),
+  });
   if (!mapped.workspaceId) {
     // Not created by this application (no workspace metadata): never guess.
     logger.warn(
@@ -44,8 +60,12 @@ export async function syncStripeSubscription(
     currentPeriodEnd: mapped.currentPeriodEnd,
     cancelAtPeriodEnd: mapped.cancelAtPeriodEnd,
     canceledAt: mapped.canceledAt,
+    pastDueSinceHint: options.pastDueSinceHint ?? null,
     purchaserUserId: mapped.purchaserUserId ?? undefined,
   });
+  if ('duplicateCanceled' in applied) {
+    return { handled: true, reason: 'duplicate subscription canceled' };
+  }
   await subscriptions.autoActivateChosenDomains(applied.subscriptionId);
   return { handled: true };
 }

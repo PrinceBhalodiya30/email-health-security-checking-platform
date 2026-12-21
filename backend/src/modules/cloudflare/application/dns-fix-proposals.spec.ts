@@ -2,6 +2,7 @@
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -23,6 +24,8 @@ function setup(
     noop?: boolean;
     zone?: boolean;
     pending?: boolean;
+    /** Default true: an open paid Done for You job covers DOM. */
+    paidJob?: boolean;
   } = {},
 ) {
   const rows: any[] = [];
@@ -47,7 +50,34 @@ function setup(
       if (v && typeof v === 'object' && 'not' in v) return r[k] !== v.not;
       return r[k] === v;
     });
+  const job: any = {
+    id: 'job-1',
+    status: 'IN_PROGRESS',
+    workspace_id: WS,
+    domain_id: DOM,
+    orders: { status: 'PAID' },
+  };
+  const jobMatches = (where: any) => {
+    if (opts.paidJob === false) return false;
+    if (where.id && where.id !== job.id) return false;
+    if (where.domain_id && where.domain_id !== job.domain_id) return false;
+    if (where.workspace_id && where.workspace_id !== job.workspace_id)
+      return false;
+    if (where.status?.notIn?.includes(job.status)) return false;
+    if (
+      where.orders?.status?.in &&
+      !where.orders.status.in.includes(job.orders.status)
+    )
+      return false;
+    return true;
+  };
   const prisma: any = {
+    service_jobs: {
+      findFirst: jest.fn(async ({ where }: any) =>
+        jobMatches(where) ? { id: job.id } : null,
+      ),
+      findMany: jest.fn(async () => (opts.paidJob === false ? [] : [job])),
+    },
     domains: {
       findFirst: jest.fn(async ({ where }: any) =>
         where.id === DOM &&
@@ -251,7 +281,7 @@ function setup(
     cloudflare,
     alertsService,
   );
-  return { svc, rows, audits, alerts, cloudflare, notifications };
+  return { svc, rows, audits, alerts, cloudflare, notifications, job };
 }
 
 async function proposed(s: ReturnType<typeof setup>) {
@@ -710,6 +740,7 @@ describe('DnsFixProposalsService.adminEnsureForServiceJob', () => {
   it('opens a REQUESTED proposal linked to the paid service job, or reuses an existing open one', async () => {
     const s = setup();
     (s as any).svc['prisma'].service_jobs = {
+      findMany: jest.fn(async () => []),
       findUnique: jest.fn(async () => ({
         id: 'job-1',
         status: 'IN_PROGRESS',
@@ -737,6 +768,7 @@ describe('DnsFixProposalsService.adminEnsureForServiceJob', () => {
   it('refuses closed or unpaid service jobs', async () => {
     const s = setup();
     (s as any).svc['prisma'].service_jobs = {
+      findMany: jest.fn(async () => []),
       findUnique: jest.fn(async () => ({
         id: 'job-done',
         status: 'DONE',
@@ -750,5 +782,106 @@ describe('DnsFixProposalsService.adminEnsureForServiceJob', () => {
     await expect(
       s.svc.adminEnsureForServiceJob('staff', 'job-done'),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('Done for You gate on staff-assisted DNS help', () => {
+  it('refuses a request with 402 DONE_FOR_YOU_REQUIRED when no paid job covers the domain', async () => {
+    const s = setup({ paidJob: false });
+    const err = await s.svc.request('owner', DOM, 'help').catch((e) => e);
+    expect(err).toBeInstanceOf(HttpException);
+    expect(err.getStatus()).toBe(402);
+    expect(err.getResponse()).toMatchObject({ code: 'DONE_FOR_YOU_REQUIRED' });
+    expect(s.rows).toHaveLength(0);
+  });
+
+  it.each([
+    ['CANCELED job', { status: 'CANCELED' }],
+    ['DONE job', { status: 'DONE' }],
+    ['REFUNDED order', { orders: { status: 'REFUNDED' } }],
+    ['job for another domain', { domain_id: 'other-dom' }],
+    ['job in another workspace', { workspace_id: 'other-ws' }],
+  ])('does not unlock on a %s', async (_n, patch) => {
+    const s = setup();
+    Object.assign(s.job, patch);
+    await expect(s.svc.request('owner', DOM, 'help')).rejects.toMatchObject({
+      status: 402,
+    });
+  });
+
+  it('keeps unlocking for a partially refunded order and links the job', async () => {
+    const s = setup();
+    s.job.orders.status = 'PARTIALLY_REFUNDED';
+    await s.svc.request('member', DOM, 'help');
+    expect(s.rows[0].service_job_id).toBe('job-1');
+  });
+
+  it('surfaces a lookup failure as an error, not as a payment refusal', async () => {
+    const s = setup();
+    (s as any).svc['prisma'].service_jobs.findFirst.mockRejectedValueOnce(
+      new Error('db down'),
+    );
+    await expect(s.svc.request('owner', DOM, 'help')).rejects.toThrow(
+      'db down',
+    );
+  });
+
+  it('reports eligibility per domain', async () => {
+    const yes = setup();
+    await expect(yes.svc.helpEligibility('member', DOM)).resolves.toEqual({
+      eligible: true,
+      serviceJobId: 'job-1',
+    });
+    const no = setup({ paidJob: false });
+    await expect(no.svc.helpEligibility('member', DOM)).resolves.toEqual({
+      eligible: false,
+      serviceJobId: null,
+    });
+    await expect(no.svc.helpEligibility('outsider', DOM)).rejects.toBeDefined();
+  });
+
+  it('blocks staff propose and apply on a legacy unlinked request, but not preview/close or customer reject', async () => {
+    const s = setup();
+    const r = await s.svc.request('owner', DOM, 'help', true);
+    s.rows[0].service_job_id = null; // a request created before the gate existed
+    const fix = { action: 'SPF_USE_HOSTED' as const };
+    await expect(s.svc.adminPropose('staff', r.id, fix)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    await expect(
+      s.svc.adminApply('staff', r.id, fix, changes),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(s.cloudflare.applyFor).not.toHaveBeenCalled();
+    await expect(s.svc.adminPreview(r.id, fix)).resolves.toBeDefined();
+    const closed = await s.svc.adminClose('staff', r.id, 'unpaid');
+    expect(closed.status).toBe('CLOSED');
+  });
+
+  it('blocks staff propose once the linked job is cancelled, yet the customer can still reject', async () => {
+    const s = setup();
+    const r = await s.svc.request('member', DOM, 'help');
+    s.job.status = 'CANCELED';
+    await expect(
+      s.svc.adminPropose('staff', r.id, { action: 'SPF_USE_HOSTED' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const rejected = await s.svc.reject('owner', WS, r.id);
+    expect(rejected.status).toBe('REJECTED');
+  });
+
+  it('exposes billing context to staff and filters by link state', async () => {
+    const s = setup();
+    await s.svc.request('member', DOM, 'help');
+    const list = await s.svc.adminList();
+    expect(list.items[0]).toMatchObject({
+      serviceJobId: 'job-1',
+      jobStatus: 'IN_PROGRESS',
+      orderStatus: 'PAID',
+      billing: 'DFY',
+    });
+    expect(list.items[0].enforcement).toBeNull();
+    s.job.status = 'CANCELED';
+    expect((await s.svc.adminList()).items[0].billing).toBe('INACTIVE');
+    s.rows[0].service_job_id = null;
+    expect((await s.svc.adminList()).items[0].billing).toBe('UNLINKED');
   });
 });

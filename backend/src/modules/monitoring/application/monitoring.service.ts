@@ -1,3 +1,7 @@
+import {
+  MonitoringOverdueLag,
+  getMonitoringOverdueLag,
+} from './monitoring-lag';
 import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
@@ -39,10 +43,28 @@ import { EntitlementsService } from '../../billing/application/entitlements.serv
 import { ProtectActivationRegistry } from '../../billing/application/protect-activation.registry';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
 import { buildJobPayload } from '../../../infrastructure/queue/job-payload';
+import {
+  entitledSubscriptionWhere,
+  resolveGraceDays,
+} from './entitled-subscription-filter';
 /** Shortest allowed cadence: each run performs many external DNS/TLS probes. */
+/** Oldest due monitor later than one 15-minute tick plus slack triggers a warning. */
+const OVERDUE_LAG_WARN_SECONDS = 30 * 60;
+
 export const ALLOWED_INTERVAL_HOURS = [6, 12, 24, 72, 168] as const;
 /** Minimum gap between two manual "Check now" runs of the same domain. */
 const MIN_MANUAL_RUN_GAP_MS = 5 * 60 * 1000;
+/** Hard bound on pages read for one batch (guards against pathological non-entitled piles). */
+const MAX_DUE_PAGES_PER_BATCH = 20;
+/** Protected domains per subscription (plan cap). */
+const PROTECT_DOMAIN_CAP = 25;
+/**
+ * A due monitor rejected by the exact entitlement check is pushed this far
+ * forward so it stops occupying the head of the due queue. If the customer
+ * regains Protect it is picked up within this window (SUBSCRIPTION_INACTIVE
+ * monitors are resumed immediately by resumeSubscriptionPausedMonitors).
+ */
+const NOT_ENTITLED_DEFER_HOURS = 6;
 
 /**
  * Normalised, de-duplicated nameserver list from a persisted scan summary
@@ -667,48 +689,330 @@ export class MonitoringService implements OnModuleInit {
     };
   }
 
+  /**
+   * Enqueues ONE batch of due scans. Kept for callers that want a single
+   * bounded batch; the scheduler tick uses {@link drainDueMonitoringScans}.
+   */
   async enqueueDueMonitoringScans(batchSize = 25): Promise<number> {
-    const now = new Date();
-    const due = await this.prisma.monitoring_domains.findMany({
-      where: {
-        active: true,
-        status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
-        OR: [{ next_scan_at: null }, { next_scan_at: { lte: now } }],
-        // Cheap pre-filter so unpaid/legacy monitors never crowd out paid ones in the batch.
-        subscriptions: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
-        domains_monitoring_domains_domain_idTodomains: {
-          deleted_at: null,
-          verified_at: { not: null },
-          // Never scan a deleted client's domains (belt and braces: deleting
-          // the workspace also soft-deletes them).
-          workspaces: { deleted_at: null },
-        },
-      },
-      // Over-fetch, then apply the exact entitlement rules (grace window, lapsed periods).
-      take: this.entitlements ? batchSize * 4 : batchSize,
-      orderBy: { next_scan_at: 'asc' },
-    });
+    const { queued } = await this.enqueueDueBatch(
+      batchSize,
+      new Date(),
+      new Set(),
+    );
+    return queued;
+  }
 
-    const entitled = this.entitlements
-      ? (
-          await this.entitlements.filterEntitledMonitors(
+  /**
+   * Overdue-lag health check, run after each scan tick. Logs an error when any entitled monitor
+   * is more than two scan intervals late (the tick cannot keep up) and a warning when the oldest
+   * due monitor is later than one tick plus slack. Never throws: monitoring must not fail because
+   * the health query did.
+   */
+  async reportOverdueLag(): Promise<MonitoringOverdueLag | null> {
+    try {
+      const lag = await getMonitoringOverdueLag(
+        this.prisma,
+        resolveGraceDays(this.configService),
+      );
+      if (lag.badlyOverdueCount > 0) {
+        this.logger.error(
+          `Monitoring scheduler is falling behind: ${lag.badlyOverdueCount} monitor(s) more than 2x their interval overdue (due=${lag.dueCount}, maxLagSeconds=${Math.round(lag.maxLagSeconds)})`,
+        );
+      } else if (lag.maxLagSeconds > OVERDUE_LAG_WARN_SECONDS) {
+        this.logger.warn(
+          `Monitoring scan lag above threshold: oldest due monitor is ${Math.round(lag.maxLagSeconds)}s late (due=${lag.dueCount})`,
+        );
+      }
+      return lag;
+    } catch (error) {
+      this.logger.warn(
+        `Could not compute monitoring lag: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Scheduler tick body: keeps enqueueing batches until nothing is due or
+   * `maxBatches` is reached (bound per tick so one tick cannot run forever; the
+   * next tick continues). Monitors already enqueued in this tick are excluded
+   * from later batches because their next_scan_at only moves when the run
+   * finishes.
+   */
+  async drainDueMonitoringScans(
+    batchSize = 25,
+    maxBatches = 8,
+  ): Promise<{ queued: number; batches: number; exhausted: boolean }> {
+    const now = new Date();
+    const handled = new Set<string>();
+    let queued = 0;
+    let batches = 0;
+    let exhausted = false;
+    while (batches < Math.max(1, maxBatches)) {
+      const result = await this.enqueueDueBatch(batchSize, now, handled);
+      batches += 1;
+      queued += result.queued;
+      if (result.exhausted) {
+        exhausted = true;
+        break;
+      }
+    }
+    return { queued, batches, exhausted };
+  }
+
+  /**
+   * One batch of due monitors.
+   *
+   * Starvation guard: the SQL pre-filter mirrors the grace/lapsed rules
+   * (entitledSubscriptionWhere) so expired monitors are not even fetched. The
+   * exact in-memory entitlement check still runs, and any monitor it rejects
+   * is (a) excluded from further pages of this batch and (b) pushed forward by
+   * NOT_ENTITLED_DEFER_HOURS so it leaves the head of the queue instead of
+   * being re-read on every tick. We then keep paging until the batch is full
+   * or the due set is exhausted, so a pile of non-entitled monitors can never
+   * hide paying customers behind them.
+   */
+  private async enqueueDueBatch(
+    batchSize: number,
+    now: Date,
+    handled: Set<string>,
+  ): Promise<{ queued: number; exhausted: boolean }> {
+    const pageSize = this.entitlements ? batchSize * 4 : batchSize;
+    const graceDays = resolveGraceDays(this.configService);
+    const selected: Array<{
+      id: string;
+      domain_id: string;
+      user_id: string;
+      name: string;
+      next_scan_at: Date | null;
+    }> = [];
+    let exhausted = false;
+
+    for (let page = 0; page < MAX_DUE_PAGES_PER_BATCH; page += 1) {
+      const skippedHere = new Set<string>();
+      const due = await this.prisma.monitoring_domains.findMany({
+        where: {
+          active: true,
+          status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
+          OR: [{ next_scan_at: null }, { next_scan_at: { lte: now } }],
+          // Grace-aware pre-filter so unpaid/lapsed monitors never crowd out paid ones.
+          subscriptions: entitledSubscriptionWhere(now, graceDays),
+          domains_monitoring_domains_domain_idTodomains: {
+            deleted_at: null,
+            verified_at: { not: null },
+            // Never scan a deleted client's domains (belt and braces: deleting
+            // the workspace also soft-deletes them).
+            workspaces: { deleted_at: null },
+          },
+          ...(handled.size > 0 || selected.length > 0
+            ? {
+                id: {
+                  notIn: [...handled, ...selected.map((m) => m.id)],
+                },
+              }
+            : {}),
+        },
+        take: pageSize,
+        orderBy: { next_scan_at: 'asc' },
+      });
+      if (due.length === 0) {
+        exhausted = true;
+        break;
+      }
+
+      const entitled = this.entitlements
+        ? await this.entitlements.filterEntitledMonitors(
             due,
             'scheduledMonitoring',
             now,
           )
-        ).slice(0, batchSize)
-      : due;
-    if (entitled.length < due.length) {
-      this.logger.log(
-        `Scheduled monitoring skipped ${due.length - entitled.length} monitor(s) without a live Protect entitlement`,
-      );
+        : due;
+      const entitledIds = new Set(entitled.map((m) => m.id));
+      for (const m of due) {
+        if (!entitledIds.has(m.id)) {
+          skippedHere.add(m.id);
+          handled.add(m.id);
+        }
+      }
+      if (skippedHere.size > 0) {
+        await this.deferNotEntitled([...skippedHere], now);
+      }
+      selected.push(...entitled);
+
+      if (selected.length >= batchSize) break;
+      if (due.length < pageSize) {
+        exhausted = true;
+        break;
+      }
+    }
+
+    const batch = selected.slice(0, batchSize);
+    for (const m of batch) handled.add(m.id);
+    if (selected.length > batchSize) {
+      // More entitled work is waiting for the next batch.
+      exhausted = false;
     }
 
     const results = await Promise.all(
-      entitled.map((item) => this.enqueueDueMonitor(item, now)),
+      batch.map((item) => this.enqueueDueMonitor(item, now)),
     );
+    return { queued: results.filter(Boolean).length, exhausted };
+  }
 
-    return results.filter(Boolean).length;
+  private async deferNotEntitled(ids: string[], now: Date): Promise<void> {
+    this.logger.log(
+      `Scheduled monitoring deferred ${ids.length} monitor(s) without a live Protect entitlement by ${NOT_ENTITLED_DEFER_HOURS}h`,
+    );
+    try {
+      await this.prisma.monitoring_domains.updateMany({
+        where: { id: { in: ids }, active: true },
+        data: {
+          next_scan_at: new Date(
+            now.getTime() + NOT_ENTITLED_DEFER_HOURS * 3_600_000,
+          ),
+        },
+      });
+    } catch (error) {
+      // The `handled` set still keeps them out of this tick's later pages.
+      this.logger.warn(
+        `Could not defer non-entitled monitors: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+  }
+
+  /**
+   * PRODUCT DECISION - resubscribe resumes protection automatically.
+   *
+   * When a Protect subscription is cancelled/unpaid the DB trigger
+   * deactivate_monitoring_on_status pauses its monitors with
+   * suspended_reason = 'SUBSCRIPTION_INACTIVE' and keeps them linked to the OLD
+   * subscription id. A customer who resubscribes gets a NEW subscription, so
+   * without this step their monitors would stay PAUSED even though they are
+   * paying again. We therefore re-attach those monitors (oldest suspension
+   * first) to the workspace's current live subscription and resume them, up to
+   * the free capacity of that subscription (min(quantity, 25) minus monitors
+   * already active on it). Monitors the customer paused themselves, or that
+   * were suspended for another reason (e.g. DOMAIN_DELETED), are never touched.
+   * Anything beyond capacity stays paused; the owner picks which domains to
+   * protect via the normal resume endpoint. The DB capacity trigger remains the
+   * race-proof backstop: a row it rejects is skipped, not forced.
+   *
+   * Idempotent and safe to call repeatedly: it only acts on PAUSED rows with
+   * that exact reason. Called by the recovery sweep and available to billing.
+   */
+  async resumeSubscriptionPausedMonitors(
+    workspaceId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    if (!this.entitlements) return 0;
+    const e = await this.entitlements.getWorkspaceEntitlements(
+      workspaceId,
+      now,
+    );
+    if (!e.scheduledMonitoring || !e.subscription) return 0;
+    const subscriptionId = e.subscription.id;
+    const capacityCap = Math.min(e.subscription.quantity, PROTECT_DOMAIN_CAP);
+    const used = await this.prisma.monitoring_domains.count({
+      where: { subscription_id: subscriptionId, active: true },
+    });
+    const free = capacityCap - used;
+    if (free <= 0) return 0;
+
+    const candidates = await this.prisma.monitoring_domains.findMany({
+      where: {
+        workspace_id: workspaceId,
+        active: false,
+        status: 'PAUSED',
+        suspended_reason: 'SUBSCRIPTION_INACTIVE',
+        domains_monitoring_domains_domain_idTodomains: {
+          deleted_at: null,
+          verified_at: { not: null },
+        },
+      },
+      orderBy: { suspended_at: 'asc' },
+      take: free,
+    });
+
+    let resumed = 0;
+    for (const monitor of candidates) {
+      try {
+        const updated = await this.prisma.monitoring_domains.update({
+          where: { id: monitor.id },
+          data: {
+            active: true,
+            subscription_id: subscriptionId,
+            status: monitor.baseline_scan_id
+              ? 'ACTIVE'
+              : 'PENDING_INITIAL_SCAN',
+            next_scan_at: this.planNextRun(
+              monitor,
+              monitor.interval_hours,
+              now,
+            ),
+            suspended_at: null,
+            suspended_reason: null,
+          },
+        });
+        resumed += 1;
+        await this.prisma.audit_logs.create({
+          data: withAuditContext({
+            action: 'monitoring.resumed_after_resubscribe',
+            entity_type: 'monitoring_domain',
+            entity_id: updated.id,
+            after: { subscriptionId },
+          }),
+        });
+        await this.enqueueIfOverdue(updated, now);
+      } catch (error) {
+        this.logger.warn(
+          `Could not resume monitor=${monitor.id} after resubscribe: ${error instanceof Error ? error.message : 'unknown'}`,
+        );
+      }
+    }
+    return resumed;
+  }
+
+  /**
+   * Recovery-job sweep: resumes subscription-paused monitors for every
+   * workspace that has some and currently holds a live Protect entitlement.
+   * Bounded per run; remaining workspaces are handled by the next run.
+   */
+  async resumeSubscriptionPausedMonitorsSweep(
+    maxWorkspaces = 50,
+    now: Date = new Date(),
+  ): Promise<number> {
+    if (!this.entitlements) return 0;
+    const groups = await this.prisma.monitoring_domains.findMany({
+      distinct: ['workspace_id'],
+      select: { workspace_id: true },
+      where: {
+        active: false,
+        status: 'PAUSED',
+        suspended_reason: 'SUBSCRIPTION_INACTIVE',
+        workspace_id: { not: null },
+      },
+      take: maxWorkspaces,
+    });
+    const workspaceIds = groups
+      .map((g) => g.workspace_id)
+      .filter((id): id is string => typeof id === 'string');
+    if (workspaceIds.length === 0) return 0;
+    const entitled = await this.entitlements.filterEntitledWorkspaceIds(
+      workspaceIds,
+      'scheduledMonitoring',
+      now,
+    );
+    let resumed = 0;
+    for (const workspaceId of workspaceIds) {
+      if (!entitled.has(workspaceId)) continue;
+      resumed += await this.resumeSubscriptionPausedMonitors(workspaceId, now);
+    }
+    if (resumed > 0) {
+      this.logger.log(
+        `Resumed ${resumed} subscription-paused monitor(s) after resubscribe`,
+      );
+    }
+    return resumed;
   }
 
   /**

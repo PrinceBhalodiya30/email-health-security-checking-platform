@@ -491,13 +491,20 @@ export class NotificationsService {
   }
 
   /**
-   * Recipients of an alert: its owner plus, for workspace domains, the
-   * workspace OWNER/ADMIN members. Each recipient is still filtered by their
-   * own notification preferences when delivery is attempted.
+   * Recipients of an alert.
+   *
+   * - Per-admin workspace alerts (payload.recipientScope === 'USER', raised by
+   *   WorkspaceAlertsService) go to their own user_id only, so each admin gets
+   *   exactly one email per event.
+   * - Other alerts go to the owner plus the workspace OWNER/ADMIN members.
+   * For workspace domains every recipient must still be a CURRENT member: a
+   * removed member (the alert's user_id included) is never emailed.
+   * Each recipient is still filtered by their own notification preferences.
    */
   private async resolveAlertRecipientIds(alert: {
     user_id: string | null;
     domain_id: string | null;
+    payload?: unknown;
   }): Promise<string[]> {
     const ids = new Set<string>();
     let workspaceId: string | null = null;
@@ -514,14 +521,30 @@ export class NotificationsService {
       }
       workspaceId = domain?.workspace_id ?? null;
     }
+    const userScoped =
+      !!alert.user_id &&
+      typeof alert.payload === 'object' &&
+      alert.payload !== null &&
+      (alert.payload as { recipientScope?: unknown }).recipientScope === 'USER';
     if (workspaceId && this.prisma.workspace_memberships?.findMany) {
-      const admins = await this.prisma.workspace_memberships.findMany({
-        where: { workspace_id: workspaceId, role: { in: ['OWNER', 'ADMIN'] } },
+      if (!userScoped) {
+        const admins = await this.prisma.workspace_memberships.findMany({
+          where: {
+            workspace_id: workspaceId,
+            role: { in: ['OWNER', 'ADMIN'] },
+          },
+          select: { user_id: true },
+        });
+        for (const admin of admins) {
+          ids.add(admin.user_id);
+        }
+      }
+      const members = await this.prisma.workspace_memberships.findMany({
+        where: { workspace_id: workspaceId, user_id: { in: [...ids] } },
         select: { user_id: true },
       });
-      for (const admin of admins) {
-        ids.add(admin.user_id);
-      }
+      const current = new Set(members.map((m) => m.user_id));
+      return [...ids].filter((id) => current.has(id));
     }
     return [...ids];
   }
@@ -537,13 +560,29 @@ export class NotificationsService {
       this.logger.log(
         `Alert ${alert.id} (${alert.type}) not delivered: workspace has no Protect entitlement`,
       );
+      // Terminal outcome: a skipped alert must never be picked up by the orphan
+      // sweep or delivered later (e.g. after an upgrade) as a stale alert.
+      await this.markSkipped(alert.id);
       return 0;
     }
     const recipients = await this.resolveAlertRecipientIds(alert);
-    const counts = await Promise.all(
+    const outcomes = await Promise.all(
       recipients.map((userId) => this.dispatchAlertEmailToUser(alert, userId)),
     );
-    return counts.reduce((sum, n) => sum + n, 0);
+    if (outcomes.every((o) => o === 'SKIPPED')) {
+      // Every recipient is opted out / deleted / not a member: nothing will
+      // ever be queued, so record that instead of leaving an eternal orphan.
+      await this.markSkipped(alert.id);
+    }
+    return outcomes.filter((o) => o === 'ENQUEUED').length;
+  }
+
+  /** Records "intentionally not delivered" as the existing SUPPRESSED status. */
+  private async markSkipped(alertId: string): Promise<void> {
+    await this.prisma.alerts.updateMany({
+      where: { id: alertId, status: 'PENDING' },
+      data: { status: 'SUPPRESSED' },
+    });
   }
 
   private async dispatchAlertEmailToUser(
@@ -551,7 +590,7 @@ export class NotificationsService {
       Awaited<ReturnType<PrismaService['alerts']['findUnique']>>
     >,
     targetUserId: string,
-  ): Promise<number> {
+  ): Promise<'ENQUEUED' | 'EXISTING' | 'SKIPPED' | 'FAILED' | 'NONE'> {
     const user = await this.prisma.users.findUnique({
       where: { id: targetUserId },
       select: {
@@ -562,7 +601,7 @@ export class NotificationsService {
       },
     });
     if (user?.deleted_at !== null) {
-      return 0;
+      return 'SKIPPED';
     }
 
     const isCritical =
@@ -574,14 +613,14 @@ export class NotificationsService {
       : (prefs?.warning_alerts ?? true);
 
     if (!emailEnabled || !categoryEnabled) {
-      return 0;
+      return 'SKIPPED';
     }
 
     const existing = await this.prisma.notification_logs.findFirst({
       where: { alert_id: alert.id, user_id: user.id, channel: 'EMAIL' },
     });
     if (existing) {
-      return 0;
+      return 'EXISTING';
     }
 
     // Persist notification log BEFORE enqueueing BullMQ delivery
@@ -603,7 +642,7 @@ export class NotificationsService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        return 0;
+        return 'EXISTING';
       }
       throw error;
     }
@@ -625,11 +664,11 @@ export class NotificationsService {
         },
         { jobId: `notify-${log.id}` },
       );
-      return 1;
+      return 'ENQUEUED';
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Queue unavailable';
       this.logger.warn(`Failed to enqueue notification log=${log.id}: ${msg}`);
-      return 0;
+      return 'FAILED';
     }
   }
 
@@ -823,6 +862,11 @@ export class NotificationsService {
     now: number,
     minAgeMinutes: number,
   ): Promise<void> {
+    // Alerts intentionally skipped (no entitlement, all recipients opted out)
+    // are marked SUPPRESSED by dispatchAlertNotifications and so never match
+    // this filter: only genuine orphans remain, and they cannot starve behind
+    // a growing pile of skipped rows. Newest first so a fresh orphan is
+    // recovered before it ages out of the 24h window.
     const orphans = await this.prisma.alerts.findMany({
       where: {
         status: 'PENDING',
@@ -833,7 +877,7 @@ export class NotificationsService {
         },
         notification_logs: { none: {} },
       },
-      orderBy: { created_at: 'asc' },
+      orderBy: { created_at: 'desc' },
       take: 50,
       select: { id: true },
     });

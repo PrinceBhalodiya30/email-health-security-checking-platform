@@ -389,8 +389,17 @@ export function MonitoringHistoryCard({
   limit,
   total,
   onPageChange,
+  chartHistory,
+  chartLoading = false,
+  chartError = false,
+  onChartRetry,
 }: Readonly<{
   history: MonitoringHistoryItem[];
+  /** Dedicated, non-paginated data for the score chart (independent of `page`). */
+  chartHistory?: MonitoringHistoryItem[];
+  chartLoading?: boolean;
+  chartError?: boolean;
+  onChartRetry?: () => void;
   error: unknown;
   isLoading: boolean;
   isFetching: boolean;
@@ -453,7 +462,12 @@ export function MonitoringHistoryCard({
       <h2 className="text-h3 font-semibold text-on-surface">
         DNS &amp; Security Change History
       </h2>
-      <ScoreHistoryChart history={history} />
+      <ScoreHistoryChart
+        history={chartHistory ?? history}
+        isLoading={chartLoading}
+        isError={chartError}
+        onRetry={onChartRetry}
+      />
       {content}
       <Pagination
         page={page}

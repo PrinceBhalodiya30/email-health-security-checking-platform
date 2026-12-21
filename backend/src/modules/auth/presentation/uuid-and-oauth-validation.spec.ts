@@ -49,9 +49,11 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
     allowed: boolean;
     retryAfterSeconds: number;
   }) {
-    const consumeMock = jest.fn().mockResolvedValue(
-      rateLimitOverride ?? { allowed: true, retryAfterSeconds: 0 },
-    );
+    const consumeMock = jest
+      .fn()
+      .mockResolvedValue(
+        rateLimitOverride ?? { allowed: true, retryAfterSeconds: 0 },
+      );
     const moduleRef = await Test.createTestingModule({
       controllers: [
         DomainsController,
@@ -208,7 +210,9 @@ describe('Item 6: UUID route parameter validation & OAuth callback DTO', () => {
     const app = await createTestApp({ allowed: false, retryAfterSeconds: 42 });
     const server = app.getHttpServer() as Parameters<typeof request>[0];
     try {
-      const startRes = await request(server).get('/api/auth/google').expect(429);
+      const startRes = await request(server)
+        .get('/api/auth/google')
+        .expect(429);
       expect(startRes.headers['retry-after']).toBe('42');
 
       const callbackRes = await request(server)

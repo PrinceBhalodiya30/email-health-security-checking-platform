@@ -1,5 +1,6 @@
 "use client";
 
+import { QUANTITY_REDUCTION_COPY } from "../billing-copy";
 import { useQuery } from "@tanstack/react-query";
 import { Alert } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
@@ -64,9 +65,8 @@ export function ProtectedDomainsPage() {
           </p>
           <p className="mt-1 text-caption text-on-surface-muted">
             This is an estimate. Your invoice shows the exact amount. Adding
-            domains mid-month is charged only for the days remaining; reducing
-            the quantity takes effect immediately but does not give a credit for
-            the current period.
+            domains mid-month is charged only for the days remaining.{" "}
+            {QUANTITY_REDUCTION_COPY}
           </p>
         </Card>
       )}

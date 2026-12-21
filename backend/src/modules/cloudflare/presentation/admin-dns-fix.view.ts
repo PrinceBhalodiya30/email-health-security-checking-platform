@@ -26,6 +26,14 @@ export class AdminDnsFixScanView {
   checks!: AdminDnsFixCheckView[];
 }
 
+/** DMARC enforcement evidence the customer must approve (non-secret). */
+export class AdminDnsFixEnforcementView {
+  @Expose() policy!: 'quarantine' | 'reject';
+  @Expose() snapshotId!: string;
+  @Expose() readinessStatus!: string;
+  @Expose() computedAt!: string;
+}
+
 export class AdminDnsFixItemView {
   @Expose() id!: string;
   @Expose() workspaceId!: string;
@@ -48,6 +56,17 @@ export class AdminDnsFixItemView {
   @Expose() adminApplyAuthorizedAt!: Date | null;
   @Expose() appliedByStaff!: boolean;
   @Expose() domainVerified!: boolean;
+
+  /** Linked Done for You job and its order state; null when the request is unlinked. */
+  @Expose() serviceJobId!: string | null;
+  @Expose() jobStatus!: string | null;
+  @Expose() orderStatus!: string | null;
+  /** DFY = open paid job; INACTIVE = linked job closed/unpaid; UNLINKED = never paid for. */
+  @Expose() billing!: 'DFY' | 'INACTIVE' | 'UNLINKED';
+
+  @Expose()
+  @Type(() => AdminDnsFixEnforcementView)
+  enforcement!: AdminDnsFixEnforcementView | null;
 
   @Expose()
   @Type(() => AdminDnsFixCloudflareView)

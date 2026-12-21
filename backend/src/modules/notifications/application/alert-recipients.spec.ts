@@ -167,3 +167,69 @@ describe('sendTestAlert EMAIL channel', () => {
     },
   );
 });
+
+describe('alert recipients: membership, scope and skipped-alert outcomes', () => {
+  it('never emails a removed member, including the alert owner', async () => {
+    const { service, prisma, queue } = build();
+    // only "admin" is still a member of the workspace
+    prisma.workspace_memberships.findMany
+      .mockReset()
+      .mockResolvedValueOnce([{ user_id: 'admin' }])
+      .mockResolvedValueOnce([{ user_id: 'admin' }]);
+    const queued = await service.dispatchAlertNotifications('al-1');
+    expect(queued).toBe(1);
+    const users = queue.add.mock.calls.map(
+      (c: unknown[]) => (c[1] as { userId: string }).userId,
+    );
+    expect(users).toEqual(['admin']);
+  });
+
+  it('per-admin alerts (recipientScope USER) go to their own user only', async () => {
+    const { service, prisma, queue } = build();
+    prisma.alerts.findUnique.mockResolvedValue({
+      id: 'al-2',
+      user_id: 'admin',
+      domain_id: 'dom-1',
+      status: 'PENDING',
+      severity: 'HIGH',
+      type: 'DNS_FIX_PROPOSED',
+      title: 't',
+      body: 'b',
+      recommended_action: null,
+      payload: { recipientScope: 'USER' },
+    });
+    expect(await service.dispatchAlertNotifications('al-2')).toBe(1);
+    const users = queue.add.mock.calls.map(
+      (c: unknown[]) => (c[1] as { userId: string }).userId,
+    );
+    expect(users).toEqual(['admin']);
+  });
+
+  it('records SUPPRESSED when every recipient is opted out, so it is never an orphan', async () => {
+    const { service, prisma } = build();
+    prisma.users.findUnique.mockResolvedValue({
+      id: 'x',
+      email: 'x@example.com',
+      deleted_at: null,
+      notification_preferences: { email_enabled: false },
+    });
+    expect(await service.dispatchAlertNotifications('al-1')).toBe(0);
+    expect(prisma.alerts.updateMany).toHaveBeenCalledWith({
+      where: { id: 'al-1', status: 'PENDING' },
+      data: { status: 'SUPPRESSED' },
+    });
+  });
+
+  it('a SUPPRESSED (skipped) alert is never delivered later, e.g. after an upgrade', async () => {
+    const { service, prisma, queue } = build();
+    prisma.alerts.findUnique.mockResolvedValue({
+      id: 'al-1',
+      user_id: 'owner',
+      domain_id: 'dom-1',
+      status: 'SUPPRESSED',
+      type: 'SPOOFING_ATTEMPT',
+    });
+    expect(await service.dispatchAlertNotifications('al-1')).toBe(0);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+});

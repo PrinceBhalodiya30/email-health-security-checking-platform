@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/api/client";
 import { cn } from "@/lib/utils/cn";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { changeProtectedQuantity } from "../api/billing.api";
+import { usePricing } from "../api/pricing.api";
 import { isSafeCheckoutUrl } from "../safe-url";
 import { billingErrorMessage } from "../billing-errors";
 import {
@@ -70,7 +71,10 @@ export function describeProtectionChange(args: {
   quantity: number;
   protectedCount: number;
   isOwner: boolean;
-  /** Hard backend limit on protected domains per workspace. */
+  /**
+   * Hard backend limit on protected domains per workspace (from the pricing API). When it is
+   * unknown (not loaded, NaN) the local check is skipped and the backend error is surfaced.
+   */
   maxQuantity?: number;
 }): { blocked: string | null; needsQuantityIncrease: boolean; text: string } {
   const {
@@ -79,7 +83,7 @@ export function describeProtectionChange(args: {
     quantity,
     protectedCount,
     isOwner,
-    maxQuantity = 25,
+    maxQuantity = Number.NaN,
   } = args;
   if (kind === "remove") {
     return {
@@ -103,7 +107,7 @@ export function describeProtectionChange(args: {
       text: `This domain will use one of your protected-domain slots (${protectedCount} → ${protectedCount + 1} of ${quantity}). The subscription quantity does not change.`,
     };
   }
-  if (quantity + 1 > maxQuantity) {
+  if (Number.isFinite(maxQuantity) && quantity + 1 > maxQuantity) {
     return {
       blocked: `A workspace can protect at most ${maxQuantity} domains.`,
       needsQuantityIncrease: false,
@@ -124,6 +128,18 @@ export function describeProtectionChange(args: {
   };
 }
 
+/** Thrown when the quantity was raised (APPLIED) but enabling monitoring for the domain failed. */
+export class EnableAfterIncreaseError extends Error {
+  constructor(
+    readonly domain: PanelDomain,
+    readonly quantity: number,
+    readonly cause: unknown,
+  ) {
+    super("Enable failed after quantity increase");
+    this.name = "EnableAfterIncreaseError";
+  }
+}
+
 export function WorkspaceProtectionPanel({
   domains,
   savedTotal,
@@ -133,7 +149,12 @@ export function WorkspaceProtectionPanel({
   const qc = useQueryClient();
   const entitlementsQuery = useEntitlements(workspaceId);
   const e = entitlementsQuery.data;
+  const { pricing } = usePricing();
   const [pending, setPending] = useState<Pending | null>(null);
+  const [retryEnable, setRetryEnable] = useState<{
+    domain: PanelDomain;
+    quantity: number;
+  } | null>(null);
   const [message, setMessage] = useState<{
     kind: "success" | "info" | "error";
     text: string;
@@ -180,19 +201,28 @@ export function WorkspaceProtectionPanel({
         });
         return null;
       }
+      let quantityRaised = false;
       if (increaseTo !== null && workspaceId) {
         const res = await changeProtectedQuantity(workspaceId, increaseTo);
         if (res.quantityChange?.status === "REQUIRES_PAYMENT") {
           // Not paid yet: do not enable protection. Send the owner to pay the invoice.
           return { paymentUrl: res.quantityChange.paymentUrl };
         }
+        quantityRaised = true;
       }
-      await apiRequest(`/domains/${domain.id}/monitoring/enable`, {
-        method: "POST",
-      });
+      try {
+        await apiRequest(`/domains/${domain.id}/monitoring/enable`, {
+          method: "POST",
+        });
+      } catch (err) {
+        if (quantityRaised && increaseTo !== null)
+          throw new EnableAfterIncreaseError(domain, increaseTo, err);
+        throw err;
+      }
       return null;
     },
     onSuccess: (d, v) => {
+      setRetryEnable(null);
       if (d) {
         const ok = isSafeCheckoutUrl(d.paymentUrl);
         setMessage({
@@ -215,7 +245,16 @@ export function WorkspaceProtectionPanel({
       setPending(null);
     },
     onError: (err) => {
-      setMessage({ kind: "error", text: billingErrorMessage(err) });
+      if (err instanceof EnableAfterIncreaseError) {
+        setRetryEnable({ domain: err.domain, quantity: err.quantity });
+        setMessage({
+          kind: "error",
+          text: `Quantity was increased to ${err.quantity} but ${err.domain.name} was not enabled: ${billingErrorMessage(err.cause)} Your subscription already includes the extra slot, so you can retry enabling this domain without any further charge.`,
+        });
+      } else {
+        setRetryEnable(null);
+        setMessage({ kind: "error", text: billingErrorMessage(err) });
+      }
       setPending(null);
     },
     onSettled: () => {
@@ -250,6 +289,7 @@ export function WorkspaceProtectionPanel({
         quantity,
         protectedCount,
         isOwner,
+        maxQuantity: pricing.protect.maxDomains,
       })
     : null;
   const sub = e.subscription;
@@ -320,7 +360,30 @@ export function WorkspaceProtectionPanel({
           benefit="Protect adds scheduled monitoring, continuous DMARC processing, lookalike monitoring and alerts for the domains you choose."
         />
       )}
-      {message && <Alert variant={message.kind}>{message.text}</Alert>}
+      {message && (
+        <Alert variant={message.kind}>
+          {message.text}
+          {retryEnable && (
+            <span className="mt-2 block">
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={change.isPending}
+                disabled={change.isPending}
+                onClick={() =>
+                  change.mutate({
+                    domain: retryEnable.domain,
+                    kind: "add",
+                    increaseTo: null,
+                  })
+                }
+              >
+                Retry enabling {retryEnable.domain.name}
+              </Button>
+            </span>
+          )}
+        </Alert>
+      )}
       {savedTotal > domains.length && (
         <Alert variant="info" title="Showing the first domains only">
           This list shows {domains.length} of your {savedTotal} saved domains.

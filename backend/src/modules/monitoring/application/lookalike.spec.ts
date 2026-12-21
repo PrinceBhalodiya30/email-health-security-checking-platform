@@ -58,16 +58,26 @@ describe('weekly look-alike sweep (4.11)', () => {
           workspace_id: 'ws',
         }),
       },
+      monitoring_domains: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'm1',
+          workspace_id: 'ws',
+          subscription_id: 'sub',
+          last_lookalike_scan_at: priorSweep ? new Date() : null,
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
       audit_logs: {
-        findFirst: jest
-          .fn()
-          .mockResolvedValue(
-            priorSweep ? { id: 'x', created_at: new Date() } : null,
-          ),
         create: jest.fn(async ({ data }: any) => audits.push(data)),
       },
       lookalike_domains: {
-        findMany: jest.fn().mockResolvedValue(existing),
+        // Known candidates first; the "pending alert" query (NEW, not yet alerted) sees what this
+        // sweep just created.
+        findMany: jest.fn(async ({ where }: any) =>
+          where?.alert_sent_at === null
+            ? created.filter((c) => c.alert_sent_at === null)
+            : existing,
+        ),
         create: jest.fn(async ({ data }: any) => created.push(data)),
         update: jest.fn().mockResolvedValue({}),
         updateMany: jest.fn().mockResolvedValue({}),

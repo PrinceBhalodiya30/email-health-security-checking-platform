@@ -632,7 +632,9 @@ describe('Workspace P1 authorization', () => {
       config as never,
       { add: jest.fn() } as never,
       new EmailNormalisationService(),
-      new DisposableEmailService(config as never, undefined, ['mailinator.com']),
+      new DisposableEmailService(config as never, undefined, [
+        'mailinator.com',
+      ]),
     );
 
     await expect(
@@ -657,11 +659,18 @@ describe('Workspace P1 authorization', () => {
       config as never,
       { add: jest.fn() } as never,
       new EmailNormalisationService(),
-      new DisposableEmailService(config as never, undefined, ['mailinator.com']),
+      new DisposableEmailService(config as never, undefined, [
+        'mailinator.com',
+      ]),
     );
 
     await expect(
-      service.createInvitation('user-1', 'ws-1', 'temp@mailinator.com', 'MEMBER'),
+      service.createInvitation(
+        'user-1',
+        'ws-1',
+        'temp@mailinator.com',
+        'MEMBER',
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 });

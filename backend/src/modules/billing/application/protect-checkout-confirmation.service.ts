@@ -5,6 +5,7 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import Stripe from 'stripe';
 import { STRIPE_CLIENT } from '../infrastructure/stripe/stripe.constants';
 import { EntitlementsService } from './entitlements.service';
@@ -56,13 +57,26 @@ export class ProtectCheckoutConfirmationService {
     const completed =
       session.payment_status === 'paid' || session.status === 'complete';
     if (completed && subscriptionId) {
-      await syncStripeSubscription(
-        this.stripe,
-        this.subscriptions,
-        subscriptionId,
-      );
+      try {
+        await syncStripeSubscription(
+          this.stripe,
+          this.subscriptions,
+          subscriptionId,
+        );
+      } catch (error) {
+        // Lost a first-row creation race against the webhook (unique index). The winner has
+        // written the same Stripe-derived state, so report current entitlements instead of a 500.
+        if (!isUniqueViolation(error)) throw error;
+      }
     }
     // Not paid yet: nothing is activated; the caller keeps polling / the webhook will land.
     return this.entitlements.getWorkspaceEntitlements(workspaceId);
   }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  );
 }

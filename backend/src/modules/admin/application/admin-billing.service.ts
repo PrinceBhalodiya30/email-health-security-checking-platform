@@ -1,4 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   Prisma,
   order_status,
@@ -6,6 +12,8 @@ import {
   sub_status,
 } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { StripeWebhookService } from '../../billing/application/stripe-webhook.service';
+import { AdminAuditContext, adminAuditData } from './admin-audit';
 
 /**
  * Read-only, platform-wide billing visibility for ADMIN users.
@@ -17,7 +25,134 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
  */
 @Injectable()
 export class AdminBillingService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(AdminBillingService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly webhooks: StripeWebhookService,
+  ) {}
+
+  /**
+   * Webhook events that could not be applied (reconciliation_status set). The raw payload is never
+   * returned; only identifiers, the sanitised error and status.
+   */
+  async listWebhookEvents(
+    page: number,
+    limit: number,
+    reconciliationStatus?: 'NEEDS_REVIEW' | 'RESOLVED',
+  ) {
+    const where: Prisma.billing_webhook_eventsWhereInput = {
+      reconciliation_status: reconciliationStatus ?? { not: null },
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.billing_webhook_events.findMany({
+        where,
+        orderBy: { received_at: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          provider_event_id: true,
+          type: true,
+          received_at: true,
+          processed_at: true,
+          error: true,
+          reconciliation_status: true,
+          payload_redacted_at: true,
+        },
+      }),
+      this.prisma.billing_webhook_events.count({ where }),
+    ]);
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        providerEventId: r.provider_event_id,
+        type: r.type,
+        receivedAt: r.received_at,
+        processedAt: r.processed_at,
+        error: r.error,
+        reconciliationStatus: r.reconciliation_status,
+        replayable: r.payload_redacted_at === null,
+      })),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  /**
+   * Replays a NEEDS_REVIEW event after staff fixed the cause. Only events flagged for
+   * reconciliation can be replayed, and every attempt is audited.
+   */
+  async replayWebhookEvent(
+    eventId: string,
+    actorUserId: string,
+    ctx?: AdminAuditContext,
+  ) {
+    const row = await this.prisma.billing_webhook_events.findUnique({
+      where: { id: eventId },
+      select: { id: true, type: true, reconciliation_status: true },
+    });
+    if (!row) throw new NotFoundException('Webhook event not found.');
+    if (row.reconciliation_status !== 'NEEDS_REVIEW') {
+      throw new ConflictException(
+        'Only events awaiting reconciliation can be replayed.',
+      );
+    }
+    let outcome: Awaited<ReturnType<StripeWebhookService['replayStoredEvent']>>;
+    try {
+      outcome = await this.webhooks.replayStoredEvent(eventId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown';
+      this.logger.warn(`Webhook replay failed event=${eventId}: ${message}`);
+      await this.writeReplayAudit(
+        actorUserId,
+        eventId,
+        row.type,
+        'FAILED',
+        ctx,
+      );
+      if (error instanceof HttpException) throw error;
+      throw new ConflictException(
+        'The event could not be applied yet. Check the cause and try again.',
+      );
+    }
+    await this.writeReplayAudit(
+      actorUserId,
+      eventId,
+      row.type,
+      'RESOLVED',
+      ctx,
+    );
+    return { id: eventId, handled: outcome.handled };
+  }
+
+  private async writeReplayAudit(
+    actorUserId: string,
+    eventId: string,
+    eventType: string,
+    result: 'RESOLVED' | 'FAILED',
+    ctx?: AdminAuditContext,
+  ): Promise<void> {
+    await this.prisma.audit_logs
+      .create({
+        data: adminAuditData(
+          {
+            actorUserId,
+            action: 'billing.webhook_replayed',
+            entityType: 'billing_webhook_event',
+            entityId: eventId,
+            after: { eventType, result },
+          },
+          ctx,
+        ),
+      })
+      .catch((e: unknown) =>
+        this.logger.error(
+          `Could not write replay audit event=${eventId}: ${e instanceof Error ? e.message : 'unknown'}`,
+        ),
+      );
+  }
 
   async overview() {
     const [subs, orders, payments] = await Promise.all([

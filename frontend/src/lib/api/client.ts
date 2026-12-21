@@ -15,8 +15,9 @@ export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!configured) {
     if (process.env.NODE_ENV === 'production') {
-      console.error(
-        'NEXT_PUBLIC_API_BASE_URL is not set: API calls fall back to http://localhost:3000/api. Set it at build time.',
+      // Never silently talk to localhost from a production build.
+      throw new Error(
+        'NEXT_PUBLIC_API_BASE_URL is not set. Set it at build time to the public API base URL (for example https://api.example.com/api).',
       );
     }
     return 'http://localhost:3000/api';

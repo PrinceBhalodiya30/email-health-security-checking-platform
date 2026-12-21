@@ -18,7 +18,10 @@ import { PUBLIC_SCAN_REPOSITORY } from '../modules/public-scans/domain/public-sc
 import { PrismaPublicScanRepository } from '../modules/public-scans/infrastructure/prisma-public-scan.repository';
 import { ScannerModule } from '../modules/scanner/scanner.module';
 import { DiagnosticsProcessor } from './processors/diagnostics.processor';
-import { MonitoringProcessor } from './processors/monitoring.processor';
+import {
+  MonitoringMaintenanceProcessor,
+  MonitoringProcessor,
+} from './processors/monitoring.processor';
 import { NotificationsProcessor } from './processors/notifications.processor';
 import { PublicScanProcessor } from './processors/public-scan.processor';
 import { RecurringJobsScheduler } from './schedulers/recurring-jobs.scheduler';
@@ -76,6 +79,7 @@ import { DoneForYouProcessor } from './processors/done-for-you.processor';
     DiagnosticsProcessor,
     PublicScanProcessor,
     MonitoringProcessor,
+    MonitoringMaintenanceProcessor,
     NotificationsProcessor,
     RecurringJobsScheduler,
     DmarcReportProcessor,

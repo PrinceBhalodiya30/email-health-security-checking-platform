@@ -14,16 +14,18 @@ describe('RecurringJobsScheduler retention registration', () => {
       noop,
       noop,
       { ping: jest.fn().mockResolvedValue(true) } as unknown as RedisService,
-      undefined,
-      undefined,
-      undefined,
+      noop,
+      noop,
+      noop,
       { upsertJobScheduler: upsertRetention } as unknown as Queue,
+      noop,
+      noop,
     );
     await scheduler.registerSchedules();
 
     expect(upsertRetention).toHaveBeenCalledWith(
       RETENTION_PURGE_SCHEDULER_ID,
-      { every: 24 * 60 * 60 * 1_000 },
+      { pattern: '30 2 * * *', tz: 'Europe/London' },
       expect.objectContaining({
         name: RETENTION_JOBS.PURGE,
         data: expect.objectContaining({ batchSize: 500 }) as unknown,

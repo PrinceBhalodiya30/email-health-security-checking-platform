@@ -1,5 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import {
+  OpenSubscriptionCheckout,
   PaymentProviderPort,
   QuantityChangeOutcome,
 } from '../application/payment-provider.port';
@@ -22,7 +23,14 @@ export class UnconfiguredPaymentProvider implements PaymentProviderPort {
     return this.unavailable();
   }
 
-  createSubscriptionCheckout(): Promise<{ checkoutUrl: string }> {
+  createSubscriptionCheckout(): Promise<{
+    checkoutUrl: string;
+    sessionId?: string;
+  }> {
+    return this.unavailable();
+  }
+
+  findOpenSubscriptionCheckout(): Promise<OpenSubscriptionCheckout[]> {
     return this.unavailable();
   }
 

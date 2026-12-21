@@ -14,8 +14,8 @@ import { CloudflareCard } from '@/features/pro/components/domain-pro-panels';
 import {
   FixProposalsCard,
   PendingFixesBanner,
-  RequestHelpCard,
 } from '@/features/pro/components/fix-proposals';
+import { DnsHelpSection } from '@/features/pro/components/done-for-you-help-cta';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
 
@@ -191,7 +191,7 @@ function CloudflarePageContent() {
           )}
 
           {domainId && (
-            <RequestHelpCard
+            <DnsHelpSection
               workspaceId={activeWorkspace.id}
               domainId={domainId}
             />

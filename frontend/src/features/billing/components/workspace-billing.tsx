@@ -16,6 +16,7 @@ import { isSafeCheckoutUrl } from "../safe-url";
 import { ProtectActivationPanel } from "./protect-activation-panel";
 import { canStartProtectCheckout } from "../protect-selection";
 import { usePricing } from "../api/pricing.api";
+import { QUANTITY_REDUCTION_COPY } from "../billing-copy";
 import { formatMoney, monthlyEstimateMinor } from "../money";
 import { SubscriptionManagement } from "./subscription-management";
 import type { WorkspaceEntitlements } from "../api/billing.api";
@@ -34,7 +35,6 @@ import {
   usePortalSession,
 } from "../use-billing";
 
-const MAX_QUANTITY = 25; // backend ProtectedQuantityDto: 1..25
 
 export { isSafeCheckoutUrl };
 
@@ -60,9 +60,11 @@ export function WorkspaceBilling({
     if (checkoutReturn !== "success" || !sessionId || !workspaceId) return;
     if (confirmedSession.current === sessionId) return;
     confirmedSession.current = sessionId;
+    // Only the OWNER can confirm a checkout; other roles rely on the backend webhook + polling.
+    if (workspace?.role !== "OWNER") return;
     confirmCheckout.mutate(sessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per session id
-  }, [checkoutReturn, sessionId, workspaceId]);
+  }, [checkoutReturn, sessionId, workspaceId, workspace?.role]);
   const [pollExpired, setPollExpired] = useState(false);
   useEffect(() => {
     if (checkoutReturn !== "success") return;
@@ -116,6 +118,12 @@ export function WorkspaceBilling({
       />
       {checkoutReturn === "success" && e.tier === "PROTECT" && (
         <RefreshAfterConfirmation />
+      )}
+      {confirmCheckout.isError && permission === "MANAGE" && (
+        <Alert variant="error" title="Could not confirm checkout">
+          {billingErrorMessage(confirmCheckout.error)} We keep checking with the
+          payment provider automatically.
+        </Alert>
       )}
       <CheckoutReturnNotice
         state={checkoutReturn}
@@ -222,9 +230,12 @@ export function CheckoutReturnNotice({
   unitMinor?: number;
 }>) {
   if (state === "canceled") {
+    const hasSubscription = e.subscription !== null;
     return (
       <Alert variant="info" title="Checkout canceled">
-        Nothing was charged. You can start Protect again whenever you are ready.
+        {hasSubscription
+          ? "Nothing was charged and your existing subscription is unchanged. You can retry the change whenever you are ready."
+          : "Nothing was charged. You can start Protect again whenever you are ready."}
       </Alert>
     );
   }
@@ -563,12 +574,21 @@ function OwnerActions({
   } | null>(null);
   const changeQuantity = useChangeQuantity(workspaceId);
 
+  const { pricing } = usePricing();
+  const maxQuantity = pricing.protect.maxDomains;
+  const maxKnown = Number.isFinite(maxQuantity);
   const quantity = Number(quantityInput);
+  // When the limit has not loaded, only the lower bound is checked locally; the backend rejects
+  // anything above its own limit and that error is shown.
   const validQuantity =
-    Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_QUANTITY;
+    Number.isInteger(quantity) &&
+    quantity >= 1 &&
+    (!maxKnown || quantity <= maxQuantity);
   const busy = changeQuantity.isPending;
   const quantityError = !validQuantity
-    ? `Enter a whole number from 1 to ${MAX_QUANTITY}.`
+    ? maxKnown
+      ? `Enter a whole number from 1 to ${maxQuantity}.`
+      : "Enter a whole number of 1 or more."
     : isProtect && quantity < protectedDomains
       ? `${protectedDomains} domains are protected. Remove protection from some first.`
       : null;
@@ -656,7 +676,7 @@ function OwnerActions({
               type="number"
               inputMode="numeric"
               min={1}
-              max={MAX_QUANTITY}
+              max={maxKnown ? maxQuantity : undefined}
               value={quantityInput}
               onChange={(ev) => setQuantityInput(ev.target.value)}
               aria-invalid={quantityError ? true : undefined}
@@ -699,7 +719,7 @@ function OwnerActions({
         <ConfirmDialog
           open
           title="Change protected-domain quantity?"
-          description={`The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. ${quantity > (sub?.quantity ?? 0) ? "You will be taken to Stripe to review and confirm the new quantity and pay the prorated amount for the rest of this billing period. The extra domains become available once Stripe confirms." : "Nothing is charged now, and your next renewal will reflect the lower quantity."}`}
+          description={`The subscription quantity changes from ${sub?.quantity ?? 0} to ${quantity}, so the monthly amount changes from ${formatMoney(monthlyEstimateMinor(unitMinor, sub?.quantity ?? 0))} to ${formatMoney(monthlyEstimateMinor(unitMinor, quantity))}. ${quantity > (sub?.quantity ?? 0) ? "You will be taken to Stripe to review and confirm the new quantity and pay the prorated amount for the rest of this billing period. The extra domains become available once Stripe confirms." : QUANTITY_REDUCTION_COPY}`}
           confirmLabel="Confirm change"
           variant="primary"
           isPending={busy}

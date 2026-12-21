@@ -6,7 +6,10 @@
  * - Free: manual scans, reports, fixes, manual DMARC upload. No recurring work.
  * - Protect: recurring monitoring, continuous DMARC, lookalike monitoring, automated alerts.
  * - past_due keeps recurring access only inside a grace window (BILLING_PAYMENT_GRACE_DAYS)
- *   measured from current_period_end, the date the unpaid renewal fell due.
+ *   measured from past_due_since: when the subscription first entered PAST_DUE (the failed renewal).
+ *   current_period_end is NOT the anchor: Stripe advances it to the next cycle when a renewal
+ *   fails, which would stretch a 7-day grace to roughly 37 days. current_period_end is only the
+ *   fallback for legacy rows where past_due_since was never recorded.
  * - Missing/unknown data fails CLOSED for paid features and OPEN for reading history.
  */
 
@@ -40,6 +43,8 @@ export interface SubscriptionSnapshot {
   currentPeriodEnd: Date | null;
   cancelAtPeriodEnd: boolean;
   canceledAt: Date | null;
+  /** First transition into PAST_DUE (null when not past due or unknown on legacy rows). */
+  pastDueSince?: Date | null;
 }
 
 export type RecurringAccessReason =
@@ -98,8 +103,10 @@ export function evaluateRecurringAccess(
       };
     }
     case 'PAST_DUE': {
-      // No anchor date => fail closed.
-      if (!end) {
+      // Grace runs from when the payment first failed. Legacy rows without it fall back to
+      // current_period_end; no anchor at all => fail closed.
+      const anchor = subscription.pastDueSince ?? end;
+      if (!anchor) {
         return {
           active: false,
           inGracePeriod: false,
@@ -107,7 +114,7 @@ export function evaluateRecurringAccess(
           accessEndsAt: null,
         };
       }
-      const graceEnd = new Date(end.getTime() + graceMs);
+      const graceEnd = new Date(anchor.getTime() + graceMs);
       const inGrace = now.getTime() <= graceEnd.getTime();
       return {
         active: inGrace,
@@ -147,6 +154,7 @@ export interface WorkspaceEntitlements {
     quantity: number;
     currentPeriodEnd: Date | null;
     cancelAtPeriodEnd: boolean;
+    pastDueSince: Date | null;
     inGracePeriod: boolean;
     accessEndsAt: Date | null;
     reason: RecurringAccessReason;
@@ -205,6 +213,7 @@ export function computeWorkspaceEntitlements(
           quantity: input.subscription.quantity,
           currentPeriodEnd: input.subscription.currentPeriodEnd,
           cancelAtPeriodEnd: input.subscription.cancelAtPeriodEnd,
+          pastDueSince: input.subscription.pastDueSince ?? null,
           inGracePeriod: access.inGracePeriod,
           accessEndsAt: access.accessEndsAt,
           reason: access.reason,

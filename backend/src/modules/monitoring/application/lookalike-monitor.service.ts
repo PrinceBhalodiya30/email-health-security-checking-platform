@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -20,12 +21,18 @@ import {
   generateLookalikeVariants,
 } from './lookalike-generator';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
+import {
+  entitledSubscriptionWhere,
+  resolveGraceDays,
+} from './entitled-subscription-filter';
 
 export const LOOKALIKE_SCAN_ACTION = 'lookalike.weekly_scan';
 const WEEK_MS = 7 * 24 * 3_600_000;
 /** Re-run window slightly under a week so a daily tick never skips a due domain. */
 const DUE_AFTER_MS = WEEK_MS - 12 * 3_600_000;
 const PROBE_CONCURRENCY = 10;
+/** Pages read per tick while looking for entitled due domains (bounds the cost of non-entitled piles). */
+const MAX_DUE_PAGES = 20;
 
 export interface LookalikeProbe extends LookalikeVariant {
   hasMx: boolean;
@@ -52,65 +59,108 @@ export class LookalikeMonitorService {
     private readonly queue?: Queue,
     // Required for injection: ongoing lookalike monitoring is a paid (Protect) capability.
     private readonly entitlements?: EntitlementsService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
-  /** Daily tick: queue one job per domain that has not been swept for ~7 days. */
+  /**
+   * Daily tick: queue one job per domain that has not been swept for ~7 days.
+   *
+   * All state lives on monitoring_domains.last_lookalike_scan_at (no audit_logs
+   * reads). Due, grace-aware-entitled monitors are selected in SQL, oldest sweep
+   * first (never-swept first), so with a batch of N per tick every entitled
+   * domain is reached within ceil(domains / N) daily ticks; the old unordered
+   * take:200 could starve the same domains forever. The exact entitlement
+   * check still runs in memory; rejected rows are skipped via notIn paging.
+   */
   async enqueueDue(batchSize = 50, now: Date = new Date()): Promise<number> {
     if (!this.queue) return 0;
-    const candidates = await this.prisma.monitoring_domains.findMany({
-      where: {
-        status: 'ACTIVE',
-        active: true,
-        subscriptions: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
-        domains_monitoring_domains_domain_idTodomains: {
-          deleted_at: null,
-          verification_status: 'VERIFIED',
-        },
-      },
-      select: {
-        domain_id: true,
-        name: true,
-        user_id: true,
-        workspace_id: true,
-        subscription_id: true,
-      },
-      take: batchSize * 4,
-    });
-    const monitors = this.entitlements
-      ? await this.entitlements.filterEntitledMonitors(
-          candidates,
-          'lookalikeMonitoring',
-          now,
-        )
-      : candidates;
-    let queued = 0;
+    const dueBefore = new Date(now.getTime() - DUE_AFTER_MS);
+    const graceDays = resolveGraceDays(this.configService);
     const weekKey = Math.floor(now.getTime() / WEEK_MS);
-    for (const m of monitors) {
-      if (queued >= batchSize) break;
-      const last = await this.prisma.audit_logs.findFirst({
+    const pageSize = batchSize * 4;
+    const skipped = new Set<string>();
+    const picked: Array<{ id: string; domain_id: string }> = [];
+
+    for (let page = 0; page < MAX_DUE_PAGES; page += 1) {
+      const candidates = await this.prisma.monitoring_domains.findMany({
         where: {
-          action: LOOKALIKE_SCAN_ACTION,
-          entity_type: 'domain',
-          entity_id: m.domain_id,
+          status: 'ACTIVE',
+          active: true,
+          OR: [
+            { last_lookalike_scan_at: null },
+            { last_lookalike_scan_at: { lt: dueBefore } },
+          ],
+          subscriptions: entitledSubscriptionWhere(now, graceDays),
+          domains_monitoring_domains_domain_idTodomains: {
+            deleted_at: null,
+            verification_status: 'VERIFIED',
+          },
+          ...(skipped.size > 0 || picked.length > 0
+            ? { id: { notIn: [...skipped, ...picked.map((p) => p.id)] } }
+            : {}),
         },
-        orderBy: { created_at: 'desc' },
-        select: { created_at: true },
+        select: {
+          id: true,
+          domain_id: true,
+          name: true,
+          user_id: true,
+          workspace_id: true,
+          subscription_id: true,
+        },
+        orderBy: [{ last_lookalike_scan_at: { sort: 'asc', nulls: 'first' } }],
+        take: pageSize,
       });
-      if (last && now.getTime() - last.created_at.getTime() < DUE_AFTER_MS)
-        continue;
+      if (candidates.length === 0) break;
+      const entitled = this.entitlements
+        ? await this.entitlements.filterEntitledMonitors(
+            candidates,
+            'lookalikeMonitoring',
+            now,
+          )
+        : candidates;
+      const entitledIds = new Set(entitled.map((m) => m.id));
+      for (const c of candidates) if (!entitledIds.has(c.id)) skipped.add(c.id);
+      picked.push(...entitled.map((m) => ({ id: m.id, domain_id: m.domain_id })));
+      if (picked.length >= batchSize || candidates.length < pageSize) break;
+    }
+
+    let queued = 0;
+    const seenDomains = new Set<string>();
+    for (const m of picked) {
+      if (queued >= batchSize) break;
+      if (seenDomains.has(m.domain_id)) continue;
+      seenDomains.add(m.domain_id);
+      const jobId = `lookalike-${m.domain_id}-${weekKey}`;
+      // A finished job with this id (e.g. a retried-out failure from earlier
+      // this week) would make add() a silent no-op; clear it first.
+      await this.clearFinishedJob(jobId);
       await this.queue.add(
         MONITORING_JOBS.LOOKALIKE_WEEKLY_DOMAIN,
         {
-          correlationId: `lookalike-${m.domain_id}-${weekKey}`,
+          correlationId: jobId,
           idempotencyKey: `lookalike:${m.domain_id}:${weekKey}`,
           requestedAt: now.toISOString(),
           domainId: m.domain_id,
         },
-        { jobId: `lookalike-${m.domain_id}-${weekKey}` },
+        { jobId },
       );
       queued += 1;
     }
     return queued;
+  }
+
+  private async clearFinishedJob(jobId: string): Promise<void> {
+    if (typeof this.queue?.getJob !== 'function') return;
+    try {
+      const existing = await this.queue.getJob(jobId);
+      if (!existing) return;
+      const state = await existing.getState();
+      if (state === 'completed' || state === 'failed') await existing.remove();
+    } catch (error) {
+      this.logger.warn(
+        `Could not clear finished look-alike job ${jobId}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
   }
 
   async probe(variant: LookalikeVariant): Promise<LookalikeProbe | null> {
@@ -150,11 +200,16 @@ export class LookalikeMonitorService {
       };
 
     // Queued jobs re-check the entitlement: cancellation must stop ongoing lookalike monitoring.
+    const monitor = await this.prisma.monitoring_domains.findFirst({
+      where: { domain_id: domainId, active: true },
+      select: {
+        id: true,
+        workspace_id: true,
+        subscription_id: true,
+        last_lookalike_scan_at: true,
+      },
+    });
     if (this.entitlements) {
-      const monitor = await this.prisma.monitoring_domains.findFirst({
-        where: { domain_id: domainId, active: true },
-        select: { workspace_id: true, subscription_id: true },
-      });
       const entitled = monitor
         ? await this.entitlements.filterEntitledMonitors(
             [monitor],
@@ -170,6 +225,8 @@ export class LookalikeMonitorService {
         };
       }
     }
+    // First completed sweep of a domain is its baseline: recorded, not alerted.
+    const isBaseline = !monitor?.last_lookalike_scan_at;
 
     const variants = generateLookalikeVariants(domain.name);
     const active: LookalikeProbe[] = [];
@@ -193,14 +250,6 @@ export class LookalikeMonitorService {
       );
     }
 
-    const previousSweep = await this.prisma.audit_logs.findFirst({
-      where: {
-        action: LOOKALIKE_SCAN_ACTION,
-        entity_type: 'domain',
-        entity_id: domainId,
-      },
-      select: { id: true },
-    });
     const existing = await this.prisma.lookalike_domains.findMany({
       where: {
         domain_id: domainId,
@@ -235,23 +284,46 @@ export class LookalikeMonitorService {
             status: 'NEW',
             first_seen_at: now,
             last_seen_at: now,
+            // Baseline rows are stamped as already handled so they can never
+            // be picked up as alert candidates later.
+            alert_sent_at: isBaseline ? now : null,
           },
         });
       }
     }
 
-    // First sweep is the baseline: record, do not alert. After that, one digest
-    // for genuinely new candidates; rows keep alert_sent_at so nothing repeats,
-    // and OWNED/DISMISSED rows already exist so they are never re-alerted.
+    // Alert candidates are selected by alert_sent_at IS NULL, not by "created in
+    // this run". Rows are written first and the alert second, so if the alert
+    // step fails and the job retries, the retry finds the same still-unalerted
+    // rows (they now count as known, never as fresh) and alerts for them. Rows
+    // keep alert_sent_at once handled, and OWNED/DISMISSED rows are excluded,
+    // so nothing repeats.
     let alerted = 0;
-    if (previousSweep && fresh.length > 0 && domain.user_id) {
-      alerted = await this.alertNew(
-        domain.id,
-        domain.name,
-        domain.user_id,
-        fresh,
-        now,
-      );
+    if (domain.user_id) {
+      const pending = await this.prisma.lookalike_domains.findMany({
+        where: { domain_id: domainId, status: 'NEW', alert_sent_at: null },
+      });
+      if (pending.length > 0) {
+        alerted = await this.alertNew(
+          domain.id,
+          domain.name,
+          domain.user_id,
+          pending.map((p) => ({
+            candidate: p.candidate_domain,
+            kind: p.kind,
+            hasMx: Boolean(p.has_mx),
+            hasWeb: Boolean(p.has_web),
+          })),
+          now,
+        );
+      }
+    }
+    // Sweep state lives on the monitor row; the audit entry is only a trail.
+    if (monitor) {
+      await this.prisma.monitoring_domains.update({
+        where: { id: monitor.id },
+        data: { last_lookalike_scan_at: now },
+      });
     }
     await this.prisma.audit_logs.create({
       data: withAuditContext({
@@ -263,6 +335,7 @@ export class LookalikeMonitorService {
           active: active.length,
           new: fresh.length,
           alerted,
+          baseline: isBaseline,
         },
       }),
     });
@@ -277,7 +350,12 @@ export class LookalikeMonitorService {
     domainId: string,
     domainName: string,
     userId: string,
-    fresh: LookalikeProbe[],
+    fresh: Array<{
+      candidate: string;
+      kind: string;
+      hasMx: boolean;
+      hasWeb: boolean;
+    }>,
     now: Date,
   ): Promise<number> {
     const sorted = [...fresh].sort((a, b) => Number(b.hasMx) - Number(a.hasMx));
@@ -295,6 +373,15 @@ export class LookalikeMonitorService {
           .join(',')}`,
       )
       .digest('hex');
+    const markAlerted = () =>
+      this.prisma.lookalike_domains.updateMany({
+        where: {
+          domain_id: domainId,
+          candidate_domain: { in: sorted.map((s) => s.candidate) },
+          alert_sent_at: null,
+        },
+        data: { alert_sent_at: now },
+      });
     try {
       const alert = await this.prisma.alerts.create({
         data: {
@@ -315,21 +402,20 @@ export class LookalikeMonitorService {
           dedupe_key: key,
         },
       });
-      await this.prisma.lookalike_domains.updateMany({
-        where: {
-          domain_id: domainId,
-          candidate_domain: { in: sorted.map((s) => s.candidate) },
-        },
-        data: { alert_sent_at: now },
-      });
+      await markAlerted();
       await this.notifications.dispatchAlertNotifications(alert.id);
       return 1;
     } catch (e) {
       if (
         e instanceof Prisma.PrismaClientKnownRequestError &&
         e.code === 'P2002'
-      )
+      ) {
+        // The same digest alert already exists (an earlier attempt created it
+        // and then failed before stamping the rows): stamp them now so the
+        // candidates stop being re-selected.
+        await markAlerted();
         return 0;
+      }
       throw e;
     }
   }

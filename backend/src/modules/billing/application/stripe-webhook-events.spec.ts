@@ -1,4 +1,5 @@
 import { DoneForYouOrdersService } from '../../done-for-you/application/done-for-you-orders.service';
+import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -147,6 +148,94 @@ describe('StripeWebhookService.process (event log)', () => {
     expect(logUpdate).toHaveBeenCalledWith({
       where: { id: 'log-1' },
       data: { error: 'boom' },
+    });
+  });
+});
+
+describe('StripeWebhookService permanent reconciliation failures (unit tests, mocked)', () => {
+  it('acknowledges a permanent failure, marks NEEDS_REVIEW and writes an audit entry', async () => {
+    const { service, logUpdate, prisma } = build();
+    jest
+      .spyOn(service, 'handle')
+      .mockRejectedValue(
+        new ConflictException(
+          'The subscription change violates workspace billing rules.',
+        ),
+      );
+    const out = await service.process(ev('checkout.session.completed', {}));
+    expect(out).toEqual({ handled: false, reason: 'reconciliation required' });
+    expect(logUpdate).toHaveBeenCalledWith({
+      where: { id: 'log-1' },
+      data: expect.objectContaining({
+        reconciliation_status: 'NEEDS_REVIEW',
+        processed_at: expect.any(Date) as Date,
+      }) as unknown,
+    });
+    expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'billing.webhook_reconciliation_required',
+      }) as unknown,
+    });
+  });
+
+  it('keeps transient errors as failures so Stripe retries', async () => {
+    const { service, prisma } = build();
+    jest.spyOn(service, 'handle').mockRejectedValue(new Error('ECONNRESET'));
+    await expect(service.process(ev('invoice.paid', {}))).rejects.toThrow(
+      'ECONNRESET',
+    );
+    expect(prisma.audit_logs.create).not.toHaveBeenCalled();
+  });
+
+  it('replays a stored event and marks it RESOLVED; refuses a redacted payload', async () => {
+    const { service, logUpdate, prisma } = build();
+    jest.spyOn(service, 'handle').mockResolvedValue({ handled: true });
+    (prisma.billing_webhook_events.findUnique as jest.Mock).mockResolvedValue({
+      id: 'log-1',
+      provider: 'STRIPE',
+      processed_at: new Date(),
+      payload_redacted_at: null,
+      payload: ev('invoice.paid', {}),
+    });
+    await service.replayStoredEvent('log-1');
+    expect(logUpdate).toHaveBeenCalledWith({
+      where: { id: 'log-1' },
+      data: expect.objectContaining({
+        reconciliation_status: 'RESOLVED',
+        error: null,
+      }) as unknown,
+    });
+    (prisma.billing_webhook_events.findUnique as jest.Mock).mockResolvedValue({
+      id: 'log-1',
+      provider: 'STRIPE',
+      payload_redacted_at: new Date(),
+      payload: {},
+    });
+    await expect(service.replayStoredEvent('log-1')).rejects.toThrow(
+      /redacted/,
+    );
+  });
+
+  it('records invoice.payment_action_required in the audit log', async () => {
+    const { service, prisma } = build({
+      subscription: { id: 'local-sub', workspace_id: 'ws-1' },
+    });
+    (service as unknown as { syncSubscription: unknown }).syncSubscription =
+      jest.fn().mockResolvedValue({ handled: true });
+    const out = await service.handle(
+      ev('invoice.payment_action_required', {
+        id: 'in_1',
+        subscription: 'sub_1',
+        amount_due: 900,
+        currency: 'gbp',
+      }),
+    );
+    expect(out.handled).toBe(true);
+    expect(prisma.audit_logs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'billing.payment_action_required',
+        entity_id: 'local-sub',
+      }) as unknown,
     });
   });
 });

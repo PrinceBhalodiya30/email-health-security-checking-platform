@@ -3,11 +3,23 @@
  * Stripe SDK; when Stripe is not configured the unconfigured provider is bound and every call
  * fails closed.
  */
+import { createHash } from 'node:crypto';
+
 export const PAYMENT_PROVIDER = Symbol('PAYMENT_PROVIDER');
+
+/** Stable short hash of a chosen domain-id set (order and duplicates ignored); '' hashes the empty set. */
+export function domainSelectionKey(domainIds: readonly string[] = []): string {
+  return createHash('sha256')
+    .update([...new Set(domainIds)].sort().join(','))
+    .digest('hex')
+    .slice(0, 12);
+}
 
 export interface PaymentProviderPort {
   /** Upper-case provider code stored in provider columns (e.g. 'STRIPE'); null when unconfigured. */
   readonly code: string | null;
+  /** Configured Protect price id; used to assert the subscription shape. Null/undefined = not checked. */
+  readonly protectPriceId?: string | null;
   /** Creates the provider customer for a workspace (idempotent per workspace at the provider). */
   createCustomer(input: {
     workspaceId: string;
@@ -23,7 +35,17 @@ export interface PaymentProviderPort {
     purchaserUserId: string;
     /** Optional pre-payment domain choice, kept as a hint on the provider subscription. */
     domainIds?: string[];
-  }): Promise<{ checkoutUrl: string }>;
+    /** Session being replaced (expired just before); keeps the provider idempotency key distinct. */
+    replacesSessionId?: string;
+  }): Promise<{ checkoutUrl: string; sessionId?: string }>;
+  /**
+   * The still-open Protect subscription Checkout Session for this workspace/customer, if any, with
+   * the quantity and domain selection it was created for (null when unknown).
+   */
+  findOpenSubscriptionCheckout(input: {
+    customerId: string;
+    workspaceId: string;
+  }): Promise<OpenSubscriptionCheckout[]>;
   /** Domain ids the owner chose at checkout (hint only; callers must re-validate them). */
   getSelectedDomainIds(input: {
     providerSubscriptionId: string;
@@ -71,6 +93,14 @@ export interface PaymentProviderPort {
     customerId: string;
     limit: number;
   }): Promise<ProviderInvoice[]>;
+}
+
+export interface OpenSubscriptionCheckout {
+  sessionId: string;
+  checkoutUrl: string | null;
+  quantity: number | null;
+  /** Stable hash of the chosen domain ids ('' when none), as written at creation. */
+  selectionKey: string | null;
 }
 
 export type QuantityChangeOutcome =

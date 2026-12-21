@@ -407,6 +407,15 @@ export const requestDnsHelp = (
     body: { note: note || undefined, allowAdminApply },
   });
 
+/** Whether an open, paid Done for You job covers this domain (staff-assisted DNS help). */
+export interface HelpEligibility {
+  eligible: boolean;
+  serviceJobId: string | null;
+}
+
+export const fetchHelpEligibility = (domainId: string) =>
+  apiRequest<HelpEligibility>(`/domains/${domainId}/fix-requests/eligibility`);
+
 export const fetchFixProposals = (workspaceId: string) =>
   apiRequest<FixProposal[]>(`/workspaces/${workspaceId}/fix-proposals`);
 
@@ -428,8 +437,15 @@ export interface AdminDnsFixCheck {
   records: string[];
 }
 
+export type AdminDnsFixBilling = 'DFY' | 'INACTIVE' | 'UNLINKED';
+
 export interface AdminDnsFix extends FixProposal {
   domainVerified: boolean;
+  /** Done for You job this request is tied to; null when nobody paid for it. */
+  serviceJobId: string | null;
+  jobStatus: string | null;
+  orderStatus: string | null;
+  billing: AdminDnsFixBilling;
   cloudflare: {
     connected: boolean;
     connectionCount: number;
@@ -457,6 +473,7 @@ export const adminFetchDnsFixes = (q: {
   status?: FixProposalStatus;
   q?: string;
   serviceJobId?: string;
+  billing?: 'LINKED' | 'UNLINKED';
   page?: number;
   pageSize?: number;
 }) => {
@@ -464,6 +481,7 @@ export const adminFetchDnsFixes = (q: {
   if (q.status) params.set('status', q.status);
   if (q.q) params.set('q', q.q);
   if (q.serviceJobId) params.set('serviceJobId', q.serviceJobId);
+  if (q.billing) params.set('billing', q.billing);
   if (q.page) params.set('page', String(q.page));
   if (q.pageSize) params.set('pageSize', String(q.pageSize));
   const qs = params.toString();

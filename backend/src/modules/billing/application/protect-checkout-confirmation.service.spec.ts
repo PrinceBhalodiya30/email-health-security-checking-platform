@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import Stripe from 'stripe';
 import { EntitlementsService } from './entitlements.service';
 import { ProtectCheckoutConfirmationService } from './protect-checkout-confirmation.service';
@@ -50,6 +51,9 @@ function build(
       getWorkspaceEntitlements,
     } as unknown as EntitlementsService,
     {
+      withProviderSubscriptionLock: (_id: string, fn: () => Promise<unknown>) =>
+        fn(),
+      expectedProtectPriceId: () => null,
       applyProviderState,
       autoActivateChosenDomains: jest.fn().mockResolvedValue(0),
     } as unknown as SubscriptionsService,
@@ -69,6 +73,27 @@ const paidSession = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('ProtectCheckoutConfirmationService', () => {
+  it('returns entitlements (no 500) when it loses the first-row race to the webhook', async () => {
+    const { service, applyProviderState } = build(paidSession());
+    applyProviderState.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    await expect(service.confirm('u-1', 'ws-1', 'cs_1')).resolves.toEqual({
+      tier: 'X',
+    });
+  });
+
+  it('still surfaces non-race errors', async () => {
+    const { service, applyProviderState } = build(paidSession());
+    applyProviderState.mockRejectedValueOnce(new Error('db down'));
+    await expect(service.confirm('u-1', 'ws-1', 'cs_1')).rejects.toThrow(
+      'db down',
+    );
+  });
+
   it('activates from a paid session read from Stripe and returns entitlements', async () => {
     const { service, applyProviderState, sessionsRetrieve } =
       build(paidSession());

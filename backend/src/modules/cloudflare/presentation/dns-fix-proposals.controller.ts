@@ -117,6 +117,10 @@ export class AdminListQuery {
   serviceJobId?: string;
 
   @IsOptional()
+  @IsIn(['LINKED', 'UNLINKED'])
+  billing?: 'LINKED' | 'UNLINKED';
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -149,6 +153,17 @@ export class DnsFixCustomerController {
       dto.note,
       dto.allowAdminApply === true,
     );
+  }
+
+  @Get('domains/:domainId/fix-requests/eligibility')
+  @ApiOperation({
+    summary: 'Whether staff-assisted DNS help is available (Done for You)',
+  })
+  eligibility(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.svc.helpEligibility(ctx.userId, domainId);
   }
 
   @Get('workspaces/:workspaceId/fix-proposals')

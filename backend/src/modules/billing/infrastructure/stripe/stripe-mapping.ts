@@ -20,6 +20,17 @@ export function mapStripeStatus(status: string): SubscriptionStatus {
 const toDate = (unixSeconds: number | null | undefined): Date | null =>
   typeof unixSeconds === 'number' ? new Date(unixSeconds * 1000) : null;
 
+/**
+ * The Stripe subscription does not look like a Protect subscription (not exactly one item, or not
+ * the configured Protect price). Permanent: retrying the same event cannot fix it.
+ */
+export class UnexpectedSubscriptionShapeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnexpectedSubscriptionShapeError';
+  }
+}
+
 export interface MappedStripeSubscription {
   providerSubscriptionId: string;
   providerCustomerId: string | null;
@@ -29,6 +40,8 @@ export interface MappedStripeSubscription {
   currentPeriodStart: Date | null;
   currentPeriodEnd: Date | null;
   cancelAtPeriodEnd: boolean;
+  /** Stripe cancel_at (scheduled cancellation at an arbitrary date), if any. */
+  cancelAt: Date | null;
   canceledAt: Date | null;
   workspaceId: string | null;
   purchaserUserId: string | null;
@@ -40,8 +53,20 @@ export interface MappedStripeSubscription {
  */
 export function mapStripeSubscription(
   sub: Stripe.Subscription,
+  options: { expectedPriceId?: string | null } = {},
 ): MappedStripeSubscription {
-  const item = sub.items?.data?.[0];
+  const items = sub.items?.data ?? [];
+  if (items.length !== 1) {
+    throw new UnexpectedSubscriptionShapeError(
+      `Subscription ${sub.id} has ${items.length} items; exactly one Protect item is expected.`,
+    );
+  }
+  const item = items[0];
+  if (options.expectedPriceId && item.price?.id !== options.expectedPriceId) {
+    throw new UnexpectedSubscriptionShapeError(
+      `Subscription ${sub.id} item is not the configured Protect price.`,
+    );
+  }
   const legacy = sub as unknown as {
     current_period_start?: number;
     current_period_end?: number;
@@ -62,7 +87,10 @@ export function mapStripeSubscription(
     currentPeriodEnd: toDate(
       item?.current_period_end ?? legacy.current_period_end,
     ),
-    cancelAtPeriodEnd: sub.cancel_at_period_end === true,
+    // A subscription scheduled with cancel_at (no cancel_at_period_end flag) is also ending.
+    cancelAtPeriodEnd:
+      sub.cancel_at_period_end === true || typeof sub.cancel_at === 'number',
+    cancelAt: toDate(sub.cancel_at),
     canceledAt: toDate(sub.canceled_at),
     workspaceId: sub.metadata?.workspaceId ?? null,
     purchaserUserId: sub.metadata?.purchaserUserId ?? null,

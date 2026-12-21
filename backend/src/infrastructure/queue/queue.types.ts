@@ -25,6 +25,8 @@ export interface CleanupExpiredScansPayload extends BaseJobPayload {
 
 export interface MonitoringScanTickPayload extends BaseJobPayload {
   batchSize: number;
+  /** Max batches enqueued by one tick (bounds a single tick; the next tick continues). */
+  maxBatches?: number;
 }
 
 export interface VerificationRecheckPayload extends BaseJobPayload {

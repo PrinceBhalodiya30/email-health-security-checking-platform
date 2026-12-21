@@ -54,3 +54,25 @@ export class AdminOrdersQueryDto extends AdminBillingPageDto {
   @IsIn(Object.values(order_status))
   status?: order_status;
 }
+
+export class AdminWebhookEventsQueryDto {
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page: number = 1;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit: number = 20;
+
+  @ApiPropertyOptional({ enum: ['NEEDS_REVIEW', 'RESOLVED'] })
+  @IsOptional()
+  @IsIn(['NEEDS_REVIEW', 'RESOLVED'])
+  reconciliationStatus?: 'NEEDS_REVIEW' | 'RESOLVED';
+}

@@ -507,6 +507,33 @@ describe('DmarcService', () => {
       where: { domain_id: 'dom-1', provider_key: { notIn: [] } },
     });
   });
+
+  it('retention purge keeps DB rows whose storage delete failed and deletes only the rest', async () => {
+    const { service, prisma, storage } = makeMocks();
+    const p = mp(prisma);
+    p.dmarc_report_imports.findMany.mockResolvedValue([
+      { id: 'imp-ok', storage_key: 'k-ok', domain_id: 'dom-1' },
+      { id: 'imp-bad', storage_key: 'k-bad', domain_id: 'dom-1' },
+    ]);
+    p.dmarc_report_imports.deleteMany = jest
+      .fn()
+      .mockResolvedValue({ count: 1 });
+    p.dmarc_report_records.findMany.mockResolvedValue([]);
+    const del = mp(storage as unknown as PrismaService)
+      .deleteObject as unknown as jest.Mock;
+    del.mockImplementation((key: string) =>
+      key === 'k-bad'
+        ? Promise.reject(new Error('s3 down'))
+        : Promise.resolve(),
+    );
+
+    await expect(service.purgeExpiredImports(100)).resolves.toEqual({
+      deletedCount: 1,
+    });
+    expect(p.dmarc_report_imports.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['imp-ok'] } },
+    });
+  });
 });
 
 describe('DmarcService sender aggregation atomicity', () => {

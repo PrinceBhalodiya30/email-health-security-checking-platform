@@ -4,10 +4,8 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import {
-  PendingFixesBanner,
-  RequestHelpCard,
-} from '@/features/pro/components/fix-proposals';
+import { PendingFixesBanner } from '@/features/pro/components/fix-proposals';
+import { DnsHelpSection } from '@/features/pro/components/done-for-you-help-cta';
 
 /**
  * "How do you want this fixed?" for one domain: apply it yourself through
@@ -59,12 +57,12 @@ export function DnsFixPanel({
         </div>
         <p className="mt-2 text-caption text-on-surface-muted">
           Use Cloudflare to apply a reviewed change yourself, or ask our team to
-          propose one. You approve the exact before/after before anything
+          propose one (a Done for You service). You approve the exact before/after before anything
           changes.
         </p>
       </Card>
       {helpOpen && canRequest && (
-        <RequestHelpCard workspaceId={workspaceId} domainId={domainId} />
+        <DnsHelpSection workspaceId={workspaceId} domainId={domainId} />
       )}
     </div>
   );

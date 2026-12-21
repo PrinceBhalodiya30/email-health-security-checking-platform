@@ -14,6 +14,9 @@ import {
   DIAGNOSTICS_QUEUE,
   DMARC_REPORTS_QUEUE,
   DONE_FOR_YOU_QUEUE,
+  EXPECTED_SCHEDULER_IDS_BY_QUEUE,
+  KnownQueueName,
+  MONITORING_MAINTENANCE_QUEUE,
   MONITORING_QUEUE,
   NOTIFICATIONS_QUEUE,
   PUBLIC_SCANS_QUEUE,
@@ -58,6 +61,22 @@ export interface QueueHealthEntry {
   recentFailedJobs: FailedJobSummary[];
 }
 
+export interface SchedulerRegistrationReport {
+  expected: number;
+  registered: number;
+  missing: string[];
+  /** Schedulers present in Redis that the worker no longer defines. */
+  unexpected: string[];
+  ok: boolean;
+}
+
+export interface RedisPolicyReport {
+  /** Configured eviction policy, null when it could not be read (e.g. managed Redis hides CONFIG). */
+  maxmemoryPolicy: string | null;
+  /** False only when the policy was read and is not noeviction. */
+  ok: boolean;
+}
+
 export interface AllQueuesHealthSnapshot {
   redisConnected: boolean;
   queues: QueueHealthEntry[];
@@ -90,6 +109,9 @@ export class QueueHealthService {
     @Optional()
     @InjectQueue(DONE_FOR_YOU_QUEUE)
     private readonly doneForYouQueue?: Queue,
+    @Optional()
+    @InjectQueue(MONITORING_MAINTENANCE_QUEUE)
+    private readonly monitoringMaintenanceQueue?: Queue,
   ) {}
 
   private queueEntries(): Array<{ name: string; queue: Queue | undefined }> {
@@ -97,6 +119,7 @@ export class QueueHealthService {
       {
         [PUBLIC_SCANS_QUEUE]: this.publicScansQueue,
         [MONITORING_QUEUE]: this.monitoringQueue,
+        [MONITORING_MAINTENANCE_QUEUE]: this.monitoringMaintenanceQueue,
         [NOTIFICATIONS_QUEUE]: this.notificationsQueue,
         [DMARC_REPORTS_QUEUE]: this.dmarcReportsQueue,
         [DIAGNOSTICS_QUEUE]: this.diagnosticsQueue,
@@ -165,6 +188,63 @@ export class QueueHealthService {
     );
 
     return { redisConnected: true, queues };
+  }
+
+  /**
+   * Compares the schedulers that must exist (EXPECTED_SCHEDULER_IDS_BY_QUEUE)
+   * with those actually present in Redis. A worker that booted while Redis was
+   * down, or a flushed Redis, shows up here as "missing" instead of silently
+   * running with no recurring jobs.
+   */
+  async getSchedulerRegistration(): Promise<SchedulerRegistrationReport> {
+    const missing: string[] = [];
+    const unexpected: string[] = [];
+    let expected = 0;
+    let registered = 0;
+    for (const { name, queue } of this.queueEntries()) {
+      const wanted = EXPECTED_SCHEDULER_IDS_BY_QUEUE[name as KnownQueueName];
+      expected += wanted.length;
+      if (!queue) {
+        missing.push(...wanted.map((id) => `${name}:${id}`));
+        continue;
+      }
+      const present = await this.listSchedulers(queue);
+      const presentIds = new Set(present.map((s) => s.id));
+      for (const id of wanted) {
+        if (presentIds.has(id)) registered += 1;
+        else missing.push(`${name}:${id}`);
+      }
+      for (const id of presentIds) {
+        if (!wanted.includes(id)) unexpected.push(`${name}:${id}`);
+      }
+    }
+    return {
+      expected,
+      registered,
+      missing,
+      unexpected,
+      ok: missing.length === 0,
+    };
+  }
+
+  /**
+   * BullMQ stores jobs only in Redis; any eviction policy other than
+   * noeviction can silently drop queued jobs under memory pressure.
+   */
+  async getRedisPolicy(): Promise<RedisPolicyReport> {
+    try {
+      const reply = (await this.redisService
+        .getClient()
+        .call('CONFIG', 'GET', 'maxmemory-policy')) as unknown;
+      const policy =
+        Array.isArray(reply) && typeof reply[1] === 'string' ? reply[1] : null;
+      return {
+        maxmemoryPolicy: policy,
+        ok: policy === null || policy === 'noeviction',
+      };
+    } catch {
+      return { maxmemoryPolicy: null, ok: true };
+    }
   }
 
   /**

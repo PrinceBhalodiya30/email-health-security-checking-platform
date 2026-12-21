@@ -46,5 +46,6 @@ export function usePricing() {
     pricing: q.data ?? UNLOADED_PRICING,
     loaded: Boolean(q.data),
     isError: q.isError,
+    refetch: () => void q.refetch(),
   };
 }

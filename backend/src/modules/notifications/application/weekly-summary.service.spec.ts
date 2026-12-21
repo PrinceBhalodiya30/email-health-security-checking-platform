@@ -1,6 +1,7 @@
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   buildWeeklySummaryText,
+  isoWeekStart,
   WeeklySummaryService,
 } from './weekly-summary.service';
 
@@ -40,7 +41,12 @@ describe('buildWeeklySummaryText', () => {
 });
 
 describe('WeeklySummaryService', () => {
-  function build(recentUserIds: string[], users: string[]) {
+  function build(
+    recentUserIds: string[],
+    users: string[],
+    recentStatus: 'SENT' | 'FAILED' | 'QUEUED' = 'SENT',
+    queuedAgeMs = 0,
+  ) {
     const prefs = users.map((id) => ({
       user_id: id,
       users: { id, email: `${id}@example.com` },
@@ -59,14 +65,29 @@ describe('WeeklySummaryService', () => {
       notification_logs: {
         findMany: jest
           .fn()
-          .mockResolvedValue(recentUserIds.map((user_id) => ({ user_id }))),
+          .mockImplementation(({ where }: { where: { user_id: string } }) =>
+            Promise.resolve(
+              recentUserIds
+                .filter((id) => id === where.user_id)
+                .map((id) => ({
+                  id: `old-${id}`,
+                  status: recentStatus,
+                  updated_at: new Date(Date.now() - queuedAgeMs),
+                })),
+            ),
+          ),
         create: jest.fn().mockResolvedValue({ id: 'log' }),
         update: jest.fn().mockResolvedValue({}),
       },
       domains: { findMany: jest.fn().mockResolvedValue([]) },
       dmarc_report_records: { groupBy: jest.fn().mockResolvedValue([]) },
       scans: { findFirst: jest.fn().mockResolvedValue(null) },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $transaction: jest.fn(),
     };
+    prisma.$transaction.mockImplementation((cb: (tx: unknown) => unknown) =>
+      Promise.resolve(cb(prisma)),
+    );
     const service = new WeeklySummaryService(
       prisma as unknown as PrismaService,
       { sendEmail },
@@ -80,6 +101,32 @@ describe('WeeklySummaryService', () => {
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect(sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'u2@example.com' }),
+    );
+  });
+
+  it('retries a FAILED row within the same week by re-queueing it (no second row)', async () => {
+    const { service, sendEmail, prisma } = build(['u1'], ['u1'], 'FAILED');
+    expect(await service.sendAll(100)).toBe(1);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.notification_logs.create).not.toHaveBeenCalled();
+    expect(prisma.notification_logs.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'old-u1' } }),
+    );
+  });
+
+  it('does not resend while a fresh QUEUED claim exists, but retries a stale one', async () => {
+    const fresh = build(['u1'], ['u1'], 'QUEUED', 1000);
+    expect(await fresh.service.sendAll(100)).toBe(0);
+    const stale = build(['u1'], ['u1'], 'QUEUED', 2 * 3_600_000);
+    expect(await stale.service.sendAll(100)).toBe(1);
+  });
+
+  it('serialises the weekly claim with a per-user advisory lock', async () => {
+    const { service, prisma } = build([], ['u1']);
+    await service.sendAll(100);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(isoWeekStart(new Date('2026-12-23T10:00:00Z')).toISOString()).toBe(
+      '2026-12-21T00:00:00.000Z',
     );
   });
 

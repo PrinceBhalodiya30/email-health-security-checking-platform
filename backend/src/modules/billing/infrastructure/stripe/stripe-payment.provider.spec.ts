@@ -193,7 +193,7 @@ describe('StripePaymentProvider', () => {
     expect(params.mode).toBe('subscription');
     expect(params.customer).toBe('cus_1');
     expect(params.line_items).toEqual([{ price: 'price_test', quantity: 3 }]);
-    expect(params.metadata).toEqual({
+    expect(params.metadata).toMatchObject({
       workspaceId: 'ws-1',
       purchaserUserId: 'u-1',
     });
@@ -219,7 +219,7 @@ describe('StripePaymentProvider', () => {
     const [params] = create.mock.calls[0] as [
       Stripe.Checkout.SessionCreateParams,
     ];
-    expect(params.metadata).toEqual({
+    expect(params.metadata).toMatchObject({
       workspaceId: 'ws-1',
       purchaserUserId: 'u-1',
     });

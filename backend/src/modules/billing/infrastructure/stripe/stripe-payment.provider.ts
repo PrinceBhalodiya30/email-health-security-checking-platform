@@ -4,13 +4,14 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 import Stripe from 'stripe';
 import {
   decodeDomainSelection,
   encodeDomainSelection,
 } from './domain-selection-metadata';
 import {
+  domainSelectionKey,
+  OpenSubscriptionCheckout,
   PaymentProviderPort,
   ProviderInvoice,
   QuantityChangeOutcome,
@@ -32,6 +33,10 @@ function hostedInvoiceUrl(
 @Injectable()
 export class StripePaymentProvider implements PaymentProviderPort {
   readonly code = 'STRIPE';
+
+  get protectPriceId(): string | null {
+    return this.priceId;
+  }
   private readonly logger = new Logger(StripePaymentProvider.name);
 
   constructor(
@@ -151,17 +156,21 @@ export class StripePaymentProvider implements PaymentProviderPort {
     quantity: number;
     purchaserUserId: string;
     domainIds?: string[];
-  }): Promise<{ checkoutUrl: string }> {
+    replacesSessionId?: string;
+  }): Promise<{ checkoutUrl: string; sessionId?: string }> {
     const base = `${this.appBaseUrl.replace(/\/+$/, '')}/dashboard/workspaces/${input.workspaceId}/billing`;
+    const selection = encodeDomainSelection(input.domainIds ?? []);
+    const selectionKey = domainSelectionKey(input.domainIds ?? []);
     const metadata = {
       workspaceId: input.workspaceId,
       purchaserUserId: input.purchaserUserId,
     };
-    const selection = encodeDomainSelection(input.domainIds ?? []);
-    const selectionKey = createHash('sha256')
-      .update([...(input.domainIds ?? [])].sort().join(','))
-      .digest('hex')
-      .slice(0, 12);
+    // Recorded on the session (not on the subscription) so an open session can be matched later.
+    const sessionMetadata = {
+      ...metadata,
+      checkoutQuantity: String(input.quantity),
+      checkoutSelectionKey: selectionKey,
+    };
     try {
       const priceId = await this.assertProtectPrice();
       const session = await this.stripe.checkout.sessions.create(
@@ -170,7 +179,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
           customer: input.customerId,
           line_items: [{ price: priceId, quantity: input.quantity }],
           client_reference_id: input.workspaceId,
-          metadata,
+          metadata: sessionMetadata,
           // The chosen domains live on the subscription only; the session metadata is unchanged.
           subscription_data: { metadata: { ...metadata, ...selection } },
           success_url: `${base}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
@@ -178,7 +187,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
         },
         {
           // A double click within the same minute reuses the same Checkout Session.
-          idempotencyKey: `protect-checkout-${input.workspaceId}-${input.purchaserUserId}-${input.quantity}-${selectionKey}-${Math.floor(Date.now() / 60_000)}`,
+          idempotencyKey: `protect-checkout-${input.workspaceId}-${input.purchaserUserId}-${input.quantity}-${selectionKey}-${input.replacesSessionId ?? 'new'}-${Math.floor(Date.now() / 60_000)}`,
         },
       );
       if (!session.url) {
@@ -186,9 +195,40 @@ export class StripePaymentProvider implements PaymentProviderPort {
           'The payment provider did not return a checkout address.',
         );
       }
-      return { checkoutUrl: session.url };
+      return { checkoutUrl: session.url, sessionId: session.id };
     } catch (error) {
       throw this.translate(error, 'create checkout');
+    }
+  }
+
+  async findOpenSubscriptionCheckout(input: {
+    customerId: string;
+    workspaceId: string;
+  }): Promise<OpenSubscriptionCheckout[]> {
+    try {
+      const page = await this.stripe.checkout.sessions.list({
+        customer: input.customerId,
+        status: 'open',
+        limit: 20,
+      });
+      return page.data
+        .filter(
+          (s) =>
+            s.mode === 'subscription' &&
+            (s.metadata?.workspaceId ?? s.client_reference_id) ===
+              input.workspaceId,
+        )
+        .map((s) => {
+          const q = Number(s.metadata?.checkoutQuantity);
+          return {
+            sessionId: s.id,
+            checkoutUrl: s.url && s.url.startsWith('https://') ? s.url : null,
+            quantity: Number.isInteger(q) ? q : null,
+            selectionKey: s.metadata?.checkoutSelectionKey ?? null,
+          };
+        });
+    } catch (error) {
+      throw this.translate(error, 'list open checkout sessions');
     }
   }
 

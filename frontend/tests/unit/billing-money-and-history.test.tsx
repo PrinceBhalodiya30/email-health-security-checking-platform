@@ -123,7 +123,7 @@ describe("protected domain limits", () => {
     isOwner: true,
   };
   it("blocks going past the 25-domain maximum", () => {
-    expect(describeProtectionChange(base).blocked).toMatch(/at most 25/);
+    expect(describeProtectionChange({ ...base, maxQuantity: 25 }).blocked).toMatch(/at most 25/);
   });
   it("still lets the owner grow below the cap", () => {
     const r = describeProtectionChange({

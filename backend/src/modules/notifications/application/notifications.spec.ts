@@ -158,6 +158,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     const prisma = {
       alerts: {
         findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUnique: jest.fn().mockResolvedValue({
           id: 'alert-1',
           organisation_id: 'org-1',
@@ -222,16 +223,26 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
         findMany: jest.fn().mockResolvedValue(prefsPage),
       },
       notification_logs: {
-        findMany: jest
-          .fn()
-          .mockResolvedValue(options.recent.map((user_id) => ({ user_id }))),
+        findMany: jest.fn().mockResolvedValue(
+          options.recent.map((user_id) => ({
+            id: `old-${user_id}`,
+            status: 'SENT',
+            updated_at: new Date(),
+          })),
+        ),
         create: jest.fn().mockResolvedValue({ id: 'summary-log-1' }),
         update: jest.fn().mockResolvedValue({}),
       },
+      $executeRaw: jest.fn().mockResolvedValue(1),
       domains: { findMany: jest.fn().mockResolvedValue(options.domains ?? []) },
       dmarc_report_records: { groupBy: jest.fn().mockResolvedValue([]) },
       scans: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
+    (prisma as unknown as { $transaction: unknown }).$transaction = jest
+      .fn()
+      .mockImplementation((cb: (tx: unknown) => unknown) =>
+        Promise.resolve(cb(prisma)),
+      );
     const emailProvider: EmailProvider = { sendEmail: options.sendEmail };
     const processor = new NotificationsProcessor(
       prisma,
@@ -312,6 +323,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
           .fn()
           .mockResolvedValue({ id: 'log-1', status: 'QUEUED' }),
         update: updateMock,
+        findMany: jest.fn().mockResolvedValue([{ status: 'FAILED' }]),
       },
       alerts: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -360,6 +372,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
           .fn()
           .mockResolvedValue({ id: 'log-email', status: 'QUEUED' }),
         update: updateLog,
+        findMany: jest.fn().mockResolvedValue([{ status: 'SENT' }]),
       },
       alerts: { updateMany: updateAlert },
     } as unknown as PrismaService;
@@ -407,7 +420,7 @@ describe('Phase 10 Notifications & Delivery Reliability', () => {
     await expect(processor.process(job)).resolves.toEqual({ outcome: 'sent' });
     expect(updateAlert).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'alert-email', status: 'PENDING' },
+        where: { id: 'alert-email', status: { in: ['PENDING', 'FAILED'] } },
         data: asMatcher(expect.objectContaining({ status: 'SENT' })),
       }),
     );

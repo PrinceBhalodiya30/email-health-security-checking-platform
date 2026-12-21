@@ -134,6 +134,7 @@ export class EntitlementsService {
             currentPeriodEnd: chosen.current_period_end,
             cancelAtPeriodEnd: chosen.cancel_at_period_end,
             canceledAt: chosen.canceled_at,
+            pastDueSince: chosen.past_due_since,
           }
         : null;
       result.set(

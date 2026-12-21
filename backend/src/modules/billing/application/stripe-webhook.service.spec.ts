@@ -78,6 +78,9 @@ function build(opts: { retrieve?: jest.Mock; configured?: boolean } = {}) {
   const service = new StripeWebhookService(
     prisma,
     {
+      withProviderSubscriptionLock: (_id: string, fn: () => Promise<unknown>) =>
+        fn(),
+      expectedProtectPriceId: () => null,
       applyProviderState,
       autoActivateChosenDomains: jest.fn().mockResolvedValue(0),
     } as unknown as SubscriptionsService,

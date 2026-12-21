@@ -1,4 +1,7 @@
-import { WorkspaceAlertsService } from '../../notifications/application/workspace-alerts.service';
+import {
+  WorkspaceAlertInput,
+  WorkspaceAlertsService,
+} from '../../notifications/application/workspace-alerts.service';
 import {
   readinessAlertCopy,
   shouldAlertReadiness,
@@ -112,6 +115,15 @@ export const DMARC_READINESS_RECENT_DAYS = 30;
 export const DMARC_READINESS_MIN_COVERAGE_DAYS = 7;
 export const DMARC_READINESS_MIN_MESSAGES_DEFAULT = 100;
 
+/** Sender-level alert thresholds (messages within ONE aggregate report window). */
+export const DMARC_SENDER_FAILING_MIN_MESSAGES = 5;
+export const DMARC_SENDER_FAILING_MIN_RATIO = 0.5;
+export const DMARC_SPOOFING_MIN_FAILING_MESSAGES = 10;
+export const DMARC_DELIVERY_FAILURE_MIN_MESSAGES = 5;
+/** Reports whose window ended longer ago than this are history, not a live alert. */
+export const DMARC_ALERT_MAX_REPORT_AGE_DAYS = 14;
+const DMARC_ALERT_MAX_SENDERS_PER_REPORT = 5;
+
 @Injectable()
 export class DmarcService {
   private readonly logger = new Logger(DmarcService.name);
@@ -179,6 +191,166 @@ export class DmarcService {
     } catch (error) {
       this.logger.warn(
         `Could not raise DMARC readiness alert domain=${domainId}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+  }
+
+  /**
+   * Sender-level DMARC alerts for ONE just-processed aggregate report. Protect only
+   * (continuous DMARC entitlement, which already honours the 7-day grace period).
+   * Never fails report processing. Dedupe seeds are deterministic
+   * (type + domain + sender key + report window) so re-processing a report or
+   * retrying an import can never raise the same alert twice.
+   *
+   * - SENDER_FAILING: a sender the owner already trusts (APPROVED, or it had DMARC-passing
+   *   mail in earlier reports) now has mostly failing mail in this report.
+   * - SPOOFING_ATTEMPT: a BLOCKED sender, or a sender never seen passing and not approved,
+   *   sent at least DMARC_SPOOFING_MIN_FAILING_MESSAGES failing messages, mostly failing.
+   * - DELIVERY_FAILURE: for a trusted sender, receivers report applying a QUARANTINE/REJECT
+   *   disposition to >= DMARC_DELIVERY_FAILURE_MIN_MESSAGES of its messages. This is derived
+   *   only from the report's policy_evaluated disposition. DMARC aggregate reports contain no
+   *   bounce or delivery-confirmation data, so it states what receivers say they did with
+   *   the mail, not that delivery was verified.
+   */
+  private async raiseSenderAlerts(
+    domainId: string,
+    domainName: string,
+    importId: string,
+  ): Promise<void> {
+    if (!this.workspaceAlerts) return;
+    try {
+      const report = await this.prisma.dmarc_reports.findUnique({
+        where: { import_id: importId },
+        select: { id: true, begin_date: true, end_date: true },
+      });
+      if (!report) return;
+      const ageMs = Date.now() - report.end_date.getTime();
+      if (ageMs > DMARC_ALERT_MAX_REPORT_AGE_DAYS * 86_400_000) return;
+      if (!(await this.isContinuousDmarcEntitled(domainId))) return;
+      const domain = await this.prisma.domains.findUnique({
+        where: { id: domainId },
+        select: { workspace_id: true },
+      });
+      if (!domain) return;
+
+      const records = await this.prisma.dmarc_report_records.findMany({
+        where: { report_id: report.id },
+        select: {
+          provider_hint: true,
+          source_ip: true,
+          reverse_dns: true,
+          message_count: true,
+          dmarc_pass: true,
+          spf_result: true,
+          dkim_result: true,
+          spf_domain: true,
+          dkim_domains: true,
+          spf_aligned: true,
+          dkim_aligned: true,
+          disposition: true,
+        },
+      });
+      const grouped = this.groupSenderRecords(records);
+      const failingKeys = [...grouped.entries()]
+        .filter(([, g]) => g.failing > 0)
+        .sort((a, b) => b[1].failing - a[1].failing)
+        .slice(0, 25);
+      if (failingKeys.length === 0) return;
+      const senderRows = await this.prisma.dmarc_senders.findMany({
+        where: {
+          domain_id: domainId,
+          provider_key: { in: failingKeys.map(([key]) => key) },
+        },
+        select: {
+          provider_key: true,
+          passing_messages: true,
+          dmarc_sender_decisions: { select: { status: true } },
+        },
+      });
+      const byKey = new Map(senderRows.map((r) => [r.provider_key, r]));
+      const window = `${report.begin_date.toISOString()}/${report.end_date.toISOString()}`;
+      let raised = 0;
+      for (const [key, g] of failingKeys) {
+        if (raised >= DMARC_ALERT_MAX_SENDERS_PER_REPORT) break;
+        const row = byKey.get(key);
+        const status = row?.dmarc_sender_decisions?.status;
+        if (status === 'IGNORED') continue;
+        const priorPassing = Math.max(
+          0,
+          (row?.passing_messages ?? 0) - g.passing,
+        );
+        const failRatio = g.total > 0 ? g.failing / g.total : 0;
+        const known =
+          status !== 'BLOCKED' && (status === 'APPROVED' || priorPassing > 0);
+        const base = {
+          workspaceId: domain.workspace_id,
+          domainId,
+          payload: {
+            senderKey: key,
+            senderName: g.name,
+            reportWindow: window,
+            totalMessages: g.total,
+            failingMessages: g.failing,
+            decision: status ?? 'UNREVIEWED',
+          },
+        };
+        const alerts: WorkspaceAlertInput[] = [];
+        if (!known) {
+          if (
+            g.failing >= DMARC_SPOOFING_MIN_FAILING_MESSAGES &&
+            (status === 'BLOCKED' ||
+              failRatio >= DMARC_SENDER_FAILING_MIN_RATIO)
+          ) {
+            alerts.push({
+              ...base,
+              type: 'SPOOFING_ATTEMPT',
+              severity: 'HIGH',
+              title: `Possible spoofing of ${domainName}`,
+              body: `${g.failing} message(s) from ${g.name} claiming to be ${domainName} failed DMARC in the report window ${window}. This source is ${status === 'BLOCKED' ? 'one you blocked' : 'not an approved sender'}.`,
+              recommendedAction:
+                'Review this source in the DMARC sender list. If it is not yours, move towards a quarantine or reject policy.',
+              dedupeSeed: `SPOOFING_ATTEMPT:${domainId}:${key}:${window}`,
+            });
+          }
+        } else {
+          if (
+            g.failing >= DMARC_SENDER_FAILING_MIN_MESSAGES &&
+            failRatio >= DMARC_SENDER_FAILING_MIN_RATIO
+          ) {
+            alerts.push({
+              ...base,
+              type: 'SENDER_FAILING',
+              severity: 'MEDIUM',
+              title: `${g.name} is failing DMARC for ${domainName}`,
+              body: `${g.failing} of ${g.total} message(s) from ${g.name}, a sender that previously passed, failed DMARC in the report window ${window}.`,
+              recommendedAction:
+                'Check that SPF and DKIM for this sender are still set up and aligned with your domain.',
+              dedupeSeed: `SENDER_FAILING:${domainId}:${key}:${window}`,
+            });
+          }
+          const enforced = g.dispositions.QUARANTINE + g.dispositions.REJECT;
+          if (enforced >= DMARC_DELIVERY_FAILURE_MIN_MESSAGES) {
+            alerts.push({
+              ...base,
+              type: 'DELIVERY_FAILURE',
+              severity: 'HIGH',
+              title: `Mail from ${g.name} is being quarantined or rejected`,
+              body: `Receivers report applying a quarantine or reject action to ${enforced} message(s) from ${g.name} for ${domainName} in the report window ${window}. This is what receivers say they did according to the DMARC report; it is not a bounce confirmation.`,
+              recommendedAction:
+                'Fix authentication for this sender so legitimate mail is not filtered.',
+              payload: { ...base.payload, enforcedMessages: enforced },
+              dedupeSeed: `DELIVERY_FAILURE:${domainId}:${key}:${window}`,
+            });
+          }
+        }
+        for (const alert of alerts) {
+          await this.workspaceAlerts.notifyAdmins(alert);
+        }
+        if (alerts.length > 0) raised += 1;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not raise DMARC sender alerts domain=${domainId}: ${error instanceof Error ? error.message : 'unknown'}`,
       );
     }
   }
@@ -1063,6 +1235,7 @@ export class DmarcService {
 
     await this.aggregateSenders(domain.id);
     await this.recalculateReadiness(domain.id, { persistSnapshot: true });
+    await this.raiseSenderAlerts(domain.id, domain.name, importRow.id);
     await this.prisma.dmarc_report_imports.update({
       where: { id: importRow.id },
       data: {
@@ -1861,19 +2034,34 @@ export class DmarcService {
     });
     if (expired.length === 0) return { deletedCount: 0 };
 
-    await Promise.all(
+    // Only rows whose stored object was actually deleted are removed from the
+    // database; a failed storage delete keeps the row so the next purge retries
+    // it instead of orphaning the stored report.
+    const settled = await Promise.allSettled(
       expired.map((item) => this.storage.deleteObject(item.storage_key)),
     );
+    const deletable = expired.filter(
+      (_, i) => settled[i].status === 'fulfilled',
+    );
+    const failedCount = expired.length - deletable.length;
+    if (failedCount > 0) {
+      this.logger.warn(
+        `DMARC purge: ${failedCount} stored report(s) could not be deleted; their rows are kept for retry`,
+      );
+    }
+    if (deletable.length === 0) return { deletedCount: 0 };
     await this.prisma.dmarc_report_imports.deleteMany({
-      where: { id: { in: expired.map((item) => item.id) } },
+      where: { id: { in: deletable.map((item) => item.id) } },
     });
     // Sender aggregates are derived from report records. Cascade-deleted
     // records must not leave stale per-sender totals (or whole senders) behind.
-    const affectedDomains = [...new Set(expired.map((item) => item.domain_id))];
+    const affectedDomains = [
+      ...new Set(deletable.map((item) => item.domain_id)),
+    ];
     await Promise.all(
       affectedDomains.map((domainId) => this.aggregateSenders(domainId)),
     );
-    return { deletedCount: expired.length };
+    return { deletedCount: deletable.length };
   }
 
   private async reprocessSingleImport(

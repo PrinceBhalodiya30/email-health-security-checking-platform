@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import {
   DIAGNOSTICS_JOBS,
@@ -14,22 +15,41 @@ import {
   WEEKLY_SUMMARY_SCHEDULER_ID,
 } from './recurring-jobs.scheduler';
 
+const queueStub = (upsert = jest.fn().mockResolvedValue(undefined)) =>
+  ({ upsertJobScheduler: upsert }) as unknown as Queue;
+
+class TestScheduler extends RecurringJobsScheduler {
+  protected override sleep(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+function build(
+  queues: Partial<Record<'diag' | 'pub' | 'maint' | 'notif', Queue>>,
+  ping: jest.Mock,
+  nodeEnv?: string,
+) {
+  return new TestScheduler(
+    queues.diag ?? queueStub(),
+    queues.pub ?? queueStub(),
+    { ping } as unknown as RedisService,
+    queueStub(),
+    queues.notif ?? queueStub(),
+    queueStub(),
+    queueStub(),
+    queueStub(),
+    queues.maint ?? queueStub(),
+    { get: () => nodeEnv } as unknown as ConfigService,
+  );
+}
+
 describe('RecurringJobsScheduler', () => {
   it('registers recurring jobs via upsertJobScheduler when Redis is reachable', async () => {
     const upsertDiag = jest.fn().mockResolvedValue(undefined);
     const upsertPublic = jest.fn().mockResolvedValue(undefined);
-    const diagQueue = { upsertJobScheduler: upsertDiag } as unknown as Queue;
-    const publicQueue = {
-      upsertJobScheduler: upsertPublic,
-    } as unknown as Queue;
-    const redisService = {
-      ping: jest.fn().mockResolvedValue(true),
-    } as unknown as RedisService;
-
-    const scheduler = new RecurringJobsScheduler(
-      diagQueue,
-      publicQueue,
-      redisService,
+    const scheduler = build(
+      { diag: queueStub(upsertDiag), pub: queueStub(upsertPublic) },
+      jest.fn().mockResolvedValue(true),
     );
     await scheduler.onModuleInit();
 
@@ -49,37 +69,41 @@ describe('RecurringJobsScheduler', () => {
     );
   });
 
-  it('skips registration gracefully when Redis is unreachable', async () => {
+  it('tolerates an unreachable Redis only under NODE_ENV=test', async () => {
     const upsertDiag = jest.fn();
-    const upsertPublic = jest.fn();
-    const diagQueue = { upsertJobScheduler: upsertDiag } as unknown as Queue;
-    const publicQueue = {
-      upsertJobScheduler: upsertPublic,
-    } as unknown as Queue;
-    const redisService = {
-      ping: jest.fn().mockResolvedValue(false),
-    } as unknown as RedisService;
-
-    const scheduler = new RecurringJobsScheduler(
-      diagQueue,
-      publicQueue,
-      redisService,
+    const scheduler = build(
+      { diag: queueStub(upsertDiag) },
+      jest.fn().mockResolvedValue(false),
+      'test',
     );
-    await scheduler.onModuleInit();
-
+    await expect(scheduler.onModuleInit()).resolves.toBeUndefined();
     expect(upsertDiag).not.toHaveBeenCalled();
-    expect(upsertPublic).not.toHaveBeenCalled();
+  });
+
+  it('retries and then fails the boot when Redis stays unreachable outside tests', async () => {
+    const ping = jest.fn().mockResolvedValue(false);
+    const upsertDiag = jest.fn();
+    const scheduler = build(
+      { diag: queueStub(upsertDiag) },
+      ping,
+      'production',
+    );
+    await expect(scheduler.onModuleInit()).rejects.toThrow(
+      /registration failed after 8 attempts/,
+    );
+    expect(ping).toHaveBeenCalledTimes(8);
+    expect(upsertDiag).not.toHaveBeenCalled();
   });
 
   it('registers monitoring ticks and weekly summaries with stable scheduler IDs', async () => {
     const monitoringUpsert = jest.fn().mockResolvedValue(undefined);
     const notificationsUpsert = jest.fn().mockResolvedValue(undefined);
-    const scheduler = new RecurringJobsScheduler(
-      { upsertJobScheduler: jest.fn() } as unknown as Queue,
-      { upsertJobScheduler: jest.fn() } as unknown as Queue,
-      { ping: jest.fn().mockResolvedValue(true) } as unknown as RedisService,
-      { upsertJobScheduler: monitoringUpsert } as unknown as Queue,
-      { upsertJobScheduler: notificationsUpsert } as unknown as Queue,
+    const scheduler = build(
+      {
+        maint: queueStub(monitoringUpsert),
+        notif: queueStub(notificationsUpsert),
+      },
+      jest.fn().mockResolvedValue(true),
     );
 
     await scheduler.onModuleInit();
@@ -91,7 +115,7 @@ describe('RecurringJobsScheduler', () => {
     );
     expect(notificationsUpsert).toHaveBeenCalledWith(
       WEEKLY_SUMMARY_SCHEDULER_ID,
-      { every: 7 * 24 * 60 * 60 * 1_000 },
+      { pattern: '0 8 * * 1', tz: 'Europe/London' },
       expect.objectContaining({ name: NOTIFICATION_JOBS.SEND_WEEKLY_SUMMARY }),
     );
   });

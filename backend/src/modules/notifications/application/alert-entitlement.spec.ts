@@ -16,7 +16,10 @@ function build(
     user_id: 'u1',
   };
   const prisma = {
-    alerts: { findUnique: jest.fn().mockResolvedValue(alert) },
+    alerts: {
+      findUnique: jest.fn().mockResolvedValue(alert),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     users: { findUnique: jest.fn().mockResolvedValue(null) },
   } as unknown as PrismaService;
   const entitlements = {
@@ -34,7 +37,7 @@ function build(
   (
     service as unknown as { resolveAlertRecipientIds: unknown }
   ).resolveAlertRecipientIds = resolveRecipients;
-  return { service, entitlements, resolveRecipients };
+  return { service, entitlements, resolveRecipients, prisma };
 }
 
 describe('automated alert delivery entitlements', () => {
@@ -42,6 +45,15 @@ describe('automated alert delivery entitlements', () => {
     const { service, resolveRecipients } = build('SCORE_DROPPED', false);
     expect(await service.dispatchAlertNotifications('al-1')).toBe(0);
     expect(resolveRecipients).not.toHaveBeenCalled();
+  });
+
+  it('records a no-entitlement skip as SUPPRESSED so it is never delivered after an upgrade', async () => {
+    const { service, prisma } = build('SPOOFING_ATTEMPT', false);
+    await service.dispatchAlertNotifications('al-1');
+    expect(prisma.alerts.updateMany).toHaveBeenCalledWith({
+      where: { id: 'al-1', status: 'PENDING' },
+      data: { status: 'SUPPRESSED' },
+    });
   });
 
   it('security/monitoring alerts are delivered when Protect is active', async () => {

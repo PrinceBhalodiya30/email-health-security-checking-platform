@@ -11,7 +11,11 @@ import { NotificationsProcessor } from './notifications.processor';
 type NotifJob = Parameters<NotificationsProcessor['process']>[0];
 
 describe('NotificationsProcessor (BE-05)', () => {
-  const logs = { findUnique: jest.fn(), update: jest.fn() };
+  const logs = {
+    findUnique: jest.fn(),
+    update: jest.fn(),
+    findMany: jest.fn(),
+  };
   const alerts = { updateMany: jest.fn() };
   const sendEmail = jest.fn();
   const processor = new NotificationsProcessor(
@@ -47,6 +51,7 @@ describe('NotificationsProcessor (BE-05)', () => {
     jest.resetAllMocks();
     logs.findUnique.mockResolvedValue({ id: 'log-1', status: 'QUEUED' });
     logs.update.mockResolvedValue({});
+    logs.findMany.mockResolvedValue([{ status: 'SENT' }]);
     alerts.updateMany.mockResolvedValue({ count: 1 });
   });
 
@@ -74,6 +79,25 @@ describe('NotificationsProcessor (BE-05)', () => {
         data: expect.objectContaining({ status: 'SENT' }) as unknown,
       }),
     );
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'notify-log-1' }),
+    );
+  });
+
+  it('marks the alert FAILED only when no sibling delivery is sent or still queued', async () => {
+    sendEmail.mockResolvedValue({ accepted: false, status: 'FAILED' });
+    logs.findMany.mockResolvedValue([{ status: 'FAILED' }, { status: 'SENT' }]);
+    await expect(
+      processor.process(emailJob(payload, 2)),
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(alerts.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'SENT' }) as unknown,
+      }),
+    );
+    expect(alerts.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'FAILED' } }),
+    );
   });
 
   it('throws a transient error and re-queues the log while retries remain', async () => {
@@ -91,6 +115,7 @@ describe('NotificationsProcessor (BE-05)', () => {
 
   it('fails the job (not "completed") and marks DB FAILED when retries are exhausted', async () => {
     sendEmail.mockResolvedValue({ accepted: false, status: 'FAILED' });
+    logs.findMany.mockResolvedValue([{ status: 'FAILED' }]);
     await expect(
       processor.process(emailJob(payload, 2)),
     ).rejects.toBeInstanceOf(UnrecoverableError);
@@ -106,6 +131,7 @@ describe('NotificationsProcessor (BE-05)', () => {
 
   it('treats NOT_CONFIGURED as permanent on the first attempt', async () => {
     sendEmail.mockResolvedValue({ accepted: false, status: 'NOT_CONFIGURED' });
+    logs.findMany.mockResolvedValue([{ status: 'FAILED' }]);
     await expect(
       processor.process(emailJob(payload, 0)),
     ).rejects.toBeInstanceOf(UnrecoverableError);

@@ -34,6 +34,7 @@ describe('QueueHealthService (BE-04)', () => {
     q.retention,
     q.cloudflare,
     q['done-for-you'],
+    q['monitoring-maintenance'],
   );
 
   it('registers every queue in ALL_QUEUE_NAMES, including the formerly blind ones', () => {
@@ -44,10 +45,10 @@ describe('QueueHealthService (BE-04)', () => {
         DONE_FOR_YOU_QUEUE,
       ]),
     );
-    expect(ALL_QUEUE_NAMES).toHaveLength(8);
+    expect(ALL_QUEUE_NAMES).toHaveLength(9);
   });
 
-  it('reports health for all 8 queues', async () => {
+  it('reports health for all 9 queues', async () => {
     const snapshot = await service.getAllQueuesHealth();
     expect(snapshot.redisConnected).toBe(true);
     expect(snapshot.queues.map((e) => e.queueName).sort()).toEqual(

@@ -280,8 +280,14 @@ describe('Protect enforcement: monitoring', () => {
       expect(findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
+            // Grace-aware pre-filter: only live states, expired-grace rows excluded in SQL.
             subscriptions: {
-              status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] },
+              OR: expect.arrayContaining([
+                expect.objectContaining({
+                  status: { in: ['ACTIVE', 'TRIALING'] },
+                }),
+                expect.objectContaining({ status: 'PAST_DUE' }),
+              ]) as unknown,
             },
           }) as unknown,
         }),

@@ -6,6 +6,7 @@ import {
   DEFAULT_QUEUE_JOB_OPTIONS,
   DIAGNOSTICS_QUEUE,
   MONITORING_QUEUE,
+  MONITORING_MAINTENANCE_QUEUE,
   NOTIFICATIONS_QUEUE,
   PUBLIC_SCANS_QUEUE,
   DMARC_REPORTS_QUEUE,
@@ -40,6 +41,10 @@ import { QueueHealthService } from './queue-health.service';
       },
       {
         name: MONITORING_QUEUE,
+        defaultJobOptions: DEFAULT_QUEUE_JOB_OPTIONS,
+      },
+      {
+        name: MONITORING_MAINTENANCE_QUEUE,
         defaultJobOptions: DEFAULT_QUEUE_JOB_OPTIONS,
       },
       {

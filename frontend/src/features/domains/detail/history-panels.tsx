@@ -320,18 +320,60 @@ export function RelatedScansCard({
   );
 }
 
+/** Max points requested for the chart (backend pagination limit is 100). */
+export const SCORE_CHART_LIMIT = 100;
+
+const formatChartDate = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+
+/**
+ * Score history over a real time axis. It is fed by its own query (not the paginated run list),
+ * so paging the list never changes the chart. `history` is newest-first as returned by the API.
+ */
 export function ScoreHistoryChart({
   history,
-}: Readonly<{ history: MonitoringHistoryItem[] }>) {
-  const points = [...history]
-    .reverse()
+  isLoading = false,
+  isError = false,
+  onRetry,
+}: Readonly<{
+  history: MonitoringHistoryItem[];
+  isLoading?: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
+}>) {
+  if (isLoading) {
+    return (
+      <div className="mt-3">
+        <SkeletonRows rows={2} label="Loading score history" />
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <p role="alert" className="mt-3 text-caption text-error">
+        Could not load the score history chart.{" "}
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="font-semibold underline">
+            Retry
+          </button>
+        )}
+      </p>
+    );
+  }
+  const points = history
     .filter(
       (item) =>
         item.score !== null ||
         item.deliveryScore !== null ||
         item.securityScore !== null,
     )
-    .slice(-14);
+    .map((item) => ({ ...item, t: new Date(item.createdAt).getTime() }))
+    .filter((item) => Number.isFinite(item.t))
+    .sort((x, y) => x.t - y.t);
   if (points.length < 2) {
     return (
       <p className="mt-3 text-caption text-on-surface-muted">
@@ -341,6 +383,9 @@ export function ScoreHistoryChart({
   }
   const width = 700;
   const height = 220;
+  const first = points[0].t;
+  const last = points[points.length - 1].t;
+  const span = Math.max(1, last - first);
   const series = [
     {
       label: "Overall",
@@ -358,22 +403,23 @@ export function ScoreHistoryChart({
       color: "var(--color-pass)",
     },
   ];
-  const makePolyline = (key: "score" | "deliveryScore" | "securityScore") => {
-    const valid = points
-      .map((item, index) => ({ value: item[key], index }))
-      .filter((entry) => entry.value !== null);
-    return valid
-      .map((entry) => {
-        const x = (entry.index / (points.length - 1)) * width;
-        const y = height - ((entry.value ?? 0) / 100) * height;
+  const makePolyline = (key: "score" | "deliveryScore" | "securityScore") =>
+    points
+      .filter((item) => item[key] !== null)
+      .map((item) => {
+        const x = ((item.t - first) / span) * width;
+        const y = height - ((item[key] ?? 0) / 100) * height;
         return `${x},${y}`;
       })
       .join(" ");
-  };
 
   return (
     <div className="mt-4">
-      <div className="flex flex-wrap gap-4 text-caption text-on-surface-muted">
+      <p className="text-caption text-on-surface-muted" data-testid="score-chart-range">
+        Showing the {points.length} most recent stored scans, from{" "}
+        {formatChartDate(first)} to {formatChartDate(last)}.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-4 text-caption text-on-surface-muted">
         {series.map((item) => (
           <span key={item.label}>
             <span
@@ -390,7 +436,7 @@ export function ScoreHistoryChart({
           height={height}
           viewBox={`0 0 ${width} ${height}`}
           role="img"
-          aria-label="Overall, delivery and security score history"
+          aria-label={`Overall, delivery and security score history from ${formatChartDate(first)} to ${formatChartDate(last)}`}
           className="min-w-[700px]"
         >
           {[0, 25, 50, 75, 100].map((tick) => (
@@ -416,6 +462,10 @@ export function ScoreHistoryChart({
             />
           ))}
         </svg>
+      </div>
+      <div className="mt-1 flex justify-between text-caption text-on-surface-muted" aria-hidden="true">
+        <span>{formatChartDate(first)}</span>
+        <span>{formatChartDate(last)}</span>
       </div>
     </div>
   );

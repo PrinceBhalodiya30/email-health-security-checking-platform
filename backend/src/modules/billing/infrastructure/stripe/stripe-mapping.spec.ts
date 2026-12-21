@@ -1,5 +1,9 @@
 import type Stripe from 'stripe';
-import { mapStripeStatus, mapStripeSubscription } from './stripe-mapping';
+import {
+  mapStripeStatus,
+  mapStripeSubscription,
+  UnexpectedSubscriptionShapeError,
+} from './stripe-mapping';
 
 const sub = (over: Record<string, unknown> = {}): Stripe.Subscription =>
   ({
@@ -69,5 +73,32 @@ describe('stripe mapping', () => {
     expect(m.providerCustomerId).toBe('cus_9');
     expect(m.workspaceId).toBeNull();
     expect(m.cancelAtPeriodEnd).toBe(true);
+  });
+
+  it('rejects a subscription without exactly one item (unit test, mocked Stripe object)', () => {
+    const two = sub();
+    two.items.data.push(two.items.data[0]);
+    expect(() => mapStripeSubscription(two)).toThrow(
+      UnexpectedSubscriptionShapeError,
+    );
+    expect(() => mapStripeSubscription(sub({ items: { data: [] } }))).toThrow(
+      UnexpectedSubscriptionShapeError,
+    );
+  });
+
+  it('rejects an item that is not the configured Protect price, accepts the right one', () => {
+    expect(() =>
+      mapStripeSubscription(sub(), { expectedPriceId: 'price_other' }),
+    ).toThrow(UnexpectedSubscriptionShapeError);
+    expect(
+      mapStripeSubscription(sub(), { expectedPriceId: 'price_1' }).quantity,
+    ).toBe(3);
+  });
+
+  it('maps cancel_at and treats it as a scheduled cancellation', () => {
+    const m = mapStripeSubscription(sub({ cancel_at: 1_805_000_000 }));
+    expect(m.cancelAt?.getTime()).toBe(1_805_000_000 * 1000);
+    expect(m.cancelAtPeriodEnd).toBe(true);
+    expect(mapStripeSubscription(sub()).cancelAt).toBeNull();
   });
 });
