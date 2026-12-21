@@ -32,8 +32,8 @@ export interface DnsCheckResult {
 
 /**
  * One plain-English "change a setting at your domain provider" step: why it matters, who
- * manages the domain, the steps for that provider, a live "Check now", and ways out
- * (email a developer). Raw record values stay behind "Show technical details".
+ * manages the domain, the record details with copy buttons, the steps for that provider,
+ * a live "Check now", and ways out (email a developer).
  * Reused by every DNS step so wording and behaviour stay consistent.
  */
 export function GuidedDnsStep({
@@ -134,26 +134,57 @@ export function GuidedDnsStep({
         <p className="text-body-sm font-semibold text-on-surface">What to do</p>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-body-sm text-on-surface-subtle">
           <li>
-            Copy the details below.
-            <div className="mt-2 flex flex-wrap gap-2">
+            Add the DNS record below at your provider.
+            <div className="mt-2.5 space-y-3">
               {records.map((r) => (
-                <span key={r.host} className="contents">
-                  <CopyButton
-                    label="Copy the name"
-                    done={copied === `${r.host}:name`}
-                    onClick={() => void copy(`${r.host}:name`, r.host)}
-                  />
-                  <CopyButton
-                    label="Copy the value"
-                    done={copied === `${r.host}:value`}
-                    onClick={() => void copy(`${r.host}:value`, r.value)}
-                  />
-                </span>
+                <div
+                  key={`${r.type}:${r.host}`}
+                  className="space-y-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3.5"
+                >
+                  <div>
+                    <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
+                      Record type
+                    </p>
+                    <p className="mt-1 font-mono text-body-sm font-semibold text-on-surface">
+                      {r.type}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
+                      Name (host)
+                    </p>
+                    <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <code className="min-w-0 flex-1 break-all rounded border border-outline bg-surface px-3 py-2 font-mono text-caption text-on-surface">
+                        {r.host}
+                      </code>
+                      <CopyButton
+                        label="Copy the name"
+                        done={copied === `${r.host}:name`}
+                        onClick={() => void copy(`${r.host}:name`, r.host)}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-caption font-semibold uppercase tracking-wide text-on-surface-muted">
+                      Value
+                    </p>
+                    <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <code className="min-w-0 flex-1 break-all rounded border border-outline bg-surface px-3 py-2 font-mono text-caption text-on-surface">
+                        {r.value}
+                      </code>
+                      <CopyButton
+                        label="Copy the value"
+                        done={copied === `${r.host}:value`}
+                        onClick={() => void copy(`${r.host}:value`, r.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
               ))}
             </div>
             {copyError && (
-              <span role="alert" className="mt-1 block text-caption text-error">
-                We couldn’t copy automatically. Open “Show technical details” and copy it by hand.
+              <span role="alert" className="mt-1.5 block text-caption text-error">
+                We couldn’t copy automatically. Please select the text above and copy it by hand.
               </span>
             )}
           </li>
@@ -165,37 +196,6 @@ export function GuidedDnsStep({
           Button names can differ slightly at your provider.
         </p>
       </div>
-
-      <details className="rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2">
-        <summary className="cursor-pointer text-body-sm font-semibold text-on-surface">
-          Show technical details
-        </summary>
-        <dl className="mt-3 space-y-3 text-caption">
-          {records.map((r) => (
-            <div key={r.host} className="space-y-2">
-              <div>
-                <dt className="font-semibold uppercase text-on-surface-muted">Record type</dt>
-                <dd className="mt-1 font-mono text-on-surface">{r.type}</dd>
-              </div>
-              <div>
-                <dt className="font-semibold uppercase text-on-surface-muted">Name (host)</dt>
-                <dd className="mt-1 break-all rounded border border-outline bg-surface px-3 py-2 font-mono text-on-surface">
-                  {r.host}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold uppercase text-on-surface-muted">Value</dt>
-                <dd className="mt-1 break-all rounded border border-outline bg-surface px-3 py-2 font-mono text-on-surface">
-                  {r.value}
-                </dd>
-              </div>
-            </div>
-          ))}
-          {guidance?.detectedLabel && (
-            <p className="text-on-surface-muted">Detected provider: {guidance.detectedLabel}</p>
-          )}
-        </dl>
-      </details>
 
       <div className="space-y-3 rounded-xl border border-outline-subtle bg-surface-subtle p-4">
         <p className="text-body-sm font-semibold text-on-surface">Then check it worked</p>
@@ -263,7 +263,7 @@ function CopyButton({
   onClick,
 }: Readonly<{ label: string; done: boolean; onClick: () => void }>) {
   return (
-    <Button size="sm" variant="secondary" onClick={onClick}>
+    <Button size="sm" variant="secondary" onClick={onClick} className="shrink-0">
       {done ? (
         <Check className="h-3.5 w-3.5 text-pass" aria-hidden="true" />
       ) : (

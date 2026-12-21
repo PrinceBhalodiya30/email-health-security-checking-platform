@@ -60,6 +60,11 @@ const DmarcReportsPanel = dynamic(
 );
 import { DomainHealthTimelineCard,FindingsCard,RelatedScansCard,SCORE_CHART_LIMIT } from "@/features/domains/detail/history-panels";
 import { LookalikeWatchCard,MonitorAction,MonitoringControlCard,MonitoringHistoryCard,MonitorNotice } from "@/features/domains/detail/monitoring-panels";
+import {
+  clearCachedChallenge,
+  readCachedChallenge,
+  writeCachedChallenge,
+} from "@/features/domains/detail/challenge-cache";
 import { ChallengeResponse,DomainAlertItem,DomainDetail,MonitoringHistoryItem,MonitoringStatus,RelatedScanItem,VerifyResponse } from "@/features/domains/detail/types";
 import { VerificationCard } from "@/features/domains/detail/verification-panels";
 import { Input } from '@/components/ui/field';
@@ -87,6 +92,9 @@ function DomainDetailContent({
     targetScanId: string;
   } | null>(null);
   const [challenge, setChallenge] = useState<ChallengeResponse | null>(null);
+  useEffect(() => {
+    setChallenge(readCachedChallenge(userId, domainId));
+  }, [userId, domainId]);
   const [verifyMsg, setVerifyMsg] = useState<VerifyResponse | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
@@ -235,9 +243,14 @@ function DomainDetailContent({
   const polledVerificationStatus = verificationQuery.data?.verificationStatus;
   useEffect(() => {
     if (polledVerificationStatus === "VERIFIED") {
+      setChallenge(null);
+      clearCachedChallenge(userId, domainId);
       void queryClient.invalidateQueries({
         queryKey: ["domain", userId, domainId],
       });
+    } else if (polledVerificationStatus === "EXPIRED") {
+      setChallenge(null);
+      clearCachedChallenge(userId, domainId);
     }
   }, [polledVerificationStatus, queryClient, userId, domainId]);
 
@@ -321,6 +334,7 @@ function DomainDetailContent({
     onSuccess: (res) => {
       setActionErr(null);
       setChallenge(res);
+      writeCachedChallenge(userId, domainId, res);
       void queryClient.invalidateQueries({
         queryKey: ["domain-verification", userId, domainId],
       });
@@ -346,6 +360,8 @@ function DomainDetailContent({
       setActionErr(null);
       setVerifyMsg(res);
       if (res.verified) {
+        setChallenge(null);
+        clearCachedChallenge(userId, domainId);
         void queryClient.invalidateQueries({
           queryKey: ["domain", userId, domainId],
         });

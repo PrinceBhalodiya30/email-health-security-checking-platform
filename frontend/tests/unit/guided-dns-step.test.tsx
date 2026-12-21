@@ -46,13 +46,16 @@ function renderStep(over: Partial<React.ComponentProps<typeof GuidedDnsStep>> = 
 }
 
 describe('GuidedDnsStep', () => {
-  it('leads with the why, the provider steps and hides raw values until asked', () => {
+  it('leads with the why, the provider steps and shows the DNS record values with copy buttons', () => {
     renderStep();
     expect(screen.getByText('Because it proves the domain is yours.')).toBeInTheDocument();
     expect(screen.getByText('Sign in to GoDaddy and open DNS.')).toBeInTheDocument();
     expect(screen.getByText(/GoDaddy \(we think this one\)/)).toBeInTheDocument();
-    const details = screen.getByText('Show technical details').closest('details');
-    expect(details).not.toHaveAttribute('open');
+    expect(screen.getByText('TXT')).toBeInTheDocument();
+    expect(screen.getByText('_emailhealth-verify.shop.example')).toBeInTheDocument();
+    expect(screen.getByText('emailhealth-verify=abc123')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy the name' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy the value' })).toBeInTheDocument();
   });
 
   it('reports a provider change, mapping the detected provider back to null', () => {
