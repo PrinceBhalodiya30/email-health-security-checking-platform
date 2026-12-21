@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { LegalPage, LegalSection } from '@/components/layout/legal-page';
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/cookies' },
   title: 'Cookie Policy — Sendora',
   description: 'The cookies and browser storage Sendora uses.',
 };

@@ -9,7 +9,16 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: ['/', '/how-scoring-works'],
-        disallow: ['/dashboard', '/admin', '/scans/'],
+        disallow: [
+          '/dashboard',
+          '/admin',
+          '/scans/',
+          '/r/',
+          '/shared/',
+          '/trust/',
+          '/invite',
+          '/login',
+        ],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

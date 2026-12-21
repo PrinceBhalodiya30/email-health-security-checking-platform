@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { LegalPage, LegalSection } from '@/components/layout/legal-page';
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/privacy' },
   title: 'Privacy Policy — Sendora',
   description:
     'What personal data Sendora collects, why, how long it is kept, and how you can delete it.',

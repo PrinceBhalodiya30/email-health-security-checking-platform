@@ -12,6 +12,7 @@ import { PublicNavbar } from "@/components/layout/public-navbar";
 import { DomainScanForm } from "@/features/scanner/components/domain-scan-form";
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/how-scoring-works' },
   title: "How Domain Scoring Works — Sendora",
   description:
     "Learn how Sendora separates check severity from points earned, handles unassessed checks, and weights email delivery and domain security.",

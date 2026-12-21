@@ -35,7 +35,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: 'monthly',
       priority: 0.7,
     },
-    ...(['privacy', 'terms', 'cookies'] as const).map((path) => ({
+    ...(['about', 'contact', 'privacy', 'terms', 'cookies'] as const).map((path) => ({
       url: `${baseUrl}/${path}`,
       changeFrequency: 'yearly' as const,
       priority: 0.3,

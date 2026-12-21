@@ -1,13 +1,20 @@
-export function resolveApiOrigin(rawUrl: string | undefined): string {
+export function resolveApiOrigin(
+  rawUrl: string | undefined,
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+): string {
   const fallback = 'http://localhost:3000';
-  if (!rawUrl) {
-    return fallback;
-  }
   try {
-    return new URL(rawUrl).origin;
+    if (rawUrl) return new URL(rawUrl).origin;
   } catch {
-    return fallback;
+    // handled below
   }
+  // Never ship a localhost origin in a production CSP: fail loudly instead.
+  if (nodeEnv === 'production') {
+    throw new Error(
+      'NEXT_PUBLIC_API_BASE_URL is missing or not a valid URL; refusing to build a production CSP with a localhost fallback.',
+    );
+  }
+  return fallback;
 }
 
 export function buildCspHeader(
@@ -15,7 +22,7 @@ export function buildCspHeader(
   nodeEnv: string | undefined = process.env.NODE_ENV,
   apiBaseUrl: string | undefined = process.env.NEXT_PUBLIC_API_BASE_URL,
 ): string {
-  const apiOrigin = resolveApiOrigin(apiBaseUrl);
+  const apiOrigin = resolveApiOrigin(apiBaseUrl, nodeEnv);
   const scriptSrc = [
     "'self'",
     ...(nonce ? [`'nonce-${nonce}'`, "'strict-dynamic'"] : []),

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import '@/styles/fonts.css';
 import '@/styles/globals.css';
+import { getSiteUrl } from '@/lib/site-url';
 import { Providers } from './providers';
 
 const themeInitializationScript = `
@@ -24,10 +25,25 @@ const themeInitializationScript = `
 })();
 `;
 
+const siteTitle = 'Sendora — Email Health & Security Platform for Online Sellers';
+const siteDescription =
+  'Read-only DNS and email security diagnostics across MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, and domain health.';
+
 export const metadata: Metadata = {
-  title: 'Sendora — Email Health & Security Platform for Online Sellers',
-  description:
-    'Read-only DNS and email security diagnostics across MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, and domain health.',
+  metadataBase: new URL(getSiteUrl()),
+  title: siteTitle,
+  description: siteDescription,
+  openGraph: {
+    type: 'website',
+    siteName: 'Sendora',
+    title: siteTitle,
+    description: siteDescription,
+  },
+  twitter: {
+    card: 'summary',
+    title: siteTitle,
+    description: siteDescription,
+  },
 };
 
 export default async function RootLayout({

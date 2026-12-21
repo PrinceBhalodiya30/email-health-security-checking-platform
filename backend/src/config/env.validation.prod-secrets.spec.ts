@@ -58,10 +58,10 @@ describe('Item 5: Production default secret validation', () => {
       TRUST_PROXY: 'true',
       SMTP_HOST: 'smtp.example.com',
       APP_PUBLIC_URL: 'https://app.example.com',
-      APP_BASE_URL: 'https://app.example.com',
       SMTP_FROM: 'Sendora <no-reply@mail.example.com>',
       SCAN_MX_PROBE_EHLO_HOSTNAME: 'scanner.example.com',
       API_PUBLIC_URL: 'https://api.example.com',
+      AUTH_COOKIE_DOMAIN: '.example.com',
       CORS_ORIGINS: 'https://app.example.com',
       ARTIFACT_STORAGE_DIR: '/data/artifacts',
       CAPTCHA_ENABLED: 'true',
@@ -109,10 +109,10 @@ describe('Production deployment settings', () => {
     TRUST_PROXY: 'true',
     SMTP_HOST: 'smtp.example.com',
     APP_PUBLIC_URL: 'https://app.example.com',
-    APP_BASE_URL: 'https://app.example.com',
     SMTP_FROM: 'Sendora <no-reply@mail.example.com>',
     SCAN_MX_PROBE_EHLO_HOSTNAME: 'scanner.example.com',
     API_PUBLIC_URL: 'https://api.example.com',
+    AUTH_COOKIE_DOMAIN: '.example.com',
     CORS_ORIGINS: 'https://app.example.com',
     ARTIFACT_STORAGE_DIR: '/data/artifacts',
   };
@@ -183,6 +183,19 @@ describe('Production deployment settings', () => {
     expect(() =>
       validateEnv({ ...validProd, APP_PUBLIC_URL: 'http://localhost:3001' }),
     ).toThrow(/APP_PUBLIC_URL/);
+  });
+
+  it('requires AUTH_COOKIE_DOMAIN when the app and API are different origins', () => {
+    expect(() =>
+      validateEnv({ ...validProd, AUTH_COOKIE_DOMAIN: undefined }),
+    ).toThrow(/AUTH_COOKIE_DOMAIN/);
+    expect(() =>
+      validateEnv({
+        ...validProd,
+        AUTH_COOKIE_DOMAIN: undefined,
+        API_PUBLIC_URL: 'https://app.example.com',
+      }),
+    ).not.toThrow();
   });
 
   it('keeps development permissive', () => {

@@ -65,7 +65,7 @@ import { UnconfiguredPaymentProvider } from './infrastructure/unconfigured-payme
           ? new StripePaymentProvider(
               stripe,
               cfg.protectPriceId,
-              config.get<string>('APP_BASE_URL', 'http://localhost:3001'),
+              config.get<string>('APP_PUBLIC_URL', 'http://localhost:3001'),
               {
                 unitMinor: config.get<number>(
                   'BILLING_PROTECT_UNIT_MINOR',

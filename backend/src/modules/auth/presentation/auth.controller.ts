@@ -78,6 +78,7 @@ export class AuthController {
   async requestMagicLink(
     @Body() dto: RequestMagicLinkDto,
     @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<{ message: string }> {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     try {
@@ -94,6 +95,7 @@ export class AuthController {
         throw new BadRequestException(error.message);
       }
       if (error instanceof AuthRateLimitError) {
+        res.setHeader('Retry-After', String(error.retryAfterSeconds));
         throw new HttpException(
           {
             statusCode: HttpStatus.TOO_MANY_REQUESTS,

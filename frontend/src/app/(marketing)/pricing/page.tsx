@@ -4,6 +4,7 @@ import { PublicNavbar } from '@/components/layout/public-navbar';
 import { PricingOffers } from '@/features/marketing/components/pricing-offers';
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/pricing' },
   title: 'Plans — Sendora',
   description:
     'Sendora Free Check for self-service diagnosis and fixing, Done for You implementation, and Protect for ongoing monitoring of the domains you choose.',

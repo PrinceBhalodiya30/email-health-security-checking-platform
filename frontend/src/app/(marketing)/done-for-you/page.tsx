@@ -4,6 +4,7 @@ import { PublicNavbar } from "@/components/layout/public-navbar";
 import { DoneForYouInfo } from "@/features/done-for-you/components/done-for-you-info";
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/done-for-you' },
   title: "Done for You — Sendora",
   description:
     "A one-time service where Sendora implements the email security fixes for a domain you choose, with a before and after report.",

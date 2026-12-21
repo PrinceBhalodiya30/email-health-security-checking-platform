@@ -150,12 +150,16 @@ function LoginContent() {
     defaultValues: { email: "" },
   });
 
+  // One-time token: React Strict Mode runs effects twice in dev, so remember what was submitted.
+  const submittedTokenRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!tokenParam) {
+    if (!tokenParam || submittedTokenRef.current === tokenParam) {
       return;
     }
+    submittedTokenRef.current = tokenParam;
 
-    let cancelled = false;
+    const cancelled = false;
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -199,9 +203,8 @@ function LoginContent() {
         }
       });
 
-    return () => {
-      cancelled = true;
-    };
+    // No cleanup cancel: the ref guard already prevents a second request, and cancelling here would
+    // discard the only response when Strict Mode simulates an unmount.
   }, [tokenParam, nextParam, router, queryClient]);
 
   const onSubmitEmail = async (values: LoginValues) => {

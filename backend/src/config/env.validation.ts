@@ -521,14 +521,6 @@ export class EnvironmentVariables {
   // STRIPE_TEST_* or STRIPE_LIVE_* credential set; validated by resolveStripeConfig() below.
   // Unset credentials => payments stay unavailable (503 PAYMENT_PROVIDER_NOT_CONFIGURED).
 
-  /** Public base URL of the web app, used for Stripe return URLs. */
-  @Transform(({ value }: { value: unknown }) =>
-    value === '' ? undefined : value,
-  )
-  @IsOptional()
-  @IsString()
-  APP_BASE_URL: string = 'http://localhost:3001';
-
   // Billing & entitlements
   /** Days past_due keeps Protect access, counted from the date the unpaid renewal fell due. */
   @Type(() => Number)
@@ -863,12 +855,15 @@ export function collectProductionConfigErrors(
     }
   }
 
+  // P2-4: the frontend reads ehp_csrf from document.cookie, so a cross-origin API needs a shared
+  // parent cookie domain (or a same-origin /api reverse proxy, which makes the origins equal).
   if (
-    isLocalUrl(env.APP_BASE_URL) ||
-    !env.APP_BASE_URL.startsWith('https://')
+    !problems.length &&
+    !env.AUTH_COOKIE_DOMAIN &&
+    new URL(env.APP_PUBLIC_URL).origin !== new URL(env.API_PUBLIC_URL).origin
   ) {
     problems.push(
-      'APP_BASE_URL must be a public https URL in production (Stripe return URLs are built from it)',
+      'AUTH_COOKIE_DOMAIN (for example .example.com) is required in production when APP_PUBLIC_URL and API_PUBLIC_URL are different origins; otherwise the frontend cannot read the CSRF cookie. Alternatively serve the API same-origin behind a reverse proxy.',
     );
   }
 

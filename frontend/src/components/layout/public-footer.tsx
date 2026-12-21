@@ -3,8 +3,6 @@ import { SendoraLogoMark } from "@/components/brand/sendora-logo";
 import Link from "next/link";
 
 export function PublicFooter() {
-  // Same env var the legal pages use; the link only renders when a real address is configured.
-  const contactEmail = process.env.NEXT_PUBLIC_LEGAL_CONTACT_EMAIL?.trim();
   return (
     <footer className="border-t border-outline-subtle bg-surface-subtle print:hidden">
       <div className="mx-auto max-w-6xl px-4 py-10 sm:px-8">
@@ -120,21 +118,20 @@ export function PublicFooter() {
                 </Link>
               </li>
               <li>
-                {contactEmail ? (
-                  <a
-                    href={`mailto:${contactEmail}`}
-                    className="text-on-surface-subtle hover:text-primary hover:underline"
-                  >
-                    Contact support
-                  </a>
-                ) : (
-                  <Link
-                    href="/#faq"
-                    className="text-on-surface-subtle hover:text-primary hover:underline"
-                  >
-                    Help and FAQ
-                  </Link>
-                )}
+                <Link
+                  href="/about"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  About
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/contact"
+                  className="text-on-surface-subtle hover:text-primary hover:underline"
+                >
+                  Contact
+                </Link>
               </li>
             </ul>
           </div>

@@ -1,6 +1,7 @@
 import { Controller, Get, Header, Inject } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DEFAULT_MAX_SAVED_DOMAINS } from '../domain/entitlements';
 import {
   STRIPE_CONFIG,
@@ -13,23 +14,32 @@ import {
 export class PricingController {
   constructor(
     private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
     @Inject(STRIPE_CONFIG) private readonly stripe: StripeConfig | null,
   ) {}
 
   @Get()
   @Header('Cache-Control', 'public, max-age=300')
   @ApiOperation({ summary: 'Public GBP price list and payment availability' })
-  pricing() {
+  async pricing() {
+    // Approved limits live in plans.max_domains (same source as EntitlementsService).
+    const rows = await this.prisma.plans.findMany({
+      where: { code: { in: ['FREE', 'PROTECT'] } },
+      select: { code: true, max_domains: true },
+    });
+    const limitFor = (code: string): number =>
+      rows.find((r) => r.code === code)?.max_domains ??
+      DEFAULT_MAX_SAVED_DOMAINS;
     return {
       currency: 'GBP',
-      free: { maxSavedDomains: DEFAULT_MAX_SAVED_DOMAINS },
+      free: { maxSavedDomains: limitFor('FREE') },
       protect: {
         unitAmountMinor: this.config.get<number>(
           'BILLING_PROTECT_UNIT_MINOR',
           900,
         ),
         interval: 'month',
-        maxDomains: DEFAULT_MAX_SAVED_DOMAINS,
+        maxDomains: limitFor('PROTECT'),
         available: Boolean(this.stripe?.protectPriceId),
       },
       doneForYou: {
