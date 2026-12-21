@@ -33,7 +33,7 @@ describe('PricingController', () => {
         maxDomains: 25,
         available: true,
       },
-      doneForYou: { amountMinor: 14900, available: false },
+      doneForYou: { amountMinor: 9900, available: false },
       mode: 'test',
     });
   });

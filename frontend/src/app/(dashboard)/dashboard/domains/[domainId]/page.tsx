@@ -34,6 +34,7 @@ toSchedulePayload
 } from "@/features/protection/components/monitoring-schedule-editor";
 import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
+import { useEntitlements } from "@/features/billing/use-billing";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
 import { formatNextScan } from "@/lib/monitoring/format-next-scan";
@@ -79,7 +80,8 @@ function DomainDetailContent({
 }: Readonly<{ userId: string; domainId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { canEdit } = useActiveWorkspace();
+  const { canEdit, activeWorkspace } = useActiveWorkspace();
+  const entitlements = useEntitlements(activeWorkspace?.id).data;
   const [activeTab, setActiveTab] = useState<DomainDetailTab>("overview");
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("tab");
@@ -285,6 +287,7 @@ function DomainDetailContent({
   const lookalikesQuery = useQuery({
     queryKey: ["monitoring-lookalikes", userId, domainId, lookalikesPage],
     queryFn: () => fetchDomainLookalikes(domainId, lookalikesPage, 10),
+    enabled: Boolean(entitlements?.lookalikeMonitoring || monitoringQuery.data?.enabled),
     refetchInterval: LIST_POLL_MS,
     ...LIVE_QUERY_OPTIONS,
   });

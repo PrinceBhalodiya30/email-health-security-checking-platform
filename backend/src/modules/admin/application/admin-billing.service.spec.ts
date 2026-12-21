@@ -43,7 +43,7 @@ describe('AdminBillingService', () => {
           {
             id: 'p1',
             status: 'SUCCEEDED',
-            amount_minor: 14900,
+            amount_minor: 9900,
             currency: 'GBP',
             method: 'card',
             created_at: new Date(0),

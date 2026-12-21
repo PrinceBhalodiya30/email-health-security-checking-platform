@@ -372,7 +372,7 @@ describe('StripePaymentProvider', () => {
           active: true,
           type: 'one_time',
           billing_scheme: 'per_unit',
-          unit_amount: 14900,
+          unit_amount: 9900,
           currency: 'gbp',
         }),
       },
@@ -383,7 +383,7 @@ describe('StripePaymentProvider', () => {
       'price_test',
       'https://app.example.test',
       { unitMinor: 900, currency: 'GBP' },
-      { priceId: 'price_dfy', amountMinor: 14900, currency: 'GBP' },
+      { priceId: 'price_dfy', amountMinor: 9900, currency: 'GBP' },
     );
     await provider.createOneTimeCheckout({
       orderId: 'ord-1',

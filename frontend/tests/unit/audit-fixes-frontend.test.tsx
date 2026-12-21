@@ -70,6 +70,7 @@ jest.mock("@/features/billing/use-billing", () => ({
   useProtectIntent: () => ({ data: undefined }),
   useConfirmProtectIntent: () => ({ isPending: false, isError: false, mutate: jest.fn() }),
   useRetryProtectIntent: () => ({ isPending: false, isError: false, mutate: jest.fn() }),
+  useCancelProtectIntent: () => ({ isPending: false, isError: false, mutate: jest.fn() }),
   useEntitlements: () => ({
     isLoading: false,
     isError: false,

@@ -45,7 +45,7 @@ export class PricingController {
       doneForYou: {
         amountMinor: this.config.get<number>(
           'BILLING_DONE_FOR_YOU_MINOR',
-          14900,
+          9900,
         ),
         available: Boolean(this.stripe?.doneForYouPriceId),
       },

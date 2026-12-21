@@ -137,19 +137,30 @@ function ErrorList({ error }: Readonly<{ error: unknown }>) {
 
 export function LookupReport({ analysis }: Readonly<{ analysis: LookupAnalysis }>) {
   const { totalLookupCount, exceedsLimit } = analysis;
-  const tone = !analysis.valid || exceedsLimit || analysis.loopDetected
-    ? 'border-error/30 bg-error-container text-on-error-container'
-    : totalLookupCount >= 8
-      ? 'border-warn/30 bg-warn-container text-on-warn-container'
-      : 'border-outline-subtle bg-surface';
+  let tone = 'border-outline-subtle bg-surface';
+  if (!analysis.valid || exceedsLimit || analysis.loopDetected) {
+    tone = 'border-error/30 bg-error-container text-on-error-container';
+  } else if (totalLookupCount >= 8) {
+    tone = 'border-warn/30 bg-warn-container text-on-warn-container';
+  }
+
+  let summary: string;
+  if (!analysis.valid) {
+    const invalidDetail = analysis.invalidTokens.length
+      ? `: check ${analysis.invalidTokens.join(', ')}`
+      : '';
+    summary = `Not a valid SPF record${invalidDetail}.`;
+  } else if (exceedsLimit) {
+    const overflow = analysis.truncated || totalLookupCount > 10 ? '+' : '';
+    summary = `${totalLookupCount}${overflow} DNS lookups: over the limit of 10. Receivers will fail SPF with a permanent error.`;
+  } else {
+    summary = `${totalLookupCount} of 10 allowed DNS lookups used (nested includes counted).`;
+  }
+
   return (
     <div className={`mt-4 rounded-lg border p-4 text-body-sm ${tone}`} data-testid="lookup-report">
       <p className="font-semibold" data-testid="lookup-summary">
-        {!analysis.valid
-          ? `Not a valid SPF record${analysis.invalidTokens.length ? `: check ${analysis.invalidTokens.join(', ')}` : ''}.`
-          : exceedsLimit
-            ? `${totalLookupCount}${analysis.truncated || totalLookupCount > 10 ? '+' : ''} DNS lookups: over the limit of 10. Receivers will fail SPF with a permanent error.`
-            : `${totalLookupCount} of 10 allowed DNS lookups used (nested includes counted).`}
+        {summary}
       </p>
       {analysis.loopDetected && (
         <p className="mt-1">Include loop detected: {analysis.loopChain.join(' → ')}.</p>
@@ -191,7 +202,8 @@ const SPF_PRESETS: Array<{ label: string; include: string }> = [
   { label: 'Microsoft 365', include: 'spf.protection.outlook.com' },
   { label: 'Shopify Email', include: 'shops.shopify.com' },
   { label: 'Mailchimp', include: 'servers.mcsv.net' },
-  { label: 'Klaviyo', include: '_spf.klaviyo.com' },
+  // Klaviyo needs no root SPF include (its CNAME/NS records handle SPF), and
+  // HubSpot uses a per-account include (`<HubID>.spf##.hubspotemail.net`).
 ];
 
 function SpfTab() {
@@ -245,7 +257,8 @@ function SpfTab() {
         <Field label="Services that send email as you (include domains)" hint="One per line or comma separated, for example _spf.google.com, spf.protection.outlook.com">
           <Textarea rows={3} value={includes} onChange={(e) => setIncludes(e.target.value)} />
         </Field>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Add a common sender">
+        <fieldset className="flex flex-wrap items-center gap-2 border-0 p-0">
+          <legend className="sr-only">Add a common sender</legend>
           <span className="text-body-sm text-on-surface-muted">Quick add:</span>
           {SPF_PRESETS.map((preset) => {
             const added = splitList(includes).includes(preset.include);
@@ -265,7 +278,7 @@ function SpfTab() {
               </Button>
             );
           })}
-        </div>
+        </fieldset>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="IPv4 addresses / ranges">
             <Input value={ip4} onChange={(e) => setIp4(e.target.value)} placeholder="203.0.113.0/24" />
@@ -327,7 +340,7 @@ function SpfTab() {
             rows={3}
             value={existing}
             onChange={(e) => setExisting(e.target.value)}
-            placeholder="v=spf1 include:_spf.google.com include:spf.klaviyo.com ~all"
+            placeholder="v=spf1 include:_spf.google.com include:shops.shopify.com ~all"
           />
           <div>
             <Button type="submit" variant="secondary" disabled={analyze.isPending || existing.trim() === ''}>

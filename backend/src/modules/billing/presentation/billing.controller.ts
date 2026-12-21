@@ -151,6 +151,24 @@ export class BillingController {
     );
   }
 
+  @Post('protect-intents/:intentId/cancel')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Cancel an unpaid request to protect a domain after backing out of Stripe (OWNER).',
+  })
+  cancelProtectIntent(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('intentId', new ParseUUIDPipe()) intentId: string,
+  ) {
+    return this.checkoutConfirmation.cancelActivationIntent(
+      ctx.userId,
+      workspaceId,
+      intentId,
+    );
+  }
+
   @Post('protect-intents/:intentId/retry')
   @HttpCode(200)
   @ApiOperation({

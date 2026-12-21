@@ -50,6 +50,23 @@ export class ProtectCheckoutConfirmationService {
   }
 
   /**
+   * Cancels an unpaid protection request when the customer backs out of Stripe (OWNER).
+   * Refuses if Stripe has already confirmed the payment.
+   */
+  async cancelActivationIntent(
+    userId: string,
+    workspaceId: string,
+    intentId: string,
+  ) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const intents = this.requireIntents();
+    return { intent: await intents.cancel(workspaceId, intentId, userId) };
+  }
+
+  /**
    * Safe retry after "payment succeeded, activation failed" (OWNER). Never charges: it only
    * re-syncs and re-runs the activation. A new domain may be chosen; it is revalidated.
    */

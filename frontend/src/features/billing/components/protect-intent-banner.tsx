@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { billingErrorMessage } from "../billing-errors";
 import type { ProtectIntent } from "../api/billing.api";
 import {
+  useCancelProtectIntent,
   useConfirmProtectIntent,
   useProtectIntent,
   useRetryProtectIntent,
@@ -57,6 +58,7 @@ export function ProtectIntentBanner({
   });
   const confirm = useConfirmProtectIntent(workspaceId);
   const retry = useRetryProtectIntent(workspaceId);
+  const cancel = useCancelProtectIntent(workspaceId);
   const confirmed = useRef<string | null>(null);
 
   // Browser return: ask the backend to re-read the payment once. The webhook may already have
@@ -128,6 +130,22 @@ export function ProtectIntentBanner({
             ? "We have not received confirmation from Stripe yet. This usually takes a few seconds."
             : `Complete the payment on Stripe to protect ${intent.domainName}.`}{" "}
           Nothing is switched on until Stripe confirms the payment.
+          {cancel.isError && (
+            <span className="mt-1 block">{billingErrorMessage(cancel.error)}</span>
+          )}
+          {isOwner && (
+            <span className="mt-2 block">
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={cancel.isPending}
+                disabled={cancel.isPending}
+                onClick={() => cancel.mutate(intent.id)}
+              >
+                Cancel request
+              </Button>
+            </span>
+          )}
         </Alert>
       );
     default:

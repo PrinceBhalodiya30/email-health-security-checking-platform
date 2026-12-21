@@ -64,8 +64,8 @@ function build(
     charges: {
       retrieve: jest.fn().mockResolvedValue({
         id: 'ch_1',
-        amount: 14900,
-        amount_refunded: 14900,
+        amount: 9900,
+        amount_refunded: 9900,
         payment_intent: 'pi_1',
         customer: 'cus_1',
         ...over.charge,
@@ -74,7 +74,7 @@ function build(
     refunds: {
       list: jest.fn().mockResolvedValue({
         data: over.refunds ?? [
-          { id: 're_1', status: 'succeeded', amount: 14900, currency: 'gbp' },
+          { id: 're_1', status: 'succeeded', amount: 9900, currency: 'gbp' },
         ],
       }),
     },
@@ -88,7 +88,7 @@ function build(
   const sessionsRetrieve = jest.fn().mockResolvedValue({
     id: 'cs_1',
     payment_status: 'paid',
-    amount_total: 14900,
+    amount_total: 9900,
     currency: 'gbp',
     metadata: {
       orderId: 'ord-1',
@@ -252,7 +252,7 @@ describe('StripeWebhookService refunds', () => {
         stripe_event_id: 'refund:re_1',
         status: 'REFUNDED',
         method: 'refund',
-        amount_minor: 14900,
+        amount_minor: 9900,
       }) as unknown,
     });
     expect(prisma.orders.update).toHaveBeenCalledWith({
@@ -336,7 +336,7 @@ describe('StripeWebhookService refunds', () => {
     expect(out.handled).toBe(true);
     expect(prisma.payments.create).toHaveBeenCalledTimes(1);
     expect(prisma.audit_logs.create).toHaveBeenCalledTimes(1);
-    expect(doneForYou.notifyRefund).toHaveBeenCalledWith('ord-1', 14900);
+    expect(doneForYou.notifyRefund).toHaveBeenCalledWith('ord-1', 9900);
 
     // Replay: the ledger row already exists, so nothing is created again.
     prisma.payments.findFirst.mockResolvedValue({ id: 'p1' });
@@ -364,7 +364,7 @@ describe('StripeWebhookService refunds', () => {
         payment_intent: 'pi_1',
         status: 'needs_response',
         reason: 'fraudulent',
-        amount: 14900,
+        amount: 9900,
         currency: 'gbp',
         evidence_details: { due_by: 1_800_000_000 },
       }),
@@ -431,7 +431,7 @@ describe('StripeWebhookService Done for You dispatch', () => {
       workspaceId: 'ws-1',
       paymentIntentId: 'pi_1',
       paymentStatus: 'paid',
-      amountTotal: 14900,
+      amountTotal: 9900,
       currency: 'gbp',
       receiptUrl: 'https://r',
       chargeId: 'ch_1',
@@ -465,7 +465,7 @@ describe('StripeWebhookService Done for You dispatch', () => {
       ev(
         'payment_intent.payment_failed',
         {
-          amount: 14900,
+          amount: 9900,
           currency: 'gbp',
           metadata: { orderId: 'ord-1', workspaceId: 'ws-1' },
         },
@@ -476,7 +476,7 @@ describe('StripeWebhookService Done for You dispatch', () => {
       eventId: 'evt_f',
       orderId: 'ord-1',
       workspaceId: 'ws-1',
-      amountMinor: 14900,
+      amountMinor: 9900,
       currency: 'gbp',
     });
     const none = await service.handle(

@@ -76,7 +76,9 @@ export class DomainsService {
         name: normalized,
         deleted_at: null,
         verified_at: { not: null },
-        user_id: { not: input.userId },
+        ...(workspaceId
+          ? { workspace_id: { not: workspaceId } }
+          : { user_id: { not: input.userId } }),
       },
       select: { id: true },
     });
@@ -161,8 +163,9 @@ export class DomainsService {
       ...(workspaceId ? { workspace_id: workspaceId } : { user_id: userId }),
     };
     try {
+      const lockKey = `domain-limit:${workspaceId ?? userId}`;
       return await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`domain-limit:${workspaceId ?? userId}`}))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
         const count = await tx.domains.count({ where: countWhere });
         if (count >= limit) {
           throw limitError();
@@ -455,14 +458,14 @@ export class DomainsService {
       dmarcEvidence?.tags && typeof dmarcEvidence.tags === 'object'
         ? (dmarcEvidence.tags as Record<string, unknown>)
         : null;
-    const dmarcPolicy =
-      typeof dmarcEvidence?.policy === 'string'
-        ? dmarcEvidence.policy
-        : typeof dmarcTags?.p === 'string'
-          ? dmarcTags.p
-          : dmarcCheck
-            ? dmarcCheck.status
-            : null;
+    let dmarcPolicy: string | null = null;
+    if (typeof dmarcEvidence?.policy === 'string') {
+      dmarcPolicy = dmarcEvidence.policy;
+    } else if (typeof dmarcTags?.p === 'string') {
+      dmarcPolicy = dmarcTags.p;
+    } else if (dmarcCheck) {
+      dmarcPolicy = dmarcCheck.status;
+    }
 
     return {
       id: row.id,

@@ -542,7 +542,7 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1)
   @IsOptional()
-  BILLING_DONE_FOR_YOU_MINOR: number = 14900;
+  BILLING_DONE_FOR_YOU_MINOR: number = 9900;
 
   /** Manual DMARC report uploads allowed per domain per rolling 24h on Free. */
   @Type(() => Number)
@@ -759,6 +759,93 @@ function isLocalUrl(value: string): boolean {
  * unset. Development stays permissive; production refuses to boot.
  * Returns human-readable problems (never secret values).
  */
+function extractEmailDomain(from: string): string {
+  const atIndex = from.lastIndexOf('@');
+  if (atIndex === -1) return '';
+  return from
+    .slice(atIndex + 1)
+    .trim()
+    .replace(/>$/, '')
+    .trim();
+}
+
+function checkEmailAndCloudflareConfig(
+  env: EnvironmentVariables,
+  problems: string[],
+): void {
+  const provider = env.EMAIL_PROVIDER.trim().toLowerCase();
+  const smtpConfigured = (env.SMTP_HOST ?? '').trim().length > 0;
+  if (provider === 'postmark') {
+    if (!(env.POSTMARK_SERVER_TOKEN ?? '').trim()) {
+      problems.push(
+        'POSTMARK_SERVER_TOKEN is required when EMAIL_PROVIDER=postmark',
+      );
+    }
+  } else if (!smtpConfigured) {
+    problems.push(
+      'An email provider must be configured (EMAIL_PROVIDER=postmark with POSTMARK_SERVER_TOKEN, or SMTP_HOST): magic-link login cannot work without it',
+    );
+  }
+
+  const cfOauthId = (env.CLOUDFLARE_OAUTH_CLIENT_ID ?? '').trim();
+  const cfOauthSecret = (env.CLOUDFLARE_OAUTH_CLIENT_SECRET ?? '').trim();
+  if (Boolean(cfOauthId) !== Boolean(cfOauthSecret)) {
+    problems.push(
+      'CLOUDFLARE_OAUTH_CLIENT_ID and CLOUDFLARE_OAUTH_CLIENT_SECRET must be set together',
+    );
+  }
+  if (cfOauthId && !(env.CLOUDFLARE_TOKEN_ENCRYPTION_KEY ?? '').trim()) {
+    problems.push(
+      'CLOUDFLARE_TOKEN_ENCRYPTION_KEY is required when Cloudflare OAuth is configured',
+    );
+  }
+
+  const cfKey = (env.CLOUDFLARE_TOKEN_ENCRYPTION_KEY ?? '').trim();
+  if (cfKey && Buffer.from(cfKey, 'base64').length !== 32) {
+    problems.push(
+      'CLOUDFLARE_TOKEN_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
+    );
+  }
+}
+
+function checkUrlAndHostConfig(
+  env: EnvironmentVariables,
+  problems: string[],
+): void {
+  for (const name of ['APP_PUBLIC_URL', 'API_PUBLIC_URL'] as const) {
+    const value = env[name];
+    if (isLocalUrl(value) || !value.startsWith('https://')) {
+      problems.push(
+        `${name} must be a public https URL in production (links in emails are built from it)`,
+      );
+    }
+  }
+
+  // P2-4: the frontend reads ehp_csrf from document.cookie, so a cross-origin API needs a shared
+  // parent cookie domain (or a same-origin /api reverse proxy, which makes the origins equal).
+  if (
+    !problems.length &&
+    !env.AUTH_COOKIE_DOMAIN &&
+    new URL(env.APP_PUBLIC_URL).origin !== new URL(env.API_PUBLIC_URL).origin
+  ) {
+    problems.push(
+      'AUTH_COOKIE_DOMAIN (for example .example.com) is required in production when APP_PUBLIC_URL and API_PUBLIC_URL are different origins; otherwise the frontend cannot read the CSRF cookie. Alternatively serve the API same-origin behind a reverse proxy.',
+    );
+  }
+
+  const smtpFromDomain = extractEmailDomain(env.SMTP_FROM);
+  if (
+    !smtpFromDomain ||
+    !smtpFromDomain.includes('.') ||
+    /\.(local|localhost|example|invalid|test)$/i.test(smtpFromDomain) ||
+    /^(gmail|googlemail|yahoo|outlook|hotmail)\./i.test(smtpFromDomain)
+  ) {
+    problems.push(
+      'SMTP_FROM must use a sending domain you control (not .local/.example or a free-mail provider), otherwise mail fails DMARC alignment',
+    );
+  }
+}
+
 export function collectProductionConfigErrors(
   raw: Record<string, unknown>,
   env: EnvironmentVariables,
@@ -803,39 +890,7 @@ export function collectProductionConfigErrors(
     );
   }
 
-  const provider = env.EMAIL_PROVIDER.trim().toLowerCase();
-  const smtpConfigured = (env.SMTP_HOST ?? '').trim().length > 0;
-  if (provider === 'postmark') {
-    if (!(env.POSTMARK_SERVER_TOKEN ?? '').trim()) {
-      problems.push(
-        'POSTMARK_SERVER_TOKEN is required when EMAIL_PROVIDER=postmark',
-      );
-    }
-  } else if (!smtpConfigured) {
-    problems.push(
-      'An email provider must be configured (EMAIL_PROVIDER=postmark with POSTMARK_SERVER_TOKEN, or SMTP_HOST): magic-link login cannot work without it',
-    );
-  }
-
-  const cfOauthId = (env.CLOUDFLARE_OAUTH_CLIENT_ID ?? '').trim();
-  const cfOauthSecret = (env.CLOUDFLARE_OAUTH_CLIENT_SECRET ?? '').trim();
-  if (Boolean(cfOauthId) !== Boolean(cfOauthSecret)) {
-    problems.push(
-      'CLOUDFLARE_OAUTH_CLIENT_ID and CLOUDFLARE_OAUTH_CLIENT_SECRET must be set together',
-    );
-  }
-  if (cfOauthId && !(env.CLOUDFLARE_TOKEN_ENCRYPTION_KEY ?? '').trim()) {
-    problems.push(
-      'CLOUDFLARE_TOKEN_ENCRYPTION_KEY is required when Cloudflare OAuth is configured',
-    );
-  }
-
-  const cfKey = (env.CLOUDFLARE_TOKEN_ENCRYPTION_KEY ?? '').trim();
-  if (cfKey && Buffer.from(cfKey, 'base64').length !== 32) {
-    problems.push(
-      'CLOUDFLARE_TOKEN_ENCRYPTION_KEY must decode to exactly 32 bytes (base64)',
-    );
-  }
+  checkEmailAndCloudflareConfig(env, problems);
 
   if (
     env.DMARC_INBOUND_DOMAIN.trim() &&
@@ -846,38 +901,7 @@ export function collectProductionConfigErrors(
     );
   }
 
-  for (const name of ['APP_PUBLIC_URL', 'API_PUBLIC_URL'] as const) {
-    const value = env[name];
-    if (isLocalUrl(value) || !value.startsWith('https://')) {
-      problems.push(
-        `${name} must be a public https URL in production (links in emails are built from it)`,
-      );
-    }
-  }
-
-  // P2-4: the frontend reads ehp_csrf from document.cookie, so a cross-origin API needs a shared
-  // parent cookie domain (or a same-origin /api reverse proxy, which makes the origins equal).
-  if (
-    !problems.length &&
-    !env.AUTH_COOKIE_DOMAIN &&
-    new URL(env.APP_PUBLIC_URL).origin !== new URL(env.API_PUBLIC_URL).origin
-  ) {
-    problems.push(
-      'AUTH_COOKIE_DOMAIN (for example .example.com) is required in production when APP_PUBLIC_URL and API_PUBLIC_URL are different origins; otherwise the frontend cannot read the CSRF cookie. Alternatively serve the API same-origin behind a reverse proxy.',
-    );
-  }
-
-  const smtpFromDomain = /@([^>\s]+)>?\s*$/.exec(env.SMTP_FROM)?.[1] ?? '';
-  if (
-    !smtpFromDomain ||
-    !smtpFromDomain.includes('.') ||
-    /\.(local|localhost|example|invalid|test)$/i.test(smtpFromDomain) ||
-    /^(gmail|googlemail|yahoo|outlook|hotmail)\./i.test(smtpFromDomain)
-  ) {
-    problems.push(
-      'SMTP_FROM must use a sending domain you control (not .local/.example or a free-mail provider), otherwise mail fails DMARC alignment',
-    );
-  }
+  checkUrlAndHostConfig(env, problems);
 
   if (
     /\.(local|localhost|invalid|test)$/i.test(env.SCAN_MX_PROBE_EHLO_HOSTNAME)

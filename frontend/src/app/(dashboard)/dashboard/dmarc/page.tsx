@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import type { PaginatedResponse } from "@/components/ui/pagination";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { DmarcProtectNotice } from "@/features/billing/components/feature-gate-notices";
+import { StatusPill } from "@/features/billing/components/status-pill";
 import { useCurrentUser } from "@/features/auth/current-user";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
@@ -69,7 +70,12 @@ export default function DmarcHubPage() {
                   className="flex min-h-11 items-center justify-between gap-3 py-3 text-body font-medium text-on-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   <span className="truncate">{d.name}</span>
-                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="flex shrink-0 items-center gap-2.5">
+                    <StatusPill tone={d.isVerified ? "success" : "warning"}>
+                      {d.isVerified ? "Verified" : "Needs verification"}
+                    </StatusPill>
+                    <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </span>
                 </Link>
               </li>
             ))}

@@ -140,10 +140,36 @@ export class DoneForYouOrdersService {
   ) {}
 
   private get amountMinor(): number {
-    return this.config.get<number>('BILLING_DONE_FOR_YOU_MINOR', 14900);
+    return this.config.get<number>('BILLING_DONE_FOR_YOU_MINOR', 9900);
   }
 
   // ---------------------------------------------------------------- customer
+
+  private async prepareOrderCreation(
+    workspaceId: string,
+    userId: string,
+    domainId: string,
+  ): Promise<{ productId: string; email: string } | null> {
+    const existing = await this.findOpenOrder(
+      this.prisma,
+      workspaceId,
+      domainId,
+    );
+    if (existing) return null;
+    const product = await this.prisma.products.findFirst({
+      where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF' },
+      select: { id: true },
+    });
+    if (!product) {
+      throw new NotFoundException('The Done for You product is not set up.');
+    }
+    await this.customers.getOrCreate(workspaceId, userId);
+    const user = await this.prisma.users.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    return { productId: product.id, email: user?.email ?? '' };
+  }
 
   /** OWNER starts an order for one verified domain of the workspace and gets a Checkout URL. */
   async createOrder(
@@ -193,38 +219,23 @@ export class DoneForYouOrdersService {
     // Fast path without a lock: an existing unpaid order is resumed. Otherwise we resolve the
     // product and customer first (the customer step fails closed with no payment provider, before
     // any order exists) and then create under a lock.
-    const existing = await this.findOpenOrder(
-      this.prisma,
+    const prepared = await this.prepareOrderCreation(
       workspaceId,
+      userId,
       domain.id,
     );
-    let prepared: { productId: string; email: string } | null = null;
-    if (!existing) {
-      const product = await this.prisma.products.findFirst({
-        where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF' },
-        select: { id: true },
-      });
-      if (!product) {
-        throw new NotFoundException('The Done for You product is not set up.');
-      }
-      await this.customers.getOrCreate(workspaceId, userId);
-      const user = await this.prisma.users.findUnique({
-        where: { id: userId },
-        select: { email: true },
-      });
-      prepared = { productId: product.id, email: user?.email ?? '' };
-    }
 
     const claim = async (): Promise<{
       order: OrderRow;
       resumed: boolean;
-    }> =>
-      this.prisma.$transaction(async (tx) => {
+    }> => {
+      const lockKey = `dfy_order:${workspaceId}:${domain.id}`;
+      return this.prisma.$transaction(async (tx) => {
         // orders has no unique constraint on (workspace, domain, PENDING), so concurrent
         // createOrder calls would each insert. A transaction-scoped advisory lock keyed on
         // workspace+domain serialises the find-or-create; the loser re-reads and resumes the
         // winner's order. Released automatically on commit/rollback; no schema change needed.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dfy_order:${workspaceId}:${domain.id}`}))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
         const open = await this.findOpenOrder(tx, workspaceId, domain.id);
         if (open?.status === 'PAID' || open?.status === 'PARTIALLY_REFUNDED') {
           throw new ConflictException(
@@ -254,6 +265,7 @@ export class DoneForYouOrdersService {
         });
         return { order: created, resumed: false };
       });
+    };
 
     let claimed: { order: OrderRow; resumed: boolean };
     try {
@@ -266,7 +278,7 @@ export class DoneForYouOrdersService {
         workspaceId,
         domain.id,
       );
-      if (!winner || winner.status !== 'PENDING') throw error;
+      if (winner?.status !== 'PENDING') throw error;
       claimed = { order: winner, resumed: true };
     }
 
@@ -724,7 +736,7 @@ export class DoneForYouOrdersService {
     const order = await this.prisma.orders.findUnique({
       where: { id: input.orderId },
     });
-    if (!order || order.workspace_id !== input.workspaceId) {
+    if (order?.workspace_id !== input.workspaceId) {
       this.logger.warn(`Paid checkout for unknown order ${input.orderId}`);
       return { handled: false, reason: 'order not found' };
     }
@@ -931,8 +943,7 @@ export class DoneForYouOrdersService {
       select: { id: true, workspace_id: true, status: true },
     });
     if (
-      !order ||
-      order.workspace_id !== input.workspaceId ||
+      order?.workspace_id !== input.workspaceId ||
       !['PENDING', 'FAILED'].includes(order.status)
     ) {
       return { handled: false, reason: 'no matching unpaid order' };

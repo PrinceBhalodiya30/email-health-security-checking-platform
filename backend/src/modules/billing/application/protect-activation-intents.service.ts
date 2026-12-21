@@ -292,6 +292,46 @@ export class ProtectActivationIntentsService {
     return this.toView(row, await this.isPaid(row));
   }
 
+  /**
+   * Cancels an unpaid AWAITING_PAYMENT intent so the customer can clear the banner after backing
+   * out of Stripe. Never cancels a paid, activating, or activated intent.
+   */
+  async cancel(
+    workspaceId: string,
+    intentId: string,
+    userId: string,
+  ): Promise<ActivationIntentView> {
+    const row = await this.requireIntent(workspaceId, intentId);
+    if (row.status === 'CANCELED' || row.status === 'EXPIRED') {
+      return this.toView(row, false);
+    }
+    if (row.status !== 'AWAITING_PAYMENT') {
+      throw new ConflictException(
+        'Only an unpaid protection request can be canceled.',
+      );
+    }
+    if (await this.isPaid(row)) {
+      throw new ConflictException(
+        'Payment has already been received for this request.',
+      );
+    }
+    const updated = await this.prisma.protect_activation_intents.updateMany({
+      where: {
+        id: row.id,
+        workspace_id: workspaceId,
+        status: 'AWAITING_PAYMENT',
+      },
+      data: { status: 'CANCELED', updated_at: new Date() },
+    });
+    if (updated.count > 0) {
+      await this.audit(userId, 'billing.protect_intent_canceled', row.id, {
+        workspaceId,
+        domainId: row.domain_id,
+      });
+    }
+    return this.getView(workspaceId, intentId);
+  }
+
   /** Change the domain of an open, not-yet-activating intent (revalidated, no extra charge). */
   async retarget(
     workspaceId: string,

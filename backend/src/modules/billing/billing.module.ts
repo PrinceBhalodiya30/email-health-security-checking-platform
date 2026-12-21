@@ -62,31 +62,31 @@ import { UnconfiguredPaymentProvider } from './infrastructure/unconfigured-payme
         config: ConfigService,
         cfg: StripeConfig | null,
         stripe: Stripe | null,
-      ) =>
-        stripe && cfg
-          ? new StripePaymentProvider(
-              stripe,
-              cfg.protectPriceId,
-              config.get<string>('APP_PUBLIC_URL', 'http://localhost:3001'),
-              {
-                unitMinor: config.get<number>(
-                  'BILLING_PROTECT_UNIT_MINOR',
-                  900,
-                ),
-                currency: 'GBP',
-              },
-              cfg.doneForYouPriceId
-                ? {
-                    priceId: cfg.doneForYouPriceId,
-                    amountMinor: config.get<number>(
-                      'BILLING_DONE_FOR_YOU_MINOR',
-                      14900,
-                    ),
-                    currency: 'GBP',
-                  }
-                : null,
-            )
-          : new UnconfiguredPaymentProvider(),
+      ) => {
+        if (!stripe || !cfg) {
+          return new UnconfiguredPaymentProvider();
+        }
+        const doneForYouPrice = cfg.doneForYouPriceId
+          ? {
+              priceId: cfg.doneForYouPriceId,
+              amountMinor: config.get<number>(
+                'BILLING_DONE_FOR_YOU_MINOR',
+                9900,
+              ),
+              currency: 'GBP',
+            }
+          : null;
+        return new StripePaymentProvider(
+          stripe,
+          cfg.protectPriceId,
+          config.get<string>('APP_PUBLIC_URL', 'http://localhost:3001'),
+          {
+            unitMinor: config.get<number>('BILLING_PROTECT_UNIT_MINOR', 900),
+            currency: 'GBP',
+          },
+          doneForYouPrice,
+        );
+      },
     },
   ],
   exports: [

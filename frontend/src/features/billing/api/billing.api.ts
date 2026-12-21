@@ -146,6 +146,13 @@ export const confirmProtectIntent = (workspaceId: string, intentId: string) =>
     { method: "POST" },
   );
 
+/** Cancels an unpaid request after backing out of Stripe (OWNER only). */
+export const cancelProtectIntent = (workspaceId: string, intentId: string) =>
+  apiRequest<{ intent: ProtectIntent }>(
+    `${base(workspaceId)}/protect-intents/${intentId}/cancel`,
+    { method: "POST" },
+  );
+
 /** Safe retry: never charges again, only re-runs the activation. */
 export const retryProtectIntent = (workspaceId: string, intentId: string) =>
   apiRequest<{ intent: ProtectIntent }>(

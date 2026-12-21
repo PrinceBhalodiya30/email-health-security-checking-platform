@@ -27,7 +27,7 @@ const ORDER = {
   domain_id: 'dom-1',
   domain_name: 'shop.example',
   status: 'PENDING',
-  amount_minor: 14900,
+  amount_minor: 9900,
   currency: 'GBP',
   provider_checkout_id: null,
   provider_payment_id: null,
@@ -171,7 +171,7 @@ const paid = (over: Partial<PaidCheckoutInput> = {}): PaidCheckoutInput => ({
   workspaceId: 'ws-1',
   paymentIntentId: 'pi_1',
   paymentStatus: 'paid',
-  amountTotal: 14900,
+  amountTotal: 9900,
   currency: 'gbp',
   receiptUrl: 'https://receipt',
   ...over,
@@ -305,7 +305,7 @@ describe('DoneForYouOrdersService.createOrder', () => {
     expect(prisma.orders.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         status: 'PENDING',
-        amount_minor: 14900,
+        amount_minor: 9900,
         currency: 'GBP',
         product_type: 'ONE_OFF',
         workspace_id: 'ws-1',
@@ -423,7 +423,7 @@ describe('DoneForYouOrdersService.markPaid (verified webhook)', () => {
       data: expect.objectContaining({
         order_id: 'ord-1',
         status: 'SUCCEEDED',
-        amount_minor: 14900,
+        amount_minor: 9900,
         stripe_event_id: 'evt_1',
       }) as unknown,
     });
@@ -531,7 +531,7 @@ describe('DoneForYouOrdersService other webhook paths', () => {
       eventId: 'evt_f',
       orderId: 'ord-1',
       workspaceId: 'ws-1',
-      amountMinor: 14900,
+      amountMinor: 9900,
       currency: 'gbp',
     });
     expect(out.handled).toBe(true);
@@ -596,7 +596,7 @@ describe('DoneForYouOrdersService.confirmCheckout (sync-on-return)', () => {
     id: 'cs_1',
     mode: 'payment',
     payment_status: 'paid',
-    amount_total: 14900,
+    amount_total: 9900,
     currency: 'gbp',
     payment_intent: 'pi_1',
     metadata: {
@@ -712,7 +712,7 @@ describe('DoneForYouOrdersService.adminConfirmCheckout', () => {
     id: 'cs_1',
     mode: 'payment',
     payment_status: 'paid',
-    amount_total: 14900,
+    amount_total: 9900,
     currency: 'gbp',
     payment_intent: 'pi_1',
     metadata: {
@@ -788,7 +788,7 @@ describe('DoneForYouOrdersService payment safety', () => {
     mode: 'payment',
     status: 'complete',
     payment_status: 'paid',
-    amount_total: 14900,
+    amount_total: 9900,
     currency: 'gbp',
     payment_intent: 'pi_1',
     metadata: {
@@ -802,7 +802,7 @@ describe('DoneForYouOrdersService payment safety', () => {
   it('a paid session with the wrong amount is audited and surfaced, not silently dropped', async () => {
     const retrieve = jest
       .fn()
-      .mockResolvedValue(paidSession({ amount_total: 9900 }));
+      .mockResolvedValue(paidSession({ amount_total: 5000 }));
     const { service, prisma } = build({
       order: ORDER,
       stripe: stripeWith(retrieve),

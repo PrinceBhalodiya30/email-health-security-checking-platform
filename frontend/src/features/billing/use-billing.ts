@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
   cancelProtect,
+  cancelProtectIntent,
   cancelProtectNow,
   confirmProtectCheckout,
   confirmProtectIntent,
@@ -196,6 +197,16 @@ export function useRetryProtectIntent(workspaceId: string) {
   return useIntentMutation(workspaceId, (id) =>
     retryProtectIntent(workspaceId, id),
   );
+}
+
+export function useCancelProtectIntent(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => cancelProtectIntent(workspaceId, id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: protectIntentKey(workspaceId) });
+    },
+  });
 }
 
 export function useReactivateProtect(workspaceId: string) {
