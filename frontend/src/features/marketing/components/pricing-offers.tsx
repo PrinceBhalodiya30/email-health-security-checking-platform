@@ -31,6 +31,10 @@ function buildOffers(
   maxDomains: number,
   freeMaxDomains: number,
 ): Record<"free" | "doneForYou" | "protect", Offer> {
+  const protectLimitNote = Number.isFinite(maxDomains)
+    ? ` (up to ${maxDomains})`
+    : "";
+
   return {
     free: {
       id: "free",
@@ -75,7 +79,7 @@ function buildOffers(
       tagline: "Ongoing protection for the domains you choose to protect.",
       price: formatMoney(unitMinor),
       priceNote: "per protected domain, per month",
-      billing: `One subscription per workspace. The quantity matches your protected domains${Number.isFinite(maxDomains) ? ` (up to ${maxDomains})` : ""}.`,
+      billing: `One subscription per workspace. The quantity matches your protected domains${protectLimitNote}.`,
       highlight: true,
       features: [
         "Scheduled monitoring",
@@ -132,8 +136,7 @@ function OfferCard({
 
       <p className="mt-5 flex flex-wrap items-baseline gap-x-2">
         {offer.price === "…" ? (
-          <span
-            role="status"
+          <output
             aria-label="Loading price"
             className="inline-block h-8 w-20 animate-pulse rounded bg-surface-muted"
           />
