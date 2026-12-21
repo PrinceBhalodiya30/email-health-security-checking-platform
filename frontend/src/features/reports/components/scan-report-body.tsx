@@ -707,6 +707,9 @@ export function ScanReportBody({
           isLoading={customSelectorLoading}
           error={customSelectorError}
           result={customSelectorResult}
+          dkimPassed={
+            report.checks.find((c) => c.checkType === 'DKIM')?.status === 'PASS'
+          }
         />
       )}
       {historyQuery.isError && (

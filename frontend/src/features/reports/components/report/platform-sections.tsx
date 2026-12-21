@@ -136,6 +136,7 @@ export function CustomDkimSelectorBox({
   isLoading,
   error,
   result,
+  dkimPassed = false,
 }: Readonly<{
   selector: string;
   onSelectorChange: (value: string) => void;
@@ -143,9 +144,16 @@ export function CustomDkimSelectorBox({
   isLoading: boolean;
   error: string | null;
   result: CustomDkimSelectorResult | null;
+  /** When true, tucks the form behind a quiet toggle so passing reports stay clean. */
+  dkimPassed?: boolean;
 }>) {
-  return (
-    <div className="rounded-xl border border-outline-subtle bg-surface p-4 print:hidden">
+  const formBody = (
+    <>
+      <p className="mb-3 text-caption text-on-surface-muted">
+        We check common email providers automatically. If your provider gave you
+        a custom DKIM name (selector), enter it here to test it and update your
+        score.
+      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -205,6 +213,28 @@ export function CustomDkimSelectorBox({
           )}
         </div>
       )}
+    </>
+  );
+
+  if (dkimPassed) {
+    return (
+      <details
+        open={Boolean(result || error)}
+        className="rounded-xl border border-outline-subtle bg-surface px-4 py-3 print:hidden"
+      >
+        <summary className="cursor-pointer text-body-sm font-medium text-on-surface-subtle hover:text-on-surface">
+          Using another email service? Check an additional DKIM selector
+        </summary>
+        <div className="mt-3 border-t border-outline-subtle/70 pt-3">
+          {formBody}
+        </div>
+      </details>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-outline-subtle bg-surface p-4 print:hidden">
+      {formBody}
     </div>
   );
 }
