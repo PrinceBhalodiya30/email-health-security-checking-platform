@@ -201,7 +201,7 @@ function DomainDetailContent({
       setPendingCheck(null);
       setMonitorNotice({
         kind: "error",
-        text: "The check is taking longer than expected. Make sure the worker is running, then refresh in a minute.",
+        text: "This is taking longer than usual. Please refresh the page in a minute.",
       });
     }
     // dataUpdatedAt changes on every poll, so the timeout is also evaluated.
@@ -328,7 +328,7 @@ function DomainDetailContent({
     onError: (err: unknown) => {
       setActionMsg(null);
       setActionErr(
-        err instanceof Error ? err.message : "Failed to issue challenge.",
+        err instanceof Error ? err.message : "We couldn’t create your confirmation code. Please try again.",
       );
     },
   });
@@ -356,7 +356,7 @@ function DomainDetailContent({
     },
     onError: (err: unknown) => {
       setActionMsg(null);
-      setActionErr(err instanceof Error ? err.message : "Verification failed.");
+      setActionErr(err instanceof Error ? err.message : "We couldn’t check your domain right now. Please try again in a minute.");
     },
   });
 
@@ -464,9 +464,12 @@ function DomainDetailContent({
     },
     onSuccess: () => {
       setActionErr(null);
-      setActionMsg("Domain provider metadata updated.");
+      setActionMsg("Saved.");
       void queryClient.invalidateQueries({
         queryKey: ["domain", userId, domainId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["dns-guidance", domainId],
       });
     },
     onError: (err: unknown) => {
@@ -494,7 +497,7 @@ function DomainDetailContent({
     onError: (err: unknown) => {
       setActionMsg(null);
       setActionErr(
-        err instanceof Error ? err.message : "Preflight check failed.",
+        err instanceof Error ? err.message : "We couldn’t check whether monitoring can start. Please try again.",
       );
     },
   });
@@ -504,7 +507,7 @@ function DomainDetailContent({
 
   const detailTabs = [
     ["overview", "Overview"],
-    ["dmarc", "DMARC Reports"],
+    ["dmarc", "Fake-email protection"],
     ["history", "History"],
     ["alerts", "Alerts"],
   ] as const;
@@ -525,7 +528,7 @@ function DomainDetailContent({
           href="/dashboard/domains"
           className="text-body-sm font-medium text-primary hover:underline"
         >
-          ← Back to Managed Domains
+          ← Back to your domains
         </Link>
         <h1 className="text-[22px] font-bold text-on-surface">
           Domain Unavailable
@@ -620,49 +623,6 @@ function DomainDetailContent({
           aria-labelledby="domain-tab-overview"
           className="space-y-6"
         >
-          <Card>
-            <h2 className="text-h3 font-semibold text-on-surface">
-              Domain Provider Metadata
-            </h2>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                updateMetaMutation.mutate();
-              }}
-              className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end"
-            >
-              <label className="flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
-                <span>DNS Provider</span>
-                <Input
-                  id="domain-detail-dns-provider"
-                  type="text"
-                  value={dnsProvider}
-                  onChange={(e) => setDnsProvider(e.target.value)}
-                  readOnly={!canEdit}
-                  placeholder="DNS Provider (e.g. Cloudflare)"
-                  className="rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
-                <span>Mail Provider</span>
-                <Input
-                  id="domain-detail-mail-provider"
-                  type="text"
-                  value={mailProvider}
-                  onChange={(e) => setMailProvider(e.target.value)}
-                  readOnly={!canEdit}
-                  placeholder="Mail Provider (e.g. Google Workspace)"
-                  className="rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface"
-                />
-              </label>
-              {canEdit && (
-                <Button type="submit" disabled={updateMetaMutation.isPending}>
-                  {updateMetaMutation.isPending ? "Saving..." : "Save Metadata"}
-                </Button>
-              )}
-            </form>
-          </Card>
-
           <VerificationCard
             dom={dom}
             ver={verificationQuery.data}
@@ -674,6 +634,49 @@ function DomainDetailContent({
             onVerifyNow={() => verifyNow.mutate()}
             canEdit={canEdit}
           />
+
+          <Card>
+            <h2 className="text-h3 font-semibold text-on-surface">
+              Your providers (optional)
+            </h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateMetaMutation.mutate();
+              }}
+              className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end"
+            >
+              <label className="flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
+                <span>Where you manage your domain</span>
+                <Input
+                  id="domain-detail-dns-provider"
+                  type="text"
+                  value={dnsProvider}
+                  onChange={(e) => setDnsProvider(e.target.value)}
+                  readOnly={!canEdit}
+                  placeholder="e.g. GoDaddy or Cloudflare"
+                  className="rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-caption font-semibold text-on-surface-subtle">
+                <span>Where you send email from</span>
+                <Input
+                  id="domain-detail-mail-provider"
+                  type="text"
+                  value={mailProvider}
+                  onChange={(e) => setMailProvider(e.target.value)}
+                  readOnly={!canEdit}
+                  placeholder="e.g. Google Workspace"
+                  className="rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal text-on-surface"
+                />
+              </label>
+              {canEdit && (
+                <Button type="submit" disabled={updateMetaMutation.isPending}>
+                  {updateMetaMutation.isPending ? "Saving..." : "Save"}
+                </Button>
+              )}
+            </form>
+          </Card>
 
           <FindingsCard
             findings={findingsQuery.data?.items ?? []}
@@ -775,7 +778,12 @@ function DomainDetailContent({
           aria-labelledby="domain-tab-dmarc"
           className="space-y-6"
         >
-          <DmarcReportsPanel domainId={domainId} canEdit={canEdit} />
+          <DmarcReportsPanel
+            domainId={domainId}
+            domainName={dom?.name ?? ""}
+            isVerified={Boolean(dom?.isVerified)}
+            canEdit={canEdit}
+          />
         </div>
       )}
 

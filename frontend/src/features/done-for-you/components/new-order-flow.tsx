@@ -255,8 +255,9 @@ export function NewOrderFlow() {
                 email hosting changes.
               </li>
               <li>
-                DMARC starts at p=none with reporting unless your existing
-                reports already show it is safe to enforce.
+                Fake-email protection (DMARC) starts in monitor-only mode, so
+                nothing is blocked, unless your existing reports already show
+                it is safe to start blocking.
               </li>
               <li>
                 Typically 2 to 3 business days of our working time once we have
@@ -317,10 +318,10 @@ export function NewOrderFlow() {
               htmlFor="dfy-authorise"
               className="text-body-sm text-on-surface-subtle"
             >
-              5. I am authorised to change DNS for this domain and I authorise
-              Sendora to add or change email authentication DNS records (SPF,
-              DKIM and DMARC) for it, only as agreed with me. I understand
-              Sendora will not make unrelated DNS changes.
+              5. I’m allowed to change this domain’s settings, and I give Sendora
+              permission to add or change its email-protection records (SPF,
+              DKIM and DMARC) as agreed with me. I understand Sendora won’t
+              make any other changes to my domain.
             </label>
           </div>
 

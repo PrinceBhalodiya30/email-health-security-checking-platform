@@ -552,7 +552,7 @@ export function ScanReportBody({
                   {report.summary.assessedCount} of {report.summary.totalChecksCount} checks
                   assessed
                   {report.status === 'PARTIAL'
-                    ? ' · Incomplete assessment (unassessed checks excluded from score)'
+                    ? ' · Some checks couldn’t be completed, so they’re left out of your score'
                     : ''}
                 </p>
               ) : (
@@ -595,7 +595,7 @@ export function ScanReportBody({
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-unassessed-container px-3 py-1 font-mono text-caption font-medium tabular-nums text-on-unassessed-container">
                   <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Unassessed: {unassessedCount}</span>
+                  <span>Couldn’t check: {unassessedCount}</span>
                 </span>
               </div>
             )}

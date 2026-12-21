@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HostedDnsCard } from "@/features/pro/components/domain-pro-panels";
 
 const mockSaveSpf = jest.fn();
+const mockCheck = jest.fn();
 let mockSpf: Record<string, unknown> | null = null;
 
 jest.mock("@/features/pro/api/pro.api", () => ({
@@ -16,6 +17,7 @@ jest.mock("@/features/pro/api/pro.api", () => ({
   ),
   saveHostedSpf: (...args: unknown[]) => mockSaveSpf(...args),
   saveHostedDmarc: jest.fn(),
+  checkHostedRecord: (...args: unknown[]) => mockCheck(...args),
   disableHosted: jest.fn(),
 }));
 
@@ -59,7 +61,7 @@ describe("HostedDnsCard SPF state (FE-02)", () => {
 
     // Edit only the services: ranges must survive in the payload.
     fireEvent.click(screen.getByLabelText("Mailchimp"));
-    fireEvent.click(screen.getByRole("button", { name: "Update SPF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update allowed senders" }));
     await waitFor(() => expect(mockSaveSpf).toHaveBeenCalled());
     expect(mockSaveSpf).toHaveBeenCalledWith("d1", {
       services: ["google", "mailchimp"],
@@ -75,7 +77,7 @@ describe("HostedDnsCard SPF state (FE-02)", () => {
     fireEvent.change(screen.getByLabelText("Extra IP ranges"), {
       target: { value: "198.51.100.0/24, 192.0.2.1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Update SPF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update allowed senders" }));
     await waitFor(() => expect(mockSaveSpf).toHaveBeenCalled());
     expect(mockSaveSpf.mock.calls[0][1]).toMatchObject({
       services: ["google"],
@@ -90,7 +92,7 @@ describe("HostedDnsCard SPF state (FE-02)", () => {
     await waitFor(() => expect(google).toBeChecked());
     fireEvent.click(google);
     expect(google).not.toBeChecked(); // used to snap back to the saved value
-    fireEvent.click(screen.getByRole("button", { name: "Update SPF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update allowed senders" }));
     await waitFor(() => expect(mockSaveSpf).toHaveBeenCalled());
     expect(mockSaveSpf.mock.calls[0][1]).toMatchObject({
       services: [],
@@ -104,8 +106,41 @@ describe("HostedDnsCard SPF state (FE-02)", () => {
     const google = await screen.findByLabelText("Google Workspace");
     expect(google).not.toBeChecked();
     expect(screen.getByLabelText("Extra IP ranges")).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: "Enable hosted SPF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on managed sender list" }));
     await waitFor(() => expect(mockSaveSpf).toHaveBeenCalled());
     expect(mockSaveSpf.mock.calls[0][1]).toMatchObject({ services: [], ipRanges: [] });
+  });
+});
+
+describe("HostedDnsCard connection check", () => {
+  beforeEach(() => {
+    mockCheck.mockReset();
+    mockSpf = { ...spfRecord(["google"], []), setup: { type: "TXT", host: "shop.example", value: "v=spf1 redirect=x._spf.hosted.test" } };
+  });
+
+  it("explains the one-time step in plain English, with the raw record tucked away", async () => {
+    renderCard();
+    expect(await screen.findByText(/One last step: connect your domain/)).toBeInTheDocument();
+    expect(screen.getByText("Not checked yet.")).toBeInTheDocument();
+    expect(screen.getByText("Show technical details").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("Email this to my developer")).toHaveAttribute(
+      "href",
+      expect.stringContaining("mailto:?subject="),
+    );
+  });
+
+  it("runs a live check and reports a missing record without calling it a failure", async () => {
+    mockCheck.mockResolvedValue({ status: "MISSING", checkedAt: "2026-12-21T10:00:00Z" });
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByText(/We can’t see it yet/)).toBeInTheDocument();
+    expect(mockCheck).toHaveBeenCalledWith("d1", "SPF");
+  });
+
+  it("confirms when the domain is connected", async () => {
+    mockCheck.mockResolvedValue({ status: "CONNECTED", checkedAt: "2026-12-21T10:00:00Z" });
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByText(/Connected\. Your domain is using this setting/)).toBeInTheDocument();
   });
 });

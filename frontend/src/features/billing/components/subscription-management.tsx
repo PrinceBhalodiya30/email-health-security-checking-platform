@@ -117,7 +117,7 @@ export function SubscriptionManagement({
     confirming === "reactivate"
       ? `The scheduled cancellation is removed and Protect renews${end ? ` on ${end}` : ""}.`
       : confirming === "cancelNow"
-        ? "Protect ends now. Monitoring, continuous DMARC processing and alerts stop immediately. Reports and history are kept. No automatic refund is issued for the unused part of the period."
+        ? "Protect ends now. Monitoring, automatic fake-email monitoring and alerts stop immediately. Reports and history are kept. No automatic refund is issued for the unused part of the period."
         : "Choose when Protect should end. Reports and history are kept either way.";
   const dialogConfirmLabel =
     confirming === "reactivate"
@@ -232,7 +232,7 @@ export function SubscriptionManagement({
                   Cancel immediately
                 </div>
                 <div className="text-caption text-on-surface-muted">
-                  Monitoring, continuous DMARC processing and alerts stop now.
+                  Monitoring, automatic fake-email monitoring and alerts stop now.
                   No automatic refund is issued.
                 </div>
               </div>

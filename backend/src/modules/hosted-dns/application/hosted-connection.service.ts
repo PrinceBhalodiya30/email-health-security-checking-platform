@@ -100,6 +100,14 @@ export class HostedConnectionService {
       : { status: 'MISSING', observed: null };
   }
 
+  /** Live "Check now" for one hosted record. Same probe and alert rules as the daily job. */
+  async checkNow(userId: string, domainId: string, kind: 'DMARC' | 'SPF') {
+    const row = await this.hosted.recordForCheck(userId, domainId, kind);
+    const checkedAt = new Date();
+    const result = await this.checkRecord(row, checkedAt);
+    return { status: result.status, checkedAt: checkedAt.toISOString() };
+  }
+
   async checkRecord(record: RecordWithDomain, now: Date = new Date()) {
     const result = await this.probe(record);
     const lastConnected = await this.prisma.hosted_connection_checks.findFirst({

@@ -168,4 +168,31 @@ describe('hosted connection monitoring (4.10)', () => {
     await t.service.checkRecord(record('DMARC')); // outage 2
     expect(t.alerts).toHaveLength(2);
   });
+
+  describe('live "Check now"', () => {
+    it('checks the authorised record, stores the result and returns a plain status', async () => {
+      const t = build({ cname: async () => [hostedDmarc] }, []);
+      const spy = jest
+        .spyOn(HostedDnsService.prototype, 'recordForCheck')
+        .mockResolvedValue(record('DMARC'));
+      const res = await t.service.checkNow('u1', 'd1', 'DMARC');
+      expect(spy).toHaveBeenCalledWith('u1', 'd1', 'DMARC');
+      expect(res.status).toBe('CONNECTED');
+      expect(t.checks.at(-1)).toMatchObject({ status: 'CONNECTED' });
+      expect(new Date(res.checkedAt).getTime()).not.toBeNaN();
+      spy.mockRestore();
+    });
+
+    it('does not check anything when the user is not allowed to operate the domain', async () => {
+      const t = build({ cname: async () => [hostedDmarc] }, []);
+      const spy = jest
+        .spyOn(HostedDnsService.prototype, 'recordForCheck')
+        .mockRejectedValue(new Error('forbidden'));
+      await expect(t.service.checkNow('u2', 'd1', 'DMARC')).rejects.toThrow(
+        'forbidden',
+      );
+      expect(t.checks).toHaveLength(0);
+      spy.mockRestore();
+    });
+  });
 });

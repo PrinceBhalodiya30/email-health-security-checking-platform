@@ -35,14 +35,21 @@ export function DecideControls({
     <div className="mt-3" data-testid={e ? 'dmarc-enforcement-approval' : undefined}>
       {e && (
         <div className="mb-3 rounded border border-outline-subtle bg-surface-muted p-3">
-          <p className="font-semibold">Approve DMARC enforcement (p={e.policy})</p>
+          <p className="font-semibold">
+            {e.policy === 'reject'
+              ? 'Start blocking fake emails'
+              : 'Start sending suspicious mail to spam'}
+          </p>
           <p className="mt-1 text-on-surface-muted">
-            Receivers will {e.policy === 'reject' ? 'reject' : 'quarantine'} mail
-            that fails DMARC. Our readiness check was{' '}
+            Gmail, Outlook and others will{' '}
+            {e.policy === 'reject'
+              ? 'refuse emails pretending to be from your domain'
+              : 'send emails pretending to be from your domain to spam'}
+            . Our readiness check was{' '}
             <strong>{e.readinessStatus.replaceAll('_', ' ').toLowerCase()}</strong>{' '}
             on {new Date(e.computedAt).toLocaleDateString('en-GB')}, based on the
-            DMARC reports we received. Legitimate mail from a sender that is not
-            set up correctly could be affected.
+            daily summaries we received. If one of your genuine senders isn’t set
+            up correctly, its emails could be affected too.
           </p>
           <label className="mt-2 flex items-start gap-2">
             <input
@@ -51,8 +58,9 @@ export function DecideControls({
               onChange={(ev) => setTicked(ev.target.checked)}
             />
             <span>
-              I have reviewed the report evidence and approve p={e.policy} for{' '}
-              {proposal.domain}.
+              I’ve reviewed this and I approve{' '}
+              {e.policy === 'reject' ? 'blocking fake emails' : 'sending suspicious mail to spam'}{' '}
+              for {proposal.domain}.
             </span>
           </label>
         </div>
@@ -68,7 +76,7 @@ export function DecideControls({
             )
           }
         >
-          {e ? `Approve p=${e.policy} and apply` : 'Approve and apply'}
+          {e ? (e.policy === 'reject' ? 'Start blocking fake emails' : 'Send suspicious mail to spam') : 'Approve and apply'}
         </Button>
         <Button
           size="sm"
@@ -92,7 +100,7 @@ const STATUS_TEXT: Record<FixProposal['status'], string> = {
   APPLIED: 'Applied',
   REJECTED: 'Rejected',
   EXPIRED: 'Expired',
-  FAILED: 'Could not be applied',
+  FAILED: 'Didn’t go through. Nothing was changed',
   CLOSED: 'Closed',
 };
 
@@ -183,13 +191,14 @@ export function PendingFixesBanner({
       variant="warning"
       title={
         waiting.length === 1
-          ? 'A DNS fix is waiting for approval'
-          : `${waiting.length} DNS fixes are waiting for approval`
+          ? 'A fix is waiting for your approval'
+          : `${waiting.length} fixes are waiting for your approval`
       }
     >
       <p className="text-body-sm">
-        Our team proposed {waiting.length === 1 ? 'a change' : 'changes'} to your
-        DNS. Nothing is changed until a workspace owner or admin approves.
+        Our team suggested {waiting.length === 1 ? 'a change' : 'changes'} to your
+        domain settings. Nothing is changed until a workspace owner or admin
+        approves.
       </p>
       <ul className="mt-2 space-y-3">
         {waiting.map((p) => (
@@ -207,8 +216,15 @@ export function PendingFixesBanner({
                 This proposal {expiryText(p.expiresAt)}.
               </p>
             )}
-            <p className="mt-2">Only these records will change:</p>
-            {p.changes && <ChangeList changes={p.changes} />}
+            <p className="mt-2">Only the settings below will change.</p>
+            {p.changes && (
+              <details className="mt-1">
+                <summary className="cursor-pointer text-caption text-on-surface-muted">
+                  Show technical details
+                </summary>
+                <ChangeList changes={p.changes} />
+              </details>
+            )}
             {canDecide ? (
               <DecideControls
                 proposal={p}
@@ -257,9 +273,9 @@ export function RequestHelpCard({
     <Card data-testid="request-help-card">
       <h2 className="text-h3 font-semibold">Need a hand?</h2>
       <p className="mt-1 text-body-sm text-on-surface-muted">
-        Ask our team to look at this domain. We will propose an exact DNS
-        change. Unless you tick the box below, nothing is changed until a
-        workspace owner or admin approves it.
+        Ask our team to look at this domain. We’ll suggest an exact change.
+        Unless you tick the box below, nothing is changed until a workspace
+        owner or admin approves it.
       </p>
       <label
         htmlFor={`help-note-${domainId}`}
@@ -341,7 +357,7 @@ export function FixProposalsCard({
   );
   return (
     <Card data-testid="fix-proposals-card" id="fix-proposals">
-      <h2 className="text-h3 font-semibold">Help requests and proposed fixes</h2>
+      <h2 className="text-h3 font-semibold">Help requests and suggested fixes</h2>
       {list.isLoading && (
         <div className="mt-3">
           <SkeletonRows rows={2} label="Loading requests" />
@@ -363,8 +379,13 @@ export function FixProposalsCard({
             )}
             {p.status === 'PROPOSED' && p.changes && (
               <>
-                <p className="mt-2">Only these records will change:</p>
-                <ChangeList changes={p.changes} />
+                <p className="mt-2">Only the settings below will change.</p>
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-caption text-on-surface-muted">
+                    Show technical details
+                  </summary>
+                  <ChangeList changes={p.changes} />
+                </details>
                 {p.expiresAt && (
                   <p className="mt-2 text-caption text-on-surface-muted">
                     This proposal {expiryText(p.expiresAt)}.
@@ -392,7 +413,7 @@ export function FixProposalsCard({
                   {p.appliedAt
                     ? ` on ${new Date(p.appliedAt).toLocaleString()}`
                     : ''}
-                  . You can undo it from the DNS history on this page.
+                  . You can undo it from the list of changes on this page.
                 </p>
                 {p.changes && <ChangeList changes={p.changes} />}
               </div>

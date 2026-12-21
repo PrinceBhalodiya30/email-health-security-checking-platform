@@ -1,3 +1,5 @@
+import type { DnsGuidance } from "@/features/dns-guidance/guided-dns-step";
+
 
 
 export interface DomainDetail {
@@ -123,7 +125,19 @@ export interface DmarcReadiness {
   nextSteps?: string[];
 }
 
+export interface DmarcLiveStatus {
+  state: "NOT_PUBLISHED" | "PUBLISHED_NO_REPORTING_ADDRESS" | "ACTIVE" | "CHECK_FAILED";
+  currentPolicy: "none" | "quarantine" | "reject" | null;
+  includesReportingAddress: boolean;
+  reportingAddressExpected: boolean;
+  reportsProcessed: number;
+  firstReportReceivedAt: string | null;
+  lastReportReceivedAt: string | null;
+  checkedAt: string;
+}
+
 export interface DmarcSetup {
+  guidance: DnsGuidance;
   inboundConfigured?: boolean;
   recordType: string;
   host: string;

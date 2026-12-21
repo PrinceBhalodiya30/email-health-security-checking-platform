@@ -9,7 +9,9 @@ import { Input, Select } from '@/components/ui/field';
 import { CloudflareCard } from '@/features/pro/components/cloudflare-card';
 import { useActiveWorkspace } from '@/features/workspaces/use-active-workspace';
 import { apiRequest } from '@/lib/api/client';
+import { buildDeveloperMailto } from '@/features/dns-guidance/guided-dns-step';
 import {
+  checkHostedRecord,
   createReportLink,
   disableHosted,
   fetchHostedRecords,
@@ -108,26 +110,77 @@ export function ReportLinksCard({
   );
 }
 
-function SetupInstruction({ record }: Readonly<{ record: HostedRecord }>) {
+const CONNECTION_TEXT: Record<string, { ok: boolean; text: string }> = {
+  CONNECTED: { ok: true, text: 'Connected. Your domain is using this setting.' },
+  MISSING: {
+    ok: false,
+    text: 'We can’t see it yet. It can take up to a few hours to show up after you save it.',
+  },
+  MISPOINTED: {
+    ok: false,
+    text: 'We can see a different setting there. Replace it with the one shown above.',
+  },
+  ERROR: { ok: false, text: 'We couldn’t check right now. Please try again in a minute.' },
+};
+
+function SetupInstruction({
+  record,
+  domainId,
+  canEdit,
+}: Readonly<{ record: HostedRecord; domainId: string; canEdit: boolean }>) {
+  const qc = useQueryClient();
+  const domainName =
+    record.kind === 'DMARC' ? record.setup.host.replace(/^_dmarc\./, '') : record.setup.host;
+  const check = useMutation({
+    mutationFn: () => checkHostedRecord(domainId, record.kind),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['hosted-dns', domainId] }),
+  });
+  const what = record.kind === 'DMARC' ? 'fake-email protection' : 'your list of allowed senders';
+  const live = check.data ?? record.connection;
+  const view = live ? (CONNECTION_TEXT[live.status] ?? CONNECTION_TEXT.ERROR) : null;
+  const mail = buildDeveloperMailto({
+    subject: `Please add a DNS record for ${domainName}`,
+    domain: domainName,
+    steps: [],
+    records: [{ type: record.setup.type, host: record.setup.host, value: record.setup.value }],
+  });
   return (
     <div className="mt-2 rounded bg-surface-subtle p-3 text-caption">
-      <p className="font-semibold">
-        Add this {record.setup.type} record at your DNS provider:
-      </p>
-      <p className="mt-1 break-all font-mono">
-        {record.setup.type} · {record.setup.host} → {record.setup.value}
-      </p>
+      <p className="font-semibold">One last step: connect your domain to {what}.</p>
       <p className="mt-1 text-on-surface-muted">
-        Currently served: <span className="font-mono">{record.renderedValue}</span>{' '}
-        (v{record.version}
-        {record.kind === 'SPF' && ` · ${record.lookupCount}/10 DNS lookups`})
+        Add one setting where you manage your domain (for example GoDaddy or Cloudflare). You only
+        do this once. After that, you can change things here and we keep it up to date.
       </p>
-      <p className="mt-1">
-        Connection:{' '}
-        <strong>{record.connection ? record.connection.status : 'not checked yet'}</strong>
-        {record.connection &&
-          ` (checked ${new Date(record.connection.checkedAt).toLocaleString()})`}
+      <details className="mt-2">
+        <summary className="cursor-pointer text-on-surface-muted">Show technical details</summary>
+        <p className="mt-1 break-all font-mono">
+          {record.setup.type} · {record.setup.host} → {record.setup.value}
+        </p>
+        <p className="mt-1 text-on-surface-muted">
+          Currently served: <span className="font-mono">{record.renderedValue}</span> (version{' '}
+          {record.version}
+          {record.kind === 'SPF' && ` · ${record.lookupCount} of 10 lookups used`})
+        </p>
+      </details>
+      <p className="mt-2" role="status">
+        {view ? view.text : 'Not checked yet.'}
+        {live && ` (checked ${new Date(live.checkedAt).toLocaleString()})`}
       </p>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        {canEdit && (
+          <Button size="sm" variant="secondary" disabled={check.isPending} onClick={() => check.mutate()}>
+            {check.isPending ? 'Checking...' : 'Check now'}
+          </Button>
+        )}
+        <a href={mail} className="font-semibold text-primary hover:underline">
+          Email this to my developer
+        </a>
+      </div>
+      {check.isError && (
+        <p role="alert" className="mt-2 text-error">
+          We couldn’t check right now. Please try again in a minute.
+        </p>
+      )}
     </div>
   );
 }
@@ -183,41 +236,41 @@ export function HostedDnsCard({
 
   return (
     <Card data-testid="hosted-dns-card">
-      <h2 className="text-h3 font-semibold">Hosted DMARC &amp; SPF</h2>
+      <h2 className="text-h3 font-semibold">Managed email security (advanced)</h2>
       <p className="mt-1 text-body-sm text-on-surface-muted">
-        Change your policy or sending services here instead of editing DNS each
-        time. You add one record once; we keep it current and warn you if it is
-        removed.
+        Change your fake-email protection or your list of allowed senders here, instead of
+        editing your domain settings each time. You add one setting once; we keep it up to
+        date and warn you if it’s removed.
       </p>
 
-      <h3 className="mt-4 text-body font-semibold">DMARC</h3>
+      <h3 className="mt-4 text-body font-semibold">Fake-email protection</h3>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Select
-          aria-label="DMARC policy"
+          aria-label="Fake-email protection level"
           className="w-auto"
           disabled={!canEdit}
           value={policy}
           onChange={(e) => setPolicy(e.target.value as typeof policy)}
         >
-          <option value="none">none (monitor)</option>
-          <option value="quarantine">quarantine</option>
-          <option value="reject">reject</option>
+          <option value="none">Watching only</option>
+          <option value="quarantine">Suspicious mail goes to spam</option>
+          <option value="reject">Fake emails are blocked</option>
         </Select>
         {canEdit && (
           <Button size="sm" disabled={dmarcMut.isPending} onClick={() => dmarcMut.mutate()}>
-            {dmarc ? 'Update policy' : 'Enable hosted DMARC'}
+            {dmarc ? 'Update protection level' : 'Turn on managed protection'}
           </Button>
         )}
         {canEdit && dmarc && (
           <Button size="sm" variant="secondary" onClick={() => off.mutate('DMARC')}>
-            Stop hosting
+            Stop managing
           </Button>
         )}
       </div>
-      {dmarcMut.error && <Alert variant="error" className="mt-2">{errText(dmarcMut.error, 'Could not save.')}</Alert>}
-      {dmarc && <SetupInstruction record={dmarc} />}
+      {dmarcMut.error && <Alert variant="error" className="mt-2">{errText(dmarcMut.error, 'We couldn’t save that. Please try again.')}</Alert>}
+      {dmarc && <SetupInstruction record={dmarc} domainId={domainId} canEdit={canEdit} />}
 
-      <h3 className="mt-5 text-body font-semibold">SPF</h3>
+      <h3 className="mt-5 text-body font-semibold">Allowed senders</h3>
       {canEdit && (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-3">
@@ -240,24 +293,24 @@ export function HostedDnsCard({
           </div>
           <Input
             aria-label="Extra IP ranges"
-            placeholder="Extra IP ranges, e.g. 203.0.113.0/24"
+            placeholder="Other sending IP addresses (advanced, optional)"
             value={ranges}
             onChange={(e) => setRangesDraft(e.target.value)}
           />
           <div className="flex gap-2">
             <Button size="sm" disabled={spfMut.isPending} onClick={() => spfMut.mutate()}>
-              {spf ? 'Update SPF' : 'Enable hosted SPF'}
+              {spf ? 'Update allowed senders' : 'Turn on managed sender list'}
             </Button>
             {spf && (
               <Button size="sm" variant="secondary" onClick={() => off.mutate('SPF')}>
-                Stop hosting
+                Stop managing
               </Button>
             )}
           </div>
         </div>
       )}
-      {spfMut.error && <Alert variant="error" className="mt-2">{errText(spfMut.error, 'Could not save.')}</Alert>}
-      {spf && <SetupInstruction record={spf} />}
+      {spfMut.error && <Alert variant="error" className="mt-2">{errText(spfMut.error, 'We couldn’t save that. Please try again.')}</Alert>}
+      {spf && <SetupInstruction record={spf} domainId={domainId} canEdit={canEdit} />}
     </Card>
   );
 }

@@ -177,7 +177,7 @@ export function CheckRow({
                     : 'text-on-surface-muted hover:text-on-surface'
                 }`}
               >
-                Raw
+                Technical details
               </button>
             </div>
           </div>
@@ -277,7 +277,7 @@ export function getRecheckDisplayMeta(outcome: RecheckCheckResult['outcome']) {
   if (outcome === 'REGRESSED') {
     return {
       badgeClass: 'bg-error-container text-on-error-container',
-      badgeLabel: 'Regressed',
+      badgeLabel: 'Got worse',
       bannerClass: 'border-error/30 bg-error-container text-on-error-container',
       bannerTitle: 'Got worse since the scan.',
     };
@@ -286,7 +286,7 @@ export function getRecheckDisplayMeta(outcome: RecheckCheckResult['outcome']) {
     badgeClass: 'bg-surface-muted text-on-surface-muted',
     badgeLabel: 'Unknown',
     bannerClass: 'border-outline bg-surface-subtle text-on-surface-subtle',
-    bannerTitle: 'Unable to verify right now.',
+    bannerTitle: 'We couldn’t check right now — try Check again in a minute.',
   };
 }
 

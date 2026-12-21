@@ -90,7 +90,7 @@ export function describeProtectionChange(args: {
     return {
       blocked: null,
       needsQuantityIncrease: false,
-      text: `Monitoring, continuous DMARC processing and alerts stop for this domain. Your history and reports are kept. The subscription quantity stays at ${quantity} until the workspace owner changes it on the billing page.`,
+      text: `Monitoring, automatic fake-email monitoring and alerts stop for this domain. Your history and reports are kept. The subscription quantity stays at ${quantity} until the workspace owner changes it on the billing page.`,
     };
   }
   if (tier !== "PROTECT") {
@@ -366,7 +366,7 @@ export function WorkspaceProtectionPanel({
         <ProtectRequiredNotice
           workspaceId={workspaceId}
           feature="Ongoing monitoring"
-          benefit="Protect adds scheduled monitoring, continuous DMARC processing, lookalike monitoring and alerts for the domains you choose."
+          benefit="Protect adds scheduled monitoring, automatic fake-email monitoring, look-alike website alerts and security alerts for the domains you choose."
         />
       )}
       <ProtectIntentBanner

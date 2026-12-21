@@ -250,7 +250,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     },
     {
       id: 'ownership',
-      header: 'DNS Ownership',
+      header: 'Domain confirmed',
       cell: (dom) => {
         const verification = formatVerificationLabel(dom);
         return (
@@ -328,7 +328,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Managed Domains"
+        title="Your domains"
         description="Save domains, verify ownership via DNS TXT and scan them manually. Choose which domains to protect with ongoing monitoring."
       />
 

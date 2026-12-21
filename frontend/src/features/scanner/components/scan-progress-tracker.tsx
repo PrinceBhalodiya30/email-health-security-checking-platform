@@ -128,13 +128,13 @@ function computeProgressSummary(
   const totalChecks = data?.totalChecksCount ?? DIAGNOSTIC_CHECKS.length;
   const progress = data?.progressPercent ?? 0;
 
-  let statusMessage = 'Waiting for scanner worker...';
+  let statusMessage = 'Getting your scan ready...';
   if (isFailed) {
     statusMessage = 'Scan failed';
   } else if (isComplete) {
     statusMessage = 'All checks complete — loading report...';
   } else if (data?.status === 'RUNNING') {
-    statusMessage = `Running real DNS, HTTPS MTA-STS, and RDAP checks (${completedSet.size} of ${totalChecks} complete)...`;
+    statusMessage = `Checking your domain (${completedSet.size} of ${totalChecks} done)...`;
   }
 
   const activeIndex =
@@ -156,7 +156,7 @@ function computeProgressSummary(
   );
 
   let progressHeadline =
-    'Inspecting public DNS, mail servers, and security policies';
+    'Looking at your domain’s email settings and security';
   if (isFailed) {
     progressHeadline = data?.failureReason
       ?.toLowerCase()
@@ -243,11 +243,11 @@ export function ScanProgressTracker({ scanId }: Readonly<{ scanId: string }>) {
           />
           <h1 className="mt-4 text-[24px] font-semibold">
             {isDenied
-              ? 'Access Denied or Token Expired'
-              : 'Unable to Load Scan Status'}
+              ? 'This scan link has expired'
+              : 'We couldn’t load your scan'}
           </h1>
           <p className="mt-2 text-body text-on-surface-subtle">
-            {err instanceof Error ? err.message : 'Unexpected error occurred.'}
+            {err instanceof Error ? err.message : 'Something went wrong on our side. Please try again, or run a new scan.'}
           </p>
           <div className="mt-6 flex justify-center">
             <Link href="/" className={getButtonClassName('primary', 'md')}>

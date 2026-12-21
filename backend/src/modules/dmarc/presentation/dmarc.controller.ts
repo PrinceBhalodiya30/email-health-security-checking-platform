@@ -157,8 +157,21 @@ export class DmarcController {
   getSetup(
     @Param('domainId', new ParseUUIDPipe()) domainId: string,
     @CurrentUser() ctx: AuthenticatedContext,
+    @Query('provider') provider?: string,
   ) {
-    return this.dmarcService.getSetupHelper(domainId, ctx.userId);
+    return this.dmarcService.getSetupHelper(domainId, ctx.userId, provider);
+  }
+
+  @Get('status')
+  @ApiOperation({
+    summary:
+      'Live check: is DMARC published, is our reporting address included, have reports arrived',
+  })
+  getLiveStatus(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.dmarcService.getLiveStatus(domainId, ctx.userId);
   }
 }
 

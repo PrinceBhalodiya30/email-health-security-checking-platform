@@ -19,6 +19,7 @@ import { EmailFixesCard } from '@/features/reports/components/email-fixes-card';
 import { useCreateUserScanMutation } from '@/features/scanner/hooks/use-public-scan';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { Select } from '@/components/ui/field';
+import { humanizeEnum } from '@/features/notifications/alert-labels';
 import { NoRecordNotice } from '@/features/reports/components/no-record-notice';
 import { stepIdForCheck } from '@/features/reports/utils/wizard-link';
 
@@ -96,6 +97,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
   const [rescanErr, setRescanErr] = useState<string | null>(null);
   const [stepStatusMsg, setStepStatusMsg] = useState<string | null>(null);
   const [stepErr, setStepErr] = useState<string | null>(null);
+  const [stepStuck, setStepStuck] = useState(false);
   // null = use the provider detected from the domain's nameservers.
   const [providerOverride, setProviderOverride] = useState<string | null>(null);
   const rescanMutation = useCreateUserScanMutation(userId);
@@ -137,7 +139,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
     },
     onError: (err: unknown) => {
       setStepErr(
-        err instanceof Error ? err.message : 'Unable to save step progress. Please try again.',
+        err instanceof Error ? err.message : 'We couldn’t save your progress. Please try again.',
       );
     },
   });
@@ -161,11 +163,12 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
     onSuccess: (result) => {
       setStepErr(null);
       const outcomeMessages: Record<string, string> = {
-        FIXED: 'The DNS check passed with fresh evidence.',
-        ALREADY_OK: 'This check was already passing, so nothing needed fixing.',
-        NOT_YET: 'The DNS change is not visible yet.',
+        FIXED: 'We checked again and this is fixed.',
+        ALREADY_OK: 'This was already fine, so nothing needed fixing.',
+        NOT_YET:
+          'We can’t see the change yet. It can take up to a few hours to show up. Check that the name and value were pasted exactly, then try again later.',
         REGRESSED:
-          'This check passed in the original scan but is now failing or warning. A recent DNS change may have broken it.',
+          'This was fine in your first scan but isn’t now. A recent change to your domain settings may have affected it.',
       };
       const scoreChange = formatScoreChange(
         result.previousScore,
@@ -174,13 +177,15 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       );
       const base =
         outcomeMessages[result.outcome] ??
-        'We could not confirm the change. See the verification details.';
+        'We couldn’t confirm the change yet. Please try again a little later.';
+      setStepStuck(['NOT_YET', 'REGRESSED', 'UNKNOWN'].includes(result.outcome));
       setStepStatusMsg(scoreChange ? `${base} ${scoreChange}.` : base);
       void queryClient.invalidateQueries({ queryKey: ['fix-plan', scanId] });
     },
     onError: (err: unknown) => {
+      setStepStuck(true);
       setStepErr(
-        err instanceof Error ? err.message : 'Unable to verify this step. Please try again.',
+        err instanceof Error ? err.message : 'We couldn’t check this step right now. Please try again.',
       );
     },
   });
@@ -193,7 +198,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
       const res = await rescanMutation.mutateAsync(plan.domain);
       router.push(`/dashboard/scans/${res.scanId}/progress`);
     } catch (err: unknown) {
-      setRescanErr(err instanceof Error ? err.message : 'Unable to start verification rescan.');
+      setRescanErr(err instanceof Error ? err.message : 'We couldn’t start a new scan. Please try again.');
     }
   };
   const steps = plan?.steps ?? [];
@@ -225,7 +230,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         <p className="text-body font-medium">
           {planQuery.error instanceof Error
             ? planQuery.error.message
-            : 'Unable to load Fix Plan for this scan.'}
+            : 'We couldn’t load your fix steps. Please try again.'}
         </p>
       </Card>
     );
@@ -233,7 +238,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
     planContent = (
       <Card>
         <p className="text-body text-on-surface-subtle">
-          No remediation steps needed — no FAIL or WARN checks were found in this scan.
+          Nothing to fix. This scan didn’t find any problems or warnings.
         </p>
       </Card>
     );
@@ -285,7 +290,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                   })
                 }
               >
-                {step.userConfirmed ? 'Confirmed (Undo)' : 'Mark as Applied'}
+                {step.userConfirmed ? 'Marked as done (Undo)' : "I've done this"}
               </Button>
             </div>
 
@@ -338,7 +343,11 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             )}
 
             {(step.recordType || step.host || step.currentValue || step.recommendedValue) && (
-              <dl className="mt-4 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-caption sm:grid-cols-2">
+              <details className="mt-4">
+              <summary className="cursor-pointer text-caption font-semibold text-on-surface-muted">
+                Show technical details
+              </summary>
+              <dl className="mt-2 grid gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3 text-caption sm:grid-cols-2">
                 {step.recordType && (
                   <div>
                     <dt className="text-on-surface-muted">Record type</dt>
@@ -378,6 +387,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                   </div>
                 )}
               </dl>
+              </details>
             )}
 
             <NoRecordNotice
@@ -386,7 +396,12 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             />
 
             {step.recordText && (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
+              <p className="mt-4 text-caption font-semibold text-on-surface">
+                Copy this, then paste it into your domain settings:
+              </p>
+            )}
+            {step.recordText && (
+              <div className="mt-1 flex items-center justify-between gap-3 rounded-lg border border-outline-subtle bg-surface-subtle p-3">
                 <code className="overflow-x-auto font-mono text-caption text-on-surface">
                   {step.recordText}
                 </code>
@@ -400,14 +415,14 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                       }
                       await navigator.clipboard.writeText(step.copyValue ?? step.recordText ?? '');
                       setCopiedId(step.id);
-                      setStepStatusMsg('DNS record copied to clipboard.');
+                      setStepStatusMsg('Copied. Now paste it into your domain settings.');
                       setTimeout(() => setCopiedId(null), 1500);
                     } catch {
-                      setCopyErr('Unable to copy to clipboard. Copy the DNS record manually.');
+                      setCopyErr('We couldn’t copy automatically. Please select the text and copy it by hand.');
                     }
                   }}
                   className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded border border-outline bg-surface text-on-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  aria-label="Copy DNS record"
+                  aria-label="Copy the value to paste"
                 >
                   {copiedId === step.id ? (
                     <Check className="h-3.5 w-3.5 text-pass" />
@@ -420,7 +435,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
             {step.providerInstructions && step.providerInstructions.length > 0 && (
               <details className="mt-4 rounded-lg border border-outline-subtle p-3" open>
                 <summary className="cursor-pointer text-caption font-semibold text-on-surface">
-                  How to do this in {plan?.dnsProvider?.selectedLabel ?? 'your DNS provider'}
+                  How to do this at {plan?.dnsProvider?.selectedLabel ?? 'your domain provider'}
                 </summary>
                 <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-body-sm text-on-surface-subtle">
                   {step.providerInstructions.map((line) => (
@@ -437,25 +452,25 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                 disabled={verifyStep.isPending}
                 onClick={() => verifyStep.mutate(step.id)}
               >
-                {verifyStep.isPending ? 'Checking DNS...' : 'Verify with DNS'}
+                {verifyStep.isPending ? 'Checking...' : 'Check now'}
               </Button>
               <p className="text-caption text-on-surface-muted">
                 {step.technicallyVerified
-                  ? 'Latest DNS check confirms this fix.'
-                  : 'DNS verification is separate from marking the step as applied.'}
+                  ? 'We checked and this fix is in place.'
+                  : 'After you save the change, press Check now. It can take up to a few hours to show up.'}
               </p>
             </div>
 
             {step.recheckHistory.length > 0 && (
               <details className="mt-4 rounded-lg border border-outline-subtle p-3">
                 <summary className="cursor-pointer text-caption font-semibold text-on-surface">
-                  Verification history ({step.recheckHistory.length})
+                  Past checks ({step.recheckHistory.length})
                 </summary>
                 <ul className="mt-3 space-y-3">
                   {step.recheckHistory.map((result) => (
                     <li key={result.id} className="border-t border-outline-subtle pt-3 text-caption">
                       <p className="font-semibold text-on-surface">
-                        {result.outcome.replaceAll('_', ' ')} · {result.currentStatus}
+                        {humanizeEnum(result.outcome)}
                         <time className="ml-2 font-normal text-on-surface-muted">
                           {new Date(result.checkedAt).toLocaleString()}
                         </time>
@@ -510,11 +525,11 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
               onClick={() => void startRescan()}
             >
               <Radar className="h-4 w-4" aria-hidden="true" />
-              <span>{rescanMutation.isPending ? 'Starting...' : 'Run Verification Rescan'}</span>
+              <span>{rescanMutation.isPending ? 'Starting...' : 'Scan again'}</span>
             </Button>
           ) : (
             <Link href="/" className={getButtonClassName('primary', 'sm')}>
-              Run Verification Rescan
+              Scan again
             </Link>
           )}
         </div>
@@ -542,28 +557,28 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
         </div>
       )}
 
+      {stepStuck && (stepErr || stepStatusMsg) && (
+        <p className="text-body-sm text-on-surface-subtle">
+          Stuck? Changes can take a little while to show up, so try again in a few minutes. If it
+          still won’t work, we can{' '}
+          <Link href="/dashboard/orders/new" className="font-semibold text-primary hover:underline">
+            do it for you
+          </Link>
+          .
+        </p>
+      )}
+
       <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-container p-4 text-body-sm text-on-warn-container">
         <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         <span>
-          <strong>Manual DNS control:</strong> Marking a step applied saves your progress (
-          {confirmedCount}/{plan?.steps.length ?? 0} confirmed), but never modifies DNS
-          on its own (the optional Cloudflare section below changes DNS only after you
-          preview and confirm). Run a new real scan to technically verify fixes.
+          <strong>We never change your domain settings without your approval.</strong> Tick
+          “I’ve done this” as you go ({confirmedCount} of {plan?.steps.length ?? 0} done),
+          then press “Check now” on each step so we can confirm it worked.
         </span>
       </div>
 
       {plan && plan.steps.length > 0 && (
         <FixWizardProgress steps={plan.steps} />
-      )}
-
-      {planContent}
-
-      {plan && plan.steps.length > 0 && (
-        <FixWizardOutcome
-            steps={plan.steps}
-            onRescan={() => void startRescan()}
-            rescanPending={rescanMutation.isPending}
-        />
       )}
 
       {plan?.dnsProvider && plan.steps.length > 0 && (
@@ -574,7 +589,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                 htmlFor="dns-provider"
                 className="text-body-sm font-semibold text-on-surface"
               >
-                Where is your DNS managed?
+                Where did you buy your domain (who manages its DNS settings)?
               </label>
               <Select
                 id="dns-provider"
@@ -589,7 +604,7 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                 {plan.dnsProvider.options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.label}
-                    {o.id === plan.dnsProvider?.detected && o.id !== 'generic' ? ' (detected)' : ''}
+                    {o.id === plan.dnsProvider?.detected && o.id !== 'generic' ? ' (we think this one)' : ''}
                   </option>
                 ))}
               </Select>
@@ -598,34 +613,67 @@ function FixWizardContent({ scanId, userId }: Readonly<{ scanId: string; userId:
                   ? `You chose ${plan.dnsProvider.selectedLabel}. We detected ${plan.dnsProvider.detectedLabel}.`
                   : plan.dnsProvider.detectionReason}
               </p>
+              <p className="mt-2 text-body-sm text-on-surface-muted">
+                Not comfortable doing this yourself?{' '}
+                <a href="#email-developer" className="font-semibold text-primary hover:underline">
+                  Email the steps to your developer
+                </a>
+                {' '}or{' '}
+                <Link href="/dashboard/orders/new" className="font-semibold text-primary hover:underline">
+                  have us do it for you
+                </Link>
+                .
+              </p>
             </div>
-            <div className="flex flex-wrap gap-2.5">
-              {(['TXT', 'CSV', 'JSON'] as const).map((format) => (
+            <details className="text-body-sm">
+              <summary className="cursor-pointer font-semibold text-on-surface-muted">
+                Download all steps for your developer
+              </summary>
+              <div className="mt-2 flex flex-wrap gap-2.5">
+              {([['TXT', 'Text file'], ['CSV', 'Spreadsheet'], ['JSON', 'Data file']] as const).map(([format, name]) => (
                 <DownloadButton
                   key={format}
                   path={`/fix-plans/by-scan/${encodeURIComponent(scanId)}/fix-pack?format=${format}${
                     providerOverride ? `&provider=${encodeURIComponent(providerOverride)}` : ''
                   }`}
                   fallbackFileName={`fix-pack-${plan.domain}.${format.toLowerCase()}`}
-                  label={`Fix pack (${format})`}
+                  label={`${name} (.${format.toLowerCase()})`}
                 />
               ))}
-            </div>
+              </div>
+            </details>
           </div>
         </Card>
       )}
 
-      {plan && plan.steps.length > 0 && <EmailFixesCard scanId={scanId} />}
-
       {plan && plan.steps.length > 0 && (
-        <details className="rounded-xl border border-outline-subtle bg-surface p-4">
+        <details
+          open={plan.dnsProvider?.detected === 'cloudflare'}
+          className="rounded-xl border border-outline-subtle bg-surface p-4"
+        >
           <summary className="cursor-pointer text-body font-semibold text-on-surface">
-            Apply DNS changes with Cloudflare (optional)
+            Let us make these changes through Cloudflare (optional)
           </summary>
           <div className="mt-4">
             <WizardCloudflareSection domainName={plan.domain} />
           </div>
         </details>
+      )}
+
+      {planContent}
+
+      {plan && plan.steps.length > 0 && (
+        <FixWizardOutcome
+            steps={plan.steps}
+            onRescan={() => void startRescan()}
+            rescanPending={rescanMutation.isPending}
+        />
+      )}
+
+      {plan && plan.steps.length > 0 && (
+        <div id="email-developer" className="scroll-mt-24">
+          <EmailFixesCard scanId={scanId} />
+        </div>
       )}
 
       {plan && plan.steps.length > 0 && <PlanChoiceStrip />}

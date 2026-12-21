@@ -33,6 +33,14 @@ import {
 import { isIP } from 'node:net';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
 import { validateDmarcRecordStrict } from '../domain/dmarc-record-validation';
+import { evaluateDmarcLiveStatus } from '../domain/dmarc-live-status';
+import { detectProviderForDomain } from '../../domains/application/dns-provider-detection';
+import {
+  buildVerificationInstructions,
+  DNS_PROVIDER_OPTIONS,
+  getProviderLabel,
+  isDnsProviderId,
+} from '../../remediation/application/dns-provider-guides';
 
 type SqlCount = bigint | number | null;
 import {
@@ -1619,7 +1627,56 @@ export class DmarcService {
     };
   }
 
-  async getSetupHelper(domainId: string, userId: string) {
+  /**
+   * Live "is it set up?" check for the guided setup. Reads public DNS right now and reports
+   * a stable state code plus when the first and latest daily summaries arrived.
+   */
+  async getLiveStatus(domainId: string, userId: string) {
+    const domain = await this.assertDomain(domainId, userId);
+    const address = await this.prisma.dmarc_reporting_addresses.findUnique({
+      where: { domain_id: domainId },
+      select: { reporting_address: true, active: true },
+    });
+    const reportingAddress = address?.active ? address.reporting_address : null;
+    let record: string | null = null;
+    let lookupFailed = false;
+    try {
+      record = await this.fetchCurrentDmarcRecord(domain.name);
+    } catch {
+      lookupFailed = true;
+    }
+    const live = evaluateDmarcLiveStatus({
+      record,
+      reportingAddress,
+      lookupFailed,
+    });
+    const reports = await this.prisma.dmarc_report_imports.aggregate({
+      where: { domain_id: domainId, status: 'PROCESSED' },
+      _min: { received_at: true },
+      _max: { received_at: true },
+      _count: { _all: true },
+    });
+    return {
+      domainId,
+      state: live.state,
+      currentPolicy: live.currentPolicy,
+      includesReportingAddress: live.includesReportingAddress,
+      reportingAddressExpected: reportingAddress !== null,
+      reportsProcessed: reports._count._all,
+      firstReportReceivedAt: reports._min.received_at?.toISOString() ?? null,
+      lastReportReceivedAt: reports._max.received_at?.toISOString() ?? null,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  async getSetupHelper(
+    domainId: string,
+    userId: string,
+    providerOverride?: string,
+  ) {
+    if (providerOverride !== undefined && !isDnsProviderId(providerOverride)) {
+      throw new BadRequestException('Unknown DNS provider.');
+    }
     const domain = await this.assertDomain(domainId, userId);
     // A GET must not write for read-only roles: only operators may generate
     // or refresh the reporting address; a VIEWER just sees the current state.
@@ -1661,10 +1718,33 @@ export class DmarcService {
       address.reportingAddress,
     );
 
+    const stored = await this.prisma.domains.findUnique({
+      where: { id: domain.id },
+      select: { dns_provider: true },
+    });
+    const detection = await detectProviderForDomain(this.prisma, {
+      id: domain.id,
+      dns_provider: stored?.dns_provider ?? null,
+    });
+    const selected = providerOverride ?? detection.providerId;
+    const host = `_dmarc.${domain.name}`;
     return {
+      guidance: {
+        detected: detection.providerId,
+        detectedLabel: detection.label,
+        detectionSource: detection.source,
+        selected,
+        selectedLabel: getProviderLabel(selected),
+        options: DNS_PROVIDER_OPTIONS,
+        steps: buildVerificationInstructions(selected, {
+          host,
+          domain: domain.name,
+          replaceExisting: currentRecord !== null,
+        }),
+      },
       inboundConfigured: address.inboundConfigured,
       recordType: 'TXT',
-      host: `_dmarc.${domain.name}`,
+      host,
       reportingAddress: address.reportingAddress,
       currentRecord,
       newRecord,

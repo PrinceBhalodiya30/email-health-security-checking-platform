@@ -451,3 +451,24 @@ export function buildProviderInstructions(
   );
   return steps;
 }
+
+/**
+ * Steps for adding the domain-ownership TXT record. Unlike
+ * `buildProviderInstructions` (written for scan fixes, which end with "re-scan"),
+ * these end by sending the user back to the "Check now" button.
+ */
+export function buildVerificationInstructions(
+  providerId: DnsProviderId,
+  ctx: { host: string; domain: string; replaceExisting?: boolean },
+): string[] {
+  const guide = GUIDES[providerId] ?? GUIDES.generic;
+  const name = relativeRecordName(ctx.host, ctx.domain);
+  return [
+    ...guide.navigation,
+    ctx.replaceExisting
+      ? `You already have a TXT record named "${name}". Edit that one instead of adding a second, because a domain can only have one. Replace its value with the one shown.`
+      : `Enter type TXT, name "${name}" (relative to ${ctx.domain}), and paste the value exactly as shown. Keep the TTL at the default.`,
+    ...(guide.gotchas.all ?? []),
+    'Save the record, then come back here and press "Check now". It usually shows up within minutes, but can take a few hours.',
+  ];
+}

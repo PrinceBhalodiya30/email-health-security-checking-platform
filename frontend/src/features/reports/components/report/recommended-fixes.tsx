@@ -17,6 +17,7 @@ ShieldCheck
 import { formatScoreDeltaLabel,getRecheckDisplayMeta } from './check-row';
 import { AccordionChevron,CopyTextButton,RecommendationSeverityBadge,ReportFixItem } from './report-shared';
 import { Select } from '@/components/ui/field';
+import { humanizeEnum } from '@/features/notifications/alert-labels';
 
 export function RecommendedFixesSection({
   recommendations,
@@ -131,8 +132,8 @@ export function RecommendedFixesSection({
                     {index + 1}
                   </span>
                   <RecommendationSeverityBadge severity={rec.severity} />
-                  <span className="shrink-0 rounded bg-surface-muted px-2 py-0.5 font-mono text-caption text-on-surface-subtle">
-                    {rec.affectedCheck}
+                  <span className="shrink-0 rounded bg-surface-muted px-2 py-0.5 text-caption text-on-surface-subtle">
+                    {humanizeEnum(rec.affectedCheck)}
                   </span>
                   {recheckMeta && (
                     <span
@@ -220,7 +221,11 @@ export function RecommendedFixesSection({
                         buttonText="Copy value"
                       />
                     </div>
-                    <div className="divide-y divide-outline-subtle">
+                    <details className="group px-4 py-2.5 print:open">
+                      <summary className="cursor-pointer text-caption font-semibold text-primary">
+                        Show technical details
+                      </summary>
+                    <div className="mt-2 divide-y divide-outline-subtle">
                       <div className="grid grid-cols-12 items-center gap-4 px-4 py-2.5">
                         <span className="col-span-4 text-caption font-semibold uppercase tracking-[0.3px] text-on-surface-muted sm:col-span-2">
                           Type
@@ -264,14 +269,16 @@ export function RecommendedFixesSection({
                         </div>
                       )}
                     </div>
+                    </details>
                   </div>
                 )}
 
                 {needsProviderValue && (
                   <p className="rounded-lg border border-warn/30 bg-warn-container px-4 py-3 text-caption text-on-warn-container">
-                    The exact DNS value depends on your email or DNS provider.
-                    Use the provider-generated record; no generic copyable
-                    placeholder is shown.
+                    The exact setting depends on your email provider, so we can’t
+                    give you a one-size-fits-all value. Find this setting in your
+                    email provider’s admin area, or send this page to your
+                    developer — they’ll know where to look.
                   </p>
                 )}
 

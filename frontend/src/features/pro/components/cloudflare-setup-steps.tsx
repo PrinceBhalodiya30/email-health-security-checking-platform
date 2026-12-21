@@ -39,10 +39,10 @@ export function CloudflareSetupSteps({ domainId }: Readonly<{ domainId: string }
   );
 
   const order: Array<[string, string, boolean]> = [
-    ['Verify domain ownership', 'DNS changes are limited to domains you have proven you own.', verified],
-    ['Connect Cloudflare', 'Paste an API token with Zone → DNS → Edit, limited to one zone if you can.', connected],
-    ['Choose the zone', `Pick the zone that contains ${d.domainName}.`, zoneChosen],
-    ['Review and apply proposals', 'Preview the exact record change, confirm, then verify with DNS.', changeApplied],
+    ['Confirm you own the domain', 'We only change settings for domains you’ve confirmed.', verified],
+    ['Connect Cloudflare', 'Sign in to Cloudflare and approve access. We never see your password.', connected],
+    ['Pick your website', `Choose ${d.domainName} from the list.`, zoneChosen],
+    ['Approve the change', 'Review the change, approve it, and we check that it worked.', changeApplied],
   ];
   const firstOpen = order.findIndex(([, , done]) => !done);
   const steps: SetupStep[] = order.map(([title, hint, done], i) => ({
@@ -55,14 +55,14 @@ export function CloudflareSetupSteps({ domainId }: Readonly<{ domainId: string }
   return (
     <Card data-testid="cloudflare-setup-steps">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-body font-semibold text-on-surface">Setup</h2>
+        <h2 className="text-body font-semibold text-on-surface">Steps</h2>
         <span
           className={`rounded-full px-2 py-0.5 text-caption font-medium ${
             connected ? 'bg-pass-container text-on-pass-container' : 'bg-surface-muted text-on-surface-muted'
           }`}
         >
           {statusText}
-          {connected && d.tokenLast4 ? ` · token ending ${d.tokenLast4}` : ''}
+          {connected && d.tokenLast4 ? ` · API token ending ${d.tokenLast4}` : ''}
         </span>
       </div>
       <ol className="mt-3 space-y-2">

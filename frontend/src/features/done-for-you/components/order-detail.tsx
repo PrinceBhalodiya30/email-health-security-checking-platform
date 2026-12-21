@@ -343,7 +343,7 @@ function StatusBanners({ order }: Readonly<{ order: OrderDetail }>) {
     return (
       <Alert variant="warning" title="We need something from you">
         {order.job?.teamNotes ??
-          "Our team is waiting for your reply. Add your DNS provider or notes below."}
+          "Our team is waiting for your reply. Tell us where you bought your domain, or add a note, below."}
       </Alert>
     );
   }
@@ -526,7 +526,7 @@ function NextStepsCard({ order }: Readonly<{ order: OrderDetail }>) {
       done: true,
     },
     {
-      title: "Tell us where your DNS is hosted",
+      title: "Tell us where you bought your domain",
       body: "Optional, but it speeds things up. If you are not sure, choose \u201cNot sure\u201d below and our team will help work it out.",
       badge: dnsHost
         ? { text: "Submitted", done: true }
@@ -535,7 +535,7 @@ function NextStepsCard({ order }: Readonly<{ order: OrderDetail }>) {
     },
     {
       title: "Our team reviews and emails you",
-      body: "We review your scan, confirm the fix plan and send safe instructions for temporary DNS access. You never need to share passwords.",
+      body: "We review your scan, confirm the fix plan and send safe instructions for giving us temporary access. You never need to share passwords.",
       badge: null,
       done: false,
     },
@@ -680,7 +680,7 @@ function HandoverForm({
             htmlFor="dfy-dns-host"
             className="block text-caption font-semibold text-on-surface-subtle"
           >
-            Where is your DNS hosted?
+            Where did you buy your domain?
           </label>
           <fieldset className="mt-1 flex flex-wrap gap-2">
             <legend className="sr-only">Common DNS providers</legend>

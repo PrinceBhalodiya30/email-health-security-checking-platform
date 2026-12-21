@@ -6,9 +6,12 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseEnumPipe,
   ParseUUIDPipe,
+  Post,
   Put,
   UseGuards,
 } from '@nestjs/common';
@@ -35,6 +38,7 @@ import {
   CurrentUser,
 } from '../../auth/presentation/guards/auth.guard';
 import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
+import { HostedConnectionService } from '../application/hosted-connection.service';
 import {
   DMARC_POLICIES,
   DmarcPolicy,
@@ -101,7 +105,10 @@ export class HostedDnsEnabledGuard implements CanActivate {
 @Controller('domains/:domainId/hosted-dns')
 @UseGuards(HostedDnsEnabledGuard, AuthGuard, CsrfGuard)
 export class HostedDnsController {
-  constructor(private readonly hosted: HostedDnsService) {}
+  constructor(
+    private readonly hosted: HostedDnsService,
+    private readonly connection: HostedConnectionService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -145,6 +152,20 @@ export class HostedDnsController {
       ipRanges: dto.ipRanges,
       linkedRecordIds: dto.linkedRecordIds ?? [],
     });
+  }
+
+  @Post(':kind/check')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Check right now whether DNS points at the hosted record',
+  })
+  check(
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Param('kind', new ParseEnumPipe({ DMARC: 'DMARC', SPF: 'SPF' }))
+    kind: 'DMARC' | 'SPF',
+    @CurrentUser() ctx: AuthenticatedContext,
+  ) {
+    return this.connection.checkNow(ctx.userId, domainId, kind);
   }
 
   @Delete(':kind')

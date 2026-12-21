@@ -17,10 +17,10 @@ const ALERT_TYPE_LABEL: Record<string, string> = {
   BLOCKLISTED: "Listed on a blocklist",
   DOMAIN_EXPIRING: "Domain expiring soon",
   DNS_RECORD_CHANGED: "DNS record changed",
-  DMARC_POLICY_CHANGED: "DMARC policy changed",
+  DMARC_POLICY_CHANGED: "Fake-email protection setting changed",
   FORGOTTEN_SERVICE: "Forgotten email service",
   RECOVERED: "Issue recovered",
-  DMARC_READY_TO_ENFORCE: "Ready to enforce DMARC",
+  DMARC_READY_TO_ENFORCE: "Ready to block fake emails",
 };
 
 export function alertTypeLabel(type: string): string {
@@ -67,26 +67,38 @@ export function scanStatusLabel(status: string): string {
 
 const DMARC_READINESS: Record<string, { title: string; detail: string }> = {
   INSUFFICIENT_DATA: {
-    title: "Not enough data yet",
+    title: "Not enough information yet",
     detail:
-      "We need more DMARC reports before we can say whether it is safe to tighten your policy.",
+      "We need a few more daily summaries from Gmail, Outlook and others before we can say whether it is safe to start blocking fake emails.",
   },
   ACTION_REQUIRED: {
-    title: "Fix senders first",
+    title: "Fix these senders first",
     detail:
-      "Some mail sent as your domain is failing checks. Tightening the policy now could block genuine store emails.",
+      "Some email sent as your domain is failing checks. Turning on blocking now could stop genuine store emails from arriving.",
   },
   READY_FOR_QUARANTINE: {
-    title: "Ready to quarantine",
+    title: "Ready to send suspicious mail to spam",
     detail:
-      "Your genuine senders pass. You can move to quarantine so suspicious mail goes to spam.",
+      "Your genuine senders pass. You can now send suspicious mail to the spam folder. (Technical name: quarantine.)",
   },
   READY_FOR_REJECT: {
-    title: "Ready to reject",
+    title: "Ready to block fake emails",
     detail:
-      "Your genuine senders pass. You can move to reject so spoofed mail is refused outright.",
+      "Your genuine senders pass. You can now have fake emails refused outright. (Technical name: reject.)",
   },
 };
+
+const DMARC_POLICY_LABEL: Record<string, string> = {
+  none: "Watching only",
+  quarantine: "Suspicious mail goes to spam",
+  reject: "Fake emails are blocked",
+};
+
+/** Plain-English name for a DMARC `p=` value; unknown values fall back to a humanised string. */
+export function dmarcPolicyLabel(policy: string | null | undefined): string {
+  if (!policy) return "Not set up";
+  return DMARC_POLICY_LABEL[policy] ?? humanizeEnum(policy);
+}
 
 export function dmarcReadinessCopy(status: string): { title: string; detail: string | null } {
   return DMARC_READINESS[status] ?? { title: humanizeEnum(status), detail: null };

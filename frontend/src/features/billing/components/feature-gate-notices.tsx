@@ -31,8 +31,8 @@ export function DmarcProtectNotice({
     <ProtectRequiredNotice
       className={className}
       workspaceId={activeWorkspace?.id}
-      feature="Continuous DMARC processing"
-      benefit="Without Protect, reports sent automatically to your reporting address are not processed. You can still upload reports manually below."
+      feature="Automatic fake-email monitoring"
+      benefit="Without Protect, the daily summaries that Gmail, Outlook and others send about your email are not read automatically. You can still upload them by hand below."
     />
   );
 }

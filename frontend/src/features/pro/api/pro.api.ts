@@ -123,6 +123,17 @@ export const disableHosted = (domainId: string, kind: 'DMARC' | 'SPF') =>
     { method: 'DELETE' },
   );
 
+export interface HostedCheckResult {
+  status: 'CONNECTED' | 'MISSING' | 'MISPOINTED' | 'ERROR';
+  checkedAt: string;
+}
+
+/** Live check: does DNS point at the hosted record right now? */
+export const checkHostedRecord = (domainId: string, kind: 'DMARC' | 'SPF') =>
+  apiRequest<HostedCheckResult>(`/domains/${domainId}/hosted-dns/${kind}/check`, {
+    method: 'POST',
+  });
+
 export interface CloudflareConnection {
   id: string;
   label: string;

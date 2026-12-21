@@ -22,7 +22,14 @@ import {
   sha256Hex,
 } from '../../auth/domain/auth.types';
 import { isDnsNotFoundError } from '../../scanner/infrastructure/checkers/checker.constants';
+import { detectProviderForDomain } from './dns-provider-detection';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
+import {
+  buildVerificationInstructions,
+  DNS_PROVIDER_OPTIONS,
+  getProviderLabel,
+  isDnsProviderId,
+} from '../../remediation/application/dns-provider-guides';
 import { withAuditContext } from '../../../common/audit/with-audit-context';
 
 export const VERIFICATION_TXT_SUBDOMAIN = '_emailhealth-verify';
@@ -262,6 +269,38 @@ export class DomainVerificationService {
       graceUntil: domain.verification_grace_until?.toISOString() ?? null,
       hasActiveChallenge: Boolean(activeChallenge),
       challengeExpiresAt: activeChallenge?.expires_at.toISOString() ?? null,
+    };
+  }
+
+  /**
+   * Provider-aware, plain-English steps for publishing the ownership record.
+   * The provider is detected from the saved provider name or the nameservers of
+   * the latest scan; `providerOverride` lets the user correct a wrong guess.
+   */
+  async getDnsGuidance(
+    domainId: string,
+    userId: string,
+    providerOverride?: string,
+  ) {
+    if (providerOverride !== undefined && !isDnsProviderId(providerOverride)) {
+      throw new BadRequestException('Unknown DNS provider.');
+    }
+    const domain = await this.assertDomain(domainId, userId, false);
+    const detection = await detectProviderForDomain(this.prisma, domain);
+    const selected = providerOverride ?? detection.providerId;
+    const txtName = `${VERIFICATION_TXT_SUBDOMAIN}.${domain.name}`;
+    return {
+      domainId: domain.id,
+      detected: detection.providerId,
+      detectedLabel: detection.label,
+      detectionSource: detection.source,
+      selected,
+      selectedLabel: getProviderLabel(selected),
+      options: DNS_PROVIDER_OPTIONS,
+      steps: buildVerificationInstructions(selected, {
+        host: txtName,
+        domain: domain.name,
+      }),
     };
   }
 

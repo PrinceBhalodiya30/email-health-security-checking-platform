@@ -10,7 +10,7 @@ import { formatMoney } from "@/features/billing/money";
 const STEPS = [
   [
     "Choose a verified domain",
-    "Pick the domain in your workspace that needs fixing. Ownership must be verified first.",
+    "Pick the website domain that needs fixing. You’ll need to have confirmed you own it first.",
   ],
   [
     "Confirm scope and price",
@@ -18,23 +18,23 @@ const STEPS = [
   ],
   [
     "Pay securely with Stripe",
-    "Your order is confirmed only after Stripe confirms the payment, never from the browser redirect.",
+    "Your order starts only once Stripe confirms your payment.",
   ],
   [
     "We agree and make the fixes",
-    "Our team records the fixes agreed with you and implements them. You can track progress at any time.",
+    "Our team agrees the fixes with you and makes them. You can follow progress at any time.",
   ],
   [
     "Get your completion report",
-    "A before-and-after scan comparison and the list of fixes made, kept with your order.",
+    "A before-and-after comparison and a list of what we changed, kept with your order.",
   ],
 ] as const;
 
 const INCLUDED = [
   "Review of your latest scan results for the domain",
   "One verified domain, with up to 2 sending platforms (for example Shopify, Klaviyo, Google Workspace, Microsoft 365 or Mailchimp)",
-  "Implementation of the agreed SPF, DKIM and DMARC DNS records for those platforms",
-  "DMARC set up safely at p=none with reporting, unless your existing reports already show it is safe to enforce",
+  "Setting up the agreed email-protection records (SPF, DKIM and DMARC) for those platforms",
+  "Fake-email protection (DMARC) started in monitor-only mode, so nothing is blocked, unless your reports already show it is safe to block",
   "A before and after scan to show the change",
   "A completion report you can keep and share",
 ];
@@ -43,11 +43,11 @@ const NOT_INCLUDED = [
   "A third or further sending platform, or unusually complex setups (we will quote a fixed price before starting)",
   "Changing email hosting providers or moving mailboxes",
   "Fixing email content, templates or marketing campaigns and flows",
-  "Repairing sender reputation or removing blocklistings",
+  "Repairing your sender reputation or removing blocklistings",
   "Website, SSL or hosting changes unrelated to email authentication",
   "Work on domains you have not verified",
-  "Ongoing monitoring or alerts. These are part of Protect, which is sold separately",
-  "Guaranteed inbox placement, a specific score or an immediate p=reject policy",
+  "Ongoing monitoring or alerts. These come with Protect, which is sold separately",
+  "Guaranteed inbox placement, a specific score or blocking all fake emails straight away",
 ];
 
 export function DoneForYouInfo() {

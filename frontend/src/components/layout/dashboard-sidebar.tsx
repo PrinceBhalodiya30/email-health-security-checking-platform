@@ -11,7 +11,9 @@ import {
   Menu,
   Radar,
   Settings,
+  ShieldAlert,
   ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -54,7 +56,8 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     items: [
       { href: '/dashboard/domains', label: 'Domains', icon: Globe, access: 'any' },
       { href: '/dashboard/scans', label: 'Scans & reports', icon: History, access: 'any' },
-      // Fix Wizard is reached from each scan report; DMARC from the domain's DMARC tab.
+      { href: '/dashboard/fix-recommendations', label: 'Fix my email', icon: Wrench, access: 'any', needsDomains: true },
+      { href: '/dashboard/dmarc', label: 'Fake-email protection', icon: ShieldAlert, access: 'any', needsDomains: true },
       // Alerts come from monitoring: shown once the plan includes them or alerts already exist.
       {
         href: '/dashboard/notifications',
@@ -91,7 +94,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
   },
   {
     // Extras that only make sense once a domain exists. Still one click away, not front and centre.
-    label: 'Tools',
+    label: 'Extras',
     items: [
       { href: '/dashboard/trust-badge', label: 'Trust badge', icon: BadgeCheck, access: 'any', needsDomains: true },
       // Cloudflare is reached from the Fix Wizard, domain page, and Done for You order page, not the main menu.

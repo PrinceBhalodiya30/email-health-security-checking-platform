@@ -67,7 +67,7 @@ describe('PendingFixesBanner', () => {
     m.decideFixProposal.mockResolvedValue(proposal({ status: 'APPLIED' }));
     wrap(<PendingFixesBanner workspaceId="ws-1" canDecide />);
     const banner = await screen.findByTestId('pending-fixes-banner');
-    expect(banner).toHaveTextContent('A DNS fix is waiting for approval');
+    expect(banner).toHaveTextContent('A fix is waiting for your approval');
     expect(banner).toHaveTextContent('− v=DMARC1; p=none');
     expect(banner).toHaveTextContent('+ v=DMARC1; p=reject');
     expect(banner).toHaveTextContent(/expires in 3 days/);
@@ -93,7 +93,7 @@ describe('PendingFixesBanner', () => {
     wrap(<PendingFixesBanner workspaceId="ws-1" canDecide />);
     const card = await screen.findByTestId('dmarc-enforcement-approval');
     const approve = within(card).getByRole('button', {
-      name: 'Approve p=reject and apply',
+      name: 'Start blocking fake emails',
     });
     expect(approve).toBeDisabled();
     fireEvent.click(within(card).getByRole('checkbox'));

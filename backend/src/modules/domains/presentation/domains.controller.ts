@@ -109,6 +109,23 @@ export class DomainsController {
     return this.verificationService.getVerificationStatus(domainId, ctx.userId);
   }
 
+  @Get(':domainId/verification/dns-guidance')
+  @ApiOperation({
+    summary:
+      'Provider-specific steps for publishing the ownership record (read-only)',
+  })
+  async getDnsGuidance(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('domainId', new ParseUUIDPipe()) domainId: string,
+    @Query('provider') provider?: string,
+  ) {
+    return this.verificationService.getDnsGuidance(
+      domainId,
+      ctx.userId,
+      provider,
+    );
+  }
+
   @Post(':domainId/verify/challenge')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({

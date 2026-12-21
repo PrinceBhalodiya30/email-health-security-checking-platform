@@ -194,14 +194,14 @@ describe("DMARC lists error state", () => {
       />,
     );
     expect(screen.getByText("Could not load senders")).toBeInTheDocument();
-    expect(screen.queryByText(/No senders have been identified/)).toBeNull();
+    expect(screen.queryByText(/haven’t identified any senders yet/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalled();
   });
   it("renders an error instead of the empty state for imports", () => {
     render(<DmarcImportsList isLoading={false} isError imports={[]} />);
     expect(screen.getByText("Could not load imported reports")).toBeInTheDocument();
-    expect(screen.queryByText(/No DMARC reports have been received/)).toBeNull();
+    expect(screen.queryByText(/No daily summaries have arrived yet/)).toBeNull();
   });
 });
 

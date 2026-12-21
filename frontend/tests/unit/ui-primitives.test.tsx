@@ -244,3 +244,16 @@ describe('ToastProvider live region', () => {
     }
   });
 });
+
+describe('OnboardingChecklist fix step', () => {
+  it('adds a "fix" step that points to the fix page once earlier steps are done', () => {
+    render(
+      <OnboardingChecklist domainCount={1} verifiedDomainCount={1} scanCount={1} canManage urgentFixCount={2} />,
+    );
+    expect(screen.getByText('3 of 4 steps done')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Fix my email' })).toHaveAttribute(
+      'href',
+      '/dashboard/fix-recommendations',
+    );
+  });
+});

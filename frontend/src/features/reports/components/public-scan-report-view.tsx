@@ -50,7 +50,7 @@ function ReportNoticeCard({
             href="/dashboard"
             className={getButtonClassName('secondary', 'md')}
           >
-            Go to Dashboard
+            Sign in to your dashboard
           </Link>
         </div>
       </Card>
@@ -93,7 +93,7 @@ export function PublicScanReportView({
     },
     onError: (err: unknown) => {
       setClaimError(
-        err instanceof Error ? err.message : 'Unable to claim scan.',
+        err instanceof Error ? err.message : 'We couldn’t save this report to your account. Please try again.',
       );
     },
   });
@@ -154,11 +154,11 @@ export function PublicScanReportView({
         }
         title={
           isDenied
-            ? 'Report Access Denied or Expired'
-            : 'Unable to Load Report'
+            ? 'This report link has expired'
+            : 'We couldn’t load this report'
         }
         message={
-          err instanceof Error ? err.message : 'Unexpected error occurred.'
+          err instanceof Error ? err.message : 'Something went wrong on our side. Please try again, or run a new scan.'
         }
       />
     );
@@ -221,7 +221,7 @@ export function PublicScanReportView({
               <span>
                 {claimMutation.isPending
                   ? 'Saving...'
-                  : 'Save & Claim to Workspace'}
+                  : 'Save this report (free)'}
               </span>
             </Button>
             <Link href="/" className={getButtonClassName('secondary', 'sm')}>

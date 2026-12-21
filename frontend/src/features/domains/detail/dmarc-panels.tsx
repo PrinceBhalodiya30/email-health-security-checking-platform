@@ -1,9 +1,12 @@
 "use client";
 
 import {
+  dmarcPolicyLabel,
   dmarcReadinessCopy,
+  humanizeEnum,
   reportImportStatusLabel,
 } from "@/features/notifications/alert-labels";
+import { DmarcSetupStepper } from "@/features/dmarc/dmarc-setup-stepper";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DmarcProtectNotice } from "@/features/billing/components/feature-gate-notices";
@@ -11,7 +14,7 @@ import { Card } from "@/components/ui/card";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DmarcAnalyticsCard } from "@/features/dmarc/dmarc-analytics";
-import { ApiError,apiRequest } from "@/lib/api/client";
+import { apiRequest } from "@/lib/api/client";
 import { useMutation,useQuery,useQueryClient } from "@tanstack/react-query";
 import {
 Check,
@@ -19,7 +22,7 @@ Copy
 } from "lucide-react";
 import { useState } from "react";
 
-import { DmarcImport,DmarcReadiness,DmarcReportingAddress,DmarcSender,DmarcSetup } from "./types";
+import { DmarcImport,DmarcReadiness,DmarcReportingAddress,DmarcSender } from "./types";
 
 function ListError({
   title,
@@ -67,7 +70,7 @@ export function DmarcImportsList({
   }
   if (imports.length === 0) {
     return (
-      <EmptyState title="No DMARC reports have been received." className="mt-4 py-6" />
+      <EmptyState title="No daily summaries have arrived yet." className="mt-4 py-6" />
     );
   }
   return (
@@ -130,8 +133,8 @@ export function DmarcReadinessBody({
           </p>
         )}
         <p className="mt-1 text-caption text-on-surface-muted">
-          {readiness.coverageDays} days of data · Current policy: p=
-          {readiness.currentPolicy}
+          {readiness.coverageDays} days of data · Right now:{" "}
+          {dmarcPolicyLabel(readiness.currentPolicy)}
         </p>
         {readiness.requirements && (
           <ul className="mt-3 space-y-1 text-caption">
@@ -178,7 +181,7 @@ export function DmarcReadinessBody({
           <div className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-caption text-on-surface-subtle">
             <p className="font-semibold text-on-surface">
               {readiness.recommendedNextPolicy
-                ? `Next policy: p=${readiness.recommendedNextPolicy}`
+                ? `Next step: ${dmarcPolicyLabel(readiness.recommendedNextPolicy)}`
                 : "Next steps"}
             </p>
             <ul className="mt-1 list-disc pl-4">
@@ -190,7 +193,7 @@ export function DmarcReadinessBody({
         )}
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-caption text-on-surface-muted">
-        <span>Identified</span>
+        <span>Senders found</span>
         <strong className="text-right text-on-surface">
           {readiness.identifiedSenders}
         </strong>
@@ -202,7 +205,7 @@ export function DmarcReadinessBody({
         <strong className="text-right text-error">
           {readiness.failingSenders}
         </strong>
-        <span>Unknown</span>
+        <span>Not sure yet</span>
         <strong className="text-right text-on-surface">
           {readiness.unknownSenders}
         </strong>
@@ -212,9 +215,9 @@ export function DmarcReadinessBody({
 }
 
 export function formatSenderStatusLabel(status: DmarcSender["status"]): string {
-  if (status === "BLOCKED") return "BLOCKED (spoofing)";
-  if (status === "APPROVED") return "APPROVED (mine)";
-  return status;
+  if (status === "BLOCKED") return "Blocked (not mine)";
+  if (status === "APPROVED") return "Approved (mine)";
+  return humanizeEnum(status);
 }
 
 export function DmarcSendersList({
@@ -260,7 +263,7 @@ export function DmarcSendersList({
   }
   if (senders.length === 0) {
     return (
-      <EmptyState title="No senders have been identified from processed reports." className="mt-3 py-6" />
+      <EmptyState title="We haven’t identified any senders yet. They’ll appear once your first daily summaries arrive." className="mt-3 py-6" />
     );
   }
   return (
@@ -387,148 +390,12 @@ export function DmarcSendersList({
   );
 }
 
-export function DmarcSetupHelperCard({
-  isLoading,
-  isError,
-  error,
-  setup,
-  copied,
-  onCopy,
-}: Readonly<{
-  isLoading: boolean;
-  isError: boolean;
-  error: unknown;
-  setup: DmarcSetup | undefined;
-  copied: string | null;
-  onCopy: (value: string) => void;
-}>) {
-  if (isLoading) {
-    return (
-      <Card>
-        <SkeletonRows rows={2} label="Loading DMARC setup record" />
-      </Card>
-    );
-  }
-  if (isError) {
-    const isForbidden = error instanceof ApiError && error.statusCode === 403;
-    return (
-      <Card>
-        <p className="text-body-sm text-on-surface-subtle">
-          {isForbidden
-            ? "The DMARC setup helper is available to workspace members who can edit domains. Ask an owner, admin or member to set it up."
-            : "Could not generate the DMARC setup record."}
-        </p>
-      </Card>
-    );
-  }
-  if (!setup) return null;
-  return (
-    <Card>
-      <h2 className="text-h3 font-semibold text-on-surface">
-        DMARC setup helper
-      </h2>
-      <p className="mt-2 text-body-sm text-on-surface-subtle">
-        {setup.instructions}
-      </p>
-      <div className="mt-4 space-y-3">
-        <div>
-          <p className="text-caption font-semibold uppercase text-on-surface-muted">
-            Record type
-          </p>
-          <p className="mt-1 text-body-sm text-on-surface">{setup.recordType}</p>
-        </div>
-        <div>
-          <p className="text-caption font-semibold uppercase text-on-surface-muted">
-            Host / name
-          </p>
-          <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-caption text-on-surface">
-            {setup.host}
-          </code>
-        </div>
-        <div>
-          <p className="text-caption font-semibold uppercase text-on-surface-muted">
-            Current record
-          </p>
-          <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-2 font-mono text-caption text-on-surface">
-            {setup.currentRecord ?? "No DMARC record found"}
-          </code>
-        </div>
-        {setup.warning && (
-          <p
-            role="alert"
-            className="rounded-lg border border-warn/30 bg-warn-container px-3 py-2 text-caption text-on-warn-container"
-          >
-            {setup.warning}
-          </p>
-        )}
-        {setup.newRecord && (
-          <div>
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-caption font-semibold uppercase text-on-surface-muted">
-                New record
-              </p>
-              <button
-                type="button"
-                disabled={setup.copyAllowed === false}
-                title={
-                  setup.copyAllowed === false
-                    ? "Fix the validation errors before copying"
-                    : undefined
-                }
-                onClick={() => onCopy(setup.newRecord!)}
-                className="text-on-surface-muted hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-40"
-                aria-label="Copy updated DMARC record"
-              >
-                {copied === "setup" ? (
-                  <Check className="h-4 w-4 text-pass" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-            <code className="mt-1 block break-all rounded-lg border border-outline bg-surface-subtle px-3 py-3 font-mono text-caption text-on-surface">
-              {setup.newRecord}
-            </code>
-            {setup.validation?.valid && (
-              <p className="mt-2 text-caption text-pass">
-                Record validated — safe to publish.
-              </p>
-            )}
-            {setup.validation && setup.validation.errors.length > 0 && (
-              <ul role="alert" className="mt-2 list-disc pl-4 text-caption text-error">
-                {setup.validation.errors.map((message) => (
-                  <li key={message}>{message}</li>
-                ))}
-              </ul>
-            )}
-            {setup.validation && setup.validation.warnings.length > 0 && (
-              <ul className="mt-2 list-disc pl-4 text-caption text-on-warn-container">
-                {setup.validation.warnings.map((message) => (
-                  <li key={message}>{message}</li>
-                ))}
-              </ul>
-            )}
-            {setup.externalReportAuthorization?.required &&
-              setup.externalReportAuthorization.verified !== true && (
-                <p className="mt-2 text-caption text-on-surface-muted">
-                  Some mailbox providers only send reports to an outside address
-                  once the report-authorization record exists on our side.{" "}
-                  {setup.externalReportAuthorization.verified === false
-                    ? "It was not found yet; reports may be delayed until Sendora publishes it."
-                    : "We could not check it right now."}
-                </p>
-              )}
-          </div>
-        )}
-      </div>
-    </Card>
-  );
-}
-
 export function DmarcReportsPanel({
   domainId,
+  domainName,
+  isVerified,
   canEdit,
-}: Readonly<{ domainId: string; canEdit: boolean }>) {
+}: Readonly<{ domainId: string; domainName: string; isVerified: boolean; canEdit: boolean }>) {
   const queryClient = useQueryClient();
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [decisionError, setDecisionError] = useState<string | null>(null);
@@ -563,12 +430,6 @@ export function DmarcReportsPanel({
     queryFn: () =>
       apiRequest<DmarcReadiness>(`/domains/${domainId}/dmarc/readiness`),
   });
-  const setupQuery = useQuery({
-    queryKey: ["dmarc-setup", domainId],
-    queryFn: () =>
-      apiRequest<DmarcSetup>(`/domains/${domainId}/dmarc/setup`),
-  });
-
   const uploadMutation = useMutation({
     mutationFn: (file: File) => {
       const form = new FormData();
@@ -660,10 +521,15 @@ export function DmarcReportsPanel({
   const imports = importsQuery.data ?? [];
   const senders = sendersQuery.data ?? [];
   const readiness = readinessQuery.data;
-  const setup = setupQuery.data;
 
   return (
     <div className="space-y-6">
+      <DmarcSetupStepper
+        domainId={domainId}
+        domainName={domainName}
+        canEdit={canEdit}
+        isVerified={isVerified}
+      />
       <DmarcProtectNotice />
       {addressQuery.isLoading && (
         <Card><SkeletonRows rows={2} label="Loading reporting address" /></Card>
@@ -673,7 +539,9 @@ export function DmarcReportsPanel({
       )}
       {addressQuery.data && (
         <Card>
-          <h2 className="text-h3 font-semibold text-on-surface">Aggregate reporting address</h2>
+          <h2 className="text-h3 font-semibold text-on-surface">Where we receive your daily summaries</h2>
+          <details className="mt-2">
+          <summary className="cursor-pointer text-body-sm text-on-surface-subtle">Show technical details</summary>
           <p className="mt-2 text-body-sm text-on-surface-subtle">{addressQuery.data.instructions}</p>
           {addressQuery.data.reportingAddress ? (
             <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline bg-surface-subtle px-3 py-3">
@@ -684,19 +552,20 @@ export function DmarcReportsPanel({
             </div>
           ) : (
             <p className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-caption text-on-surface-muted">
-              Manual report upload is active below. Automatic inbound email receiving is not configured.
+              You can upload your daily summaries by hand below. Automatic receiving isn’t switched on for this workspace.
             </p>
           )}
           {copyError && <p role="alert" className="mt-2 text-caption text-error">{copyError}</p>}
+          </details>
         </Card>
       )}
 
       <Card>
-        <h2 className="text-h3 font-semibold text-on-surface">Import aggregate reports</h2>
-        <p className="mt-2 text-body-sm text-on-surface-subtle">Upload XML, GZIP, ZIP or saved EML reports. Files are processed in the background.</p>
+        <h2 className="text-h3 font-semibold text-on-surface">Upload daily summaries by hand</h2>
+        <p className="mt-2 text-body-sm text-on-surface-subtle">Gmail, Outlook and others email you a daily summary of who sent email as your domain. If you have some, upload them here (files ending in .xml, .zip, .gz or saved emails). We read them in the background.</p>
         {canEdit ? (
           <label className="mt-4 flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-outline px-4 py-3 hover:border-primary">
-            <span className="text-body-sm text-on-surface">Choose a DMARC report</span>
+            <span className="text-body-sm text-on-surface">Choose a summary file</span>
             <input
               type="file"
               accept=".xml,.gz,.zip,.eml,application/xml,application/gzip,application/zip,message/rfc822"
@@ -710,11 +579,11 @@ export function DmarcReportsPanel({
           </label>
         ) : (
           <p className="mt-4 text-caption text-on-surface-muted">
-            Workspace viewers can review imported reports but cannot upload or
-            change sender decisions.
+            Workspace viewers can see the summaries but can’t upload them or change
+            sender decisions.
           </p>
         )}
-        {uploadMutation.isPending && <p className="mt-3 text-body-sm text-on-surface-muted">Uploading and queuing report...</p>}
+        {uploadMutation.isPending && <p className="mt-3 text-body-sm text-on-surface-muted">Uploading...</p>}
         {uploadError && <p role="alert" className="mt-3 text-body-sm text-error">{uploadError}</p>}
         <DmarcImportsList
           isLoading={importsQuery.isLoading}
@@ -725,7 +594,7 @@ export function DmarcReportsPanel({
       </Card>
 
       <Card>
-        <h2 className="text-h3 font-semibold text-on-surface">Ready to enforce</h2>
+        <h2 className="text-h3 font-semibold text-on-surface">Ready to block fake emails?</h2>
         <DmarcReadinessBody
           isLoading={readinessQuery.isLoading}
           isError={readinessQuery.isError}
@@ -736,7 +605,7 @@ export function DmarcReportsPanel({
       <DmarcAnalyticsCard domainId={domainId} />
 
       <Card>
-        <h2 className="text-h3 font-semibold text-on-surface">Sender overview</h2>
+        <h2 className="text-h3 font-semibold text-on-surface">Who sends email as you</h2>
         {decisionError && (
           <p role="alert" className="mt-2 text-caption text-error">{decisionError}</p>
         )}
@@ -755,15 +624,6 @@ export function DmarcReportsPanel({
           }
         />
       </Card>
-
-      <DmarcSetupHelperCard
-        isLoading={setupQuery.isLoading}
-        isError={setupQuery.isError}
-        error={setupQuery.error}
-        setup={setup}
-        copied={copied}
-        onCopy={(value) => void copyValue("setup", value)}
-      />
     </div>
   );
 }

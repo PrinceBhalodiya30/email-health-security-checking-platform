@@ -18,7 +18,9 @@ function setup(txt: string[][] | 'missing' = 'missing') {
       findFirst: jest
         .fn()
         .mockResolvedValue({ id: 'dom-1', name: 'seller.example' }),
+      findUnique: jest.fn().mockResolvedValue({ dns_provider: null }),
     },
+    scans: { findFirst: jest.fn().mockResolvedValue(null) },
     dmarc_reporting_addresses: {
       findUnique: jest.fn().mockResolvedValue({
         id: 'a1',
@@ -326,7 +328,9 @@ describe('DMARC setup helper for a read-only role', () => {
           name: 'seller.example',
           workspace_id: 'ws-1',
         }),
+        findUnique: jest.fn().mockResolvedValue({ dns_provider: null }),
       },
+      scans: { findFirst: jest.fn().mockResolvedValue(null) },
       dmarc_reporting_addresses: {
         // No address exists yet: a writer would generate one, a viewer must not.
         findUnique: jest.fn().mockResolvedValue(null),

@@ -21,7 +21,7 @@ interface DomainRow {
   isVerified: boolean;
 }
 
-/** DMARC hub: DMARC data is per domain, so this lists domains and opens each one's DMARC tab. */
+/** Fake-email protection (DMARC) hub: set up and status are per domain, so this lists domains and opens each one's tab. */
 export default function DmarcHubPage() {
   const user = useCurrentUser();
   const { activeWorkspace } = useActiveWorkspace();
@@ -35,8 +35,8 @@ export default function DmarcHubPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="DMARC"
-        description="Aggregate report analysis for each domain. Pick a domain to see its reports and sources."
+        title="Fake-email protection"
+        description="Stop scammers sending emails that look like they come from your shop. Pick a domain to turn it on or see who is sending email as you. (Technical name: DMARC.)"
       />
       <DmarcProtectNotice />
       {domains.isLoading && (
@@ -49,8 +49,8 @@ export default function DmarcHubPage() {
         <Card>
           <EmptyState
             icon={Globe}
-            title="Add a domain to see DMARC reports"
-            description="DMARC reports are collected per domain."
+            title="Add a domain to turn on fake-email protection"
+            description="This is set up for each domain you own."
             action={
               <Link href="/dashboard/domains" className={getButtonClassName("primary", "md")}>
                 Add a domain

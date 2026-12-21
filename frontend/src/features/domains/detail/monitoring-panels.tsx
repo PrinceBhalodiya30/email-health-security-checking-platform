@@ -363,9 +363,11 @@ export function MonitoringControlCard({
       )}
 
       {preflightResult && (
-        <pre className="mt-4 overflow-x-auto rounded-lg border border-outline-subtle bg-surface-subtle p-3 font-mono text-caption text-on-surface">
-          {JSON.stringify(preflightResult, null, 2)}
-        </pre>
+        <Alert variant={preflightResult.eligible === true ? "success" : "error"} className="mt-4">
+          {preflightResult.eligible === true
+            ? "Your domain is confirmed and ready for monitoring."
+            : "We can't start monitoring yet. Please confirm you own this domain first."}
+        </Alert>
       )}
 
       {mon?.status === "INACTIVE" && mon.monitoringDomainId && (

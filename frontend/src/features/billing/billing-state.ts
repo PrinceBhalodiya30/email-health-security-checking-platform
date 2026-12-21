@@ -49,7 +49,7 @@ export const SUBSCRIPTION_STATUS_LABEL: Record<SubscriptionStatus, string> = {
   PAST_DUE: "Payment past due",
   UNPAID: "Unpaid",
   PAUSED: "Paused",
-  CANCELED: "Canceled",
+  CANCELED: "Cancelled",
 };
 
 export type BillingPermission = "MANAGE" | "VIEW" | "NONE";

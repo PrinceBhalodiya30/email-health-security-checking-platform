@@ -117,7 +117,7 @@ beforeEach(() => {
 
 async function previewSpf() {
   const row = await screen.findByTestId('cloudflare-fix-SPF_ADD_SERVICE');
-  fireEvent.click(within(row).getByRole('button', { name: 'Preview changes' }));
+  fireEvent.click(within(row).getByRole('button', { name: 'Show me the change' }));
   return screen.findByTestId('cloudflare-plan');
 }
 
@@ -131,13 +131,13 @@ describe('CloudflareCard', () => {
   it('explains that the server is not configured', async () => {
     m.fetchCloudflareDomainState.mockResolvedValue(state({ configured: false, connected: false, zone: null }));
     renderCard();
-    expect(await screen.findByText(/no Cloudflare encryption key/)).toBeInTheDocument();
+    expect(await screen.findByText(/Cloudflare connection isn’t available right now/)).toBeInTheDocument();
   });
 
   it('asks to verify the domain before offering Cloudflare', async () => {
     m.fetchCloudflareDomainState.mockResolvedValue(state({ domainVerified: false, connected: false, zone: null }));
     renderCard();
-    expect(await screen.findByText(/Verify ownership of shop.example first/)).toBeInTheDocument();
+    expect(await screen.findByText(/Confirm you own shop.example first/)).toBeInTheDocument();
     expect(screen.queryByTestId('cloudflare-connect')).toBeNull();
   });
 
@@ -210,9 +210,9 @@ describe('CloudflareCard', () => {
         permissions: { dnsRead: true, dnsEdit: true },
       });
       renderCard();
-      const select = await screen.findByLabelText('Cloudflare zone');
+      const select = await screen.findByLabelText('Cloudflare website');
       expect(within(select).getByRole('option', { name: 'shop.example' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Use this zone' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Use this website' }));
       await waitFor(() => expect(m.selectCloudflareZone).toHaveBeenCalledWith('dom-1', 'zone1', undefined));
       // fixes are not offered before a zone is bound
       expect(m.fetchCloudflareFixes).not.toHaveBeenCalled();
@@ -228,9 +228,9 @@ describe('CloudflareCard', () => {
         permissions: { dnsRead: true, dnsEdit: null },
       });
       renderCard();
-      await screen.findByLabelText('Cloudflare zone');
-      fireEvent.click(screen.getByRole('button', { name: 'Use this zone' }));
-      expect(await screen.findByTestId('cloudflare-edit-unconfirmed')).toHaveTextContent(/confirmed when you apply your first change/);
+      await screen.findByLabelText('Cloudflare website');
+      fireEvent.click(screen.getByRole('button', { name: 'Use this website' }));
+      expect(await screen.findByTestId('cloudflare-edit-unconfirmed')).toHaveTextContent(/find out when you approve your first change/);
     });
 
     it('shows no caveat when edit access was confirmed', async () => {
@@ -243,8 +243,8 @@ describe('CloudflareCard', () => {
         permissions: { dnsRead: true, dnsEdit: true },
       });
       renderCard();
-      await screen.findByLabelText('Cloudflare zone');
-      fireEvent.click(screen.getByRole('button', { name: 'Use this zone' }));
+      await screen.findByLabelText('Cloudflare website');
+      fireEvent.click(screen.getByRole('button', { name: 'Use this website' }));
       await screen.findByTestId('cloudflare-fixes');
       expect(screen.queryByTestId('cloudflare-edit-unconfirmed')).toBeNull();
     });
@@ -252,15 +252,15 @@ describe('CloudflareCard', () => {
     it('tells the user when no zone contains the domain', async () => {
       m.fetchCloudflareZones.mockResolvedValue({ connectionId: 'c1', accessibleZones: 3, selectedZoneId: null, zones: [] });
       renderCard();
-      expect(await screen.findByRole('alert')).toHaveTextContent(/None of the 3 zone\(s\).*shop.example/);
-      expect(screen.queryByRole('button', { name: 'Use this zone' })).toBeNull();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t find shop.example in this Cloudflare account \(we looked at 3\)/);
+      expect(screen.queryByRole('button', { name: 'Use this website' })).toBeNull();
     });
 
     it('shows the reason when the token lacks DNS edit permission for the zone', async () => {
       m.selectCloudflareZone.mockRejectedValue(new ApiError(422, 'The token can only read DNS for this zone. Add Zone → DNS → Edit to apply fixes.'));
       renderCard();
-      await screen.findByLabelText('Cloudflare zone');
-      fireEvent.click(screen.getByRole('button', { name: 'Use this zone' }));
+      await screen.findByLabelText('Cloudflare website');
+      fireEvent.click(screen.getByRole('button', { name: 'Use this website' }));
       expect(await screen.findByText(/can only read DNS/)).toBeInTheDocument();
     });
 
@@ -283,7 +283,7 @@ describe('CloudflareCard', () => {
       const spf = await screen.findByTestId('cloudflare-fix-SPF_ADD_SERVICE');
       expect(within(spf).getByText('Recommended')).toBeInTheDocument();
       const dmarc = screen.getByTestId('cloudflare-fix-DMARC_USE_HOSTED');
-      expect(within(dmarc).getByRole('button', { name: 'Preview changes' })).toBeDisabled();
+      expect(within(dmarc).getByRole('button', { name: 'Show me the change' })).toBeDisabled();
       expect(within(dmarc).getByText(/Create the hosted DMARC record/)).toBeInTheDocument();
     });
 
@@ -294,7 +294,7 @@ describe('CloudflareCard', () => {
       expect(m.planCloudflareFix).toHaveBeenCalledWith('dom-1', { action: 'SPF_ADD_SERVICE', service: 'google' });
       expect(within(box).getByText('− v=spf1 include:mailgun.org -all')).toBeInTheDocument();
       expect(within(box).getByText(/\+ v=spf1 include:mailgun.org include:_spf.google.com -all/)).toBeInTheDocument();
-      const apply = within(box).getByRole('button', { name: 'Apply fix' });
+      const apply = within(box).getByRole('button', { name: 'Approve and apply' });
       expect(apply).toBeDisabled();
       fireEvent.click(apply);
       expect(m.applyCloudflareFix).not.toHaveBeenCalled();
@@ -314,12 +314,12 @@ describe('CloudflareCard', () => {
       renderCard();
       const row = await screen.findByTestId('cloudflare-fix-SPF_ADD_SERVICE');
       fireEvent.change(within(row).getByLabelText('Sending service'), { target: { value: 'mailgun' } });
-      fireEvent.click(within(row).getByRole('button', { name: 'Preview changes' }));
+      fireEvent.click(within(row).getByRole('button', { name: 'Show me the change' }));
       const box = await screen.findByTestId('cloudflare-plan');
       fireEvent.click(within(box).getByRole('checkbox'));
-      fireEvent.click(within(box).getByRole('button', { name: 'Apply fix' }));
+      fireEvent.click(within(box).getByRole('button', { name: 'Approve and apply' }));
       const done = await screen.findByTestId('cloudflare-result');
-      expect(within(done).getByTestId('cloudflare-status-pill')).toHaveTextContent('Fixed');
+      expect(within(done).getByTestId('cloudflare-status-pill')).toHaveTextContent('Done');
       expect(m.applyCloudflareFix).toHaveBeenCalledTimes(1);
       expect(m.applyCloudflareFix).toHaveBeenCalledWith('dom-1', { action: 'SPF_ADD_SERVICE', service: 'mailgun' });
       await waitFor(() => expect(rescanMock).toHaveBeenCalledWith('shop.example'));
@@ -339,13 +339,13 @@ describe('CloudflareCard', () => {
       renderCard();
       const box = await previewSpf();
       fireEvent.click(within(box).getByRole('checkbox'));
-      fireEvent.click(within(box).getByRole('button', { name: 'Apply fix' }));
+      fireEvent.click(within(box).getByRole('button', { name: 'Approve and apply' }));
       const done = await screen.findByTestId('cloudflare-result');
-      expect(within(done).getByTestId('cloudflare-status-pill')).toHaveTextContent('Fixed');
-      expect(within(done).getByTestId('cloudflare-public-dns')).toHaveTextContent(/has not picked up the new value yet/);
+      expect(within(done).getByTestId('cloudflare-status-pill')).toHaveTextContent('Done');
+      expect(within(done).getByTestId('cloudflare-public-dns')).toHaveTextContent(/can take up to a few hours to show everywhere/);
     });
 
-    it('reports Verification pending honestly, with the reasons', async () => {
+    it('reports Saved, still spreading honestly, with the reasons', async () => {
       m.planCloudflareFix.mockResolvedValue(plan);
       m.applyCloudflareFix.mockResolvedValue({
         id: 'chg-1',
@@ -358,14 +358,14 @@ describe('CloudflareCard', () => {
       renderCard();
       const box = await previewSpf();
       fireEvent.click(within(box).getByRole('checkbox'));
-      fireEvent.click(within(box).getByRole('button', { name: 'Apply fix' }));
+      fireEvent.click(within(box).getByRole('button', { name: 'Approve and apply' }));
       const done = await screen.findByTestId('cloudflare-result');
-      expect(within(done).getByTestId('cloudflare-status-pill')).toHaveTextContent('Verification pending');
+      expect(within(done).getByTestId('cloudflare-status-pill')).toHaveTextContent('Saved, still spreading');
       expect(done).toHaveTextContent(/still shows the old value/);
       expect(done).not.toHaveTextContent(/Cloudflare now shows the new value/);
     });
 
-    it('says Already fixed, and does not rescan, when nothing was changed', async () => {
+    it('says Already set up, and does not rescan, when nothing was changed', async () => {
       m.planCloudflareFix.mockResolvedValue(plan);
       m.applyCloudflareFix.mockResolvedValue({
         id: null,
@@ -377,20 +377,20 @@ describe('CloudflareCard', () => {
       renderCard();
       const box = await previewSpf();
       fireEvent.click(within(box).getByRole('checkbox'));
-      fireEvent.click(within(box).getByRole('button', { name: 'Apply fix' }));
-      expect(await screen.findByTestId('cloudflare-status-pill')).toHaveTextContent('Already fixed');
+      fireEvent.click(within(box).getByRole('button', { name: 'Approve and apply' }));
+      expect(await screen.findByTestId('cloudflare-status-pill')).toHaveTextContent('Already set up');
       expect(rescanMock).not.toHaveBeenCalled();
     });
 
-    it('shows Failed with the server message when Cloudflare rejects the change', async () => {
+    it('shows a failure message with the server message when Cloudflare rejects the change', async () => {
       m.planCloudflareFix.mockResolvedValue(plan);
       m.applyCloudflareFix.mockRejectedValue(new ApiError(422, 'Cloudflare denied access. Check the token permissions (Zone → DNS → Edit) and that it covers this zone.'));
       renderCard();
       const box = await previewSpf();
       fireEvent.click(within(box).getByRole('checkbox'));
-      fireEvent.click(within(box).getByRole('button', { name: 'Apply fix' }));
+      fireEvent.click(within(box).getByRole('button', { name: 'Approve and apply' }));
       const err = await screen.findByTestId('cloudflare-apply-error');
-      expect(err).toHaveTextContent('Failed');
+      expect(err).toHaveTextContent("Didn't work");
       expect(err).toHaveTextContent(/Cloudflare denied access/);
       expect(screen.queryByTestId('cloudflare-result')).toBeNull();
       expect(rescanMock).not.toHaveBeenCalled();
@@ -402,7 +402,7 @@ describe('CloudflareCard', () => {
       renderCard();
       const box = await previewSpf();
       fireEvent.click(within(box).getByRole('checkbox'));
-      fireEvent.click(within(box).getByRole('button', { name: 'Apply fix' }));
+      fireEvent.click(within(box).getByRole('button', { name: 'Approve and apply' }));
       expect(await screen.findByTestId('cloudflare-apply-error')).toHaveTextContent(/already in progress/);
     });
 
@@ -415,7 +415,7 @@ describe('CloudflareCard', () => {
       renderCard();
       const box = await previewSpf();
       expect(within(box).getByRole('alert')).toHaveTextContent(/more than one SPF record/);
-      expect(within(box).queryByRole('button', { name: 'Apply fix' })).toBeNull();
+      expect(within(box).queryByRole('button', { name: 'Approve and apply' })).toBeNull();
       expect(m.applyCloudflareFix).not.toHaveBeenCalled();
     });
 
@@ -428,14 +428,14 @@ describe('CloudflareCard', () => {
       renderCard();
       const box = await previewSpf();
       expect(within(box).getByText('Nothing needs to change.')).toBeInTheDocument();
-      expect(within(box).queryByRole('button', { name: 'Apply fix' })).toBeNull();
+      expect(within(box).queryByRole('button', { name: 'Approve and apply' })).toBeNull();
     });
 
     it('shows an error if the preview cannot be read from Cloudflare', async () => {
       m.planCloudflareFix.mockRejectedValue(new ApiError(504, 'Cloudflare did not respond in time.'));
       renderCard();
       const row = await screen.findByTestId('cloudflare-fix-SPF_ADD_SERVICE');
-      fireEvent.click(within(row).getByRole('button', { name: 'Preview changes' }));
+      fireEvent.click(within(row).getByRole('button', { name: 'Show me the change' }));
       expect(await screen.findByText('Cloudflare did not respond in time.')).toBeInTheDocument();
     });
   });
@@ -453,7 +453,7 @@ describe('CloudflareCard', () => {
       renderCard();
       fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }));
       expect(m.disconnectCloudflare).not.toHaveBeenCalled();
-      expect(await screen.findByText(/Your change history is kept|your change history is kept/i)).toBeInTheDocument();
+      expect(await screen.findByText(/your list of past changes is kept/i)).toBeInTheDocument();
       const dialogButtons = screen.getAllByRole('button', { name: 'Disconnect' });
       fireEvent.click(dialogButtons[dialogButtons.length - 1]);
       await waitFor(() => expect(m.disconnectCloudflare).toHaveBeenCalledWith('ws-1', 'c1'));
@@ -504,15 +504,15 @@ describe('CloudflareCard', () => {
       const hist = await screen.findByTestId('cloudflare-history');
       await waitFor(() => expect(within(hist).getAllByTestId('cloudflare-status-pill')).toHaveLength(2));
       expect(within(hist).getByText('− v=spf1 include:mailgun.org -all')).toBeInTheDocument();
-      expect(hist).toHaveTextContent('Fixed');
-      expect(hist).toHaveTextContent('Failed');
+      expect(hist).toHaveTextContent('Done');
+      expect(hist).toHaveTextContent("Didn't work");
       expect(hist).toHaveTextContent('Cloudflare denied access.');
-      expect(hist).toHaveTextContent('approved from a support proposal');
+      expect(hist).toHaveTextContent('approved from a suggestion by our team');
     });
 
     it('shows an empty state', async () => {
       renderCard();
-      expect(await screen.findByText(/No changes have been applied through Cloudflare yet/)).toBeInTheDocument();
+      expect(await screen.findByText(/No changes have been made through Cloudflare yet/)).toBeInTheDocument();
     });
   });
 });
@@ -537,10 +537,10 @@ describe('CloudflareCard — OAuth, connections, rollback', () => {
     );
     renderCard();
     expect(
-      await screen.findByRole('button', { name: 'Connect with Cloudflare (OAuth)' }),
+      await screen.findByRole('button', { name: 'Connect with Cloudflare' }),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText('Cloudflare API token')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Use API Token instead' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced: use an API token instead' }));
     expect(await screen.findByLabelText('Cloudflare API token')).toBeInTheDocument();
   });
 
@@ -554,7 +554,7 @@ describe('CloudflareCard — OAuth, connections, rollback', () => {
     });
     renderCard();
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Connect with Cloudflare (OAuth)' }),
+      await screen.findByRole('button', { name: 'Connect with Cloudflare' }),
     );
     await waitFor(() =>
       expect(assign).toHaveBeenCalledWith('https://dash.cloudflare.com/oauth?state=abc'),
@@ -568,7 +568,7 @@ describe('CloudflareCard — OAuth, connections, rollback', () => {
     m.startCloudflareOAuth.mockResolvedValue({ url: 'javascript:alert(1)', expiresInSeconds: 600 });
     renderCard();
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Connect with Cloudflare (OAuth)' }),
+      await screen.findByRole('button', { name: 'Connect with Cloudflare' }),
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(/unavailable/i);
     expect(assign).not.toHaveBeenCalled();
@@ -620,10 +620,9 @@ describe('CloudflareCard — OAuth, connections, rollback', () => {
       applied: 1,
     } as api.CloudflareApplyResult);
     renderCard();
-    fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(m.rollbackCloudflareChange).not.toHaveBeenCalled();
-    const buttons = await screen.findAllByRole('button', { name: 'Roll back' });
-    fireEvent.click(buttons[buttons.length - 1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo change' }));
     await waitFor(() =>
       expect(m.rollbackCloudflareChange).toHaveBeenCalledWith('dom-1', 'h1'),
     );
@@ -635,9 +634,8 @@ describe('CloudflareCard — OAuth, connections, rollback', () => {
       new ApiError(409, 'Records changed since this fix, so it cannot be rolled back.'),
     );
     renderCard();
-    fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }));
-    const buttons = await screen.findAllByRole('button', { name: 'Roll back' });
-    fireEvent.click(buttons[buttons.length - 1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo change' }));
     expect(await screen.findByText(/cannot be rolled back/)).toBeInTheDocument();
   });
 
@@ -654,7 +652,7 @@ describe('CloudflareCard — OAuth, connections, rollback', () => {
     ]);
     renderCard();
     expect(await screen.findByTestId('cloudflare-rolled-back')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Roll back' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(screen.getByText('DELETE CNAME _dmarc.shop.example')).toBeInTheDocument();
   });
 });

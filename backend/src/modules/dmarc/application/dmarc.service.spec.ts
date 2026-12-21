@@ -29,6 +29,7 @@ function makeMocks() {
         .fn()
         .mockResolvedValue({ id: 'dom-1', name: 'seller.example' }),
     },
+    scans: { findFirst: jest.fn().mockResolvedValue(null) },
     dmarc_reporting_addresses: {
       findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn(),

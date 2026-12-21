@@ -46,11 +46,11 @@ export function errText(e: unknown, fallback: string): string {
 type ResultStatus = CloudflareChangeStatus | CloudflareApplyResult['status'];
 
 const STATUS_LABEL: Record<ResultStatus, string> = {
-  VERIFIED: 'Fixed',
-  VERIFICATION_PENDING: 'Verification pending',
-  FAILED: 'Failed',
+  VERIFIED: 'Done',
+  VERIFICATION_PENDING: 'Saved, still spreading',
+  FAILED: "Didn't work",
   PENDING: 'In progress',
-  UNCHANGED: 'Already fixed',
+  UNCHANGED: 'Already set up',
 };
 
 const STATUS_CLASS: Record<ResultStatus, string> = {
@@ -69,6 +69,32 @@ export function ChangeStatusPill({ status }: Readonly<{ status: ResultStatus }>)
     >
       {STATUS_LABEL[status]}
     </span>
+  );
+}
+
+const ACTION_NAME: Record<string, string> = {
+  SPF_ADD_SERVICE: 'Allow a sending service',
+  SPF_USE_HOSTED: 'Managed sender list',
+  DMARC_USE_HOSTED: 'Managed fake-email protection',
+  DMARC_SET_POLICY: 'Fake-email protection',
+  DKIM_ADD_RECORD: 'Email signing',
+  CUSTOM_DNS_RECORD: 'Custom setting',
+};
+
+function changeCountText(changes: CloudflarePlan['changes']): string {
+  const n = changes.filter((c) => c.op !== 'noop').length;
+  return n === 1 ? '1 setting' : `${n} settings`;
+}
+
+/** The exact record changes. Always tucked behind a toggle: customers see a plain summary first. */
+function TechnicalChanges({ changes }: Readonly<{ changes: CloudflarePlan['changes'] }>) {
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-caption text-on-surface-muted">
+        Show technical details
+      </summary>
+      <ChangeDiff changes={changes} />
+    </details>
   );
 }
 
@@ -141,7 +167,7 @@ function ConnectForm({
     <div className="mt-3 space-y-3" data-testid="cloudflare-connect">
       <Input
         aria-label="Connection name (optional)"
-        placeholder="Connection name (optional), e.g. Client account"
+        placeholder="Name for this connection (optional)"
         maxLength={60}
         value={label}
         onChange={(e) => setLabel(e.target.value)}
@@ -153,7 +179,7 @@ function ConnectForm({
             disabled={oauth.isPending}
             onClick={() => oauth.mutate()}
           >
-            {oauth.isPending ? 'Opening Cloudflare…' : 'Connect with Cloudflare (OAuth)'}
+            {oauth.isPending ? 'Opening Cloudflare…' : 'Connect with Cloudflare'}
           </Button>
           <p className="text-caption text-on-surface-muted">
             You approve access on Cloudflare. We never see your password, and
@@ -170,7 +196,7 @@ function ConnectForm({
               className="text-body-sm text-primary underline"
               onClick={() => setUseToken(true)}
             >
-              Use API Token instead
+              Advanced: use an API token instead
             </button>
           )}
         </div>
@@ -178,11 +204,11 @@ function ConnectForm({
       {useToken && (
         <div className="space-y-2">
           <p className="text-body-sm text-on-surface-muted">
-            Create a User or Account API token in Cloudflare with only these
-            permissions, limited to the one zone you want to fix:{' '}
+            In Cloudflare, create an API token (My Profile → API Tokens) for just
+            the website you want to fix, with these two permissions:{' '}
             <strong>Zone → DNS → Edit</strong> and{' '}
-            <strong>Zone → Zone → Read</strong>. We encrypt it and never show it
-            again. Connecting does not change any DNS record.
+            <strong>Zone → Zone → Read</strong>. We store it encrypted and never
+            show it again. Connecting does not change any DNS record.
           </p>
           <div className="flex flex-wrap gap-2">
             <Input
@@ -200,7 +226,7 @@ function ConnectForm({
               disabled={connect.isPending || token.trim().length < 20}
               onClick={() => connect.mutate()}
             >
-              {connect.isPending ? 'Checking token…' : 'Connect'}
+              {connect.isPending ? 'Checking…' : 'Connect'}
             </Button>
           </div>
           {connect.error && (
@@ -248,35 +274,34 @@ function ZonePicker({
   return (
     <div className="mt-3 space-y-2" data-testid="cloudflare-zone-picker">
       <p className="text-body-sm">
-        Choose the Cloudflare zone that contains <strong>{domainName}</strong>.
-        We check that the zone really contains this domain and that your token
-        can edit its DNS.
+        Pick your website (<strong>{domainName}</strong>) from your Cloudflare
+        account. We check that it really is this domain.
       </p>
       {zones.isLoading && (
         <SkeletonRows rows={1} label="Loading zones" />
       )}
       {zones.error && (
         <p role="alert" className="text-body-sm text-error">
-          {errText(zones.error, 'Could not load your Cloudflare zones.')}
+          {errText(zones.error, 'We couldn’t load your Cloudflare websites. Please try again.')}
         </p>
       )}
       {zones.data && zones.data.zones.length === 0 && (
         <p role="alert" className="text-body-sm text-error">
-          None of the {zones.data.accessibleZones} zone(s) this token can see
-          contain {domainName}. Check you connected the right Cloudflare
-          account, or reconnect with a token for the right zone.
+          We couldn’t find {domainName} in this Cloudflare account (we looked
+          at {zones.data.accessibleZones}). Check you connected the right
+          Cloudflare account.
         </p>
       )}
       {zones.data && zones.data.accessibleZones > 1 && (
         <p className="text-caption text-on-surface-muted">
-          This token can access {zones.data.accessibleZones} zones. For least
-          privilege, create a token limited to just this zone.
+          This connection can access {zones.data.accessibleZones} zones. For
+          safety, it’s best to limit it to just this website.
         </p>
       )}
       {zones.data && zones.data.zones.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <Select
-            aria-label="Cloudflare zone"
+            aria-label="Cloudflare website"
             className="w-auto"
             value={pick}
             onChange={(e) => setChosen(e.target.value)}
@@ -293,7 +318,7 @@ function ZonePicker({
             disabled={select.isPending || !pick}
             onClick={() => select.mutate()}
           >
-            {select.isPending ? 'Checking…' : 'Use this zone'}
+            {select.isPending ? 'Checking…' : 'Use this website'}
           </Button>
           {onCancel && (
             <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -304,7 +329,7 @@ function ZonePicker({
       )}
       {select.error && (
         <p role="alert" className="text-body-sm text-error">
-          {errText(select.error, 'Could not use that zone.')}
+          {errText(select.error, 'We couldn’t use that website. Please try again.')}
         </p>
       )}
     </div>
@@ -449,7 +474,7 @@ function FixWorkflow({
                     {previewMut.isPending &&
                     previewMut.variables?.action === fix.action
                       ? 'Reading Cloudflare…'
-                      : 'Preview changes'}
+                      : 'Show me the change'}
                   </Button>
                 </div>
               </div>
@@ -459,7 +484,7 @@ function FixWorkflow({
       )}
       {previewMut.error && (
         <p role="alert" className="text-body-sm text-error">
-          {errText(previewMut.error, 'Could not preview this fix.')}
+          {errText(previewMut.error, 'We couldn’t prepare this change. Please try again.')}
         </p>
       )}
 
@@ -475,9 +500,10 @@ function FixWorkflow({
           ) : (
             <>
               <p className="text-body-sm font-semibold">
-                Only these records in {preview.plan.zone} will change:
+                We’ll change {changeCountText(preview.plan.changes)} for{' '}
+                {preview.plan.zone}. Nothing else is touched.
               </p>
-              <ChangeDiff changes={preview.plan.changes} />
+              <TechnicalChanges changes={preview.plan.changes} />
               {canApply ? (
                 <div className="mt-3 space-y-2">
                   <label className="flex items-start gap-2 text-body-sm">
@@ -488,9 +514,8 @@ function FixWorkflow({
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
                     <span>
-                      I understand this changes live DNS records for{' '}
-                      <strong>{zoneName}</strong>. The previous value is saved
-                      in the change history.
+                      I approve this change to the settings for{' '}
+                      <strong>{zoneName}</strong>. I can undo it any time.
                     </span>
                   </label>
                   <div className="flex gap-2">
@@ -500,8 +525,8 @@ function FixWorkflow({
                       onClick={() => applyMut.mutate(preview)}
                     >
                       {applyMut.isPending
-                        ? 'Applying and verifying…'
-                        : 'Apply fix'}
+                        ? 'Applying and checking…'
+                        : 'Approve and apply'}
                     </Button>
                     <Button
                       size="sm"
@@ -530,7 +555,7 @@ function FixWorkflow({
           data-testid="cloudflare-apply-error"
         >
           <ChangeStatusPill status="FAILED" />{' '}
-          {errText(applyMut.error, 'The change could not be applied.')}
+          {errText(applyMut.error, 'The change didn’t go through. Nothing was changed. Please try again.')}
         </p>
       )}
       {result && (
@@ -542,20 +567,20 @@ function FixWorkflow({
           <p>
             <ChangeStatusPill status={result.status} />{' '}
             {result.status === 'VERIFIED' &&
-              `Cloudflare now shows the new value (${result.applied} record changed).`}
+              'All done. Cloudflare now has the new setting.'}
             {result.status === 'UNCHANGED' &&
-              'The record already had the intended value, so nothing was changed.'}
+              'This was already set up, so nothing was changed.'}
             {result.status === 'VERIFICATION_PENDING' &&
-              'The change was sent to Cloudflare but we could not confirm it yet.'}
+              'Saved. We couldn’t confirm it yet. It can take up to a few hours to show everywhere. Press “Check again” in a little while.'}
           </p>
           {result.verification?.publicDns && result.status === 'VERIFIED' && (
             <p className="mt-1 text-on-surface-muted" data-testid="cloudflare-public-dns">
               {result.verification.publicDns === 'MATCHES' &&
                 'Public DNS already serves the new value.'}
               {result.verification.publicDns === 'NOT_YET' &&
-                'Public DNS has not picked up the new value yet. Caches can take a while; the new scan may still show the old value.'}
+                'Saved. It can take up to a few hours to show everywhere, so a new scan may still show the old setting for a while.'}
               {result.verification.publicDns === 'UNKNOWN' &&
-                'We could not check public DNS right now.'}
+                'We couldn’t double-check this right now. It will usually show up within a few hours.'}
             </p>
           )}
           {result.note && (
@@ -568,17 +593,37 @@ function FixWorkflow({
               ))}
             </ul>
           )}
+          {!scanId &&
+            !rescan.isPending &&
+            (result.status === 'VERIFICATION_PENDING' ||
+              result.verification?.publicDns === 'NOT_YET' ||
+              result.verification?.publicDns === 'UNKNOWN') && (
+              <div className="mt-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    void rescan
+                      .mutateAsync(domainName)
+                      .then((created) => setScanId(created.scanId))
+                      .catch(() => undefined);
+                  }}
+                >
+                  Check again
+                </Button>
+              </div>
+            )}
           {scanId && (
             <p className="mt-2">
-              A new scan has started.{' '}
+              We’re checking again.{' '}
               <Link className="text-primary underline" href={`/dashboard/scans/${scanId}`}>
                 View scan results
               </Link>
-              . DNS caches can take a little while to show the new value.
+              . It can take a little while for the change to show up everywhere.
             </p>
           )}
           {rescan.isPending && (
-            <p className="mt-2 text-on-surface-muted">Starting a new scan…</p>
+            <p className="mt-2 text-on-surface-muted">Checking again…</p>
           )}
         </div>
       )}
@@ -608,15 +653,15 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
   if (history.isLoading) return null;
   return (
     <div className="mt-4" data-testid="cloudflare-history">
-      <h3 className="text-body font-semibold">DNS change history</h3>
+      <h3 className="text-body font-semibold">Changes made for you</h3>
       {history.error && (
         <p role="alert" className="mt-1 text-body-sm text-error">
-          {errText(history.error, 'Could not load the change history.')}
+          {errText(history.error, 'We couldn’t load your changes. Please try again.')}
         </p>
       )}
       {history.data && history.data.length === 0 && (
         <p className="mt-1 text-body-sm text-on-surface-muted">
-          No changes have been applied through Cloudflare yet.
+          No changes have been made through Cloudflare yet.
         </p>
       )}
       {history.data && history.data.length > 0 && (
@@ -629,22 +674,22 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
               <p className="flex flex-wrap items-center gap-2">
                 <ChangeStatusPill status={h.status} />
                 <span className="font-medium">
-                  {h.isRollback ? 'Rollback' : h.action.replaceAll('_', ' ')}
+                  {h.isRollback ? 'Undo' : (ACTION_NAME[h.action] ?? 'Change')}
                 </span>
                 {h.revertedAt && (
                   <span
                     data-testid="cloudflare-rolled-back"
                     className="rounded-full bg-surface-variant px-2 py-0.5 font-medium"
                   >
-                    Rolled back
+                    Undone
                   </span>
                 )}
                 <span className="text-on-surface-muted">
                   {new Date(h.createdAt).toLocaleString()} · {h.appliedBy}
-                  {h.viaProposal ? ' · approved from a support proposal' : ''}
+                  {h.viaProposal ? ' · approved from a suggestion by our team' : ''}
                 </span>
               </p>
-              <ChangeDiff changes={h.changes} />
+              <TechnicalChanges changes={h.changes} />
               {h.error && (
                 <p className="mt-1 text-on-surface-muted">{h.error}</p>
               )}
@@ -659,7 +704,7 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
                       setRollbackId(h.id);
                     }}
                   >
-                    Roll back
+                    Undo
                   </Button>
                 </div>
               )}
@@ -669,18 +714,18 @@ export function CloudflareHistory({ domainId }: Readonly<{ domainId: string }>) 
       )}
       {rollback.error && !rollbackItem && (
         <p role="alert" className="mt-2 text-body-sm text-error">
-          {errText(rollback.error, 'Could not roll back this change.')}
+          {errText(rollback.error, 'We couldn’t undo this change. Please try again.')}
         </p>
       )}
       <ConfirmDialog
         open={rollbackItem !== null}
-        title="Roll back this DNS change?"
+        title="Undo this change?"
         description={
           rollback.error
-            ? errText(rollback.error, 'Could not roll back this change.')
-            : 'The records will be restored to the values they had before this change. This changes live DNS, and the rollback is recorded in the history. If the records were edited since, the rollback is refused.'
+            ? errText(rollback.error, 'We couldn’t undo this change. Please try again.')
+            : 'We’ll put your settings back the way they were before this change. If they’ve been edited since, we won’t undo it, to avoid overwriting your work.'
         }
-        confirmLabel="Roll back"
+        confirmLabel="Undo change"
         isPending={rollback.isPending}
         onConfirm={() => rollbackItem && rollback.mutate(rollbackItem.id)}
         onCancel={() => setRollbackId(null)}
@@ -745,13 +790,16 @@ export function CloudflareCard({
       )}
       {d && !d.configured && (
         <p className="mt-2 text-body-sm text-on-surface-muted">
-          Not available: the server has no Cloudflare encryption key configured.
+          Cloudflare connection isn’t available right now. Please contact support.
         </p>
       )}
       {d && d.configured && !d.domainVerified && (
         <p className="mt-2 text-body-sm text-on-surface-muted">
-          Verify ownership of {d.domainName} first. DNS changes are limited to
-          domains you have proven you own.
+          Confirm you own {d.domainName} first. We only change settings for
+          domains you’ve confirmed.{' '}
+          <Link className="font-semibold text-primary underline" href={`/dashboard/domains/${domainId}`}>
+            Confirm this domain
+          </Link>
         </p>
       )}
       {d && d.configured && d.domainVerified && !d.connected && (
@@ -768,7 +816,7 @@ export function CloudflareCard({
               Connected
             </span>{' '}
             {d.connectionLabel ? `${d.connectionLabel} · ` : ''}
-            {d.tokenLast4 ? `token ending ${d.tokenLast4}` : 'signed in with Cloudflare'}
+            {d.tokenLast4 ? `API token ending ${d.tokenLast4}` : 'signed in with Cloudflare'}
             {d.zone && (
               <>
                 {' · zone '}
@@ -838,9 +886,9 @@ export function CloudflareCard({
               data-testid="cloudflare-edit-unconfirmed"
               className="mt-2 text-caption text-on-surface-muted"
             >
-              Cloudflare could not confirm that this token can edit DNS. We can
-              read the zone, and edit access will be confirmed when you apply
-              your first change. Nothing has been changed.
+              We could see your website in Cloudflare but couldn’t confirm that this
+              connection is allowed to make changes. We’ll find out when you
+              approve your first change. Nothing has been changed.
             </p>
           )}
           {(!d.zone || changingZone) && conns.length > 1 && !d.connectionId && (
@@ -893,7 +941,7 @@ export function CloudflareCard({
         title={
           disconnecting ? `Disconnect ${disconnecting.label}?` : 'Disconnect Cloudflare?'
         }
-        description="The stored credentials are deleted and this connection's zone selections are cleared. DNS records in Cloudflare are not changed, and your change history is kept."
+        description="We’ll forget this Cloudflare connection. Nothing in Cloudflare is changed, and your list of past changes is kept."
         confirmLabel="Disconnect"
         isPending={disconnect.isPending}
         onConfirm={() => disconnect.mutate(disconnectId || undefined)}

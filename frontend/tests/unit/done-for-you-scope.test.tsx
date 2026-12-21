@@ -52,7 +52,7 @@ describe("Done for You order authorisation", () => {
     fireEvent.click(screen.getByLabelText(/confirm the domain/i));
     expect(button).toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText(/authorised to change dns/i));
+    fireEvent.click(screen.getByLabelText(/allowed to change this domain/i));
     expect(button).toBeEnabled();
 
     fireEvent.click(button);
@@ -68,7 +68,7 @@ describe("Done for You order authorisation", () => {
       target: { value: "d1" },
     });
     fireEvent.click(screen.getByLabelText(/confirm the domain/i));
-    fireEvent.click(screen.getByLabelText(/authorised to change dns/i));
+    fireEvent.click(screen.getByLabelText(/allowed to change this domain/i));
     const button = screen.getByRole("button", { name: /continue to payment/i });
     expect(button).toBeDisabled();
 

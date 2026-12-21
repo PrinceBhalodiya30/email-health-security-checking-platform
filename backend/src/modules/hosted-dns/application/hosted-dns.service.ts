@@ -371,6 +371,19 @@ export class HostedDnsService implements HostedZoneProvider {
     return { ...this.view(row, domain.name), flattened: built.flattened };
   }
 
+  /** The active hosted record a user may re-check right now (operators only). */
+  async recordForCheck(userId: string, domainId: string, kind: HostedKind) {
+    await this.authoriseDomain(userId, domainId, 'operate');
+    const row = await this.prisma.hosted_dns_records.findUnique({
+      where: { domain_id_kind: { domain_id: domainId, kind } },
+      include: { domain: { select: { name: true } } },
+    });
+    if (!row || row.disabled_at) {
+      throw new NotFoundException('Hosted record not found.');
+    }
+    return row;
+  }
+
   async disable(userId: string, domainId: string, kind: HostedKind) {
     await this.authoriseDomain(userId, domainId, 'operate');
     const row = await this.prisma.hosted_dns_records.findUnique({

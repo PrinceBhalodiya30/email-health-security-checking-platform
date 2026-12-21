@@ -316,8 +316,8 @@ export function ProtectConfirmedCard({
   const qty = e.subscription?.quantity ?? e.protectedDomainQuantity;
   const features: Array<[boolean, string]> = [
     [e.scheduledMonitoring, "Scheduled monitoring of your protected domains"],
-    [e.continuousDmarc, "Continuous DMARC report processing"],
-    [e.lookalikeMonitoring, "Lookalike-domain monitoring"],
+    [e.continuousDmarc, "Automatic fake-email monitoring (DMARC reports)"],
+    [e.lookalikeMonitoring, "Look-alike website alerts"],
     [e.automatedAlerts, "Security alerts and score history"],
   ];
   const renewal = formatDate(e.subscription?.currentPeriodEnd);
@@ -532,7 +532,7 @@ export function SubscriptionNotices({
             title="Protect is paused because of a payment problem"
             action={paymentAction}
           >
-            Monitoring, continuous DMARC processing and alerts are not running.
+            Monitoring, automatic fake-email monitoring and alerts are not running.
             Your reports and history are unaffected.
           </Alert>
         )}

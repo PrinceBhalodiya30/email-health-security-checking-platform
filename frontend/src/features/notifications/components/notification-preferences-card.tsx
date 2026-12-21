@@ -58,13 +58,13 @@ export function NotificationPreferencesCard({
       field: 'criticalAlerts',
       label: 'Critical & High Security Alerts',
       description:
-        'Immediate emails for urgent SPF, DKIM, DMARC, or domain security issues.',
+        'Immediate emails for urgent problems with your email setup or domain security.',
     },
     {
       field: 'warningAlerts',
-      label: 'Warning & Configuration Drift Alerts',
+      label: 'Alerts when something changes',
       description:
-        'Alerts when non-critical DNS or configuration changes are detected.',
+        'Alerts when we notice smaller changes to your domain settings.',
     },
     {
       field: 'dailySummary',
@@ -74,7 +74,7 @@ export function NotificationPreferencesCard({
     },
     {
       field: 'weeklySummary',
-      label: 'Weekly Posture Digest',
+      label: 'Weekly summary',
       description:
         'A weekly summary of your domains’ email health and score changes.',
     },

@@ -47,7 +47,7 @@ function buildOffers(
         "Fix Wizard, DNS instructions and record generators",
         "Cloudflare self-service and manual DMARC upload",
       ],
-      notIncluded: ["Recurring monitoring or continuous DMARC processing"],
+      notIncluded: ["Recurring monitoring or automatic fake-email (DMARC) monitoring"],
     },
     doneForYou: {
       id: "done-for-you",
@@ -79,8 +79,8 @@ function buildOffers(
       highlight: true,
       features: [
         "Scheduled monitoring",
-        "Continuous DMARC report processing",
-        "Ongoing lookalike-domain monitoring",
+        "Automatic fake-email (DMARC) monitoring",
+        "Ongoing look-alike website alerts",
         "Security alerts",
         "Score history and reports",
       ],

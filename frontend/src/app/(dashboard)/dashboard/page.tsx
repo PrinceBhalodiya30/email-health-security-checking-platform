@@ -30,6 +30,7 @@ import { useCurrentUser } from "@/features/auth/current-user";
 import { OverviewPlanStatus } from "@/features/billing/components/overview-status";
 import { useEntitlements } from "@/features/billing/use-billing";
 import { StatusBadge } from "@/components/ui/badge";
+import { humanizeEnum } from "@/features/notifications/alert-labels";
 import { PageHeader } from "@/components/ui/page-header";
 import { ServiceOptionsCard } from "@/features/billing/components/service-options-card";
 import { OnboardingChecklist } from "@/features/domains/onboarding-checklist";
@@ -466,6 +467,8 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
           verifiedDomainCount={verifiedDomains}
           scanCount={scanTotal}
           canManage={!isViewer}
+          protectActive={entitlements ? entitlements.tier !== "FREE" : undefined}
+          urgentFixCount={domains.reduce((t, d) => t + (d.urgentFixes ?? 0), 0)}
         />
       )}
 
@@ -532,14 +535,14 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                       <p className="font-medium text-on-surface">{fix.title}</p>
                       <p className="font-mono text-caption text-on-surface-muted">
                         {fix.domainName}
-                        {fix.severity ? ` · ${fix.severity}` : ""}
+                        {fix.severity ? ` · ${humanizeEnum(fix.severity)} priority` : ""}
                       </p>
                     </div>
                     <Link
                       href={`/dashboard/domains/${fix.domainId}`}
                       className={getButtonClassName("secondary", "sm")}
                     >
-                      <span>Open domain</span>
+                      <span>Fix this</span>
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   </li>

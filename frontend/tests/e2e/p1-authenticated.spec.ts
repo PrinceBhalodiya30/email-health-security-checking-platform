@@ -134,7 +134,7 @@ test('domain page: tabs, scan now, daily/weekly monitoring, pause/resume (owner)
 
   const page = await owner.ctx.newPage();
   await page.goto(`/dashboard/domains/${domainId}`);
-  for (const t of ['Overview', 'DMARC Reports', 'History', 'Alerts']) {
+  for (const t of ['Overview', 'Fake-email protection', 'History', 'Alerts']) {
     await page.getByRole('tab', { name: t }).click();
     await expect(page.getByRole('tab', { name: t })).toHaveAttribute('aria-selected', 'true');
   }

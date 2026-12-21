@@ -97,7 +97,7 @@ export function EmailFixesCard({ scanId }: Readonly<{ scanId: string }>) {
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-pass" aria-hidden="true" />
             <span>
               {result.status === 'DEV_NOOP'
-                ? `Development mode: no real email provider is configured, so nothing was delivered to ${result.recipient}.`
+                ? `We couldn't deliver the email to ${result.recipient} right now. Please try again later.`
                 : `Sent ${result.stepCount} fix(es) to ${result.recipient}. Replies will go to ${result.replyTo}.`}
             </span>
           </p>

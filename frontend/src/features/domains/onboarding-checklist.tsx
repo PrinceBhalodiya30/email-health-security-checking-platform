@@ -21,11 +21,17 @@ export function OnboardingChecklist({
   verifiedDomainCount,
   scanCount,
   canManage,
+  urgentFixCount,
+  protectActive,
 }: Readonly<{
   domainCount: number;
   verifiedDomainCount: number;
   scanCount: number;
   canManage: boolean;
+  /** Total urgent findings across domains; omit when unknown (hides the fix step). */
+  urgentFixCount?: number;
+  /** Whether the workspace has Protect; omit when unknown (hides the step). */
+  protectActive?: boolean;
 }>) {
   // Scan first: it needs nothing set up and shows value straight away. Saving and verifying
   // the domain come next because they unlock DNS fix tools and Protect.
@@ -55,6 +61,26 @@ export function OnboardingChecklist({
       cta: 'Verify domain',
     },
   ];
+  if (urgentFixCount !== undefined) {
+    steps.push({
+      key: 'fix',
+      title: 'Fix your biggest problem',
+      detail: 'Our step-by-step guide walks you through it, and you can ask us to do it for you.',
+      done: scanCount > 0 && urgentFixCount === 0,
+      href: '/dashboard/fix-recommendations',
+      cta: 'Fix my email',
+    });
+  }
+  if (protectActive !== undefined) {
+    steps.push({
+      key: 'protect',
+      title: 'Turn on fake-email protection',
+      detail: 'Get alerts when someone pretends to be you or your settings break.',
+      done: protectActive,
+      href: '/dashboard/protected-domains',
+      cta: 'See Protect',
+    });
+  }
   const completed = steps.filter((s) => s.done).length;
   if (completed === steps.length) return null;
   const next = steps.find((s) => !s.done);

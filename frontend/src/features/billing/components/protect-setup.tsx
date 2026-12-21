@@ -136,8 +136,8 @@ export function ProtectSetup({
         Choose the domains to protect
       </h2>
       <p className="mt-1 text-body-sm text-on-surface-muted">
-        Protect adds scheduled monitoring, continuous DMARC processing,
-        lookalike-domain monitoring and security alerts. It is{" "}
+        Protect adds scheduled monitoring, automatic fake-email monitoring,
+        look-alike website alerts and security alerts. It is{" "}
         {formatMoney(unit)} per protected domain per month, up to {max} per
         workspace. Only verified domains can be protected. Scanning, reports and
         the Fix Wizard stay free for every saved domain.

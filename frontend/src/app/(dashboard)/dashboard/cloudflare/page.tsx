@@ -2,6 +2,7 @@
 
 import { PageHeader } from '@/components/ui/page-header';
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
@@ -26,22 +27,22 @@ interface DomainRow {
 }
 
 const OAUTH_NOTICE = {
-  connected: ['success', 'Cloudflare connected. Now choose the zone for your domain.'],
+  connected: ['success', 'Cloudflare connected. Now pick your website from the list.'],
   denied: ['warning', 'Cloudflare sign-in was cancelled, so nothing was connected.'],
   error: ['error', 'We could not complete the Cloudflare sign-in. Please try again.'],
 } as const;
 
 const OAUTH_ERROR_REASON: Record<string, string> = {
   invalid_scope:
-    'Cloudflare rejected the requested OAuth scopes (zone.read / dns.read / dns.write are not enabled on this Cloudflare OAuth app). Use an API Token instead, or enable those scopes in Cloudflare.',
+    "We couldn't finish connecting to Cloudflare. Please try again, or contact support if it keeps happening.",
   session_expired:
     'Your session expired while signing in with Cloudflare. Please sign in and try connecting again.',
   no_zones:
-    'Cloudflare sign-in succeeded, but no DNS zones were returned for that account.',
+    'You signed in to Cloudflare, but we couldn’t find any websites in that account. Check you used the right Cloudflare account.',
   oauth_rejected:
-    'Cloudflare rejected the OAuth authorization code. Please try connecting again.',
+    'Cloudflare didn’t accept the sign-in. Please try connecting again.',
   oauth_unavailable:
-    'Could not reach Cloudflare to complete sign-in. Please try again shortly.',
+    'We couldn’t reach Cloudflare to finish signing in. Please try again shortly.',
   invalid_state:
     'The Cloudflare sign-in session expired or did not match your account. Please try again.',
 };
@@ -88,7 +89,7 @@ function CloudflarePageContent() {
     <div className="space-y-6" data-testid="cloudflare-page">
       <PageHeader
         title="Cloudflare"
-        description="Connect Cloudflare once, then apply SPF and DMARC fixes in one click."
+        description="If your domain is managed at Cloudflare, connect it once and we can make email-security fixes for you in one click. You see every change first, and you can undo it."
         breadcrumbs={[
           { label: 'Domains', href: '/dashboard/domains' },
           { label: 'Cloudflare' },
@@ -102,17 +103,17 @@ function CloudflarePageContent() {
         </summary>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-body-sm text-on-surface-muted">
           <li>Your Cloudflare credentials are encrypted and never shown again.</li>
-          <li>Only verified domains in this workspace can be changed.</li>
+          <li>We only make changes to domains you’ve confirmed you own.</li>
           <li>
-            You see exactly which record changes first. Only that one record is
-            touched. Platform admins can only propose a change; it is applied
-            after you approve it.
+            You always see what will change first, and nothing else is touched.
+            Our team can suggest a change, but it only happens after you
+            approve it.
           </li>
-          <li>Every applied change is recorded in the audit log.</li>
+          <li>Every change is recorded, and you can undo it.</li>
         </ul>
         <p className="mt-2 text-caption text-on-surface-muted">
-          Prefer an API token? Create one with <strong>Zone → DNS → Edit</strong>{' '}
-          permission for your zones.
+          Prefer an API token? Create one in Cloudflare with the{' '}
+          <strong>Zone → DNS → Edit</strong> permission for your website.
         </p>
         </details>
       </Card>
@@ -130,8 +131,8 @@ function CloudflarePageContent() {
       {!isLoading && !canManageWorkspace && (
         <Card>
           <p role="note" className="text-body-sm text-on-surface-muted">
-            Only workspace owners and admins can connect Cloudflare or change
-            DNS.
+            Only workspace owners and admins can connect Cloudflare or make
+            changes to your domain settings. Ask an owner or admin to do this.
           </p>
         </Card>
       )}
@@ -157,7 +158,7 @@ function CloudflarePageContent() {
                 onChange={(e) => setSelected(e.target.value)}
               >
                 {verified.length === 0 && (
-                  <option value="">No verified domains</option>
+                  <option value="">No confirmed domains yet</option>
                 )}
                 {verified.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -169,8 +170,16 @@ function CloudflarePageContent() {
             )}
             {domains.data && verified.length === 0 && (
               <p className="mt-2 text-caption text-on-surface-muted">
-                Verify a domain first; DNS changes are limited to domains you
-                have proven you own.
+                Confirm you own a domain first. We only change settings for
+                domains you’ve confirmed.{' '}
+                <Link className="font-semibold text-primary underline" href="/dashboard/domains">
+                  Go to your domains
+                </Link>
+                . Prefer not to do it yourself?{' '}
+                <Link className="font-semibold text-primary underline" href="/dashboard/orders">
+                  Have us do it for you
+                </Link>
+                .
               </p>
             )}
           </Card>

@@ -169,10 +169,10 @@ describe("ReportPlanPanel: findings", () => {
       "/dashboard/protected-domains?domainId=d1",
     );
     expect(screen.getByText(/Starts only after your payment is confirmed/)).toBeInTheDocument();
-    expect(screen.getByText(/may be outside the agreed scope/)).toBeInTheDocument();
-    expect(screen.getByText(/does not repair DNS problems that already exist/)).toBeInTheDocument();
+    expect(screen.getByText(/may be outside what we can fix/)).toBeInTheDocument();
+    expect(screen.getByText(/does not repair problems that already exist/)).toBeInTheDocument();
     expect(screen.getByText(/up to 25 protected domains/)).toBeInTheDocument();
-    expect(screen.getByText(/Not included: scheduled monitoring or continuous DMARC processing/)).toBeInTheDocument();
+    expect(screen.getByText(/Not included: scheduled monitoring or automatic fake-email \(DMARC\) monitoring/)).toBeInTheDocument();
     expect(screen.getByText(/Up to 25 domains per workspace/)).toBeInTheDocument();
   });
 
