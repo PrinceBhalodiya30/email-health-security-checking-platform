@@ -70,7 +70,11 @@ export function DmarcImportsList({
   }
   if (imports.length === 0) {
     return (
-      <EmptyState title="No daily summaries have arrived yet." className="mt-4 py-6" />
+      <EmptyState
+        title="No daily summaries have arrived yet."
+        description="That’s normal for a new setup — once automatic reporting is turned on, mail providers usually send the first summary within 24–48 hours."
+        className="mt-4 py-6"
+      />
     );
   }
   return (
@@ -539,33 +543,81 @@ export function DmarcReportsPanel({
       )}
       {addressQuery.data && (
         <Card>
-          <h2 className="text-h3 font-semibold text-on-surface">Where we receive your daily summaries</h2>
-          <details className="mt-2">
-          <summary className="cursor-pointer text-body-sm text-on-surface-subtle">Show technical details</summary>
-          <p className="mt-2 text-body-sm text-on-surface-subtle">{addressQuery.data.instructions}</p>
+          <h2 className="text-h3 font-semibold text-on-surface">
+            Where we receive your daily summaries
+          </h2>
           {addressQuery.data.reportingAddress ? (
-            <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline bg-surface-subtle px-3 py-3">
-              <code className="break-all font-mono text-body-sm text-on-surface">{addressQuery.data.reportingAddress}</code>
-              <button type="button" onClick={() => void copyValue("address", addressQuery.data!.reportingAddress!)} className="shrink-0 text-on-surface-muted hover:text-on-surface" aria-label="Copy reporting address">
-                {copied === "address" ? <Check className="h-4 w-4 text-pass" /> : <Copy className="h-4 w-4" />}
-              </button>
-            </div>
+            <>
+              <p className="mt-2 text-body-sm text-on-surface-subtle">
+                Add this address to your domain’s DMARC setting so Gmail, Outlook
+                and others send daily summaries to us automatically — you don’t
+                need to upload any files yourself.
+              </p>
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-outline bg-surface-subtle px-3 py-3">
+                <code className="break-all font-mono text-body-sm text-on-surface">
+                  {addressQuery.data.reportingAddress}
+                </code>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyValue("address", addressQuery.data!.reportingAddress!)
+                  }
+                  className="shrink-0 text-on-surface-muted hover:text-on-surface"
+                  aria-label="Copy reporting address"
+                >
+                  {copied === "address" ? (
+                    <Check className="h-4 w-4 text-pass" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+              {copyError && (
+                <p role="alert" className="mt-2 text-caption text-error">
+                  {copyError}
+                </p>
+              )}
+              {addressQuery.data.instructions && (
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-caption font-medium text-on-surface-muted hover:text-on-surface">
+                    Show technical setup details
+                  </summary>
+                  <p className="mt-2 text-body-sm text-on-surface-subtle">
+                    {addressQuery.data.instructions}
+                  </p>
+                </details>
+              )}
+            </>
           ) : (
-            <p className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-caption text-on-surface-muted">
-              You can upload your daily summaries by hand below. Automatic receiving isn’t switched on for this workspace.
+            <p className="mt-3 rounded-lg border border-outline-subtle bg-surface-subtle px-3 py-2 text-body-sm text-on-surface-subtle">
+              Automatic receiving isn’t switched on for this workspace yet. You
+              can still upload summaries you already receive in your inbox below.
             </p>
           )}
-          {copyError && <p role="alert" className="mt-2 text-caption text-error">{copyError}</p>}
-          </details>
         </Card>
       )}
 
       <Card>
-        <h2 className="text-h3 font-semibold text-on-surface">Upload daily summaries by hand</h2>
-        <p className="mt-2 text-body-sm text-on-surface-subtle">Gmail, Outlook and others email you a daily summary of who sent email as your domain. If you have some, upload them here (files ending in .xml, .zip, .gz or saved emails). We read them in the background.</p>
+        <h2 className="text-h3 font-semibold text-on-surface">
+          Upload daily summaries by hand{" "}
+          <span className="text-body-sm font-normal text-on-surface-muted">
+            (optional)
+          </span>
+        </h2>
+        <p className="mt-2 text-body-sm text-on-surface-subtle">
+          You don’t need to find or create a file. When automatic reporting is
+          turned on above, Gmail, Outlook and others send summaries directly to
+          us within 24–48 hours. Only use this section if you already receive
+          DMARC summary emails in your own inbox.
+        </p>
         {canEdit ? (
-          <label className="mt-4 flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-outline px-4 py-3 hover:border-primary">
-            <span className="text-body-sm text-on-surface">Choose a summary file</span>
+          <label className="mt-4 flex min-h-14 cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-outline px-4 py-3 hover:border-primary">
+            <span className="text-body-sm font-medium text-on-surface">
+              Choose a summary file
+            </span>
+            <span className="text-caption text-on-surface-muted">
+              .xml, .zip, .gz, or .eml (max 10 MB)
+            </span>
             <input
               type="file"
               accept=".xml,.gz,.zip,.eml,application/xml,application/gzip,application/zip,message/rfc822"
