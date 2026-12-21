@@ -90,7 +90,7 @@ function buildOffers(
 
 function FeatureList({ items }: Readonly<{ items: string[] }>) {
   return (
-    <ul className="mt-5 space-y-2.5">
+    <ul className="space-y-2.5">
       {items.map((item) => (
         <li
           key={item}
@@ -114,20 +114,23 @@ function OfferCard({
   return (
     <section
       aria-labelledby={`offer-${offer.id}`}
-      className={`flex flex-col rounded-xl border p-6 ${
+      className={`flex flex-col rounded-xl border p-6 lg:row-span-5 lg:grid lg:grid-rows-subgrid lg:gap-y-0 ${
         offer.highlight
           ? "border-primary/40 bg-primary-container/40"
           : "border-outline-subtle bg-surface"
       }`}
     >
-      <h2
-        id={`offer-${offer.id}`}
-        className="text-h3 font-semibold text-on-surface"
-      >
-        {offer.name}
-      </h2>
-      <p className="mt-1 text-body text-on-surface-muted">{offer.tagline}</p>
-      <p className="mt-4 flex flex-wrap items-baseline gap-x-2">
+      <div>
+        <h2
+          id={`offer-${offer.id}`}
+          className="text-h3 font-semibold text-on-surface"
+        >
+          {offer.name}
+        </h2>
+        <p className="mt-1.5 text-body text-on-surface-muted">{offer.tagline}</p>
+      </div>
+
+      <p className="mt-5 flex flex-wrap items-baseline gap-x-2">
         {offer.price === "…" ? (
           <span
             role="status"
@@ -135,7 +138,7 @@ function OfferCard({
             className="inline-block h-8 w-20 animate-pulse rounded bg-surface-muted"
           />
         ) : (
-          <span className="text-[32px] font-bold leading-none text-on-surface">
+          <span className="text-[32px] font-bold leading-none tabular-nums text-on-surface">
             {offer.price}
           </span>
         )}
@@ -143,21 +146,26 @@ function OfferCard({
           {offer.priceNote}
         </span>
       </p>
-      <p className="mt-3 text-body-sm font-semibold text-on-surface">
+
+      <p className="mt-3 pb-5 text-body-sm font-semibold text-on-surface">
         {offer.billing}
       </p>
-      <FeatureList items={offer.features} />
-      {offer.notIncluded ? (
-        <p className="mt-4 text-body-sm text-on-surface-muted">
-          Not included: {offer.notIncluded.join("; ")}.
-        </p>
-      ) : null}
-      {offer.id === "done-for-you" ? (
-        <p className="mt-2 text-body-sm text-on-surface-muted">
-          More than 2 sending platforms? <QuoteContactLink />
-        </p>
-      ) : null}
-      <div className="mt-auto pt-6">{children}</div>
+
+      <div className="flex flex-1 flex-col border-t border-outline-subtle/70 pt-5">
+        <FeatureList items={offer.features} />
+        {offer.notIncluded ? (
+          <p className="mt-4 text-body-sm text-on-surface-muted">
+            Not included: {offer.notIncluded.join("; ")}.
+          </p>
+        ) : null}
+        {offer.id === "done-for-you" ? (
+          <p className="mt-2 text-body-sm text-on-surface-muted">
+            More than 2 sending platforms? <QuoteContactLink />
+          </p>
+        ) : null}
+      </div>
+
+      <div className="mt-auto pt-6 lg:mt-0">{children}</div>
     </section>
   );
 }
@@ -178,24 +186,22 @@ export function PricingOffers({
   const DONE_FOR_YOU = offers.doneForYou;
   const PROTECT = offers.protect;
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-8">
-      <header className="mx-auto max-w-2xl text-center">
-        {inDashboard ? (
-          <h2 className="text-[32px] font-bold tracking-[-0.25px] text-on-surface sm:text-[40px]">
-            Scan. Fix. Protect.
-          </h2>
-        ) : (
+    <div className={inDashboard ? "w-full" : "mx-auto max-w-6xl px-4 sm:px-8"}>
+      {!inDashboard && (
+        <header className="mx-auto max-w-2xl text-center">
           <h1 className="text-[32px] font-bold tracking-[-0.25px] text-on-surface sm:text-[40px]">
             Scan. Fix. Protect.
           </h1>
-        )}
-        <p className="mt-3 text-body text-on-surface-subtle">
-          Start free and fix your records yourself, or add ongoing protection
-          for the domains that matter most.
-        </p>
-      </header>
+          <p className="mt-3 text-body text-on-surface-subtle">
+            Start free and fix your records yourself, or add ongoing protection
+            for the domains that matter most.
+          </p>
+        </header>
+      )}
 
-      <div className="mt-10 grid gap-6 lg:grid-cols-3">
+      <div
+        className={`${inDashboard ? "" : "mt-10"} grid gap-6 lg:grid-cols-3 lg:grid-rows-[auto_auto_auto_1fr_auto] lg:gap-y-0`}
+      >
         <OfferCard offer={FREE}>
           <Link
             href={inDashboard ? "/dashboard/domains" : "/#hero-scanner"}
@@ -264,7 +270,7 @@ export function PricingOffers({
 
       <section
         aria-labelledby="protected-domains-heading"
-        className="mx-auto mt-12 max-w-3xl rounded-xl border border-outline-subtle bg-surface p-6"
+        className={`${inDashboard ? "mt-8 w-full" : "mx-auto mt-12 max-w-3xl"} rounded-xl border border-outline-subtle bg-surface p-6`}
       >
         <h2
           id="protected-domains-heading"
