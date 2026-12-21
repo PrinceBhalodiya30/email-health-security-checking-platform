@@ -33,6 +33,8 @@ const SERVICES = [
   'postmark',
   'zoho',
   'shopify',
+  'brevo',
+  'zendesk',
 ];
 
 const msg = (e: unknown) =>
