@@ -249,6 +249,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
     workspaceId: string;
     providerSubscriptionId: string;
     quantity: number;
+    intentId?: string;
   }): Promise<QuantityChangeOutcome> {
     try {
       const sub = await this.stripe.subscriptions.retrieve(
@@ -290,7 +291,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
           after_completion: {
             type: 'redirect',
             redirect: {
-              return_url: `${this.appBaseUrl.replace(/\/+$/, '')}/dashboard/workspaces/${input.workspaceId}/billing?quantity=updated`,
+              return_url: `${this.appBaseUrl.replace(/\/+$/, '')}/dashboard/workspaces/${input.workspaceId}/billing?quantity=updated${input.intentId ? `&intent=${encodeURIComponent(input.intentId)}` : ''}`,
             },
           },
         },

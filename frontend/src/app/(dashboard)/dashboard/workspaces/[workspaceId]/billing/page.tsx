@@ -21,6 +21,17 @@ export default function WorkspaceBillingRedirectPage() {
     // Keep the Checkout Session id so the billing page can confirm the payment with the backend.
     const sessionId = query.get('session_id');
     if (checkout === 'success' && sessionId) target.set('session_id', sessionId);
+    // Return from the extra-protected-domain payment page: keep the opaque request id so the
+    // billing page can ask the backend to confirm it (the backend re-reads Stripe).
+    const intent = query.get('intent');
+    if (
+      query.get('quantity') === 'updated' &&
+      intent &&
+      /^[0-9a-f-]{36}$/i.test(intent)
+    ) {
+      target.set('quantity', 'updated');
+      target.set('intent', intent);
+    }
     router.replace(`/dashboard/billing?${target.toString()}`);
   }, [params.workspaceId, router]);
 

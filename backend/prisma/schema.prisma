@@ -117,6 +117,7 @@ model domain_verifications {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model domains {
+  protect_activation_intents                                   protect_activation_intents[]
   id                                                            String                      @id @default(dbgenerated("(gen_random_uuid())::text"))
   user_id                                                       String?
   workspace_id                                                  String
@@ -1884,4 +1885,29 @@ model billing_webhook_events {
   reconciliation_status String?
 
   @@unique([provider, provider_event_id], map: "billing_webhook_events_provider_event_key")
+}
+
+/// Domain chosen for an extra paid Protect slot, activated after the provider confirms payment.
+/// The status CHECK constraint and the partial unique index (one open intent per workspace) live
+/// in SQL migration 20261223000001.
+model protect_activation_intents {
+  id                   String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  workspace_id         String
+  subscription_id      String
+  domain_id            String
+  requested_by_user_id String
+  base_quantity        Int
+  target_quantity      Int
+  status               String    @default("AWAITING_PAYMENT")
+  failure_code         String?
+  attempts             Int       @default(0)
+  retryable            Boolean   @default(false)
+  lease_until          DateTime? @db.Timestamptz(6)
+  expires_at           DateTime  @db.Timestamptz(6)
+  activated_at         DateTime? @db.Timestamptz(6)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @db.Timestamptz(6)
+  domains              domains   @relation(fields: [domain_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "protect_activation_intents_domain_fkey")
+
+  @@index([subscription_id, status], map: "protect_activation_intents_subscription_status_idx")
 }

@@ -28,6 +28,27 @@ export class ProtectedQuantityDto {
   quantity!: number;
 }
 
+export class ChangeProtectedQuantityDto extends ProtectedQuantityDto {
+  @ApiProperty({
+    required: false,
+    description:
+      'Domain the owner wants to protect with the extra slot. Remembered server-side and switched on once payment is confirmed.',
+  })
+  @IsOptional()
+  @IsUUID('all')
+  domainId?: string;
+}
+
+export class RetryProtectIntentDto {
+  @ApiProperty({
+    required: false,
+    description: 'Switch on a different domain instead (revalidated).',
+  })
+  @IsOptional()
+  @IsUUID('all')
+  domainId?: string;
+}
+
 export class StartProtectCheckoutDto extends ProtectedQuantityDto {
   @ApiProperty({
     required: false,

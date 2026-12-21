@@ -67,6 +67,9 @@ const entitlements: WorkspaceEntitlements = {
   subscription: null,
 };
 jest.mock("@/features/billing/use-billing", () => ({
+  useProtectIntent: () => ({ data: undefined }),
+  useConfirmProtectIntent: () => ({ isPending: false, isError: false, mutate: jest.fn() }),
+  useRetryProtectIntent: () => ({ isPending: false, isError: false, mutate: jest.fn() }),
   useEntitlements: () => ({
     isLoading: false,
     isError: false,

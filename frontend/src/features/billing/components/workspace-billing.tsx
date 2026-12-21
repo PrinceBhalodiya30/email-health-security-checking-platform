@@ -14,6 +14,7 @@ import { SkeletonRows } from "@/components/ui/skeleton";
 import { useWorkspaces } from "@/features/workspaces/use-active-workspace";
 import { isSafeCheckoutUrl } from "../safe-url";
 import { ProtectActivationPanel } from "./protect-activation-panel";
+import { ProtectIntentBanner } from "./protect-intent-banner";
 import { canStartProtectCheckout } from "../protect-selection";
 import { usePricing } from "../api/pricing.api";
 import { QUANTITY_REDUCTION_COPY } from "../billing-copy";
@@ -125,6 +126,11 @@ export function WorkspaceBilling({
           payment provider automatically.
         </Alert>
       )}
+      <ProtectIntentBanner
+        workspaceId={workspaceId}
+        enabled={canSeeSummary}
+        isOwner={workspace.role === "OWNER"}
+      />
       <CheckoutReturnNotice
         state={checkoutReturn}
         e={e}

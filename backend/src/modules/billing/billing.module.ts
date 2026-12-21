@@ -4,6 +4,7 @@ import Stripe from 'stripe';
 import { BillingCustomerService } from './application/billing-customer.service';
 import { EntitlementsService } from './application/entitlements.service';
 import { PAYMENT_PROVIDER } from './application/payment-provider.port';
+import { ProtectActivationIntentsService } from './application/protect-activation-intents.service';
 import { ProtectActivationRegistry } from './application/protect-activation.registry';
 import { ProtectCheckoutConfirmationService } from './application/protect-checkout-confirmation.service';
 import { SubscriptionsService } from './application/subscriptions.service';
@@ -28,6 +29,7 @@ import { UnconfiguredPaymentProvider } from './infrastructure/unconfigured-payme
   providers: [
     EntitlementsService,
     ProtectActivationRegistry,
+    ProtectActivationIntentsService,
     SubscriptionsService,
     ProtectCheckoutConfirmationService,
     BillingCustomerService,

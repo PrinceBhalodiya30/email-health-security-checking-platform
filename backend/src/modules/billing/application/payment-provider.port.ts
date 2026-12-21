@@ -72,6 +72,8 @@ export interface PaymentProviderPort {
     workspaceId: string;
     providerSubscriptionId: string;
     quantity: number;
+    /** Protect activation intent echoed on the hosted-page return URL so the return can find it. */
+    intentId?: string;
   }): Promise<QuantityChangeOutcome>;
   cancelSubscriptionAtPeriodEnd(input: {
     providerSubscriptionId: string;

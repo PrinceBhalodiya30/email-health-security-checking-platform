@@ -23,6 +23,7 @@ import {
   type DomainProtectionState,
 } from "../billing-state";
 import { useEntitlements } from "../use-billing";
+import { ProtectIntentBanner } from "./protect-intent-banner";
 import { ProtectRequiredNotice } from "./protect-required-notice";
 
 /** The domain list is fetched with limit=100; the page shows a note when this cap is reached. */
@@ -144,7 +145,8 @@ export function WorkspaceProtectionPanel({
   domains,
   savedTotal,
 }: Readonly<{ domains: PanelDomain[]; savedTotal: number }>) {
-  const { activeWorkspace, role, canEdit } = useActiveWorkspace();
+  const { activeWorkspace, role, canEdit, canManageWorkspace } =
+    useActiveWorkspace();
   const workspaceId = activeWorkspace?.id ?? null;
   const qc = useQueryClient();
   const entitlementsQuery = useEntitlements(workspaceId);
@@ -203,9 +205,16 @@ export function WorkspaceProtectionPanel({
       }
       let quantityRaised = false;
       if (increaseTo !== null && workspaceId) {
-        const res = await changeProtectedQuantity(workspaceId, increaseTo);
+        // The domain id travels with the request so the server remembers WHICH domain this extra
+        // slot is for and switches exactly that one on once Stripe confirms the payment.
+        const res = await changeProtectedQuantity(
+          workspaceId,
+          increaseTo,
+          domain.id,
+        );
         if (res.quantityChange?.status === "REQUIRES_PAYMENT") {
           // Not paid yet: do not enable protection. Send the owner to pay the invoice.
+          // The server has stored the selected domain; it is never held only in this page.
           return { paymentUrl: res.quantityChange.paymentUrl };
         }
         quantityRaised = true;
@@ -228,7 +237,7 @@ export function WorkspaceProtectionPanel({
         setMessage({
           kind: ok ? "info" : "error",
           text: ok
-            ? "Confirm and pay the prorated amount on Stripe for the extra protected domain. Redirecting you to Stripe; protection starts once Stripe confirms."
+            ? `Confirm and pay the prorated amount on Stripe for the extra protected domain. Redirecting you to Stripe; protection for ${v.domain.name} starts automatically once Stripe confirms the payment.`
             : "The extra protected domain needs confirmation on Stripe, but no confirmation page is available. Please try again or open Manage billing.",
         });
         setPending(null);
@@ -360,6 +369,11 @@ export function WorkspaceProtectionPanel({
           benefit="Protect adds scheduled monitoring, continuous DMARC processing, lookalike monitoring and alerts for the domains you choose."
         />
       )}
+      <ProtectIntentBanner
+        workspaceId={workspaceId}
+        enabled={canManageWorkspace}
+        isOwner={isOwner}
+      />
       {message && (
         <Alert variant={message.kind}>
           {message.text}

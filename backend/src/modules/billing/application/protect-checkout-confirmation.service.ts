@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -9,6 +10,7 @@ import { Prisma } from '@prisma/client';
 import Stripe from 'stripe';
 import { STRIPE_CLIENT } from '../infrastructure/stripe/stripe.constants';
 import { EntitlementsService } from './entitlements.service';
+import { ProtectActivationIntentsService } from './protect-activation-intents.service';
 import { syncStripeSubscription } from './stripe-subscription-sync';
 import { SubscriptionsService } from './subscriptions.service';
 
@@ -24,7 +26,85 @@ export class ProtectCheckoutConfirmationService {
     private readonly entitlements: EntitlementsService,
     private readonly subscriptions: SubscriptionsService,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe | null,
+    private readonly intents?: ProtectActivationIntentsService,
   ) {}
+
+  /**
+   * Browser return from the extra-slot payment page. The browser supplies only the opaque intent
+   * id (workspace-scoped, OWNER only); payment state is re-read from Stripe and the same
+   * idempotent sync as the webhook runs, so a racing webhook converges on one activation.
+   */
+  async confirmActivationIntent(
+    userId: string,
+    workspaceId: string,
+    intentId: string,
+  ) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const intents = this.requireIntents();
+    const intent = await intents.requireIntent(workspaceId, intentId);
+    await this.syncIntentSubscription(intent.subscription_id);
+    return { intent: await intents.getView(workspaceId, intentId) };
+  }
+
+  /**
+   * Safe retry after "payment succeeded, activation failed" (OWNER). Never charges: it only
+   * re-syncs and re-runs the activation. A new domain may be chosen; it is revalidated.
+   */
+  async retryActivationIntent(
+    userId: string,
+    workspaceId: string,
+    intentId: string,
+    domainId?: string,
+  ) {
+    await this.entitlements.assertWorkspaceBillingPermission(
+      userId,
+      workspaceId,
+    );
+    const intents = this.requireIntents();
+    const intent = await intents.requireIntent(workspaceId, intentId);
+    if (intent.status === 'ACTIVATED') {
+      return { intent: await intents.getView(workspaceId, intentId) };
+    }
+    if (intent.status === 'CANCELED' || intent.status === 'EXPIRED') {
+      throw new ConflictException('This protection request has ended.');
+    }
+    if (domainId && domainId !== intent.domain_id) {
+      await intents.retarget(workspaceId, intentId, domainId);
+    }
+    await this.syncIntentSubscription(intent.subscription_id);
+    await this.subscriptions.fulfilActivationIntents(intent.subscription_id, {
+      force: true,
+      actorUserId: userId,
+    });
+    return { intent: await intents.getView(workspaceId, intentId) };
+  }
+
+  private requireIntents(): ProtectActivationIntentsService {
+    if (!this.intents) {
+      throw new ServiceUnavailableException(
+        'Protection requests are not available.',
+      );
+    }
+    return this.intents;
+  }
+
+  private async syncIntentSubscription(subscriptionId: string): Promise<void> {
+    if (!this.stripe) {
+      throw new ServiceUnavailableException('Stripe is not configured.');
+    }
+    const providerId =
+      await this.subscriptions.providerSubscriptionIdOf(subscriptionId);
+    if (!providerId) return;
+    try {
+      await syncStripeSubscription(this.stripe, this.subscriptions, providerId);
+    } catch (error) {
+      // Lost a first-row creation race against the webhook: the winner wrote the same state.
+      if (!isUniqueViolation(error)) throw error;
+    }
+  }
 
   async confirm(userId: string, workspaceId: string, sessionId: string) {
     await this.entitlements.assertWorkspaceBillingPermission(

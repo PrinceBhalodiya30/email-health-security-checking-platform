@@ -13,6 +13,11 @@ import { BillingCustomerService } from './billing-customer.service';
 import { EntitlementsService } from './entitlements.service';
 import { ProtectActivationRegistry } from './protect-activation.registry';
 import {
+  ActivationIntentView,
+  FulfilOptions,
+  ProtectActivationIntentsService,
+} from './protect-activation-intents.service';
+import {
   domainSelectionKey,
   PAYMENT_PROVIDER,
   PaymentProviderPort,
@@ -81,6 +86,7 @@ export class SubscriptionsService {
     private readonly customers: BillingCustomerService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProviderPort,
     private readonly activation?: ProtectActivationRegistry,
+    private readonly intents?: ProtectActivationIntentsService,
   ) {}
 
   /** Configured Protect price id used to assert the provider subscription shape (null = unchecked). */
@@ -363,20 +369,55 @@ export class SubscriptionsService {
    * the provider changed, the provider is rolled back to the previous quantity; if that is not
    * possible the divergence is flagged for reconciliation (audit + error log), never silent.
    */
-  async changeQuantity(userId: string, workspaceId: string, quantity: number) {
+  async changeQuantity(
+    userId: string,
+    workspaceId: string,
+    quantity: number,
+    domainId?: string,
+  ) {
     await this.entitlements.assertWorkspaceBillingPermission(
       userId,
       workspaceId,
     );
     return this.withAdvisoryLock(`quantity:${workspaceId}`, () =>
-      this.changeQuantityLocked(userId, workspaceId, quantity),
+      this.changeQuantityLocked(userId, workspaceId, quantity, domainId),
     );
+  }
+
+  /**
+   * Called after a provider-state sync: switches on the domain the owner selected for an extra
+   * paid slot once the provider-confirmed quantity covers it. Idempotent; never throws.
+   */
+  async fulfilActivationIntents(
+    subscriptionId: string,
+    options: FulfilOptions = {},
+  ): Promise<ActivationIntentView | null> {
+    if (!this.intents) return null;
+    return this.intents.fulfilForSubscription(subscriptionId, options);
+  }
+
+  /** Provider-side id of a local subscription, or null. */
+  async providerSubscriptionIdOf(
+    subscriptionId: string,
+  ): Promise<string | null> {
+    const sub = await this.prisma.subscriptions.findUnique({
+      where: { id: subscriptionId },
+      select: { provider_subscription_id: true, stripe_subscription_id: true },
+    });
+    return sub?.provider_subscription_id ?? sub?.stripe_subscription_id ?? null;
+  }
+
+  /** The workspace's open (or just-activated) protection request (OWNER/ADMIN). */
+  async getActivationIntent(userId: string, workspaceId: string) {
+    await this.entitlements.assertWorkspaceBillingView(userId, workspaceId);
+    return { intent: (await this.intents?.getCurrent(workspaceId)) ?? null };
   }
 
   private async changeQuantityLocked(
     userId: string,
     workspaceId: string,
     quantity: number,
+    domainId?: string,
   ) {
     const sub = await this.requireLiveSubscription(workspaceId);
     const e = await this.entitlements.getWorkspaceEntitlements(workspaceId);
@@ -402,16 +443,34 @@ export class SubscriptionsService {
     }
     const providerSubscriptionId = (sub.provider_subscription_id ??
       sub.stripe_subscription_id) as string;
+    // The selected domain is validated and bound server-side BEFORE the owner is sent to pay.
+    const plan =
+      domainId && this.intents && quantity > sub.domain_count
+        ? await this.intents.planAwaitingPayment(workspaceId, sub.id, domainId)
+        : null;
     const outcome = await this.provider.updateSubscriptionQuantity({
       workspaceId,
       providerSubscriptionId,
       quantity,
+      intentId: plan?.intentId,
     });
     if (outcome.status === 'REQUIRES_PAYMENT') {
       // The increase awaits confirmation on the hosted page. Nothing is granted: a webhook syncs domain_count only once the provider confirms the update.
+      const intentId =
+        plan && this.intents
+          ? await this.intents.saveAwaitingPayment({
+              plan,
+              workspaceId,
+              subscriptionId: sub.id,
+              userId,
+              baseQuantity: sub.domain_count,
+              targetQuantity: quantity,
+            })
+          : undefined;
       await this.audit(userId, 'billing.quantity_payment_required', sub.id, {
         from: sub.domain_count,
         to: quantity,
+        ...(intentId ? { intentId, domainId } : {}),
       });
       return {
         ...(await this.entitlements.getWorkspaceEntitlements(workspaceId)),
@@ -419,6 +478,7 @@ export class SubscriptionsService {
           status: 'REQUIRES_PAYMENT' as const,
           requestedQuantity: quantity,
           paymentUrl: outcome.paymentUrl,
+          ...(intentId ? { intentId } : {}),
         },
       };
     }

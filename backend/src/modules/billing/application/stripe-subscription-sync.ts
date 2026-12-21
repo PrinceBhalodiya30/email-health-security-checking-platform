@@ -67,5 +67,7 @@ async function syncLocked(
     return { handled: true, reason: 'duplicate subscription canceled' };
   }
   await subscriptions.autoActivateChosenDomains(applied.subscriptionId);
+  // An extra paid slot the owner selected a domain for: switch that exact domain on (idempotent).
+  await subscriptions.fulfilActivationIntents(applied.subscriptionId);
   return { handled: true };
 }

@@ -56,6 +56,7 @@ function build(
       expectedProtectPriceId: () => null,
       applyProviderState,
       autoActivateChosenDomains: jest.fn().mockResolvedValue(0),
+      fulfilActivationIntents: jest.fn().mockResolvedValue(null),
     } as unknown as SubscriptionsService,
     stripe,
   );

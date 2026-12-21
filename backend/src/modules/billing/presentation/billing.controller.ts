@@ -20,9 +20,10 @@ import { CsrfGuard } from '../../auth/presentation/guards/csrf.guard';
 import { ProtectCheckoutConfirmationService } from '../application/protect-checkout-confirmation.service';
 import { SubscriptionsService } from '../application/subscriptions.service';
 import {
+  ChangeProtectedQuantityDto,
   ConfirmCheckoutDto,
   PaymentHistoryQueryDto,
-  ProtectedQuantityDto,
+  RetryProtectIntentDto,
   StartProtectCheckoutDto,
 } from './dto/billing.dto';
 
@@ -110,12 +111,63 @@ export class BillingController {
   quantity(
     @CurrentUser() ctx: AuthenticatedContext,
     @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
-    @Body() dto: ProtectedQuantityDto,
+    @Body() dto: ChangeProtectedQuantityDto,
   ) {
     return this.subscriptions.changeQuantity(
       ctx.userId,
       workspaceId,
       dto.quantity,
+      dto.domainId,
+    );
+  }
+
+  @Get('protect-intent')
+  @ApiOperation({
+    summary:
+      'The open (or just-activated) request to protect a domain with an extra paid slot (OWNER or ADMIN).',
+  })
+  protectIntent(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+  ) {
+    return this.subscriptions.getActivationIntent(ctx.userId, workspaceId);
+  }
+
+  @Post('protect-intents/:intentId/confirm')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Browser return after paying for an extra protected domain (OWNER). Re-reads Stripe and activates idempotently.',
+  })
+  confirmProtectIntent(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('intentId', new ParseUUIDPipe()) intentId: string,
+  ) {
+    return this.checkoutConfirmation.confirmActivationIntent(
+      ctx.userId,
+      workspaceId,
+      intentId,
+    );
+  }
+
+  @Post('protect-intents/:intentId/retry')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Retry switching on a paid-for domain (OWNER). Never charges again; may pick another domain.',
+  })
+  retryProtectIntent(
+    @CurrentUser() ctx: AuthenticatedContext,
+    @Param('workspaceId', new ParseUUIDPipe()) workspaceId: string,
+    @Param('intentId', new ParseUUIDPipe()) intentId: string,
+    @Body() dto: RetryProtectIntentDto,
+  ) {
+    return this.checkoutConfirmation.retryActivationIntent(
+      ctx.userId,
+      workspaceId,
+      intentId,
+      dto.domainId,
     );
   }
 

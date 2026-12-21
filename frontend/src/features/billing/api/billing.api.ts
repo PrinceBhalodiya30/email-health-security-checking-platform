@@ -52,6 +52,8 @@ export type QuantityChange =
       status: "REQUIRES_PAYMENT";
       requestedQuantity: number;
       paymentUrl: string | null;
+      /** Server-side record of the domain chosen for this extra slot (when one was sent). */
+      intentId?: string;
     };
 
 export type QuantityChangeResult = WorkspaceEntitlements & {
@@ -94,14 +96,62 @@ export const startProtectCheckout = (
 export const fetchSelectedDomains = (workspaceId: string) =>
   apiRequest<{ domainIds: string[] }>(`${base(workspaceId)}/selected-domains`);
 
+/**
+ * `domainId` (optional) is the domain to protect with the extra slot. The server remembers it and
+ * switches that exact domain on once the payment provider confirms the payment.
+ */
 export const changeProtectedQuantity = (
   workspaceId: string,
   quantity: number,
+  domainId?: string,
 ) =>
   apiRequest<QuantityChangeResult>(`${base(workspaceId)}/quantity`, {
     method: "PUT",
-    body: { quantity },
+    body: domainId ? { quantity, domainId } : { quantity },
   });
+
+export type ProtectIntentStatus =
+  | "AWAITING_PAYMENT"
+  | "ACTIVATING"
+  | "ACTIVATED"
+  | "ACTIVATION_FAILED"
+  | "CANCELED"
+  | "EXPIRED";
+
+/** A domain chosen for an extra paid Protect slot (mirrors the backend view). */
+export interface ProtectIntent {
+  id: string;
+  status: ProtectIntentStatus;
+  domainId: string;
+  domainName: string;
+  baseQuantity: number;
+  targetQuantity: number;
+  /** The provider has confirmed the extra quantity. */
+  paid: boolean;
+  failureCode: string | null;
+  retryable: boolean;
+  expiresAt: string;
+  activatedAt: string | null;
+}
+
+export const fetchProtectIntent = (workspaceId: string) =>
+  apiRequest<{ intent: ProtectIntent | null }>(
+    `${base(workspaceId)}/protect-intent`,
+  );
+
+/** Browser return from the payment page: the backend re-reads the payment state from Stripe. */
+export const confirmProtectIntent = (workspaceId: string, intentId: string) =>
+  apiRequest<{ intent: ProtectIntent }>(
+    `${base(workspaceId)}/protect-intents/${intentId}/confirm`,
+    { method: "POST" },
+  );
+
+/** Safe retry: never charges again, only re-runs the activation. */
+export const retryProtectIntent = (workspaceId: string, intentId: string) =>
+  apiRequest<{ intent: ProtectIntent }>(
+    `${base(workspaceId)}/protect-intents/${intentId}/retry`,
+    { method: "POST", body: {} },
+  );
 
 /** Sync-on-return: the backend reads the session from Stripe (OWNER only) and returns entitlements. */
 export const confirmProtectCheckout = (

@@ -1,10 +1,15 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import {
   cancelProtect,
   cancelProtectNow,
   confirmProtectCheckout,
+  confirmProtectIntent,
+  fetchProtectIntent,
+  retryProtectIntent,
+  type ProtectIntent,
   createPortalSession,
   fetchInvoices,
   fetchPayments,
@@ -108,6 +113,89 @@ export function useSelectedDomains(
     retry: false,
     staleTime: 30_000,
   });
+}
+
+export const protectIntentKey = (workspaceId: string) =>
+  ["billing", workspaceId, "protect-intent"] as const;
+
+/** Only a paid-and-activating request needs fast polling; an unpaid one only right after a return. */
+export function shouldPollProtectIntent(
+  intent: ProtectIntent | null | undefined,
+  returnedFromPayment: boolean,
+): boolean {
+  if (!intent) return false;
+  if (intent.status === "ACTIVATING") return true;
+  if (intent.status === "AWAITING_PAYMENT") {
+    return intent.paid || returnedFromPayment;
+  }
+  return false;
+}
+
+/** The workspace's open (or just-activated) request to protect a domain with an extra paid slot. */
+export function useProtectIntent(
+  workspaceId: string | null | undefined,
+  options: { enabled: boolean; returnedFromPayment: boolean },
+) {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: protectIntentKey(workspaceId ?? ""),
+    queryFn: () => fetchProtectIntent(workspaceId as string),
+    enabled: Boolean(workspaceId) && options.enabled,
+    retry: false,
+    refetchInterval: (q) =>
+      shouldPollProtectIntent(
+        q.state.data?.intent,
+        options.returnedFromPayment,
+      )
+        ? 3000
+        : false,
+  });
+  // Polling can observe the switch-on (webhook or another tab): refresh badges and slot counts.
+  const intent = query.data?.intent;
+  const activatedId = intent?.status === "ACTIVATED" ? intent.id : null;
+  useEffect(() => {
+    if (!activatedId) return;
+    for (const key of [
+      ["protection-monitoring"],
+      ["monitoring"],
+      ["billing", workspaceId ?? ""],
+    ])
+      void qc.invalidateQueries({ queryKey: key });
+  }, [activatedId, qc, workspaceId]);
+  return query;
+}
+
+function useIntentMutation(
+  workspaceId: string,
+  fn: (intentId: string) => Promise<{ intent: ProtectIntent }>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (res) => {
+      qc.setQueryData(protectIntentKey(workspaceId), { intent: res.intent });
+    },
+    onSettled: () => {
+      for (const key of [
+        ["billing", workspaceId],
+        ["monitoring"],
+        ["protection-monitoring"],
+      ])
+        void qc.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+export function useConfirmProtectIntent(workspaceId: string) {
+  return useIntentMutation(workspaceId, (id) =>
+    confirmProtectIntent(workspaceId, id),
+  );
+}
+
+export function useRetryProtectIntent(workspaceId: string) {
+  return useIntentMutation(workspaceId, (id) =>
+    retryProtectIntent(workspaceId, id),
+  );
 }
 
 export function useReactivateProtect(workspaceId: string) {
