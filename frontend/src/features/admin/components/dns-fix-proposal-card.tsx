@@ -1,7 +1,8 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -124,7 +125,14 @@ function BillingBadge({ p }: Readonly<{ p: AdminDnsFix }>) {
       </span>
       {p.serviceJobId && (
         <>
-          {' · '}job {p.jobStatus ?? '—'}, order {p.orderStatus ?? '—'}
+          {' · '}
+          <Link
+            href={`/admin/service-jobs?jobId=${encodeURIComponent(p.serviceJobId)}`}
+            className="text-primary underline-offset-2 hover:underline"
+          >
+            job {p.jobStatus ?? '—'}
+          </Link>
+          , order {p.orderStatus ?? '—'}
         </>
       )}
       {!paid && (
@@ -226,26 +234,6 @@ export function DnsFixProposalCard({
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState<CloudflarePlan | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
-  const applyBtnRef = useRef<HTMLButtonElement>(null);
-  const confirmBtnRef = useRef<HTMLButtonElement>(null);
-  const restoreApplyFocus = useRef(false);
-  useEffect(() => {
-    if (confirmApply) {
-      confirmBtnRef.current?.focus();
-    } else if (restoreApplyFocus.current) {
-      restoreApplyFocus.current = false;
-      applyBtnRef.current?.focus();
-    }
-  }, [confirmApply]);
-  const cancelApply = () => {
-    restoreApplyFocus.current = true;
-    setConfirmApply(false);
-  };
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
-    setF((x) => ({ ...x, [k]: v }));
-    setPreview(null);
-    setConfirmApply(false);
-  };
   const body = buildBody(action, f);
   const mxPriorityInvalid =
     action === 'CUSTOM_DNS_RECORD' &&
@@ -289,9 +277,24 @@ export function DnsFixProposalCard({
   const [confirmClose, setConfirmClose] = useState(false);
   const close = useMutation({
     mutationFn: () => adminCloseDnsFix(p.id, note.trim()),
-    onSuccess: refresh,
+    onSuccess: async () => {
+      setNote('');
+      await refresh();
+    },
   });
+  const resetActionState = () => {
+    setPreview(null);
+    setConfirmApply(false);
+    previewMut.reset();
+    propose.reset();
+    apply.reset();
+  };
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
+    setF((x) => ({ ...x, [k]: v }));
+    resetActionState();
+  };
   const open = p.status === 'REQUESTED' || p.status === 'PROPOSED';
+  const canEditFix = open && p.billing === 'DFY';
   const err = previewMut.error ?? propose.error ?? apply.error ?? close.error;
   const canPropose =
     preview !== null &&
@@ -329,6 +332,7 @@ export function DnsFixProposalCard({
       )}
       {open && (
         <div className="mt-3 space-y-2">
+          {canEditFix && (
           <div className="flex flex-wrap items-center gap-2">
             <Select
               aria-label="Fix action"
@@ -336,7 +340,7 @@ export function DnsFixProposalCard({
               value={action}
               onChange={(e) => {
                 setAction(e.target.value as CloudflareAction);
-                setPreview(null);
+                resetActionState();
               }}
             >
               {(Object.keys(ACTION_LABEL) as CloudflareAction[]).map((a) => (
@@ -468,8 +472,9 @@ export function DnsFixProposalCard({
               {previewMut.isPending ? 'Reading Cloudflare…' : 'Preview changes'}
             </Button>
           </div>
+          )}
 
-          {preview && (
+          {canEditFix && preview && (
             <div
               className="rounded border border-outline-subtle p-3"
               data-testid="dns-fix-preview"
@@ -495,9 +500,8 @@ export function DnsFixProposalCard({
                 >
                   {p.status === 'PROPOSED' ? 'Revise proposal' : 'Propose fix'}
                 </Button>
-                {p.adminApplyAuthorized && !confirmApply && (
+                {p.adminApplyAuthorized && (
                   <Button
-                    ref={applyBtnRef}
                     size="sm"
                     className="ml-2"
                     disabled={!canPropose || apply.isPending}
@@ -507,52 +511,15 @@ export function DnsFixProposalCard({
                   </Button>
                 )}
               </div>
-              {p.adminApplyAuthorized && confirmApply && (
-                <div
-                  role="alertdialog"
-                  aria-label="Confirm applying the fix"
-                  className="mt-2 rounded border border-error p-3"
-                  data-testid="confirm-apply"
-                >
-                  <p className="font-semibold">
-                    Apply these exact changes to {preview.zone} now?
-                  </p>
-                  <p className="text-caption text-on-surface-muted">
-                    This writes to the customer’s live DNS under their
-                    authorisation. The customer is notified and can roll it back.
-                  </p>
-                  <div className="mt-2 flex gap-2">
-                    <Button
-                      ref={confirmBtnRef}
-                      size="sm"
-                      disabled={apply.isPending}
-                      onClick={() => apply.mutate()}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' && !apply.isPending) {
-                          e.stopPropagation();
-                          cancelApply();
-                        }
-                      }}
-                    >
-                      {apply.isPending ? 'Applying…' : 'Yes, apply now'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={apply.isPending}
-                      onClick={cancelApply}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' && !apply.isPending) {
-                          e.stopPropagation();
-                          cancelApply();
-                        }
-                      }}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <ConfirmDialog
+                open={p.adminApplyAuthorized && confirmApply}
+                title={`Apply these exact changes to ${preview.zone} now?`}
+                description="This writes to the customer’s live DNS under their authorisation. The customer is notified and can roll it back."
+                confirmLabel="Yes, apply now"
+                isPending={apply.isPending}
+                onCancel={() => setConfirmApply(false)}
+                onConfirm={() => apply.mutate()}
+              />
             </div>
           )}
 

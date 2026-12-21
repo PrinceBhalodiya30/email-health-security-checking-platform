@@ -1,10 +1,11 @@
 'use client';
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ClearFiltersButton } from '@/components/ui/clear-filters-button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/field';
 import { Pagination } from '@/components/ui/pagination';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -28,15 +29,20 @@ const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
 ];
 
 export default function AdminDnsFixesPage() {
-  const initialQuery =
-    typeof window !== 'undefined'
-      ? (new URLSearchParams(window.location.search).get('q') ?? '').trim()
-      : '';
   const [tab, setTab] = useState<Tab>('ALL');
-  const [search, setSearch] = useState(initialQuery);
-  const [term, setTerm] = useState(initialQuery);
+  const [search, setSearch] = useState('');
+  const [term, setTerm] = useState('');
   const [page, setPage] = useState(1);
   const [unpaidOnly, setUnpaidOnly] = useState(false);
+
+  useEffect(() => {
+    const q = (new URLSearchParams(window.location.search).get('q') ?? '').trim();
+    if (q) {
+      setSearch(q);
+      setTerm(q);
+    }
+  }, []);
+
   const status: FixProposalStatus | undefined =
     tab === 'ALL' ? undefined : tab;
   const q = useQuery({
@@ -53,6 +59,8 @@ export default function AdminDnsFixesPage() {
   });
   const counts = q.data?.counts ?? {};
   const total = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
+  const hasFilters = Boolean(term || search || unpaidOnly || tab !== 'ALL');
+
   return (
     <div className="space-y-3">
       <p className="text-body-sm text-on-surface-muted">
@@ -94,27 +102,31 @@ export default function AdminDnsFixesPage() {
           Search
         </Button>
       </form>
-      <label className="flex items-center gap-2 text-body-sm">
-        <input
-          type="checkbox"
-          checked={unpaidOnly}
-          onChange={(e) => {
-            setUnpaidOnly(e.target.checked);
-            setPage(1);
-          }}
-          data-testid="dns-fixes-unpaid-filter"
-        />
-        Only requests with no Done for You order
-      </label>
-      {(term || search) && (
-        <ClearFiltersButton
-          onClick={() => {
-            setSearch('');
-            setTerm('');
-            setPage(1);
-          }}
-        />
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="flex items-center gap-2 text-body-sm">
+          <input
+            type="checkbox"
+            checked={unpaidOnly}
+            onChange={(e) => {
+              setUnpaidOnly(e.target.checked);
+              setPage(1);
+            }}
+            data-testid="dns-fixes-unpaid-filter"
+          />
+          Only requests with no Done for You order
+        </label>
+        {hasFilters && (
+          <ClearFiltersButton
+            onClick={() => {
+              setSearch('');
+              setTerm('');
+              setUnpaidOnly(false);
+              setTab('ALL');
+              setPage(1);
+            }}
+          />
+        )}
+      </div>
       <div
         role="tabpanel"
         id={`dns-fixes-panel-${tab}`}
@@ -137,7 +149,14 @@ export default function AdminDnsFixesPage() {
           </Alert>
         )}
         {q.data?.items.length === 0 && (
-          <p className="text-body-sm text-on-surface-muted">No requests.</p>
+          <EmptyState
+            title="No DNS fix requests match"
+            description={
+              hasFilters
+                ? 'Try clearing or changing your filters to see other requests.'
+                : 'Customer DNS help requests will appear here when submitted.'
+            }
+          />
         )}
         {q.data?.items.map((p) => <DnsFixProposalCard key={p.id} p={p} />)}
         {q.data && (

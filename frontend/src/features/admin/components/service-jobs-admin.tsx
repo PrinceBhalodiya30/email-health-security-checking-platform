@@ -36,6 +36,16 @@ export const JOB_STATUSES = [
 type JobStatus = (typeof JOB_STATUSES)[number];
 const PAGE_SIZE = 25;
 
+const JOB_STATUS_LABEL: Record<JobStatus, string> = {
+  QUEUED: "Queued",
+  AWAITING_ACCESS: "Awaiting access",
+  IN_PROGRESS: "In progress",
+  AWAITING_CUSTOMER: "Awaiting customer",
+  DONE: "Done",
+  CANCELED: "Canceled",
+};
+const statusLabel = (s: JobStatus) => JOB_STATUS_LABEL[s];
+
 /** Mirrors backend domain/order-status.ts; the backend enforces it, this only hides impossible choices. */
 const NEXT: Record<JobStatus, JobStatus[]> = {
   QUEUED: ["AWAITING_ACCESS", "IN_PROGRESS", "CANCELED"],
@@ -123,6 +133,10 @@ export function ServiceJobsAdmin() {
   const [selected, setSelected] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [pendingSelect, setPendingSelect] = useState<string | null>(null);
+  useEffect(() => {
+    const jobId = new URLSearchParams(window.location.search).get("jobId")?.trim();
+    if (jobId) setSelected(jobId);
+  }, []);
   const choose = (id: string) => {
     if (id === selected) return;
     if (dirty) setPendingSelect(id);
@@ -173,7 +187,7 @@ export function ServiceJobsAdmin() {
             <option value="">All statuses</option>
             {JOB_STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {statusLabel(s)}
               </option>
             ))}
           </Select>
@@ -240,7 +254,9 @@ export function ServiceJobsAdmin() {
                         {j.customerEmail} · paid {formatDate(j.paidAt)}
                       </span>
                     </span>
-                    <StatusPill tone={tone(j.status)}>{j.status}</StatusPill>
+                    <StatusPill tone={tone(j.status)}>
+                      {statusLabel(j.status)}
+                    </StatusPill>
                   </button>
                 </li>
               ))}
@@ -258,7 +274,7 @@ export function ServiceJobsAdmin() {
       <div ref={editorRef} className="scroll-mt-4">
         {selected ? (
           <JobEditor key={selected} jobId={selected} onDirtyChange={setDirty} />
-        ) : (
+        ) : list.data && visible.length === 0 ? null : (
           <Card>
             <p className="text-body-sm text-on-surface-muted">
               Select a job to manage it.
@@ -521,7 +537,7 @@ function JobEditor({
           >
             {allowedNextStatuses(j.status).map((s) => (
               <option key={s} value={s}>
-                {s}
+                {statusLabel(s)}
               </option>
             ))}
           </Select>
@@ -606,32 +622,70 @@ function JobEditor({
             onChange={(e) => set("internalNotes", e.target.value)}
           />
         </Field>
-        {v.status === "DONE" && (
-          <>
-            <Alert variant="warning">
-              Completing needs both scan IDs, the customer&apos;s approval of
-              the agreed fixes, no pending or failed DNS changes, an after-scan
-              newer than the last DNS change, and a platform note for each
-              platform. It freezes the completion report the customer sees and
-              closes the job.
-            </Alert>
-            <Field
-              label="Waiver reason (only if a platform note cannot be recorded; audited)"
-              id="sj-waiver"
-            >
-              <Input
+        {v.status === "DONE" && (() => {
+          const hasBefore = v.beforeScanId.trim().length > 0;
+          const hasAfter = v.afterScanId.trim().length > 0;
+          const missingPlatforms = j.platforms.filter(
+            (p) => (v[`note:${p}`] ?? "").trim() === "",
+          );
+          const hasWaiver = v.waiver.trim().length > 0;
+          const checklist = [
+            { label: "Before scan ID entered", ok: hasBefore },
+            { label: "After scan ID entered", ok: hasAfter },
+            {
+              label:
+                missingPlatforms.length === 0
+                  ? "Evidence note recorded for every platform"
+                  : `Platform evidence missing: ${missingPlatforms.join(", ")}${hasWaiver ? " (waiver provided)" : ""}`,
+              ok: missingPlatforms.length === 0 || hasWaiver,
+            },
+          ];
+          return (
+            <>
+              <Alert variant="warning">
+                <p>
+                  Completing needs both scan IDs, the customer&apos;s approval of
+                  the agreed fixes, no pending or failed DNS changes, an after-scan
+                  newer than the last DNS change, and a platform note for each
+                  platform. It freezes the completion report the customer sees and
+                  closes the job.
+                </p>
+                <ul className="mt-2 space-y-1 text-caption">
+                  {checklist.map((item) => (
+                    <li key={item.label}>
+                      <span className={item.ok ? "font-semibold text-pass" : "font-semibold"}>
+                        {item.ok ? "✓" : "○"}
+                      </span>{" "}
+                      {item.label}
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+              <Field
+                label="Waiver reason (only if a platform note cannot be recorded; audited)"
                 id="sj-waiver"
-                maxLength={500}
-                value={v.waiver}
-                onChange={(e) => set("waiver", e.target.value)}
-              />
-            </Field>
-          </>
-        )}
+              >
+                <Input
+                  id="sj-waiver"
+                  maxLength={500}
+                  value={v.waiver}
+                  onChange={(e) => set("waiver", e.target.value)}
+                />
+              </Field>
+            </>
+          );
+        })()}
         {!closed && (
-          <Button type="submit" loading={save.isPending}>
-            Save changes
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" loading={save.isPending}>
+              Save changes
+            </Button>
+            {form !== null && (
+              <span className="text-caption font-medium text-on-warn-container">
+                Unsaved changes
+              </span>
+            )}
+          </div>
         )}
       </form>
         <ConfirmDialog
@@ -728,6 +782,24 @@ function ServiceJobDnsSection({
       )}
       {fixes.isLoading && (
         <SkeletonRows rows={2} label="Loading DNS fix workspace" />
+      )}
+      {fixes.isError && (
+        <Alert
+          variant="error"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void fixes.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          Could not load the DNS fix workspace for this job.
+        </Alert>
+      )}
+      {!fixes.isLoading && !fixes.isError && items.length === 0 && (
+        <p className="text-body-sm text-on-surface-muted">
+          No DNS fix requests are linked to this job yet.
+          {!closed && " Click “Open DNS fix workspace” to preview or propose Cloudflare changes."}
+        </p>
       )}
       {items.map((p) => (
         <DnsFixProposalCard
