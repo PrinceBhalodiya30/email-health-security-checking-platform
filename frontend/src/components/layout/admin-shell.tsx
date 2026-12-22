@@ -204,15 +204,17 @@ export function AdminShell({
         </div>
       </Dialog>
 
-      <aside className="hidden w-64 shrink-0 flex-col gap-5 border-r border-outline-subtle bg-surface p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
-        <div className="flex flex-col gap-2 px-1">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-outline-subtle bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-hidden">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-outline-subtle p-5 pb-4">
           <AdminBrand />
           <span className="inline-flex self-start rounded bg-on-surface px-2.5 py-0.5 text-caption font-semibold uppercase tracking-wide text-surface">
             Platform admin
           </span>
         </div>
-        <NavList groups={navGroups} ariaLabel="Platform admin navigation" />
-        <div className="mt-auto border-t border-outline-subtle pt-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 pt-4">
+          <NavList groups={navGroups} ariaLabel="Platform admin navigation" />
+        </div>
+        <div className="shrink-0 border-t border-outline-subtle p-5 pt-4">
           <Link
             href="/dashboard"
             className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-body-sm font-medium text-on-surface-subtle transition-colors hover:bg-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
