@@ -272,7 +272,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     { id: 'trend', header: 'Trend', cell: (dom) => <ScoreSparkline scores={(dom.scoreTrend ?? []).map((p) => p.score)} /> },
     {
       id: 'dmarc',
-      header: 'DMARC',
+      header: 'Fake-email policy',
       className: 'font-mono text-caption capitalize text-on-surface',
       cell: (dom) => dom.dmarcPolicy,
     },

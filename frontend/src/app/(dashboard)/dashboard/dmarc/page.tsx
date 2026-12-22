@@ -32,6 +32,7 @@ export default function DmarcHubPage() {
     queryFn: () => apiRequest<PaginatedResponse<DomainRow>>("/domains?page=1&limit=100"),
   });
   const rows = domains.data?.items ?? [];
+  const totalDomains = domains.data?.total ?? rows.length;
 
   return (
     <div className="space-y-6">
@@ -81,6 +82,15 @@ export default function DmarcHubPage() {
             ))}
           </ul>
         </Card>
+      )}
+      {totalDomains > rows.length && (
+        <p className="text-body-sm text-on-surface-muted">
+          Showing the first {rows.length} of {totalDomains} domains. Open{" "}
+          <Link href="/dashboard/domains" className="font-semibold text-primary hover:underline">
+            Your domains
+          </Link>{" "}
+          to find the others.
+        </p>
       )}
     </div>
   );
