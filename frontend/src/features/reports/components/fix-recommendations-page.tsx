@@ -1,8 +1,10 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Radar, Wrench } from 'lucide-react';
+import { CheckCircle2, FileText, Radar, Wrench } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Card } from '@/components/ui/card';
 import { getButtonClassName } from '@/components/ui/button';
@@ -17,10 +19,14 @@ import { apiRequest } from '@/lib/api/client';
 import { latestScanPerDomain, type ScanListItem } from '../latest-scans';
 
 /**
- * Fix recommendations are produced per scan, so this page only lists each domain's latest
- * finished scan with links into the existing report and Fix Wizard. It adds no new API.
+ * Fix recommendations are produced per scan, so this page works from each domain's latest finished
+ * scan and links into the existing report and Fix Wizard. It adds no new API.
+ *
+ * Customers come here to fix something, so it leads with the fix: one domain with urgent fixes goes
+ * straight to its Fix Wizard, several show just those domains, and none shows the full table.
  */
 export function FixRecommendationsPage() {
+  const router = useRouter();
   const user = useCurrentUser();
   const { activeWorkspace } = useActiveWorkspace();
   const query = useQuery({
@@ -43,6 +49,20 @@ export function FixRecommendationsPage() {
   );
 
   const rows = latestScanPerDomain(query.data?.items ?? []);
+
+  // Urgent counts are known only once the domains list has loaded; until then (or if it failed) we
+  // cannot tell which domains need fixing, so we fall back to the full table.
+  const urgentKnown = Boolean(domainsQuery.data);
+  const needFix = urgentKnown
+    ? rows.filter((s) => s.domainId !== null && (urgentByDomain.get(s.domainId) ?? 0) > 0)
+    : [];
+  const soleFix = needFix.length === 1 ? needFix[0] : null;
+  const soleFixScanId = soleFix?.scanId ?? null;
+
+  useEffect(() => {
+    if (soleFixScanId) router.replace(`/dashboard/fix-wizard/${soleFixScanId}`);
+  }, [soleFixScanId, router]);
+  const stillLoading = query.isLoading || (domainsQuery.isLoading && rows.length > 0);
 
   const columns: DataTableColumn<ScanListItem>[] = [
     {
@@ -90,10 +110,10 @@ export function FixRecommendationsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Fix recommendations"
+        title="Fix my email"
         description="Step-by-step fixes for the problems found in each domain's latest scan. Scan a domain again after you make changes to see the result."
       />
-      {query.isLoading ? (
+      {stillLoading || soleFix ? (
         <Card>
           <SkeletonRows rows={4} label="Loading recommendations" />
         </Card>
@@ -114,10 +134,57 @@ export function FixRecommendationsPage() {
             }
           />
         </Card>
+      ) : needFix.length > 1 ? (
+        <>
+          <Card>
+            <h2 className="text-h3 font-semibold text-on-surface">
+              {needFix.length} domains need fixing
+            </h2>
+            <ul className="mt-2 divide-y divide-outline-subtle">
+              {needFix.map((s) => (
+                <li key={s.scanId} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="break-all font-mono font-semibold text-on-surface">{s.domain}</p>
+                    <p className="text-body-sm font-semibold text-error">
+                      {urgentByDomain.get(s.domainId ?? '')} to fix
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link href={`/dashboard/scans/${s.scanId}`} className={getButtonClassName('secondary', 'sm')}>
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>View report</span>
+                    </Link>
+                    <Link href={`/dashboard/fix-wizard/${s.scanId}`} className={getButtonClassName('primary', 'sm')}>
+                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Fix this</span>
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+          {rows.length > needFix.length && (
+            <p className="text-body-sm text-on-surface-muted">
+              {rows.length - needFix.length} other domain{rows.length - needFix.length === 1 ? '' : 's'} have
+              nothing urgent to fix.
+            </p>
+          )}
+        </>
       ) : (
-        <Card>
-          <DataTable caption="Latest scan for each domain" columns={columns} rows={rows} getRowKey={(s) => s.scanId} />
-        </Card>
+        <>
+          {urgentKnown && (
+            <Card>
+              <EmptyState
+                icon={CheckCircle2}
+                title="Nothing urgent to fix"
+                description="Your latest scans found no urgent problems. Scan again after any change to your email or domain settings."
+              />
+            </Card>
+          )}
+          <Card>
+            <DataTable caption="Latest scan for each domain" columns={columns} rows={rows} getRowKey={(s) => s.scanId} />
+          </Card>
+        </>
       )}
     </div>
   );

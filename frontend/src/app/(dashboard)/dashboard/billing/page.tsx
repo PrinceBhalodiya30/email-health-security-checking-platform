@@ -39,7 +39,7 @@ function BillingContent() {
     return (
       <div className="space-y-4">
         <BillingTabs />
-        <PageHeader title="Plan and billing" />
+        <PageHeader title="Billing & plans" />
         <Card>
           <SkeletonRows rows={4} label="Loading billing" />
         </Card>

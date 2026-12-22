@@ -83,6 +83,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   const [domainFieldError, setDomainFieldError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  // The domain just added, so we can point to the next step (confirm ownership).
+  const [justAdded, setJustAdded] = useState<{ id: string; name: string } | null>(null);
   const [pendingRemoveDomain, setPendingRemoveDomain] = useState<{
     id: string;
     name: string;
@@ -134,6 +136,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
       );
       setDomainInput("");
       setPage(1);
+      setJustAdded(addedDomain.isVerified ? null : { id: addedDomain.id, name: addedDomain.name });
       void queryClient.invalidateQueries({ queryKey: ["domains", userId] });
     },
     onError: (err: unknown) => {
@@ -225,7 +228,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
   );
   const noDomainsYet = domains.length === 0;
   const addDomainHint =
-    "Add your storefront domain above, then verify ownership with a DNS TXT record to unlock DNS fix tools. Protect adds ongoing monitoring.";
+    "Add your storefront domain above, then confirm you own it (a short record added at your domain provider) to unlock the fix tools. Protect adds ongoing monitoring.";
 
   const domainColumns: DataTableColumn<ManagedDomain>[] = [
     {
@@ -329,9 +332,11 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <PageHeader
         title="Your domains"
-        description="Save domains, verify ownership via DNS TXT and scan them manually. Choose which domains to protect with ongoing monitoring."
+        description="Add your store domain, confirm you own it, and scan it any time. Choose which domains get ongoing protection."
       />
 
+      {/* Summary figures only help once there is more than one domain to compare. */}
+      {totalDomains > 1 && (
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Card>
           <p className="text-caption font-semibold uppercase text-on-surface-muted">
@@ -361,6 +366,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             {urgentFixCount}
           </p>
         </Card>
+        {unreadAlertCount > 0 && (
         <Card>
           <p className="text-caption font-semibold uppercase text-on-surface-muted">
             Unread Alerts{pageScopeNote}
@@ -369,7 +375,9 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             {unreadAlertCount}
           </p>
         </Card>
+        )}
       </div>
+      )}
 
       {canEdit && (
         <Card>
@@ -447,6 +455,23 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
         )}
       </Card>
       )}
+      {canEdit && justAdded && (
+        <Alert
+          variant="success"
+          title={`${justAdded.name} is saved. Next: confirm you own it`}
+          action={
+            <Link
+              href={`/dashboard/domains/${justAdded.id}`}
+              className={getButtonClassName("primary", "sm")}
+            >
+              Confirm ownership
+            </Link>
+          }
+        >
+          This takes a couple of minutes and unlocks the step-by-step fix tools and ongoing protection.
+          You can already scan the domain without it.
+        </Alert>
+      )}
       {!canEdit && (
         <ViewerWorkspaceNotice
           variant="inline"
@@ -480,6 +505,8 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
       </p>
 
       <Card className="overflow-hidden" padding="none">
+        {(domains.length > 5 ||
+          JSON.stringify(filters) !== JSON.stringify(DEFAULT_DOMAIN_FILTERS)) && (
         <div className="border-b border-outline-subtle p-4">
           <DomainFilterBar
             idPrefix="domains-list"
@@ -492,6 +519,7 @@ function DomainsListContent({ userId }: Readonly<{ userId: string }>) {
             <SavedViewsBar userId={userId} filters={filters} onApply={setFilters} />
           </div>
         </div>
+        )}
         <DataTable
           caption="Managed domains"
           columns={domainColumns}

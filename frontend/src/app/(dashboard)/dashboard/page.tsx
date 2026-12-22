@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, FileText, Radar } from "lucide-react";
+import { ArrowRight, Radar } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useMemo, useRef, useState, type SyntheticEvent } from "react";
@@ -38,7 +38,7 @@ import { Button, getButtonClassName } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { DateCell, ScoreCell } from "@/components/ui/table-cells";
+import { ScoreCell } from "@/components/ui/table-cells";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { PaginatedResponse } from "@/components/ui/pagination";
@@ -223,7 +223,6 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
   const alertsQuery = useUnreadAlertCount(userId);
   const [filters, setFilters] = useDomainFilters();
 
-  const recentScans = (recentScansQuery.data?.items ?? []).slice(0, 3);
   const domains = useMemo(
     () => domainsQuery.data?.items ?? [],
     [domainsQuery.data],
@@ -318,47 +317,6 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
         >
           <span>{dom.isVerified ? "View details" : "Verify ownership"}</span>
         </Link>
-      ),
-    },
-  ];
-
-  const scanColumns: DataTableColumn<ScanHistoryItem>[] = [
-    {
-      id: "domain",
-      header: "Domain",
-      primary: true,
-      className: "break-all font-mono font-semibold text-on-surface",
-      cell: (scan) => scan.domain,
-    },
-    {
-      id: "score",
-      header: "Score / Grade",
-      cell: (scan) => <ScoreCell score={scan.scoreTotal} grade={scan.grade} />,
-    },
-    {
-      id: "status",
-      header: "Status",
-      cell: (scan) => <StatusBadge status={scan.status} />,
-    },
-    {
-      id: "date",
-      header: "Date",
-      cell: (scan) => <DateCell value={scan.createdAt} />,
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      align: "right",
-      cell: (scan) => (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Link
-            href={`/dashboard/scans/${scan.scanId}`}
-            className={getButtonClassName("secondary", "sm")}
-          >
-            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>View report</span>
-          </Link>
-        </div>
       ),
     },
   ];
@@ -459,40 +417,6 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
             description="Ask the workspace owner to add a domain. You will see its scans and reports here."
           />
         </Card>
-      )}
-
-      {!isFresh && !loading && !loadFailed && (
-        <OnboardingChecklist
-          domainCount={domainTotal}
-          verifiedDomainCount={verifiedDomains}
-          scanCount={scanTotal}
-          canManage={!isViewer}
-          protectActive={entitlements ? entitlements.tier !== "FREE" : undefined}
-          urgentFixCount={domains.reduce((t, d) => t + (d.urgentFixes ?? 0), 0)}
-        />
-      )}
-
-      <OverviewPlanStatus />
-
-      {/* Upgrade options appear only after the user has seen a first result. */}
-      {scanTotal > 0 && canManageWorkspace && (
-        <ServiceOptionsCard
-          verifiedDomainIds={
-            domainsTruncated
-              ? undefined
-              : domains.filter((d) => d.isVerified).map((d) => d.id)
-          }
-        />
-      )}
-
-      <DashboardKpiCards cards={kpiCards} />
-
-      {domainsTruncated && (
-        <Alert variant="warning" title="Showing part of your domains">
-          This overview loads the first {domains.length} of {domainTotal}{" "}
-          domains. Average score, urgent fixes, trend and the domain list
-          below cover those domains only. Open Manage Domains for the full list.
-        </Alert>
       )}
 
       {/* Urgent fixes (+ trend once there is a history to show) */}
@@ -598,6 +522,40 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
         </div>
       )}
 
+      {!isFresh && !loading && !loadFailed && (
+        <OnboardingChecklist
+          domainCount={domainTotal}
+          verifiedDomainCount={verifiedDomains}
+          scanCount={scanTotal}
+          canManage={!isViewer}
+          protectActive={entitlements ? entitlements.tier !== "FREE" : undefined}
+          urgentFixCount={domains.reduce((t, d) => t + (d.urgentFixes ?? 0), 0)}
+        />
+      )}
+
+      <OverviewPlanStatus />
+
+      {/* Upgrade options appear only after the user has seen a first result. */}
+      {scanTotal > 0 && canManageWorkspace && (
+        <ServiceOptionsCard
+          verifiedDomainIds={
+            domainsTruncated
+              ? undefined
+              : domains.filter((d) => d.isVerified).map((d) => d.id)
+          }
+        />
+      )}
+
+      <DashboardKpiCards cards={kpiCards} />
+
+      {domainsTruncated && (
+        <Alert variant="warning" title="Showing part of your domains">
+          This overview loads the first {domains.length} of {domainTotal}{" "}
+          domains. Average score, urgent fixes, trend and the domain list
+          below cover those domains only. Open Manage Domains for the full list.
+        </Alert>
+      )}
+
       {/* Domain list with search / sort / filter */}
       {(domainsQuery.isLoading || Boolean(domainsQuery.error) || domains.length > 0) && (
         <Card className="overflow-hidden" padding="none">
@@ -606,13 +564,23 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
               <h2 className="text-h3 font-semibold text-on-surface">
                 Your domains
               </h2>
-              <Link
-                href="/dashboard/domains"
-                className={getButtonClassName("secondary", "sm")}
-              >
-                <span>Manage Domains</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                {scanTotal > 0 && (
+                  <Link
+                    href="/dashboard/scans"
+                    className={getButtonClassName("ghost", "sm")}
+                  >
+                    <span>Scans &amp; reports</span>
+                  </Link>
+                )}
+                <Link
+                  href="/dashboard/domains"
+                  className={getButtonClassName("secondary", "sm")}
+                >
+                  <span>Manage Domains</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
             </div>
             {/* Search and filters only earn their space once the list is long. */}
             {domains.length > 5 && (
@@ -658,45 +626,6 @@ function DashboardOverviewContent({ userId }: Readonly<{ userId: string }>) {
                 </button>
               )
             }
-          />
-        </Card>
-      )}
-
-      {/* Recent Scans Preview */}
-      {(recentScansQuery.isLoading || Boolean(recentScansQuery.error) || scanTotal > 0) && (
-        <Card className="overflow-hidden" padding="none">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-subtle px-5 py-4">
-            <div>
-              <h2 className="text-h3 font-semibold text-on-surface">
-                Recent Scans
-              </h2>
-              <p className="text-caption text-on-surface-muted">
-                Your three most recent scans.
-              </p>
-            </div>
-            <Link
-              href="/dashboard/scans"
-              className={getButtonClassName("secondary", "sm")}
-            >
-              <span>All scans</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-
-          <DataTable
-            caption="Recent scans"
-            columns={scanColumns}
-            rows={recentScans}
-            getRowKey={(scan) => scan.scanId}
-            isLoading={recentScansQuery.isLoading}
-            error={queryErrorMessage(
-              recentScansQuery.error,
-              "Unable to load recent scans.",
-            )}
-            onRetry={() => void recentScansQuery.refetch()}
-            loadingLabel="Loading recent scans"
-            emptyTitle="No scans yet"
-            emptyDescription="Scan a domain to see it here."
           />
         </Card>
       )}

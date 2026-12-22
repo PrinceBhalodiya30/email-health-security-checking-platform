@@ -368,7 +368,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     return (
       <div className="space-y-6">
         <PageHeader
-          title="Alerts"
+          title="Security alerts"
           description="Security change alerts for your workspace."
         />
         <ProtectRequiredNotice
@@ -384,7 +384,7 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageHeader
-          title="Alerts"
+          title="Security alerts"
           description="Security change alerts and email delivery history for your workspace."
         />
         {!isViewer && (

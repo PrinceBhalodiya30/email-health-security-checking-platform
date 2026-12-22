@@ -163,7 +163,7 @@ export default function EmailTestPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Real email testing"
+        title="Email test"
         description="Send a real email from your store or mail provider to verify live SPF, DKIM, DMARC alignment, and TLS encryption."
       />
 

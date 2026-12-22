@@ -82,7 +82,7 @@ export function WorkspaceBilling({
   if (workspaces.isLoading || entitlementsQuery.isLoading) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Plan and billing" />
+        <PageHeader title="Billing & plans" />
         <Card>
           <SkeletonRows rows={4} label="Loading billing" />
         </Card>
@@ -92,7 +92,7 @@ export function WorkspaceBilling({
   if (!workspace || entitlementsQuery.isError || !entitlementsQuery.data) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Plan and billing" />
+        <PageHeader title="Billing & plans" />
         <Alert variant="error" title="Billing unavailable">
           {entitlementsQuery.isError
             ? billingErrorMessage(entitlementsQuery.error)
@@ -107,7 +107,7 @@ export function WorkspaceBilling({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Plan and billing"
+        title="Billing & plans"
         description={`Protect subscription for ${workspace.name}.`}
       />
       <StatusCard

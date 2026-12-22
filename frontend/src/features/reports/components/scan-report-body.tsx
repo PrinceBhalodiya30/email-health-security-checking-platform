@@ -201,6 +201,7 @@ export function ScanReportBody({
     ? `${mainRecommendations[0].affectedCheck}-${mainRecommendations[0].title}`
     : null;
 
+  const [technicalOpen, setTechnicalOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [copyFixesError, setCopyFixesError] = useState<string | null>(null);
   const [activeCheckTab, setActiveCheckTab] = useState<CheckFilterTab>(() =>
@@ -253,6 +254,13 @@ export function ScanReportBody({
       });
     },
   });
+
+  // A collapsed section would be missing from a printed or saved report, so open it for printing.
+  useEffect(() => {
+    const open = () => setTechnicalOpen(true);
+    window.addEventListener('beforeprint', open);
+    return () => window.removeEventListener('beforeprint', open);
+  }, []);
 
   useEffect(() => {
     const history = historyQuery.data;
@@ -675,58 +683,78 @@ export function ScanReportBody({
 
       {planPanel && <div id="plan-options" className="scroll-mt-20">{planPanel}</div>}
 
-      {/* 3b. Who Sends As You & Sender Rules */}
-      {report.detectedPlatforms && report.detectedPlatforms.length > 0 && (
-        <DetectedPlatformsSection platforms={report.detectedPlatforms} />
-      )}
-      {report.senderRules && report.senderRules.length > 0 && (
-        <SenderRulesSection rules={report.senderRules} />
-      )}
+      {/* Everything below the fixes is reference material for technical readers. */}
+      <details
+        open={technicalOpen}
+        onToggle={(e) => setTechnicalOpen(e.currentTarget.open)}
+        className="group rounded-xl border border-outline-subtle bg-surface"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 sm:px-6">
+          <span>
+            <span className="block text-h3 font-semibold text-on-surface">Technical details</span>
+            <span className="block text-body-sm text-on-surface-muted">
+              Every check we ran, who sends email as you, and extra settings. You do not need this to fix
+              the problems above.
+            </span>
+          </span>
+          <span className="shrink-0 text-body-sm font-semibold text-primary group-open:hidden">Show</span>
+          <span className="hidden shrink-0 text-body-sm font-semibold text-primary group-open:inline">Hide</span>
+        </summary>
+        <div className="flex flex-col gap-6 border-t border-outline-subtle p-4 sm:p-6">
+        {/* 3b. Who Sends As You & Sender Rules */}
+        {report.detectedPlatforms && report.detectedPlatforms.length > 0 && (
+          <DetectedPlatformsSection platforms={report.detectedPlatforms} />
+        )}
+        {report.senderRules && report.senderRules.length > 0 && (
+          <SenderRulesSection rules={report.senderRules} />
+        )}
 
-      {/* 4. Diagnostic Checks (Filterable Tabs) */}
-      <DiagnosticChecksSection
-        totalCount={report.checks.length}
-        attentionChecks={attentionChecks}
-        passedChecks={passedChecks}
-        allChecks={report.checks}
-        activeTab={activeCheckTab}
-        onSelectTab={setActiveCheckTab}
-        expandedChecks={expandedChecks}
-        onToggleCheck={toggleCheck}
-      />
-
-      <BimiReadinessCard check={bimiCheck} />
-
-      {report.status !== 'FAILED' && !readOnly && (
-        <CustomDkimSelectorBox
-          selector={customSelector}
-          onSelectorChange={setCustomSelector}
-          onSubmit={() => {
-            void handleCheckCustomSelector();
-          }}
-          isLoading={customSelectorLoading}
-          error={customSelectorError}
-          result={customSelectorResult}
-          dkimPassed={
-            report.checks.find((c) => c.checkType === 'DKIM')?.status === 'PASS'
-          }
+        {/* 4. Diagnostic Checks (Filterable Tabs) */}
+        <DiagnosticChecksSection
+          totalCount={report.checks.length}
+          attentionChecks={attentionChecks}
+          passedChecks={passedChecks}
+          allChecks={report.checks}
+          activeTab={activeCheckTab}
+          onSelectTab={setActiveCheckTab}
+          expandedChecks={expandedChecks}
+          onToggleCheck={toggleCheck}
         />
-      )}
-      {historyQuery.isError && (
-        <p role="alert" className="text-caption text-error">
-          Could not load earlier verification results. New checks can still be run.
-        </p>
-      )}
 
-      {/* 5. Domain Basics & Additional Context Strip */}
-      <DomainBasicsAndContextStrip
-        basics={report.status !== 'FAILED' ? report.summary?.domainBasics : undefined}
-        optionalExtraRecommendations={optionalExtraRecommendations}
-        spoofExample={spoofExample}
-        limitations={limitations}
-        dkimUnassessed={dkimUnassessed}
-        showContextSection={report.status !== 'FAILED'}
-      />
+        <BimiReadinessCard check={bimiCheck} />
+
+        {report.status !== 'FAILED' && !readOnly && (
+          <CustomDkimSelectorBox
+            selector={customSelector}
+            onSelectorChange={setCustomSelector}
+            onSubmit={() => {
+              void handleCheckCustomSelector();
+            }}
+            isLoading={customSelectorLoading}
+            error={customSelectorError}
+            result={customSelectorResult}
+            dkimPassed={
+              report.checks.find((c) => c.checkType === 'DKIM')?.status === 'PASS'
+            }
+          />
+        )}
+        {historyQuery.isError && (
+          <p role="alert" className="text-caption text-error">
+            Could not load earlier verification results. New checks can still be run.
+          </p>
+        )}
+
+        {/* 5. Domain Basics & Additional Context Strip */}
+        <DomainBasicsAndContextStrip
+          basics={report.status !== 'FAILED' ? report.summary?.domainBasics : undefined}
+          optionalExtraRecommendations={optionalExtraRecommendations}
+          spoofExample={spoofExample}
+          limitations={limitations}
+          dkimUnassessed={dkimUnassessed}
+          showContextSection={report.status !== 'FAILED'}
+        />
+        </div>
+      </details>
     </div>
   );
 }

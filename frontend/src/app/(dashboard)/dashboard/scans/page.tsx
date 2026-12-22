@@ -470,12 +470,12 @@ function ScansHistoryContent({ userId }: Readonly<{ userId: string }>) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <PageHeader
-        title="Scan History & Comparison"
-        description="Filter claimed and monitored scans, open full audit reports, or select two scans for the same domain to compare deltas."
+        title="Scans & reports"
+        description="Open the full report for any scan, or tick two scans of the same domain to see what changed between them."
       />
         <Link href="/dashboard" className={getButtonClassName('secondary', 'sm')}>
           <Radar className="h-4 w-4" aria-hidden="true" />
-          <span>Quick Scan on Overview</span>
+          <span>Scan a domain</span>
         </Link>
       </div>
 

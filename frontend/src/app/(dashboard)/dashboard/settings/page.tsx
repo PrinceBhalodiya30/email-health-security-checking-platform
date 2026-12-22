@@ -196,7 +196,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Account Settings"
+        title="Settings"
         description="Manage your profile and active sessions."
       />
 
