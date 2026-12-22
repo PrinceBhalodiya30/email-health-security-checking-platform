@@ -26,7 +26,11 @@ export function WorkspaceSettingsLayout({ children }: Readonly<{ children: React
 
   const allItems: SettingsNavItem[] = [
     { label: 'Profile & notifications', href: '/dashboard/settings', access: 'any' },
-    { label: 'Client workspaces', href: '/dashboard/clients', access: 'any' },
+    // Only for people who manage more than one workspace (e.g. agencies); solo owners are not shown it.
+    // Everyone can still reach it from the link on the Profile tab.
+    ...(workspaces.length > 1 || pathname === '/dashboard/clients'
+      ? [{ label: 'Client workspaces', href: '/dashboard/clients', access: 'any' as const }]
+      : []),
     ...(current
       ? [
           { label: 'Team', href: `/dashboard/workspaces/${current.id}/team`, access: 'any' as const },

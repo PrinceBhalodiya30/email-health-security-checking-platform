@@ -67,6 +67,7 @@ import {
   readCachedChallenge,
   writeCachedChallenge,
 } from "@/features/domains/detail/challenge-cache";
+import { MonitoringProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { ChallengeResponse,DomainAlertItem,DomainDetail,MonitoringHistoryItem,MonitoringStatus,RelatedScanItem,VerifyResponse } from "@/features/domains/detail/types";
 import { VerificationCard } from "@/features/domains/detail/verification-panels";
 import { Input } from '@/components/ui/field';
@@ -829,11 +830,14 @@ function DomainDetailContent({
             const alertItems = domainAlertsQuery.data?.items ?? [];
             if (alertItems.length === 0) {
               return (
-                <Card>
-                  <p className="text-body-sm text-on-surface-muted">
-                    No alerts are associated with this domain.
-                  </p>
-                </Card>
+                <>
+                  <Card>
+                    <p className="text-body-sm text-on-surface-muted">
+                      No alerts are associated with this domain.
+                    </p>
+                  </Card>
+                  {entitlements && !entitlements.automatedAlerts && <MonitoringProtectNotice />}
+                </>
               );
             }
             return alertItems.map((alert) => (

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { describeUserAgent } from '@/lib/utils/user-agent';
 import { WorkspaceSettingsLayout } from '@/features/workspaces/components/workspace-settings-layout';
 import { PageHeader } from '@/components/ui/page-header';
@@ -199,6 +200,13 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
         title="Settings"
         description="Manage your profile and active sessions."
       />
+      <p className="text-body-sm text-on-surface-muted">
+        Looking after email for other businesses?{' '}
+        <Link href="/dashboard/clients" className="font-semibold text-primary hover:underline">
+          Set up client workspaces
+        </Link>
+        .
+      </p>
 
       {(errMsg || sessionsQuery.error) && (
         <Alert variant="error">
