@@ -552,6 +552,24 @@ export class EnvironmentVariables {
   @IsOptional()
   DMARC_MANUAL_UPLOAD_DAILY_LIMIT: number = 20;
 
+  /** Comma-separated domain DNSBL providers (overrides default domain blocklists). */
+  @IsString()
+  @IsOptional()
+  DOMAIN_BLOCKLIST_PROVIDERS?: string;
+
+  /** Optional dedicated Postmark inbound settings for Real Email Testing (falls back to DMARC_INBOUND_*). */
+  @IsString()
+  @IsOptional()
+  EMAIL_TEST_INBOUND_DOMAIN?: string;
+
+  @IsString()
+  @IsOptional()
+  EMAIL_TEST_INBOUND_ADDRESS_PREFIX?: string;
+
+  @IsString()
+  @IsOptional()
+  EMAIL_TEST_INBOUND_WEBHOOK_SECRET?: string;
+
   // Data retention (worker job retention.purge)
   /** Days to keep expired/revoked sessions. */
   @Type(() => Number)

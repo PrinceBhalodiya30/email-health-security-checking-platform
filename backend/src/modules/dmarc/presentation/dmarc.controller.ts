@@ -15,6 +15,7 @@ import {
   UseGuards,
   UseInterceptors,
   Headers,
+  Optional,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -29,6 +30,11 @@ import {
   PostmarkInboundPayload,
   UploadedReportFile,
 } from '../application/dmarc.service';
+import {
+  EmailTestingService,
+  isEmailTestInboundPayload,
+} from '../../email-testing/application/email-testing.service';
+import { PostmarkEmailTestInboundDto } from '../../email-testing/presentation/dto/email-testing.dto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PostmarkInboundDto, UpdateSenderDecisionDto } from './dto/dmarc.dto';
@@ -179,7 +185,11 @@ export class DmarcController {
 @Controller('dmarc-inbound')
 @UseGuards(DmarcInboundRateLimitGuard)
 export class DmarcInboundController {
-  constructor(private readonly dmarcService: DmarcService) {}
+  constructor(
+    private readonly dmarcService: DmarcService,
+    @Optional()
+    private readonly emailTesting?: EmailTestingService,
+  ) {}
 
   @Post('email')
   @HttpCode(202)
@@ -223,6 +233,24 @@ export class DmarcInboundController {
     const secret = this.extractBasicPassword(authorization);
     if (!secret) {
       throw new UnauthorizedException('Inbound webhook credentials required.');
+    }
+    if (this.emailTesting && isEmailTestInboundPayload(body)) {
+      const testDto = plainToInstance(PostmarkEmailTestInboundDto, body);
+      const testErrors = await validate(testDto, {
+        whitelist: true,
+        forbidNonWhitelisted: false,
+        forbidUnknownValues: true,
+      });
+      if (testErrors.length > 0) {
+        throw new BadRequestException(
+          `Invalid inbound payload: ${testErrors.map((e) => e.property).join(', ')}`,
+        );
+      }
+      return this.emailTesting.ingestPostmarkInbound(
+        testDto,
+        authorization,
+        undefined,
+      );
     }
     const payload = await this.parsePostmarkPayload(body);
     return this.dmarcService.uploadPostmarkInbound(secret, payload);

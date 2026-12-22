@@ -26,6 +26,7 @@ const FAILED_SAMPLE_SIZE = 100;
 export class OpsWatchdogService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OpsWatchdogService.name);
   private timer?: NodeJS.Timeout;
+  private isChecking = false;
 
   constructor(
     private readonly alerts: OperationalAlertService,
@@ -44,6 +45,10 @@ export class OpsWatchdogService implements OnModuleInit, OnModuleDestroy {
   }
 
   async check(): Promise<void> {
+    if (this.isChecking) {
+      return;
+    }
+    this.isChecking = true;
     try {
       if (!(await this.prisma.checkConnection())) {
         await this.alerts.send({
@@ -95,6 +100,8 @@ export class OpsWatchdogService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(
         `Watchdog check failed: ${error instanceof Error ? error.message : 'unknown'}`,
       );
+    } finally {
+      this.isChecking = false;
     }
   }
 }

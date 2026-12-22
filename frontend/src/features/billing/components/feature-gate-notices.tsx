@@ -52,3 +52,19 @@ export function LookalikeProtectNotice({
     />
   );
 }
+
+export function EmailTestProtectNotice({
+  className,
+}: Readonly<{ className?: string }>) {
+  const { activeWorkspace } = useActiveWorkspace();
+  const { data } = useEntitlements(activeWorkspace?.id);
+  if (!data || data.scheduledMonitoring) return null;
+  return (
+    <ProtectRequiredNotice
+      className={className}
+      workspaceId={activeWorkspace?.id}
+      feature="Real email testing"
+      benefit="Send a live email from your store or mail provider to verify SPF, DKIM, DMARC alignment, and TLS encryption. Past test results remain readable below."
+    />
+  );
+}

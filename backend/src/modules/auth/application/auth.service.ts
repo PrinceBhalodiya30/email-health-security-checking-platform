@@ -403,7 +403,9 @@ export class AuthService {
     }
 
     if (
-      input.state?.length !== input.expectedState?.length ||
+      !input.state ||
+      !input.expectedState ||
+      input.state.length !== input.expectedState.length ||
       !timingSafeEqual(
         Buffer.from(input.state),
         Buffer.from(input.expectedState),

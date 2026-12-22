@@ -39,7 +39,7 @@ export class NotificationsService {
     @InjectQueue(NOTIFICATIONS_QUEUE)
     private readonly notificationsQueue: Queue<SendAlertEmailPayload>,
     // Required for injection: a module that forgot WorkspacesModule must fail at
-    // boot, not silently run without workspace/role checks.
+    // boot, not silently run without workspace/role checks. (TS `?` is for unit tests only; no @Optional().)
     private readonly workspaceAccess?: WorkspaceAccessService,
     @Optional()
     @Inject(EMAIL_PROVIDER)

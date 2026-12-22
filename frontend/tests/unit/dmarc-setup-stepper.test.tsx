@@ -87,7 +87,7 @@ describe('DmarcSetupStepper', () => {
       'href',
       '/dashboard/orders/new?domainId=dom-1',
     );
-    expect(screen.getByText('Show technical details').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('_dmarc.shop.example')).toBeInTheDocument();
   });
 
   it('does not offer Done for You for an unconfirmed domain', async () => {

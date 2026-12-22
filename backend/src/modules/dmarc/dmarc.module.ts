@@ -10,6 +10,7 @@ import {
 } from './presentation/dmarc.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
+import { EmailTestingModule } from '../email-testing/email-testing.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module';
     WorkspacesModule,
     NotificationsModule,
     RateLimitModule,
+    EmailTestingModule,
   ],
   controllers: [DmarcController, DmarcInboundController],
   providers: [DmarcReportParserService, DmarcService],

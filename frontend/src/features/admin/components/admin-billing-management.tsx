@@ -19,7 +19,7 @@ import { formatMoney } from '@/features/billing/money';
 import { apiRequest } from '@/lib/api/client';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 
-type Tab = 'subscriptions' | 'payments' | 'orders';
+type Tab = 'subscriptions' | 'payments' | 'orders' | 'webhook-events';
 
 interface Paged<T> {
   items: T[];
@@ -66,6 +66,17 @@ interface OrderRow {
   serviceJobStatus: string | null;
 }
 
+interface WebhookEventRow {
+  id: string;
+  providerEventId: string;
+  type: string;
+  receivedAt: string;
+  processedAt: string | null;
+  error: string | null;
+  reconciliationStatus: 'NEEDS_REVIEW' | 'RESOLVED' | null;
+  payloadRedactedAt: string | null;
+}
+
 interface Overview {
   subscriptions: Array<{ status: string; count: number; protectedDomains: number }>;
   orders: Array<{ status: string; count: number }>;
@@ -83,6 +94,11 @@ const TABS: ReadonlyArray<{ id: Tab; label: string; statuses: readonly string[] 
     id: 'orders',
     label: 'Done for You orders',
     statuses: ['PENDING', 'PAID', 'FAILED', 'CANCELED', 'REFUNDED', 'PARTIALLY_REFUNDED'],
+  },
+  {
+    id: 'webhook-events',
+    label: 'Webhook events',
+    statuses: ['NEEDS_REVIEW', 'RESOLVED'],
   },
 ];
 
@@ -182,6 +198,34 @@ function Stat({ label, value, hint }: Readonly<{ label: string; value: string; h
   );
 }
 
+function buildWebhookColumns(
+  onReplay: (eventId: string) => void,
+  replayingId: string | null,
+): DataTableColumn<WebhookEventRow>[] {
+  return [
+    { id: 'date', header: 'Received', primary: true, cell: (r) => <DateCell value={r.receivedAt} /> },
+    { id: 'type', header: 'Event', cell: (r) => r.type },
+    { id: 'eventId', header: 'Provider ID', cell: (r) => <span className="font-mono text-caption">{r.providerEventId}</span> },
+    { id: 'status', header: 'Status', cell: (r) => (r.reconciliationStatus ? <StatusBadge status={r.reconciliationStatus} /> : '—') },
+    { id: 'error', header: 'Error', cell: (r) => <span className="text-caption text-on-surface-muted">{r.error ?? '—'}</span> },
+    {
+      id: 'actions',
+      header: 'Actions',
+      cell: (r) =>
+        r.reconciliationStatus === 'NEEDS_REVIEW' && !r.payloadRedactedAt ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={replayingId === r.id}
+            onClick={() => onReplay(r.id)}
+          >
+            {replayingId === r.id ? 'Replaying…' : 'Replay'}
+          </Button>
+        ) : null,
+    },
+  ];
+}
+
 function OverviewStats() {
   const q = useQuery({
     queryKey: ['admin', 'billing', 'overview'],
@@ -234,15 +278,18 @@ export function AdminBillingManagement() {
 function AdminBillingManagementInner() {
   const sp = useSearchParams();
   const qc = useQueryClient();
-  const initialTab = sp.get('tab');
+  const initialTab = sp?.get('tab') ?? null;
   const validTab: Tab =
-    initialTab === 'payments' || initialTab === 'orders' || initialTab === 'subscriptions'
+    initialTab === 'payments' ||
+    initialTab === 'orders' ||
+    initialTab === 'subscriptions' ||
+    initialTab === 'webhook-events'
       ? initialTab
       : 'subscriptions';
   const [tab, setTab] = useState<Tab>(validTab);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
-  const [search, setSearch] = useState(sp.get('search') ?? '');
+  const [search, setSearch] = useState(sp?.get('search') ?? '');
   const [confirmMsg, setConfirmMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const debounced = useDebouncedValue(search, 300);
   const active = TABS.find((t) => t.id === tab) ?? TABS[0];
@@ -261,6 +308,27 @@ function AdminBillingManagementInner() {
       });
     },
   });
+  const replayWebhook = useMutation({
+    mutationFn: (eventId: string) =>
+      apiRequest(`/admin/billing/webhook-events/${eventId}/replay`, { method: 'POST' }),
+    onSuccess: () => {
+      setConfirmMsg({ kind: 'success', text: 'Webhook event replayed and reconciled.' });
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
+    onError: (e) => {
+      setConfirmMsg({
+        kind: 'error',
+        text: e instanceof Error ? e.message : 'Could not replay webhook event.',
+      });
+    },
+  });
+  const webhookColumns = buildWebhookColumns(
+    (eventId) => {
+      setConfirmMsg(null);
+      replayWebhook.mutate(eventId);
+    },
+    replayWebhook.isPending ? (replayWebhook.variables ?? null) : null,
+  );
   const orderColumns = buildOrderColumns(
     (orderId) => {
       setConfirmMsg(null);
@@ -270,12 +338,17 @@ function AdminBillingManagementInner() {
   );
 
   const params = new URLSearchParams({ page: String(page), limit: '20' });
-  if (status) params.set('status', status);
-  if (debounced.trim()) params.set('search', debounced.trim());
+  if (status) {
+    params.set(tab === 'webhook-events' ? 'reconciliationStatus' : 'status', status);
+  }
+  if (tab !== 'webhook-events' && debounced.trim()) params.set('search', debounced.trim());
 
   const list = useQuery({
     queryKey: ['admin', 'billing', tab, page, status, debounced],
-    queryFn: () => apiRequest<Paged<SubscriptionRow | PaymentRow | OrderRow>>(`/admin/billing/${tab}?${params.toString()}`),
+    queryFn: () =>
+      apiRequest<Paged<SubscriptionRow | PaymentRow | OrderRow | WebhookEventRow>>(
+        `/admin/billing/${tab}?${params.toString()}`,
+      ),
     placeholderData: (prev) => prev,
   });
 
@@ -369,6 +442,16 @@ function AdminBillingManagementInner() {
                 </div>
               )}
               <DataTable caption="Done for You orders" columns={orderColumns} rows={rows as OrderRow[]} loadingLabel="Loading orders" {...shared} />
+            </div>
+          )}
+          {tab === 'webhook-events' && (
+            <div className="space-y-2">
+              {confirmMsg && (
+                <div className="px-4 pt-4">
+                  <Alert variant={confirmMsg.kind}>{confirmMsg.text}</Alert>
+                </div>
+              )}
+              <DataTable caption="Stripe webhook reconciliation events" columns={webhookColumns} rows={rows as WebhookEventRow[]} loadingLabel="Loading webhook events" {...shared} />
             </div>
           )}
           <Pagination page={page} limit={20} total={list.data?.total ?? 0} onPageChange={setPage} isLoading={list.isFetching} />

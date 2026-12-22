@@ -18,6 +18,7 @@ import { AuthUser } from '@/features/auth/use-auth';
 import { NotificationPreferencesCard } from '@/features/notifications/components/notification-preferences-card';
 import { apiRequest } from '@/lib/api/client';
 import {
+  clearAllScanTokens,
   clearPendingClaimScan,
   clearPendingInvite,
 } from '@/lib/auth/scan-token-store';
@@ -65,6 +66,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
       await queryClient.cancelQueries();
       clearPendingClaimScan();
       clearPendingInvite();
+      clearAllScanTokens();
       queryClient.clear();
       router.replace('/');
     },

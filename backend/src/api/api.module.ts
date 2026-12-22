@@ -34,6 +34,7 @@ import { DoneForYouModule } from '../modules/done-for-you/done-for-you.module';
 import { BillingModule } from '../modules/billing/billing.module';
 import { BillingApiModule } from '../modules/billing/billing-api.module';
 import { TrustBadgeModule } from '../modules/trust-badge/trust-badge.module';
+import { EmailTestingModule } from '../modules/email-testing/email-testing.module';
 
 @Module({
   imports: [
@@ -69,6 +70,7 @@ import { TrustBadgeModule } from '../modules/trust-badge/trust-badge.module';
     BillingApiModule,
     DoneForYouModule,
     TrustBadgeModule,
+    EmailTestingModule,
     ClientReportsModule,
     HostedDnsModule,
     CloudflareModule,

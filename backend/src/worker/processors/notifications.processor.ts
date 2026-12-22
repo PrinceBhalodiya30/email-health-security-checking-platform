@@ -119,8 +119,15 @@ export class NotificationsProcessor extends InstrumentedWorkerHost<
         'This invitation expires in 7 days and can only be used once.',
       ].join('\n'),
       correlationId: payload.correlationId,
+      idempotencyKey: `workspace-invite:${payload.invitationId}`,
     });
-    if (!delivery.accepted || delivery.status === 'NOT_CONFIGURED') {
+    if (delivery.status === 'NOT_CONFIGURED') {
+      this.logger.warn(
+        `Workspace invitation ${payload.invitationId} skipped: email provider is NOT_CONFIGURED`,
+      );
+      throw new UnrecoverableError('Email provider is NOT_CONFIGURED');
+    }
+    if (!delivery.accepted) {
       this.logger.warn(
         `Workspace invitation ${payload.invitationId} email delivery failed`,
       );

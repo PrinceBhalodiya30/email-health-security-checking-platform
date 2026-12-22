@@ -4,7 +4,9 @@ import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 import { WorkerModule } from './worker.module';
 
-const SHUTDOWN_TIMEOUT_MS = 20_000;
+// Must exceed long-running active jobs (scans/monitoring 120s, DFY follow-up 180s)
+// so deploys drain cleanly instead of abruptly aborting in-flight work.
+const SHUTDOWN_TIMEOUT_MS = 180_000;
 
 export async function createWorkerContext(): Promise<{
   app: INestApplicationContext;
@@ -31,16 +33,12 @@ async function bootstrap(): Promise<void> {
     'WorkerBootstrap',
   );
 
-  // Keep the worker process alive until BullMQ/Redis event loops are registered in later phases.
-  const keepAliveTimer = setInterval(() => undefined, 60_000);
-
   let isShuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (isShuttingDown) {
       return;
     }
     isShuttingDown = true;
-    clearInterval(keepAliveTimer);
     logger.log(
       `Received ${signal}, shutting down worker context...`,
       'WorkerBootstrap',
@@ -57,8 +55,17 @@ async function bootstrap(): Promise<void> {
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS);
     forceExit.unref();
-    await app.close();
-    process.exit(0);
+    try {
+      await app.close();
+      process.exit(0);
+    } catch (error) {
+      logger.error(
+        `Error during worker shutdown: ${error instanceof Error ? error.message : 'unknown'}`,
+        undefined,
+        'WorkerBootstrap',
+      );
+      process.exit(1);
+    }
   };
 
   process.once('SIGINT', () => {

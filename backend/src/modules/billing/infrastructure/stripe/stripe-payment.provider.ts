@@ -27,7 +27,7 @@ function hostedInvoiceUrl(
 }
 
 /**
- * Stripe adapter (TEST mode only; enforced by env validation). It only asks Stripe to do things;
+ * Stripe adapter (mode selected via STRIPE_MODE; live mode requires STRIPE_LIVE_ENABLED=true). It only asks Stripe to do things;
  * the database changes after a confirmed webhook, never after a checkout redirect.
  */
 @Injectable()

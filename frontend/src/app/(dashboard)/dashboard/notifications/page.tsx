@@ -156,8 +156,8 @@ function NotificationsContent({ userId }: Readonly<{ userId: string }>) {
   }
 
   const alertsQuery = useQuery({
-    // The alerts endpoint has no workspace filter yet (backend lists by user). The workspace id is in
-    // the key so switching workspaces refetches instead of serving the previous workspace's cache.
+    // Scoped to the active workspace on the backend; include the workspace id in the cache key
+    // so switching workspaces refetches instead of serving the previous workspace's alerts.
     queryKey: [
       "alerts",
       userId,

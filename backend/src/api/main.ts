@@ -85,6 +85,8 @@ async function bootstrap(): Promise<void> {
   app.use(cookieParser());
   // Postmark inbound JSON carries base64 attachments (<=10 MB report => ~14 MB).
   app.use('/api/dmarc-inbound/postmark', express.json({ limit: '15mb' }));
+  // Real Email Testing Postmark inbound payloads can include large HTML bodies + headers.
+  app.use('/api/email-test-inbound/postmark', express.json({ limit: '15mb' }));
   // Stripe signs the exact bytes: keep the raw Buffer for this one path, before the JSON parser.
   app.use(
     '/api/webhooks/stripe',

@@ -22,8 +22,8 @@ interface Offer {
 }
 
 /**
- * Feature lists mirror the backend entitlements (billing/domain/entitlements.ts). Prices come from
- * the backend price list (GBP, configurable); the approved launch prices are only a fallback.
+ * Feature lists mirror the backend entitlements (billing/domain/entitlements.ts). Prices and limits
+ * come exclusively from GET /api/billing/pricing (GBP, configurable); nothing is hardcoded client-side.
  */
 function buildOffers(
   unitMinor: number,

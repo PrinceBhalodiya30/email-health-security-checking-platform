@@ -8,6 +8,7 @@ import {
   Globe,
   History,
   LayoutDashboard,
+  MailCheck,
   Menu,
   Radar,
   Settings,
@@ -56,6 +57,7 @@ const NAV_GROUPS: ReadonlyArray<GroupDef> = [
     items: [
       { href: '/dashboard/domains', label: 'Domains', icon: Globe, access: 'any' },
       { href: '/dashboard/scans', label: 'Scans & reports', icon: History, access: 'any' },
+      { href: '/dashboard/email-test', label: 'Email test', icon: MailCheck, access: 'any', plan: 'protect' },
       { href: '/dashboard/fix-recommendations', label: 'Fix my email', icon: Wrench, access: 'any', needsDomains: true },
       { href: '/dashboard/dmarc', label: 'Fake-email protection', icon: ShieldAlert, access: 'any', needsDomains: true },
       // Alerts come from monitoring: shown once the plan includes them or alerts already exist.
