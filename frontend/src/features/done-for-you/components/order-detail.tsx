@@ -230,6 +230,11 @@ export function OrderDetailView({ orderId }: Readonly<{ orderId: string }>) {
         description={`Ordered ${formatDate(o.createdAt)} · ${formatMoney(o.amountMinor, o.currency)} one-time`}
       />
       {checkoutReturn === "success" && paid && <RefreshAfterPayment />}
+      {confirmCheckout.isError && (
+        <Alert variant="error">
+          {billingErrorMessage(confirmCheckout.error)}
+        </Alert>
+      )}
       <CheckoutReturnNotice
         state={checkoutReturn}
         order={o}
@@ -800,11 +805,31 @@ function ScanComparison({
   after,
 }: Readonly<{ before: ScanView | null; after: ScanView | null }>) {
   if (!before && !after) return null;
+  const delta =
+    before?.score !== null &&
+    before?.score !== undefined &&
+    after?.score !== null &&
+    after?.score !== undefined
+      ? after.score - before.score
+      : null;
+  let deltaClass = "";
+  if (delta !== null && delta > 0) deltaClass = "text-pass";
+  else if (delta !== null && delta < 0) deltaClass = "text-fail";
   return (
     <Card>
-      <h2 className="text-h3 font-semibold text-on-surface">
-        Before and after
-      </h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-h3 font-semibold text-on-surface">
+          Before and after
+        </h2>
+        {delta !== null && (
+          <p className="text-body-sm font-semibold text-on-surface-subtle">
+            Change:{" "}
+            <span className={deltaClass}>
+              {delta > 0 ? `+${delta}` : delta} points
+            </span>
+          </p>
+        )}
+      </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <ScanBox title="Before our work" scan={before} />
         <ScanBox title="After our work" scan={after} />

@@ -1,4 +1,6 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import Stripe from 'stripe';
+import { STRIPE_CLIENT } from '../../billing/infrastructure/stripe/stripe.constants';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
@@ -55,13 +57,61 @@ export class DoneForYouBackgroundService {
     private readonly metadata: OrderMetadataWriter,
     private readonly scanner: ScanOrchestratorService,
     @Inject(EMAIL_PROVIDER) private readonly email: EmailProvider,
+    @Optional()
+    @Inject(STRIPE_CLIENT)
+    private readonly stripe?: Stripe | null,
   ) {}
 
   private orderUrl(orderId: string): string {
-    const base = this.config
-      .get<string>('APP_PUBLIC_URL', 'http://localhost:3001')
-      .replace(/\/+$/, '');
+    let base = this.config.get<string>(
+      'APP_PUBLIC_URL',
+      'http://localhost:3001',
+    );
+    while (base.endsWith('/')) base = base.slice(0, -1);
     return `${base}/dashboard/orders/${orderId}`;
+  }
+
+  private async resolveFollowUpScan(
+    orderId: string,
+    userId: string | null,
+    domain: { id: string; name: string },
+    existingScanId: string | null,
+  ): Promise<{ scanId: string; followUpScore: number | null }> {
+    // A previous attempt may have finished the scan before it could record the result.
+    if (existingScanId) {
+      const prior = await this.prisma.scans.findUnique({
+        where: { id: existingScanId },
+        select: { status: true, score_total: true },
+      });
+      if (prior?.status === 'COMPLETE' || prior?.status === 'PARTIAL') {
+        return { scanId: existingScanId, followUpScore: prior.score_total };
+      }
+    }
+    const startedAt = new Date();
+    const scan = await this.prisma.scans.create({
+      data: {
+        user_id: userId,
+        domain_id: domain.id,
+        normalized_domain: domain.name,
+        source: 'API',
+        status: 'RUNNING',
+        started_at: startedAt,
+      },
+    });
+    await this.metadata.mergeKey(orderId, 'followUp', {
+      status: 'RUNNING',
+      scanId: scan.id,
+    });
+    const outcome = await this.scanner.runScan({
+      scanId: scan.id,
+      domain: domain.name,
+      domainId: domain.id,
+      expectedStartedAt: startedAt,
+    });
+    if (!outcome.committed) {
+      throw new Error('Follow-up scan was not committed');
+    }
+    return { scanId: scan.id, followUpScore: outcome.scores.scoreTotal };
   }
 
   /**
@@ -79,6 +129,34 @@ export class DoneForYouBackgroundService {
     });
   }
 
+  private isEmailDue(
+    kind: DoneForYouEmailKind,
+    orderStatus: string,
+    jobStatus: string | null,
+  ): string | null {
+    if (kind === 'ORDER_RECEIVED') {
+      return orderStatus === 'PAID' ? null : 'skipped_not_paid';
+    }
+    if (kind === 'STALE_REMINDER_1' || kind === 'STALE_REMINDER_2') {
+      return jobStatus && isWaitingStatus(jobStatus)
+        ? null
+        : 'skipped_status_changed';
+    }
+    if (kind === 'REFUND_PROCESSED') {
+      return orderStatus === 'REFUNDED' || orderStatus === 'PARTIALLY_REFUNDED'
+        ? null
+        : 'skipped_not_refunded';
+    }
+    if (kind === 'CLOSED_INACTIVE') {
+      return jobStatus === 'CANCELED' ? null : 'skipped_status_changed';
+    }
+    if (kind !== 'FOLLOW_UP_RESULT' && jobStatus !== kind) {
+      // The job moved on before this ran (for example AWAITING_ACCESS then IN_PROGRESS).
+      return 'skipped_status_changed';
+    }
+    return null;
+  }
+
   /** Sends one status email unless it is stale, already sent for this occurrence, or not due. */
   async sendStatusEmail(
     payload: SendDoneForYouEmailPayload,
@@ -91,32 +169,8 @@ export class DoneForYouBackgroundService {
     if (!order.customer_email) return { outcome: 'skipped_no_recipient' };
 
     const jobStatus = order.service_jobs?.status ?? null;
-    if (payload.kind === 'ORDER_RECEIVED') {
-      if (order.status !== 'PAID') return { outcome: 'skipped_not_paid' };
-    } else if (
-      payload.kind === 'STALE_REMINDER_1' ||
-      payload.kind === 'STALE_REMINDER_2'
-    ) {
-      if (!jobStatus || !isWaitingStatus(jobStatus)) {
-        return { outcome: 'skipped_status_changed' };
-      }
-    } else if (payload.kind === 'REFUND_PROCESSED') {
-      if (
-        order.status !== 'REFUNDED' &&
-        order.status !== 'PARTIALLY_REFUNDED'
-      ) {
-        return { outcome: 'skipped_not_refunded' };
-      }
-    } else if (payload.kind === 'CLOSED_INACTIVE') {
-      if (jobStatus !== 'CANCELED')
-        return { outcome: 'skipped_status_changed' };
-    } else if (
-      payload.kind !== 'FOLLOW_UP_RESULT' &&
-      jobStatus !== payload.kind
-    ) {
-      // The job moved on before this ran (for example AWAITING_ACCESS then IN_PROGRESS).
-      return { outcome: 'skipped_status_changed' };
-    }
+    const skipReason = this.isEmailDue(payload.kind, order.status, jobStatus);
+    if (skipReason) return { outcome: skipReason };
     return this.deliver(order, payload.kind, payload.eventKey);
   }
 
@@ -188,7 +242,7 @@ export class DoneForYouBackgroundService {
       return { outcome: 'skipped_refunded' };
     }
     const domain = job.domains;
-    if (!domain || domain.deleted_at !== null || domain.verified_at === null) {
+    if (domain?.deleted_at !== null || domain.verified_at === null) {
       await this.metadata.mergeKey(orderId, 'followUp', {
         status: 'SKIPPED',
         reason: 'domain removed or unverified',
@@ -198,50 +252,12 @@ export class DoneForYouBackgroundService {
     const afterScore =
       job.scans_service_jobs_after_scan_idToscans?.score_total ?? null;
 
-    // A previous attempt may have finished the scan before it could record the result.
-    let scanId = state?.scanId ?? null;
-    let followUpScore: number | null = null;
-    let haveResult = false;
-    if (scanId) {
-      const prior = await this.prisma.scans.findUnique({
-        where: { id: scanId },
-        select: { status: true, score_total: true },
-      });
-      if (
-        prior &&
-        (prior.status === 'COMPLETE' || prior.status === 'PARTIAL')
-      ) {
-        followUpScore = prior.score_total;
-        haveResult = true;
-      }
-    }
-    if (!haveResult) {
-      const startedAt = new Date();
-      const scan = await this.prisma.scans.create({
-        data: {
-          user_id: job.user_id,
-          domain_id: domain.id,
-          normalized_domain: domain.name,
-          source: 'API',
-          status: 'RUNNING',
-          started_at: startedAt,
-        },
-      });
-      scanId = scan.id;
-      await this.metadata.mergeKey(orderId, 'followUp', {
-        status: 'RUNNING',
-        scanId,
-      });
-      const outcome = await this.scanner.runScan({
-        scanId: scan.id,
-        domain: domain.name,
-        domainId: domain.id,
-        expectedStartedAt: startedAt,
-      });
-      if (!outcome.committed)
-        throw new Error('Follow-up scan was not committed');
-      followUpScore = outcome.scores.scoreTotal;
-    }
+    const { scanId, followUpScore } = await this.resolveFollowUpScan(
+      orderId,
+      job.user_id,
+      domain,
+      state?.scanId ?? null,
+    );
 
     const evaluation = evaluateFollowUp(afterScore, followUpScore);
     await this.metadata.mergeKey(orderId, 'followUp', {
@@ -364,28 +380,20 @@ export class DoneForYouBackgroundService {
     });
   }
 
-  /** Re-sends emails whose enqueue failed (marker written by the API). */
-  private async retryMarkedEmails(
-    batch: number,
+  private async retryOrderEmailMarks(
+    id: string,
     now: Date,
     counts: { retried: number; failed: number },
   ): Promise<void> {
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT id FROM orders
-      WHERE EXISTS (
-        SELECT 1 FROM jsonb_each(metadata -> 'emailRetry') e
-        WHERE e.value <> 'null'::jsonb)
-      ORDER BY updated_at ASC
-      LIMIT ${batch}`;
-    for (const { id } of rows) {
-      const order = await this.prisma.orders.findUnique({
-        where: { id },
-        select: { metadata: true },
-      });
-      const marks = metadataOf(metadataOf(order?.metadata).emailRetry);
-      for (const [kind, raw] of Object.entries(marks)) {
+    const order = await this.prisma.orders.findUnique({
+      where: { id },
+      select: { metadata: true },
+    });
+    const marks = metadataOf(metadataOf(order?.metadata).emailRetry);
+    await Promise.all(
+      Object.entries(marks).map(async ([kind, raw]) => {
         const mark = metadataOf(raw);
-        if (typeof mark.eventKey !== 'string') continue;
+        if (typeof mark.eventKey !== 'string') return;
         const failedAt = new Date(String(mark.failedAt));
         const expired =
           Number.isNaN(failedAt.getTime()) ||
@@ -411,8 +419,26 @@ export class DoneForYouBackgroundService {
             `Done for You sweep could not retry ${kind} order=${id}: ${error instanceof Error ? error.message : 'unknown'}`,
           );
         }
-      }
-    }
+      }),
+    );
+  }
+
+  /** Re-sends emails whose enqueue failed (marker written by the API). */
+  private async retryMarkedEmails(
+    batch: number,
+    now: Date,
+    counts: { retried: number; failed: number },
+  ): Promise<void> {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM orders
+      WHERE EXISTS (
+        SELECT 1 FROM jsonb_each(metadata -> 'emailRetry') e
+        WHERE e.value <> 'null'::jsonb)
+      ORDER BY updated_at ASC
+      LIMIT ${batch}`;
+    await Promise.all(
+      rows.map(({ id }) => this.retryOrderEmailMarks(id, now, counts)),
+    );
   }
 
   /**
@@ -434,17 +460,19 @@ export class DoneForYouBackgroundService {
         AND COALESCE(o.metadata -> 'emailRetry' -> 'ORDER_RECEIVED', 'null'::jsonb) = 'null'::jsonb
       ORDER BY o.paid_at ASC
       LIMIT ${batch}`;
-    for (const { id } of rows) {
-      try {
-        await this.send(id, 'ORDER_RECEIVED', 'paid', now);
-        counts.recovered += 1;
-      } catch (error) {
-        counts.failed += 1;
-        this.logger.warn(
-          `Done for You sweep could not send ORDER_RECEIVED order=${id}: ${error instanceof Error ? error.message : 'unknown'}`,
-        );
-      }
-    }
+    await Promise.all(
+      rows.map(async ({ id }) => {
+        try {
+          await this.send(id, 'ORDER_RECEIVED', 'paid', now);
+          counts.recovered += 1;
+        } catch (error) {
+          counts.failed += 1;
+          this.logger.warn(
+            `Done for You sweep could not send ORDER_RECEIVED order=${id}: ${error instanceof Error ? error.message : 'unknown'}`,
+          );
+        }
+      }),
+    );
   }
 
   /**
@@ -474,52 +502,51 @@ export class DoneForYouBackgroundService {
         )
       ORDER BY j.completed_at ASC
       LIMIT ${batch}`) ?? [];
-    for (const { id } of rows) {
-      try {
-        const res = await this.runFollowUp({
-          jobId: id,
-          correlationId: `dfy-sweep-followup-${id}`,
-          idempotencyKey: `dfy-followup-${id}`,
-          requestedAt: now.toISOString(),
-        });
-        this.logger.log(
-          `Done for You sweep recovered follow-up job=${id} outcome=${res.outcome}`,
-        );
-        counts.followUps += 1;
-      } catch (error) {
-        counts.failed += 1;
-        this.logger.warn(
-          `Done for You sweep could not run follow-up job=${id}: ${error instanceof Error ? error.message : 'unknown'}`,
-        );
-      }
-    }
+    await Promise.all(
+      rows.map(async ({ id }) => {
+        try {
+          const res = await this.runFollowUp({
+            jobId: id,
+            correlationId: `dfy-sweep-followup-${id}`,
+            idempotencyKey: `dfy-followup-${id}`,
+            requestedAt: now.toISOString(),
+          });
+          this.logger.log(
+            `Done for You sweep recovered follow-up job=${id} outcome=${res.outcome}`,
+          );
+          counts.followUps += 1;
+        } catch (error) {
+          counts.failed += 1;
+          this.logger.warn(
+            `Done for You sweep could not run follow-up job=${id}: ${error instanceof Error ? error.message : 'unknown'}`,
+          );
+        }
+      }),
+    );
   }
 
-  /** Reminds at 5 and 10 days and closes at 30 days of waiting on the customer. */
-  private async applyStalePolicy(
+  private async applyStalePolicyPage(
     batch: number,
     now: Date,
     counts: { reminded: number; closed: number; failed: number },
-  ): Promise<void> {
-    // Page through every waiting job (oldest first). A single capped page would let a backlog of
-    // not-yet-due jobs hide the ones that are due.
-    let cursor: string | undefined;
-    for (let page = 0; page < MAX_SWEEP_PAGES; page += 1) {
-      const jobs = await this.prisma.service_jobs.findMany({
-        where: {
-          status: { in: ['AWAITING_ACCESS', 'AWAITING_CUSTOMER'] },
-          orders: { status: { in: ['PAID', 'PARTIALLY_REFUNDED'] } },
-        },
-        include: { orders: { select: { metadata: true } } },
-        orderBy: [{ updated_at: 'asc' }, { id: 'asc' }],
-        take: batch,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      });
-      for (const job of jobs) {
+    cursor: string | undefined,
+  ): Promise<{ hasMore: boolean; nextCursor: string | undefined }> {
+    const jobs = await this.prisma.service_jobs.findMany({
+      where: {
+        status: { in: ['AWAITING_ACCESS', 'AWAITING_CUSTOMER'] },
+        orders: { status: { in: ['PAID', 'PARTIALLY_REFUNDED'] } },
+      },
+      include: { orders: { select: { metadata: true } } },
+      orderBy: [{ updated_at: 'asc' }, { id: 'asc' }],
+      take: batch,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    await Promise.all(
+      jobs.map(async (job) => {
         const meta = metadataOf(job.orders.metadata);
         const since = waitingSince(meta, job.status, job.updated_at);
         const action = evaluateStale(job.status, since, now);
-        if (!action) continue;
+        if (!action) return;
         try {
           await this.applyStaleAction(job, action, since, now, counts, meta);
         } catch (error) {
@@ -528,9 +555,28 @@ export class DoneForYouBackgroundService {
             `Done for You stale action ${action} failed job=${job.id}: ${error instanceof Error ? error.message : 'unknown'}`,
           );
         }
-      }
-      if (jobs.length < batch) break;
-      cursor = jobs[jobs.length - 1].id;
+      }),
+    );
+    return { hasMore: jobs.length >= batch, nextCursor: jobs.at(-1)?.id };
+  }
+
+  /** Reminds at 5 and 10 days and closes at 30 days of waiting on the customer. */
+  private async applyStalePolicy(
+    batch: number,
+    now: Date,
+    counts: { reminded: number; closed: number; failed: number },
+    cursor?: string,
+    page = 0,
+  ): Promise<void> {
+    if (page >= MAX_SWEEP_PAGES) return;
+    const { hasMore, nextCursor } = await this.applyStalePolicyPage(
+      batch,
+      now,
+      counts,
+      cursor,
+    );
+    if (hasMore && nextCursor) {
+      await this.applyStalePolicy(batch, now, counts, nextCursor, page + 1);
     }
   }
 
@@ -559,38 +605,40 @@ export class DoneForYouBackgroundService {
       orderBy: { created_at: 'asc' },
       take: batch,
     });
-    for (const job of jobs) {
-      const breach = evaluateSla(job, now);
-      if (!breach) continue;
-      const action = `done_for_you.sla_${breach.toLowerCase()}`;
-      const seen = await this.prisma.audit_logs.findFirst({
-        where: { action, entity_type: 'service_job', entity_id: job.id },
-        select: { id: true },
-      });
-      if (seen) continue;
-      await this.prisma.audit_logs.create({
-        data: withAuditContext({
-          actor_user_id: null,
-          action,
-          entity_type: 'service_job',
-          entity_id: job.id,
-          before: {},
-          after: { status: job.status, orderId: job.order_id },
-        }),
-      });
-      counts.overdue += 1;
-      this.logger.error(
-        `Done for You SLA ${breach} job=${job.id} order=${job.order_id} status=${job.status}`,
-      );
-      await this.emailStaff(
-        `Done for You job needs attention (${breach})`,
-        `Job ${job.id} (order ${job.order_id}) is ${job.status} and ${
-          breach === 'NOT_STARTED'
-            ? 'has not been started within 24 hours of payment'
-            : 'has been in progress longer than the promised 2 to 3 business days'
-        }.`,
-      );
-    }
+    await Promise.all(
+      jobs.map(async (job) => {
+        const breach = evaluateSla(job, now);
+        if (!breach) return;
+        const action = `done_for_you.sla_${breach.toLowerCase()}`;
+        const seen = await this.prisma.audit_logs.findFirst({
+          where: { action, entity_type: 'service_job', entity_id: job.id },
+          select: { id: true },
+        });
+        if (seen) return;
+        await this.prisma.audit_logs.create({
+          data: withAuditContext({
+            actor_user_id: null,
+            action,
+            entity_type: 'service_job',
+            entity_id: job.id,
+            before: {},
+            after: { status: job.status, orderId: job.order_id },
+          }),
+        });
+        counts.overdue += 1;
+        this.logger.error(
+          `Done for You SLA ${breach} job=${job.id} order=${job.order_id} status=${job.status}`,
+        );
+        await this.emailStaff(
+          `Done for You job needs attention (${breach})`,
+          `Job ${job.id} (order ${job.order_id}) is ${job.status} and ${
+            breach === 'NOT_STARTED'
+              ? 'has not been started within 24 hours of payment'
+              : 'has been in progress longer than the promised 2 to 3 business days'
+          }.`,
+        );
+      }),
+    );
   }
 
   private async emailStaff(subject: string, textBody: string): Promise<void> {
@@ -621,28 +669,40 @@ export class DoneForYouBackgroundService {
     );
     const stale = await this.prisma.orders.findMany({
       where: { status: 'PENDING', created_at: { lt: cutoff } },
-      select: { id: true },
+      select: { id: true, provider_checkout_id: true, stripe_session_id: true },
       take: batch,
     });
-    for (const { id } of stale) {
-      // Conditional update: an order paid a moment ago is left alone.
-      const res = await this.prisma.orders.updateMany({
-        where: { id, status: 'PENDING' },
-        data: { status: 'CANCELED' },
-      });
-      if (res.count === 0) continue;
-      counts.abandoned += 1;
-      await this.prisma.audit_logs.create({
-        data: withAuditContext({
-          actor_user_id: null,
-          action: 'done_for_you.order_abandoned',
-          entity_type: 'order',
-          entity_id: id,
-          before: { status: 'PENDING' },
-          after: { status: 'CANCELED', reason: 'unpaid checkout abandoned' },
-        }),
-      });
-    }
+    await Promise.all(
+      stale.map(async ({ id, provider_checkout_id, stripe_session_id }) => {
+        // Conditional update: an order paid a moment ago is left alone.
+        const res = await this.prisma.orders.updateMany({
+          where: { id, status: 'PENDING' },
+          data: { status: 'CANCELED' },
+        });
+        if (res.count === 0) return;
+        counts.abandoned += 1;
+        const checkoutId = stripe_session_id ?? provider_checkout_id;
+        if (checkoutId && this.stripe) {
+          try {
+            await this.stripe.checkout.sessions.expire(checkoutId);
+          } catch (err) {
+            this.logger.warn(
+              `Could not expire abandoned Checkout session for order ${id}: ${err instanceof Error ? err.message : 'unknown'}`,
+            );
+          }
+        }
+        await this.prisma.audit_logs.create({
+          data: withAuditContext({
+            actor_user_id: null,
+            action: 'done_for_you.order_abandoned',
+            entity_type: 'order',
+            entity_id: id,
+            before: { status: 'PENDING' },
+            after: { status: 'CANCELED', reason: 'unpaid checkout abandoned' },
+          }),
+        });
+      }),
+    );
   }
 
   private async applyStaleAction(

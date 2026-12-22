@@ -69,6 +69,8 @@ interface JobListItem {
   paidAt: string | null;
 }
 interface JobDetail extends JobListItem {
+  orderId: string;
+  assignedToUserId: string | null;
   /** What the customer wrote. Read-only for staff. */
   customerNotes: string | null;
   /** What staff write for the customer. */
@@ -79,7 +81,9 @@ interface JobDetail extends JobListItem {
   afterScanId: string | null;
   fixPlanId: string | null;
   agreedFixes: string[];
+  agreedFixesApproval: { approvedAt: string; approvedByUserId: string } | null;
   platforms: string[];
+  otherPlatformName: string | null;
   platformEvidence: { platform: string; note: string }[];
   dnsActivity: {
     proposals: {
@@ -274,12 +278,14 @@ export function ServiceJobsAdmin() {
       <div ref={editorRef} className="scroll-mt-4">
         {selected ? (
           <JobEditor key={selected} jobId={selected} onDirtyChange={setDirty} />
-        ) : list.data && visible.length === 0 ? null : (
-          <Card>
-            <p className="text-body-sm text-on-surface-muted">
-              Select a job to manage it.
-            </p>
-          </Card>
+        ) : (
+          !(list.data && visible.length === 0) && (
+            <Card>
+              <p className="text-body-sm text-on-surface-muted">
+                Select a job to manage it.
+              </p>
+            </Card>
+          )
         )}
       </div>
       <ConfirmDialog
@@ -376,6 +382,7 @@ function JobEditor({
   const closed = j.status === "DONE" || j.status === "CANCELED";
   const v = form ?? {
     status: j.status,
+    assignedToUserId: j.assignedToUserId ?? "",
     teamNotes: j.teamNotes ?? "",
     waiver: "",
     reopenReason: "",
@@ -404,6 +411,7 @@ function JobEditor({
     const nul = (s: string) => (s.trim() === "" ? null : s.trim());
     save.mutate({
       status: v.status,
+      assignedToUserId: nul(v.assignedToUserId),
       teamNotes: nul(v.teamNotes),
       ...(v.status === "DONE" && v.waiver.trim()
         ? { platformEvidenceWaiver: v.waiver.trim() }
@@ -427,7 +435,13 @@ function JobEditor({
         {j.domainName}
       </h2>
       <p className="text-caption text-on-surface-muted">
-        {j.customerEmail} · order status {j.orderStatus}
+        {j.customerEmail} ·{" "}
+        <Link
+          href={`/admin/billing?tab=orders&search=${encodeURIComponent(j.domainName ?? j.customerEmail)}`}
+          className="text-primary underline-offset-2 hover:underline"
+        >
+          order status {j.orderStatus}
+        </Link>
       </p>
       {j.dnsHost && (
         <p className="mt-1 text-body-sm">Customer DNS host: {j.dnsHost}</p>
@@ -473,7 +487,15 @@ function JobEditor({
         <div className="rounded-lg bg-surface-subtle p-3 text-body-sm text-on-surface-subtle">
           <p>
             <span className="font-semibold">Platforms in scope:</span>{" "}
-            {j.platforms.length > 0 ? j.platforms.join(", ") : "not recorded"}
+            {j.platforms.length > 0
+              ? j.platforms
+                  .map((p) =>
+                    p === "OTHER" && j.otherPlatformName
+                      ? `OTHER (${j.otherPlatformName})`
+                      : p,
+                  )
+                  .join(", ")
+              : "not recorded"}
           </p>
           <p>
             <span className="font-semibold">DNS authorisation:</span>{" "}
@@ -542,6 +564,15 @@ function JobEditor({
             ))}
           </Select>
         </Field>
+        <Field label="Assigned admin user ID (optional)" id="sj-assigned">
+          <Input
+            id="sj-assigned"
+            placeholder="UUID of admin user (leave blank to unassign)"
+            disabled={closed}
+            value={v.assignedToUserId}
+            onChange={(e) => set("assignedToUserId", e.target.value)}
+          />
+        </Field>
         <Field label="Agreed fixes (one per line)" id="sj-fixes">
           <Textarea
             id="sj-fixes"
@@ -551,22 +582,28 @@ function JobEditor({
             onChange={(e) => set("agreedFixes", e.target.value)}
           />
         </Field>
-        {j.platforms.map((p) => (
-          <Field
-            key={p}
-            label={`Evidence for ${p} (what you confirmed there; shown in the handover report)`}
-            id={`sj-evidence-${p}`}
-          >
-            <Textarea
+        {j.platforms.map((p) => {
+          const labelName =
+            p === "OTHER" && j.otherPlatformName
+              ? `${p} (${j.otherPlatformName})`
+              : p;
+          return (
+            <Field
+              key={p}
+              label={`Evidence for ${labelName} (what you confirmed there; shown in the handover report)`}
               id={`sj-evidence-${p}`}
-              rows={2}
-              maxLength={500}
-              disabled={closed}
-              value={v[`note:${p}`] ?? ""}
-              onChange={(e) => set(`note:${p}`, e.target.value)}
-            />
-          </Field>
-        ))}
+            >
+              <Textarea
+                id={`sj-evidence-${p}`}
+                rows={2}
+                maxLength={500}
+                disabled={closed}
+                value={v[`note:${p}`] ?? ""}
+                onChange={(e) => set(`note:${p}`, e.target.value)}
+              />
+            </Field>
+          );
+        })}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Before scan ID" id="sj-before">
             <Input
@@ -575,6 +612,14 @@ function JobEditor({
               value={v.beforeScanId}
               onChange={(e) => set("beforeScanId", e.target.value)}
             />
+            {v.beforeScanId.trim() && (
+              <Link
+                href={`/dashboard/scans/${encodeURIComponent(v.beforeScanId.trim())}`}
+                className="mt-1 inline-block text-caption text-primary underline-offset-2 hover:underline"
+              >
+                View scan
+              </Link>
+            )}
           </Field>
           <Field label="After scan ID" id="sj-after">
             <Input
@@ -583,6 +628,14 @@ function JobEditor({
               value={v.afterScanId}
               onChange={(e) => set("afterScanId", e.target.value)}
             />
+            {v.afterScanId.trim() && (
+              <Link
+                href={`/dashboard/scans/${encodeURIComponent(v.afterScanId.trim())}`}
+                className="mt-1 inline-block text-caption text-primary underline-offset-2 hover:underline"
+              >
+                View scan
+              </Link>
+            )}
           </Field>
           <Field label="Fix plan ID" id="sj-plan">
             <Input
@@ -629,14 +682,32 @@ function JobEditor({
             (p) => (v[`note:${p}`] ?? "").trim() === "",
           );
           const hasWaiver = v.waiver.trim().length > 0;
+          const fixesApproved = Boolean(j.agreedFixesApproval);
+          const unresolvedDnsChanges = j.dnsActivity.changes.filter(
+            (c) => !c.revertedAt && c.status !== "VERIFIED",
+          ).length;
+          const unresolvedSuffix = unresolvedDnsChanges === 1 ? "" : "s";
+          const unresolvedLabel =
+            unresolvedDnsChanges === 0
+              ? "No pending or failed Cloudflare DNS changes"
+              : `${unresolvedDnsChanges} unresolved Cloudflare DNS change${unresolvedSuffix}`;
+          const missingPlatformSuffix = hasWaiver ? " (waiver provided)" : "";
+          const platformEvidenceLabel =
+            missingPlatforms.length === 0
+              ? "Evidence note recorded for every platform"
+              : `Platform evidence missing: ${missingPlatforms.join(", ")}${missingPlatformSuffix}`;
           const checklist = [
             { label: "Before scan ID entered", ok: hasBefore },
             { label: "After scan ID entered", ok: hasAfter },
             {
-              label:
-                missingPlatforms.length === 0
-                  ? "Evidence note recorded for every platform"
-                  : `Platform evidence missing: ${missingPlatforms.join(", ")}${hasWaiver ? " (waiver provided)" : ""}`,
+              label: fixesApproved
+                ? `Agreed fixes approved by customer (${new Date(j.agreedFixesApproval!.approvedAt).toLocaleDateString()})`
+                : "Customer approval of agreed fixes pending",
+              ok: fixesApproved,
+            },
+            { label: unresolvedLabel, ok: unresolvedDnsChanges === 0 },
+            {
+              label: platformEvidenceLabel,
               ok: missingPlatforms.length === 0 || hasWaiver,
             },
           ];

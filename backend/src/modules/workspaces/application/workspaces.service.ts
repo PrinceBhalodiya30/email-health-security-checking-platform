@@ -76,19 +76,59 @@ export class WorkspacesService {
   async createWorkspace(userId: string, name: string) {
     const trimmed = name.trim();
     if (!trimmed) throw new ConflictException('Workspace name is required.');
-    const workspace = await this.prisma.workspaces.create({
-      data: {
-        name: trimmed,
-        workspace_type: 'CLIENT',
-        created_by_user_id: userId,
-        members: {
-          create: {
-            user_id: userId,
-            role: 'OWNER',
+
+    // Free users are capped on client workspaces so they cannot bypass the
+    // per-workspace saved-domain limit by creating unlimited workspaces.
+    const freeMaxClientWorkspaces = this.configService.get<number>(
+      'FREE_MAX_CLIENT_WORKSPACES',
+      1,
+    );
+
+    const workspace = await this.prisma.$transaction(async (tx) => {
+      const lockKey = `workspace-limit:${userId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
+      const [existingClientCount, activeProtectSub] = await Promise.all([
+        tx.workspaces.count({
+          where: {
+            created_by_user_id: userId,
+            workspace_type: 'CLIENT',
+            deleted_at: null,
+          },
+        }),
+        tx.subscriptions.findFirst({
+          where: {
+            workspaces: {
+              deleted_at: null,
+              members: { some: { user_id: userId, role: 'OWNER' } },
+            },
+            status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] },
+          },
+          select: { id: true },
+        }),
+      ]);
+
+      if (!activeProtectSub && existingClientCount >= freeMaxClientWorkspaces) {
+        throw new ConflictException(
+          `Free workspaces can create up to ${freeMaxClientWorkspaces} additional client workspace${freeMaxClientWorkspaces === 1 ? '' : 's'}. Upgrade to Protect to add more.`,
+        );
+      }
+
+      return tx.workspaces.create({
+        data: {
+          name: trimmed,
+          workspace_type: 'CLIENT',
+          created_by_user_id: userId,
+          members: {
+            create: {
+              user_id: userId,
+              role: 'OWNER',
+            },
           },
         },
-      },
+      });
     });
+
     // Deliberately not activated: creating a client must not silently switch
     // the workspace the user is working in. They switch via the workspace menu.
     return this.getWorkspace(userId, workspace.id);
@@ -99,7 +139,13 @@ export class WorkspacesService {
     const workspace = await this.prisma.workspaces.findFirst({
       where: { id: workspaceId, deleted_at: null },
       include: {
-        _count: { select: { members: true, invitations: true, domains: true } },
+        _count: {
+          select: {
+            members: true,
+            invitations: true,
+            domains: { where: { deleted_at: null } },
+          },
+        },
       },
     });
     if (!workspace) throw new NotFoundException('Workspace not found.');

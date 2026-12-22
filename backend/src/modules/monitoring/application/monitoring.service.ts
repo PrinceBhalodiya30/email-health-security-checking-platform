@@ -789,58 +789,20 @@ export class MonitoringService implements OnModuleInit {
     let exhausted = false;
 
     for (let page = 0; page < MAX_DUE_PAGES_PER_BATCH; page += 1) {
-      const skippedHere = new Set<string>();
-      const due = await this.prisma.monitoring_domains.findMany({
-        where: {
-          active: true,
-          status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
-          OR: [{ next_scan_at: null }, { next_scan_at: { lte: now } }],
-          // Grace-aware pre-filter so unpaid/lapsed monitors never crowd out paid ones.
-          subscriptions: entitledSubscriptionWhere(now, graceDays),
-          domains_monitoring_domains_domain_idTodomains: {
-            deleted_at: null,
-            verified_at: { not: null },
-            // Never scan a deleted client's domains (belt and braces: deleting
-            // the workspace also soft-deletes them).
-            workspaces: { deleted_at: null },
-          },
-          ...(handled.size > 0 || selected.length > 0
-            ? {
-                id: {
-                  notIn: [...handled, ...selected.map((m) => m.id)],
-                },
-              }
-            : {}),
-        },
-        take: pageSize,
-        orderBy: { next_scan_at: 'asc' },
+      const result = await this.fetchDueMonitorsPage({
+        pageSize,
+        now,
+        graceDays,
+        handled,
+        selectedIds: selected.map((m) => m.id),
       });
-      if (due.length === 0) {
+      if (result.rawCount === 0) {
         exhausted = true;
         break;
       }
-
-      const entitled = this.entitlements
-        ? await this.entitlements.filterEntitledMonitors(
-            due,
-            'scheduledMonitoring',
-            now,
-          )
-        : due;
-      const entitledIds = new Set(entitled.map((m) => m.id));
-      for (const m of due) {
-        if (!entitledIds.has(m.id)) {
-          skippedHere.add(m.id);
-          handled.add(m.id);
-        }
-      }
-      if (skippedHere.size > 0) {
-        await this.deferNotEntitled([...skippedHere], now);
-      }
-      selected.push(...entitled);
-
+      selected.push(...result.entitled);
       if (selected.length >= batchSize) break;
-      if (due.length < pageSize) {
+      if (result.rawCount < pageSize) {
         exhausted = true;
         break;
       }
@@ -933,43 +895,106 @@ export class MonitoringService implements OnModuleInit {
       take: free,
     });
 
-    let resumed = 0;
-    for (const monitor of candidates) {
-      try {
-        const updated = await this.prisma.monitoring_domains.update({
-          where: { id: monitor.id },
-          data: {
-            active: true,
-            subscription_id: subscriptionId,
-            status: monitor.baseline_scan_id
-              ? 'ACTIVE'
-              : 'PENDING_INITIAL_SCAN',
-            next_scan_at: this.planNextRun(
-              monitor,
-              monitor.interval_hours,
-              now,
-            ),
-            suspended_at: null,
-            suspended_reason: null,
-          },
-        });
-        resumed += 1;
-        await this.prisma.audit_logs.create({
-          data: withAuditContext({
-            action: 'monitoring.resumed_after_resubscribe',
-            entity_type: 'monitoring_domain',
-            entity_id: updated.id,
-            after: { subscriptionId },
-          }),
-        });
-        await this.enqueueIfOverdue(updated, now);
-      } catch (error) {
-        this.logger.warn(
-          `Could not resume monitor=${monitor.id} after resubscribe: ${error instanceof Error ? error.message : 'unknown'}`,
-        );
+    const results = await Promise.all(
+      candidates.map((monitor) =>
+        this.resumeSingleMonitor(monitor, subscriptionId, now),
+      ),
+    );
+    return results.filter(Boolean).length;
+  }
+
+  private async resumeSingleMonitor(
+    monitor: {
+      id: string;
+      baseline_scan_id: string | null;
+      interval_hours: number;
+      next_scan_at: Date | null;
+      last_scanned_at: Date | null;
+    },
+    subscriptionId: string,
+    now: Date,
+  ): Promise<boolean> {
+    try {
+      const updated = await this.prisma.monitoring_domains.update({
+        where: { id: monitor.id },
+        data: {
+          active: true,
+          subscription_id: subscriptionId,
+          status: monitor.baseline_scan_id ? 'ACTIVE' : 'PENDING_INITIAL_SCAN',
+          next_scan_at: this.planNextRun(monitor, monitor.interval_hours, now),
+          suspended_at: null,
+          suspended_reason: null,
+        },
+      });
+      await this.prisma.audit_logs.create({
+        data: withAuditContext({
+          action: 'monitoring.resumed_after_resubscribe',
+          entity_type: 'monitoring_domain',
+          entity_id: updated.id,
+          after: { subscriptionId },
+        }),
+      });
+      await this.enqueueIfOverdue(updated, now);
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `Could not resume monitor=${monitor.id} after resubscribe: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      return false;
+    }
+  }
+
+  private async fetchDueMonitorsPage(input: {
+    pageSize: number;
+    now: Date;
+    graceDays: number;
+    handled: Set<string>;
+    selectedIds: string[];
+  }) {
+    const { pageSize, now, graceDays, handled, selectedIds } = input;
+    const excludeIds = [...handled, ...selectedIds];
+    const due = await this.prisma.monitoring_domains.findMany({
+      where: {
+        active: true,
+        status: { in: ['ACTIVE', 'PENDING_INITIAL_SCAN', 'FAILED'] },
+        OR: [{ next_scan_at: null }, { next_scan_at: { lte: now } }],
+        // Grace-aware pre-filter so unpaid/lapsed monitors never crowd out paid ones.
+        subscriptions: entitledSubscriptionWhere(now, graceDays),
+        domains_monitoring_domains_domain_idTodomains: {
+          deleted_at: null,
+          verified_at: { not: null },
+          // Never scan a deleted client's domains (belt and braces: deleting
+          // the workspace also soft-deletes them).
+          workspaces: { deleted_at: null },
+        },
+        ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
+      },
+      take: pageSize,
+      orderBy: { next_scan_at: 'asc' },
+    });
+    if (due.length === 0) {
+      return { rawCount: 0, entitled: [] as typeof due };
+    }
+
+    const entitled = this.entitlements
+      ? await this.entitlements.filterEntitledMonitors(
+          due,
+          'scheduledMonitoring',
+          now,
+        )
+      : due;
+    const entitledIds = new Set(entitled.map((m) => m.id));
+    const skippedHere: string[] = [];
+    for (const m of due) {
+      if (!entitledIds.has(m.id)) {
+        skippedHere.push(m.id);
+        handled.add(m.id);
       }
     }
-    return resumed;
+    if (skippedHere.length > 0) {
+      await this.deferNotEntitled(skippedHere, now);
+    }
+    return { rawCount: due.length, entitled };
   }
 
   /**
@@ -1002,11 +1027,14 @@ export class MonitoringService implements OnModuleInit {
       'scheduledMonitoring',
       now,
     );
-    let resumed = 0;
-    for (const workspaceId of workspaceIds) {
-      if (!entitled.has(workspaceId)) continue;
-      resumed += await this.resumeSubscriptionPausedMonitors(workspaceId, now);
-    }
+    const counts = await Promise.all(
+      workspaceIds
+        .filter((workspaceId) => entitled.has(workspaceId))
+        .map((workspaceId) =>
+          this.resumeSubscriptionPausedMonitors(workspaceId, now),
+        ),
+    );
+    const resumed = counts.reduce((sum, count) => sum + count, 0);
     if (resumed > 0) {
       this.logger.log(
         `Resumed ${resumed} subscription-paused monitor(s) after resubscribe`,
@@ -1086,6 +1114,44 @@ export class MonitoringService implements OnModuleInit {
     await this.enqueueDueMonitor(monitor, now);
   }
 
+  private async checkMonitorRunEligibility(
+    monitor: {
+      active: boolean;
+      status: string;
+      workspace_id: string | null;
+      subscription_id: string | null;
+      domains_monitoring_domains_domain_idTodomains: {
+        deleted_at: Date | null;
+        verified_at: Date | null;
+      } | null;
+    } | null,
+  ): Promise<string | null> {
+    const domainRow = monitor?.domains_monitoring_domains_domain_idTodomains;
+    if (
+      !monitor?.active ||
+      monitor.status === 'PAUSED' ||
+      monitor.status === 'SUSPENDED' ||
+      domainRow?.deleted_at !== null ||
+      domainRow?.verified_at === null
+    ) {
+      return 'skipped_inactive_or_unverified';
+    }
+    // Recurring paid work: re-check the entitlement at run time so jobs queued before a
+    // cancellation or payment failure cannot keep running.
+    if (
+      this.entitlements &&
+      (
+        await this.entitlements.filterEntitledMonitors(
+          [monitor],
+          'scheduledMonitoring',
+        )
+      ).length === 0
+    ) {
+      return 'skipped_not_entitled';
+    }
+    return null;
+  }
+
   async executeMonitoringRun(
     monitoringDomainId: string,
   ): Promise<{ outcome: string }> {
@@ -1102,29 +1168,9 @@ export class MonitoringService implements OnModuleInit {
         },
       });
 
-      const domainRow = monitor?.domains_monitoring_domains_domain_idTodomains;
-      if (
-        !monitor?.active ||
-        monitor.status === 'PAUSED' ||
-        monitor.status === 'SUSPENDED' ||
-        domainRow?.deleted_at !== null ||
-        domainRow?.verified_at === null
-      ) {
-        return { outcome: 'skipped_inactive_or_unverified' };
-      }
-
-      // Recurring paid work: re-check the entitlement at run time so jobs queued before a
-      // cancellation or payment failure cannot keep running.
-      if (
-        this.entitlements &&
-        (
-          await this.entitlements.filterEntitledMonitors(
-            [monitor],
-            'scheduledMonitoring',
-          )
-        ).length === 0
-      ) {
-        return { outcome: 'skipped_not_entitled' };
+      const skipOutcome = await this.checkMonitorRunEligibility(monitor);
+      if (skipOutcome || !monitor) {
+        return { outcome: skipOutcome ?? 'skipped_inactive_or_unverified' };
       }
 
       const startedAt = new Date();
@@ -1339,6 +1385,16 @@ export class MonitoringService implements OnModuleInit {
         },
       });
 
+      if (!isScanFailed && typeof tx.domains?.update === 'function') {
+        await tx.domains.update({
+          where: { id: monitor.domain_id },
+          data: {
+            current_score: score,
+            current_grade: grade,
+          },
+        });
+      }
+
       const history = await tx.monitoring_history.create({
         data: {
           monitoring_domain_id: monitor.id,
@@ -1366,6 +1422,7 @@ export class MonitoringService implements OnModuleInit {
             monitor.domain_id,
             checkerResults,
             now,
+            !monitor.baseline_scan_id,
           ),
         );
       }
@@ -2182,6 +2239,7 @@ export class MonitoringService implements OnModuleInit {
     domainId: string,
     checkerResults: CheckerResult[],
     now: Date,
+    isBaselineRun = false,
   ): Promise<
     Array<{
       candidate: string;
@@ -2298,6 +2356,9 @@ export class MonitoringService implements OnModuleInit {
               status: 'NEW',
               first_seen_at: now,
               last_seen_at: now,
+              // Baseline observations are recorded silently; stamp alert_sent_at
+              // so the weekly LookalikeMonitorService sweep does not re-alert on them.
+              ...(isBaselineRun ? { alert_sent_at: now } : {}),
             },
           }),
         );
@@ -2376,6 +2437,18 @@ export class MonitoringService implements OnModuleInit {
           dedupe_key: dedupeKey,
         },
       });
+      // Mark these rows as alerted so the weekly LookalikeMonitorService sweep
+      // does not emit a duplicate digest alert for the same observations.
+      if (typeof this.prisma.lookalike_domains?.updateMany === 'function') {
+        await this.prisma.lookalike_domains.updateMany({
+          where: {
+            domain_id: domainId,
+            candidate_domain: { in: sorted.map((sig) => sig.candidate) },
+            alert_sent_at: null,
+          },
+          data: { alert_sent_at: new Date() },
+        });
+      }
       return [alert.id];
     } catch (error) {
       if (isUniqueViolation(error)) {

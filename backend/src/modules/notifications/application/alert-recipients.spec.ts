@@ -53,9 +53,18 @@ function build(opts: { existingEmailLog?: boolean } = {}) {
     },
   };
   const queue = { add: jest.fn().mockResolvedValue({}), getJob: jest.fn() };
+  const entitlements = {
+    getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
+    canSendAutomatedAlerts: jest
+      .fn()
+      .mockResolvedValue({ allowed: true, reason: 'ACTIVE' }),
+  };
   const service = new NotificationsService(
     prisma as unknown as PrismaService,
     queue as unknown as Queue,
+    undefined,
+    undefined,
+    entitlements as never,
   );
   return { service, prisma, queue };
 }

@@ -40,7 +40,7 @@ const FALLBACKS: Record<BillingErrorKind, string> = {
     "This feature needs an active Protect subscription for this workspace.",
   RATE_LIMITED: "Too many requests. Please try again later.",
   PAYMENTS_UNAVAILABLE:
-    "Payments are not available yet, so a subscription cannot be started.",
+    "Payments are not available yet. Please try again later.",
   FORBIDDEN: "You do not have permission to do this in this workspace.",
   OTHER: "Something went wrong. Please try again.",
 };

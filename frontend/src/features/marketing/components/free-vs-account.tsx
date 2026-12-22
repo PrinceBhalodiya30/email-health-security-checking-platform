@@ -55,6 +55,7 @@ export function FreeVsAccount() {
       ],
       href: "/#hero-scanner",
       cta: "Scan your domain",
+      note: "No recurring monitoring or automated alerts.",
     },
     {
       name: "Done for You",

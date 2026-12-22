@@ -112,6 +112,7 @@ export interface SendWorkspaceInvitationPayload extends BaseJobPayload {
 
 export type DoneForYouEmailKind =
   | 'ORDER_RECEIVED'
+  | 'IN_PROGRESS'
   | 'AWAITING_ACCESS'
   | 'AWAITING_CUSTOMER'
   | 'DONE'

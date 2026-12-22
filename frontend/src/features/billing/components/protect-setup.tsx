@@ -23,9 +23,9 @@ import type { PanelDomain } from "./workspace-protection-panel";
 
 /**
  * Domain-first Protect purchase. The owner chooses the domains, reviews the monthly price, then
- * continues to the existing Stripe Checkout. The backend checkout takes a quantity only, so the
- * quantity is the number of chosen domains and the choice is remembered in this tab to activate
- * them once the backend confirms the subscription (see ProtectActivationPanel).
+ * continues to Stripe Checkout. The chosen domain IDs are sent with the checkout request (and
+ * mirrored in sessionStorage as a tab-local fallback) so they can be activated once the backend
+ * confirms the subscription (see ProtectActivationPanel).
  */
 export function ProtectSetup({
   domains,

@@ -57,7 +57,7 @@ describe('emailKindForStatus', () => {
   it('emails the waiting and closing statuses only', () => {
     expect(emailKindForStatus('AWAITING_ACCESS')).toBe('AWAITING_ACCESS');
     expect(emailKindForStatus('DONE')).toBe('DONE');
-    expect(emailKindForStatus('IN_PROGRESS')).toBeNull();
+    expect(emailKindForStatus('IN_PROGRESS')).toBe('IN_PROGRESS');
     expect(emailKindForStatus('QUEUED')).toBeNull();
   });
 });

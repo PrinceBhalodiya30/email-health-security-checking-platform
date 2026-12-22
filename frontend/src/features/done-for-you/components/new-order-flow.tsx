@@ -34,8 +34,8 @@ export function NewOrderFlow() {
   const workspaceId = activeWorkspace?.id ?? "";
   const isOwner = billingPermission(activeWorkspace?.role ?? null) === "MANAGE";
   const { pricing, loaded: pricingLoaded } = usePricing();
-  // Payments are unavailable when the API reports no Done for You price (including no provider).
-  const paymentsUnavailable = pricingLoaded && !pricing.doneForYou.available;
+  // Payments are unavailable until the API confirms a Done for You price (including provider).
+  const paymentsUnavailable = !pricingLoaded || !pricing.doneForYou.available;
   const [otherName, setOtherName] = useState("");
   const [domainId, setDomainId] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -95,30 +95,52 @@ export function NewOrderFlow() {
     });
   };
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Order Done for You"
-        description="We implement the fixes for one domain. One-time payment, independent of Protect."
-        breadcrumbs={[
-          { label: "Orders", href: "/dashboard/orders" },
-          { label: "New order" },
-        ]}
-      />
-      {!activeWorkspace || domains.isLoading ? (
+  const orderHeader = (
+    <PageHeader
+      title="Order Done for You"
+      description="We implement the fixes for one domain. One-time payment, independent of Protect."
+      breadcrumbs={[
+        { label: "Orders", href: "/dashboard/orders" },
+        { label: "New order" },
+      ]}
+    />
+  );
+
+  if (!activeWorkspace || domains.isLoading) {
+    return (
+      <div className="space-y-6">
+        {orderHeader}
         <Card>
           <SkeletonRows rows={3} label="Loading domains" />
         </Card>
-      ) : !isOwner ? (
+      </div>
+    );
+  }
+  if (!isOwner) {
+    return (
+      <div className="space-y-6">
+        {orderHeader}
         <Alert variant="info" title="Only the workspace owner can order">
           Done for You is billed to the workspace owner. Ask them to place the
           order, or switch to a workspace you own.
         </Alert>
-      ) : domains.isError ? (
+      </div>
+    );
+  }
+  if (domains.isError) {
+    return (
+      <div className="space-y-6">
+        {orderHeader}
         <Alert variant="error" title="Domains unavailable">
           We could not load your domains. Please try again.
         </Alert>
-      ) : verified.length === 0 ? (
+      </div>
+    );
+  }
+  if (verified.length === 0) {
+    return (
+      <div className="space-y-6">
+        {orderHeader}
         <Card>
           <EmptyState
             title="No verified domains yet"
@@ -137,8 +159,14 @@ export function NewOrderFlow() {
             }
           />
         </Card>
-      ) : (
-        <Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {orderHeader}
+      <Card>
           {pricing.mode === "test" && (
             <Alert variant="warning" title="Test mode" className="mb-4">
               Payments are in Stripe test mode. No real money is taken; use a
@@ -362,7 +390,6 @@ export function NewOrderFlow() {
             </p>
           </div>
         </Card>
-      )}
     </div>
   );
 }

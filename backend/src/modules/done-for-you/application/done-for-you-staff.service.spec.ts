@@ -262,7 +262,12 @@ describe('DoneForYouStaffService.updateJob', () => {
 
     const started = build({});
     await started.service.updateJob('a', 'job-1', { status: 'IN_PROGRESS' });
-    expect(started.jobs.enqueueStatusEmail).not.toHaveBeenCalled();
+    expect(started.jobs.enqueueStatusEmail).toHaveBeenCalledWith(
+      'ord-1',
+      'IN_PROGRESS',
+      expect.any(String),
+      expect.any(Date),
+    );
 
     const noChange = build({ status: 'IN_PROGRESS' });
     await noChange.service.updateJob('a', 'job-1', { internalNotes: 'x' });

@@ -1,7 +1,9 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -60,6 +62,7 @@ interface OrderRow {
   createdAt: string;
   paidAt: string | null;
   workspaceName: string | null;
+  serviceJobId: string | null;
   serviceJobStatus: string | null;
 }
 
@@ -117,15 +120,52 @@ const PAYMENT_COLUMNS: DataTableColumn<PaymentRow>[] = [
   { id: 'amount', header: 'Amount', align: 'right', cell: (r) => money(r.amountMinor, r.currency) },
 ];
 
-const ORDER_COLUMNS: DataTableColumn<OrderRow>[] = [
-  { id: 'date', header: 'Ordered', primary: true, cell: (r) => <DateCell value={r.createdAt} /> },
-  { id: 'customer', header: 'Customer', cell: (r) => r.customerEmail },
-  { id: 'domain', header: 'Domain', cell: (r) => r.domainName },
-  { id: 'workspace', header: 'Workspace', cell: (r) => r.workspaceName },
-  { id: 'status', header: 'Payment', cell: (r) => <StatusBadge status={r.status} /> },
-  { id: 'job', header: 'Service job', cell: (r) => (r.serviceJobStatus ? <StatusBadge status={r.serviceJobStatus} /> : null) },
-  { id: 'amount', header: 'Amount', align: 'right', cell: (r) => money(r.amountMinor, r.currency) },
-];
+function buildOrderColumns(
+  onConfirm: (orderId: string) => void,
+  confirmingId: string | null,
+): DataTableColumn<OrderRow>[] {
+  return [
+    { id: 'date', header: 'Ordered', primary: true, cell: (r) => <DateCell value={r.createdAt} /> },
+    { id: 'customer', header: 'Customer', cell: (r) => r.customerEmail },
+    { id: 'domain', header: 'Domain', cell: (r) => r.domainName },
+    { id: 'workspace', header: 'Workspace', cell: (r) => r.workspaceName },
+    { id: 'status', header: 'Payment', cell: (r) => <StatusBadge status={r.status} /> },
+    {
+      id: 'job',
+      header: 'Service job',
+      cell: (r) => {
+        if (!r.serviceJobStatus) return null;
+        if (r.serviceJobId) {
+          return (
+            <Link
+              href={`/admin/service-jobs?jobId=${encodeURIComponent(r.serviceJobId)}`}
+              className="inline-flex hover:opacity-80"
+            >
+              <StatusBadge status={r.serviceJobStatus} />
+            </Link>
+          );
+        }
+        return <StatusBadge status={r.serviceJobStatus} />;
+      },
+    },
+    { id: 'amount', header: 'Amount', align: 'right', cell: (r) => money(r.amountMinor, r.currency) },
+    {
+      id: 'actions',
+      header: 'Actions',
+      cell: (r) =>
+        r.status === 'PENDING' || r.status === 'CANCELED' ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={confirmingId === r.id}
+            onClick={() => onConfirm(r.id)}
+          >
+            {confirmingId === r.id ? 'Checking…' : 'Check payment'}
+          </Button>
+        ) : null,
+    },
+  ];
+}
 
 function errorText(error: unknown): string | null {
   if (!error) return null;
@@ -184,12 +224,50 @@ function OverviewStats() {
 
 /** Read-only platform billing view for ADMIN users. Mutations stay in Stripe / the customer's workspace. */
 export function AdminBillingManagement() {
-  const [tab, setTab] = useState<Tab>('subscriptions');
+  return (
+    <Suspense fallback={<SkeletonRows rows={4} label="Loading billing records" />}>
+      <AdminBillingManagementInner />
+    </Suspense>
+  );
+}
+
+function AdminBillingManagementInner() {
+  const sp = useSearchParams();
+  const qc = useQueryClient();
+  const initialTab = sp.get('tab');
+  const validTab: Tab =
+    initialTab === 'payments' || initialTab === 'orders' || initialTab === 'subscriptions'
+      ? initialTab
+      : 'subscriptions';
+  const [tab, setTab] = useState<Tab>(validTab);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(sp.get('search') ?? '');
+  const [confirmMsg, setConfirmMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const debounced = useDebouncedValue(search, 300);
   const active = TABS.find((t) => t.id === tab) ?? TABS[0];
+
+  const confirmOrder = useMutation({
+    mutationFn: (orderId: string) =>
+      apiRequest(`/admin/service-jobs/orders/${orderId}/confirm-checkout`, { method: 'POST' }),
+    onSuccess: () => {
+      setConfirmMsg({ kind: 'success', text: 'Order reconciled with Stripe.' });
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
+    onError: (e) => {
+      setConfirmMsg({
+        kind: 'error',
+        text: e instanceof Error ? e.message : 'Could not confirm order payment.',
+      });
+    },
+  });
+  const orderColumns = buildOrderColumns(
+    (orderId) => {
+      setConfirmMsg(null);
+      confirmOrder.mutate(orderId);
+    },
+    confirmOrder.isPending ? (confirmOrder.variables ?? null) : null,
+  );
 
   const params = new URLSearchParams({ page: String(page), limit: '20' });
   if (status) params.set('status', status);
@@ -217,6 +295,9 @@ export function AdminBillingManagement() {
     emptyTitle: 'No records match these filters.',
   };
 
+  let searchPlaceholder = 'Email, domain or workspace';
+  if (tab === 'subscriptions') searchPlaceholder = 'Workspace or owner email';
+  else if (tab === 'payments') searchPlaceholder = 'Workspace or customer email';
   return (
     <div className="space-y-6">
       <p className="text-body-sm text-on-surface-muted">
@@ -241,7 +322,7 @@ export function AdminBillingManagement() {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder={tab === 'subscriptions' ? 'Workspace or owner email' : tab === 'payments' ? 'Workspace or customer email' : 'Email, domain or workspace'}
+              placeholder={searchPlaceholder}
               className="mt-1 block w-64 rounded-lg border border-outline bg-surface px-3 py-2 text-body-sm font-normal"
             />
           </label>
@@ -281,7 +362,14 @@ export function AdminBillingManagement() {
             <DataTable caption="Payments" columns={PAYMENT_COLUMNS} rows={rows as PaymentRow[]} loadingLabel="Loading payments" {...shared} />
           )}
           {tab === 'orders' && (
-            <DataTable caption="Done for You orders" columns={ORDER_COLUMNS} rows={rows as OrderRow[]} loadingLabel="Loading orders" {...shared} />
+            <div className="space-y-2">
+              {confirmMsg && (
+                <div className="px-4 pt-4">
+                  <Alert variant={confirmMsg.kind}>{confirmMsg.text}</Alert>
+                </div>
+              )}
+              <DataTable caption="Done for You orders" columns={orderColumns} rows={rows as OrderRow[]} loadingLabel="Loading orders" {...shared} />
+            </div>
           )}
           <Pagination page={page} limit={20} total={list.data?.total ?? 0} onPageChange={setPage} isLoading={list.isFetching} />
         </Card>

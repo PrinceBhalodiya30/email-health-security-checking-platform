@@ -45,6 +45,8 @@ const OAUTH_ERROR_REASON: Record<string, string> = {
     'We couldn’t reach Cloudflare to finish signing in. Please try again shortly.',
   invalid_state:
     'The Cloudflare sign-in session expired or did not match your account. Please try again.',
+  missing_code:
+    'Cloudflare did not return a sign-in code. Please try connecting again.',
 };
 
 export default function CloudflarePage() {

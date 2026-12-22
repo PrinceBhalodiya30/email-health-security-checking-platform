@@ -149,6 +149,20 @@ export class AuthService {
       return GENERIC_MAGIC_LINK_RESPONSE;
     }
 
+    if (
+      this.authRepository.isUserSuspendedByEmail &&
+      (await this.authRepository.isUserSuspendedByEmail(normalised.email))
+    ) {
+      // Preserve non-enumeration while avoiding sending unusable sign-in emails.
+      await this.authRepository.recordAuditEvent({
+        actorIpHash: ipHash,
+        action: 'auth.magic_link_suppressed_suspended',
+        entityType: 'magic_link',
+        after: { domain: normalised.domain },
+      });
+      return GENERIC_MAGIC_LINK_RESPONSE;
+    }
+
     const rawToken = generateOpaqueToken(32);
     const otp = generateNumericOtp();
     const tokenHash = sha256Hex(rawToken);

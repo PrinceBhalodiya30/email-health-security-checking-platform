@@ -153,7 +153,7 @@ export class DomainsService {
         : MAX_DOMAINS_PER_ACCOUNT;
     const limitError = () =>
       new ConflictException(
-        `You can manage up to ${limit} domains per account.`,
+        `You can manage up to ${limit} domains per workspace.`,
       );
     // The database trigger is the race-proof backstop; map its rejection to the same 409.
     const isDbLimit = (error: unknown) =>

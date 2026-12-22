@@ -58,6 +58,7 @@ function SettingsContent({ user }: Readonly<{ user: AuthUser }>) {
     mutationFn: () =>
       apiRequest<{ deleted: true }>('/auth/me', {
         method: 'DELETE',
+        body: { confirm: true },
         skipAuthRefresh: true,
       }),
     onSuccess: async () => {

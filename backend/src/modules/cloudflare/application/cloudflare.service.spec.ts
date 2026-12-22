@@ -92,6 +92,7 @@ interface BuildOpts {
   oauth?: any;
   redis?: any;
   alerts?: any;
+  cfg?: Record<string, unknown>;
 }
 
 function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
@@ -274,13 +275,15 @@ function build(zoneRecords: CfRec[], opts: BuildOpts = {}) {
   };
   const config = {
     get: (k: string, d?: unknown) =>
-      k === 'CLOUDFLARE_TOKEN_ENCRYPTION_KEY'
-        ? opts.key === null
-          ? ''
-          : (opts.key ?? KEY)
-        : k === 'HOSTED_DNS_ZONE'
-          ? 'hosted.dp.test'
-          : d,
+      opts.cfg && k in opts.cfg
+        ? opts.cfg[k]
+        : k === 'CLOUDFLARE_TOKEN_ENCRYPTION_KEY'
+          ? opts.key === null
+            ? ''
+            : (opts.key ?? KEY)
+          : k === 'HOSTED_DNS_ZONE'
+            ? 'hosted.dp.test'
+            : d,
   } as unknown as ConfigService;
   const resolver = {
     resolveCname: async () => {
@@ -1074,8 +1077,17 @@ describe('Cloudflare integration (4.12)', () => {
   });
 
   describe('fixes list', () => {
-    it('lists supported fixes and marks hosted fixes unavailable without hosted records', async () => {
+    it('omits hosted fixes when HOSTED_DNS_ENABLED is false', async () => {
       const t = await bound(build([SPF]));
+      (t.prisma.hosted_dns_records.findMany as jest.Mock).mockResolvedValue([]);
+      const f = await t.service.fixes('viewer', 'd1');
+      expect(f.fixes.map((x) => x.action)).toEqual(['SPF_ADD_SERVICE']);
+      expect(f.services.map((s) => s.key)).toContain('google');
+    });
+    it('lists supported fixes and marks hosted fixes unavailable without hosted records when hosted DNS is enabled', async () => {
+      const t = await bound(
+        build([SPF], { cfg: { HOSTED_DNS_ENABLED: true } }),
+      );
       (t.prisma.hosted_dns_records.findMany as jest.Mock).mockResolvedValue([]);
       const f = await t.service.fixes('viewer', 'd1');
       expect(f.fixes.map((x) => x.action)).toEqual([
@@ -1090,7 +1102,9 @@ describe('Cloudflare integration (4.12)', () => {
       expect(f.services.map((s) => s.key)).toContain('google');
     });
     it('recommends the fix for a failing scan check', async () => {
-      const t = await bound(build([SPF]));
+      const t = await bound(
+        build([SPF], { cfg: { HOSTED_DNS_ENABLED: true } }),
+      );
       (t.prisma.domains.findFirst as jest.Mock).mockResolvedValueOnce({
         id: 'd1',
         last_scan_id: 's1',
@@ -1492,7 +1506,7 @@ describe('Cloudflare upgrade: new actions, rollback, OAuth, background verificat
       await expect(
         t.service.rollback('owner', 'd1', applied.id as string),
       ).rejects.toBeInstanceOf(ConflictException);
-      expect(writes.mock.calls.length).toBe(before);
+      expect(writes.mock.calls).toHaveLength(before);
     });
 
     it('cannot be repeated, cannot undo a rollback, and needs an applied change', async () => {

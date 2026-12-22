@@ -231,7 +231,7 @@ describe('Phase 8 DomainsService & DomainVerificationService', () => {
         userId: 'user-1',
         rawDomain: 'new-store.com',
       }),
-    ).rejects.toThrow('You can manage up to 25 domains per account.');
+    ).rejects.toThrow('You can manage up to 25 domains per workspace.');
     expect(txDomains.create).not.toHaveBeenCalled();
   });
 

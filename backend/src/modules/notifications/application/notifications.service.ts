@@ -56,7 +56,8 @@ export class NotificationsService {
     type: string;
     domain_id: string | null;
   }): Promise<boolean> {
-    if (!this.entitlements || !isProtectOnlyAlertType(alert.type)) return true;
+    if (!isProtectOnlyAlertType(alert.type)) return true;
+    if (!this.entitlements) return false;
     if (!alert.domain_id) return false;
     const workspaceId = await this.entitlements.getWorkspaceIdForDomain(
       alert.domain_id,

@@ -46,6 +46,17 @@ export function buildDfyEmail(input: DfyEmailInput): DfyEmail {
           ...FOOTER,
         ].join('\n'),
       };
+    case 'IN_PROGRESS':
+      return {
+        subject: `We have started work on ${domain}`,
+        textBody: [
+          `Work on your Done for You order for ${domain} is now in progress.`,
+          'We will email you if we need anything from you, and again once handover is ready.',
+          '',
+          link,
+          ...FOOTER,
+        ].join('\n'),
+      };
     case 'AWAITING_ACCESS':
       return {
         subject: `We need DNS access to continue with ${domain}`,
@@ -134,12 +145,13 @@ export function buildDfyEmail(input: DfyEmailInput): DfyEmail {
       };
     case 'FOLLOW_UP_RESULT': {
       const f = input.followUp;
-      const scoreLine =
-        f && f.followUpScore !== null
-          ? f.afterScore !== null
+      let scoreLine = 'The follow-up scan could not produce a score.';
+      if (f && f.followUpScore !== null) {
+        scoreLine =
+          f.afterScore !== null
             ? `Your email health score is ${f.followUpScore}, compared with ${f.afterScore} when we finished.`
-            : `Your email health score is ${f.followUpScore}.`
-          : 'The follow-up scan could not produce a score.';
+            : `Your email health score is ${f.followUpScore}.`;
+      }
       return {
         subject: f?.regressed
           ? `Follow-up scan for ${domain}: a change needs attention`
@@ -167,9 +179,10 @@ export function emailKindForStatus(
   status: string,
 ): Extract<
   DoneForYouEmailKind,
-  'AWAITING_ACCESS' | 'AWAITING_CUSTOMER' | 'DONE' | 'CANCELED'
+  'IN_PROGRESS' | 'AWAITING_ACCESS' | 'AWAITING_CUSTOMER' | 'DONE' | 'CANCELED'
 > | null {
   switch (status) {
+    case 'IN_PROGRESS':
     case 'AWAITING_ACCESS':
     case 'AWAITING_CUSTOMER':
     case 'DONE':

@@ -26,8 +26,8 @@ export function protectPoints(maxDomains: number): string[] {
   return [
     'Scheduled monitoring of the domains you choose.',
     'Automatic fake-email (DMARC) monitoring.',
-    'Look-alike website alerts and security alerts.',
-    'Score history and reports.',
+    'Look-alike website, blocklist and domain expiry alerts.',
+    'Security alerts and score history reports.',
     Number.isFinite(maxDomains)
       ? `One subscription per workspace, up to ${maxDomains} protected domains.`
       : 'One subscription per workspace.',

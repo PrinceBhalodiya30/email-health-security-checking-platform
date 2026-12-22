@@ -53,6 +53,7 @@ import {
   RequestMagicLinkDto,
   VerifyMagicLinkDto,
 } from './dto/auth.dto';
+import { DeleteAccountDto } from '../../users/presentation/dto/users.dto';
 
 const OAUTH_STATE_COOKIE = 'ehp_oauth_state';
 const OAUTH_WINDOW_SECONDS = 60;
@@ -346,8 +347,14 @@ export class AuthController {
   })
   async deleteMe(
     @CurrentUser() user: AuthenticatedContext,
+    @Body() dto: DeleteAccountDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ deleted: true }> {
+    if (dto.confirm !== true) {
+      throw new BadRequestException(
+        'Explicit confirmation (confirm: true) is required to delete your account.',
+      );
+    }
     await this.authService.deleteAccount(user.userId);
     this.clearSessionCookies(res);
     return { deleted: true };

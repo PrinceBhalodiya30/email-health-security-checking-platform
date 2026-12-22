@@ -19,7 +19,11 @@ export class UpdateNotificationPreferencesDto {
   @StrictBoolean()
   warningAlerts?: boolean;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'Deprecated: no daily summary email job is scheduled. Preserved for backward compatibility; use weeklySummary instead.',
+  })
   @IsOptional()
   @StrictBoolean()
   dailySummary?: boolean;

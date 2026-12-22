@@ -157,7 +157,7 @@ export class DoneForYouOrdersService {
     );
     if (existing) return null;
     const product = await this.prisma.products.findFirst({
-      where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF' },
+      where: { code: DONE_FOR_YOU_PRODUCT_CODE, type: 'ONE_OFF', active: true },
       select: { id: true },
     });
     if (!product) {
@@ -677,9 +677,9 @@ export class DoneForYouOrdersService {
       where: { id: orderId },
     });
     if (!order) throw new NotFoundException('Order not found.');
-    if (order.status !== 'PENDING') {
+    if (order.status !== 'PENDING' && order.status !== 'CANCELED') {
       throw new ConflictException(
-        'Only an order that is still waiting for payment can be confirmed.',
+        'Only a pending or cancelled order can be confirmed against Stripe.',
       );
     }
     const sessionId = order.stripe_session_id ?? order.provider_checkout_id;

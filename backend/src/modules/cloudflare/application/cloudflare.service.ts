@@ -582,7 +582,7 @@ export class CloudflareService {
       const fresh = await this.prisma.cloudflare_connections.findUnique({
         where: { id: row.id },
       });
-      if (!fresh || fresh.status !== 'ACTIVE') throw reconnect();
+      if (fresh?.status !== 'ACTIVE') throw reconnect();
       return this.decryptToken(fresh);
     } catch (e) {
       if (e instanceof CloudflareOAuthError && e.kind === 'REJECTED') {
@@ -622,7 +622,7 @@ export class CloudflareService {
     const bound = await this.prisma.cloudflare_domain_zones.findUnique({
       where: { domain_id: domainId },
     });
-    if (!bound || bound.workspace_id !== workspaceId) {
+    if (bound?.workspace_id !== workspaceId) {
       throw new ConflictException(
         'Select the Cloudflare zone for this domain first.',
       );
@@ -687,6 +687,40 @@ export class CloudflareService {
     };
   }
 
+  private resolveOAuthCallbackReason(e: unknown): string {
+    if (!(e instanceof CloudflareOAuthError)) return 'oauth_error';
+    return e.kind === 'REJECTED' ? 'oauth_rejected' : 'oauth_unavailable';
+  }
+
+  private handleOAuthErrorParam(
+    workspaceId: string,
+    error: string,
+  ): OAuthCallbackResult {
+    if (error === 'access_denied') {
+      return { status: 'denied', workspaceId };
+    }
+    const safeReason = error.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+    this.logger.warn(
+      `Cloudflare OAuth error returned: ${safeReason || 'unknown'}`,
+    );
+    return {
+      status: 'error',
+      workspaceId,
+      reason: safeReason || 'oauth_error',
+    };
+  }
+
+  private async readOAuthState(
+    userId: string,
+    state?: string,
+  ): Promise<OAuthStatePayload | null> {
+    if (!state || !this.redis) return null;
+    const raw = await this.redis.getClient().getdel(oauthStateKey(state));
+    if (!raw) return null;
+    const st = JSON.parse(raw) as OAuthStatePayload;
+    return st.userId === userId ? st : null;
+  }
+
   /**
    * Completes the redirect from Cloudflare. The state must exist (it is
    * consumed here, so a replay fails), belong to the signed-in user, and the
@@ -698,43 +732,24 @@ export class CloudflareService {
   ): Promise<OAuthCallbackResult> {
     let workspaceId: string | null = null;
     try {
-      if (!q.state || !this.redis) {
-        return { status: 'error', workspaceId, reason: 'invalid_state' };
-      }
-      const raw = await this.redis.getClient().getdel(oauthStateKey(q.state));
-      if (!raw) {
-        return { status: 'error', workspaceId, reason: 'invalid_state' };
-      }
-      const st = JSON.parse(raw) as OAuthStatePayload;
-      if (st.userId !== userId) {
+      const st = await this.readOAuthState(userId, q.state);
+      if (!st) {
         return { status: 'error', workspaceId, reason: 'invalid_state' };
       }
       workspaceId = st.workspaceId;
       if (q.error) {
-        if (q.error === 'access_denied') {
-          return { status: 'denied', workspaceId };
-        }
-        const safeReason = q.error.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-        this.logger.warn(
-          `Cloudflare OAuth error returned: ${safeReason || 'unknown'}`,
-        );
-        return {
-          status: 'error',
-          workspaceId,
-          reason: safeReason || 'oauth_error',
-        };
+        return this.handleOAuthErrorParam(workspaceId, q.error);
       }
       if (!q.code) {
         return { status: 'error', workspaceId, reason: 'missing_code' };
       }
       await this.adminOf(userId, st.workspaceId);
-      const oauth = this.oauthClient();
-      const key = this.key();
-      const tokens = await oauth.exchangeCode(q.code, st.verifier);
+      const tokens = await this.oauthClient().exchangeCode(q.code, st.verifier);
       const zones = await this.api.listZones(tokens.accessToken);
       if (zones.length === 0) {
         return { status: 'error', workspaceId, reason: 'no_zones' };
       }
+      const key = this.key();
       const access = sealSecret(tokens.accessToken, key);
       const refresh = tokens.refreshToken
         ? sealSecret(tokens.refreshToken, key)
@@ -769,13 +784,11 @@ export class CloudflareService {
       this.logger.warn(
         `Cloudflare OAuth callback failed (${e instanceof Error ? e.name : 'error'})`,
       );
-      const reason =
-        e instanceof CloudflareOAuthError
-          ? e.kind === 'REJECTED'
-            ? 'oauth_rejected'
-            : 'oauth_unavailable'
-          : 'oauth_error';
-      return { status: 'error', workspaceId, reason };
+      return {
+        status: 'error',
+        workspaceId,
+        reason: this.resolveOAuthCallbackReason(e),
+      };
     }
   }
 
@@ -836,8 +849,7 @@ export class CloudflareService {
     return {
       connectionId: conn.id,
       accessibleZones: all.length,
-      selectedZoneId:
-        bound && bound.connection_id === conn.id ? bound.zone_id : null,
+      selectedZoneId: bound?.connection_id === conn.id ? bound.zone_id : null,
       zones: all
         .filter((z) => zoneCoversDomain(z.name, domain.name))
         .map((z) => ({ id: z.id, name: z.name, status: z.status ?? null })),
@@ -968,15 +980,14 @@ export class CloudflareService {
     const bound = await this.prisma.cloudflare_domain_zones.findUnique({
       where: { domain_id: domain.id },
     });
-    if (!bound || bound.workspace_id !== workspaceId) {
+    if (bound?.workspace_id !== workspaceId) {
       throw new ConflictException(
         'Select the Cloudflare zone for this domain first.',
       );
     }
     const zone = await this.api.getZone(token, bound.zone_id);
     if (
-      !zone ||
-      zone.id !== bound.zone_id ||
+      zone?.id !== bound.zone_id ||
       zone.name !== bound.zone_name.toLowerCase() ||
       !zoneCoversDomain(zone.name, domain.name)
     ) {
@@ -1040,80 +1051,85 @@ export class CloudflareService {
     zoneId: string,
     queries: Array<[string, string]>,
   ): Promise<CfRecord[]> {
-    const out: CfRecord[] = [];
-    for (const [type, name] of queries) {
-      const rows = await this.api.listRecords(token, zoneId, type, name);
-      out.push(
-        ...rows.filter((r) => r.name.toLowerCase() === name && r.type === type),
-      );
-    }
-    return out;
+    const groups = await Promise.all(
+      queries.map(async ([type, name]) => {
+        const rows = await this.api.listRecords(token, zoneId, type, name);
+        return rows.filter(
+          (r) => r.name.toLowerCase() === name && r.type === type,
+        );
+      }),
+    );
+    return groups.flat();
   }
 
-  private async buildPlan(
+  private async buildDmarcPolicyPlan(
     domain: { id: string; name: string },
     req: FixRequest,
     snap: CfRecord[],
   ): Promise<FixPlan> {
-    if (req.action === 'DMARC_USE_HOSTED') {
-      return planDmarcHosted(
-        domain.name,
-        snap,
-        await this.hostedHost(domain.id, 'DMARC'),
-      );
+    const params = { ...req.params };
+    // Enforcement (quarantine/reject) needs recent report evidence; p=none never does.
+    const readiness =
+      (params.policy ?? 'none') === 'none'
+        ? null
+        : await this.prisma.dmarc_readiness_snapshots.findFirst({
+            where: { domain_id: domain.id },
+            orderBy: { computed_at: 'desc' },
+            select: { status: true, computed_at: true },
+          });
+    const block = dmarcEnforcementBlock(
+      params.policy ?? 'none',
+      readiness
+        ? { status: readiness.status, computedAt: readiness.computed_at }
+        : null,
+    );
+    if (block) return { blocked: block, changes: [] };
+    // Always collect aggregate reports: default `rua` to the domain's reporting address.
+    const hasRua = snap.some(
+      (r) => r.type === 'TXT' && /(^|;)\s*rua\s*=/i.test(r.content),
+    );
+    if (!params.rua && !hasRua) {
+      const reporting = await this.prisma.dmarc_reporting_addresses.findFirst({
+        where: { domain_id: domain.id, active: true },
+        select: { reporting_address: true },
+      });
+      if (reporting) params.rua = `mailto:${reporting.reporting_address}`;
     }
-    if (req.action === 'DMARC_SET_POLICY') {
-      const params = { ...(req.params ?? {}) };
-      // Enforcement (quarantine/reject) needs recent report evidence; p=none never does.
-      const readiness =
-        (params.policy ?? 'none') === 'none'
-          ? null
-          : await this.prisma.dmarc_readiness_snapshots.findFirst({
-              where: { domain_id: domain.id },
-              orderBy: { computed_at: 'desc' },
-              select: { status: true, computed_at: true },
-            });
-      const block = dmarcEnforcementBlock(
-        params.policy ?? 'none',
-        readiness
-          ? { status: readiness.status, computedAt: readiness.computed_at }
-          : null,
-      );
-      if (block) return { blocked: block, changes: [] };
-      // Always collect aggregate reports: default `rua` to the domain's reporting address.
-      const hasRua = snap.some(
-        (r) => r.type === 'TXT' && /(^|;)\s*rua\s*=/i.test(r.content),
-      );
-      if (!params.rua && !hasRua) {
-        const reporting = await this.prisma.dmarc_reporting_addresses.findFirst(
-          {
-            where: { domain_id: domain.id, active: true },
-            select: { reporting_address: true },
-          },
-        );
-        if (reporting) params.rua = `mailto:${reporting.reporting_address}`;
+    return planDmarcPolicy(domain.name, snap, params);
+  }
+
+  private async verifySpfLookupLimit(spfAfter: string): Promise<string | null> {
+    try {
+      const lookups = await countSpfLookups(this.resolver, spfAfter);
+      if (lookups > SPF_LOOKUP_LIMIT) {
+        return `The result would need ${lookups} DNS lookups; the SPF limit is ${SPF_LOOKUP_LIMIT}. Use hosted SPF instead.`;
       }
-      return planDmarcPolicy(domain.name, snap, params);
+      return null;
+    } catch (e) {
+      if (e instanceof SpfError) {
+        return `Could not verify the SPF lookup limit: ${e.message}`;
+      }
+      throw e;
     }
-    if (req.action === 'DKIM_ADD_RECORD') {
-      return planDkimRecord(domain.name, snap, req.params ?? {});
-    }
-    if (req.action === 'CUSTOM_DNS_RECORD') {
-      return planCustomRecord(domain.name, snap, req.params ?? {});
-    }
-    let plan: FixPlan;
+  }
+
+  private async buildSpfPlan(
+    domain: { id: string; name: string },
+    req: FixRequest,
+    snap: CfRecord[],
+  ): Promise<FixPlan> {
     if (req.action === 'SPF_USE_HOSTED') {
-      plan = planSpfHosted(
+      return planSpfHosted(
         domain.name,
         snap,
         await this.hostedHost(domain.id, 'SPF'),
       );
-    } else {
-      const svc = req.service ? SPF_SERVICES[req.service] : undefined;
-      if (!svc)
-        throw new BadRequestException('Choose a supported sending service.');
-      plan = planSpfInclude(domain.name, snap, svc.include);
     }
+    const svc = req.service ? SPF_SERVICES[req.service] : undefined;
+    if (!svc) {
+      throw new BadRequestException('Choose a supported sending service.');
+    }
+    const plan = planSpfInclude(domain.name, snap, svc.include);
     const change = plan.changes[0];
     const spfAfter =
       change && change.op !== 'noop' && change.op !== 'delete'
@@ -1121,24 +1137,33 @@ export class CloudflareService {
         : null;
     // Never publish an SPF record we could not prove is within the lookup limit.
     if (!plan.blocked && spfAfter && req.action === 'SPF_ADD_SERVICE') {
-      try {
-        const lookups = await countSpfLookups(this.resolver, spfAfter);
-        if (lookups > SPF_LOOKUP_LIMIT) {
-          plan = {
-            blocked: `The result would need ${lookups} DNS lookups; the SPF limit is ${SPF_LOOKUP_LIMIT}. Use hosted SPF instead.`,
-            changes: [],
-          };
-        }
-      } catch (e) {
-        if (e instanceof SpfError) {
-          plan = {
-            blocked: `Could not verify the SPF lookup limit: ${e.message}`,
-            changes: [],
-          };
-        } else throw e;
-      }
+      const blocked = await this.verifySpfLookupLimit(spfAfter);
+      if (blocked) return { blocked, changes: [] };
     }
     return plan;
+  }
+
+  private async buildPlan(
+    domain: { id: string; name: string },
+    req: FixRequest,
+    snap: CfRecord[],
+  ): Promise<FixPlan> {
+    switch (req.action) {
+      case 'DMARC_USE_HOSTED':
+        return planDmarcHosted(
+          domain.name,
+          snap,
+          await this.hostedHost(domain.id, 'DMARC'),
+        );
+      case 'DMARC_SET_POLICY':
+        return this.buildDmarcPolicyPlan(domain, req, snap);
+      case 'DKIM_ADD_RECORD':
+        return planDkimRecord(domain.name, snap, req.params ?? {});
+      case 'CUSTOM_DNS_RECORD':
+        return planCustomRecord(domain.name, snap, req.params ?? {});
+      default:
+        return this.buildSpfPlan(domain, req, snap);
+    }
   }
 
   private async hostedHost(
@@ -1269,6 +1294,74 @@ export class CloudflareService {
     });
   }
 
+  private async applyPlanOp(
+    token: string,
+    zoneId: string,
+    c: PlanOp,
+  ): Promise<PlanOp & { recordId?: string | null }> {
+    if (c.op === 'create') {
+      const created = await this.api.createRecord(token, zoneId, {
+        type: c.type,
+        name: c.name,
+        content: c.after,
+        ...(c.priority === undefined ? {} : { priority: c.priority }),
+      });
+      return { ...c, recordId: created?.id ?? null };
+    }
+    if (c.op === 'update') {
+      await this.api.updateRecordContent(
+        token,
+        zoneId,
+        c.recordId,
+        c.after,
+        c.type,
+      );
+      return c;
+    }
+    if (c.op === 'delete') {
+      await this.api.deleteRecord(token, zoneId, c.recordId);
+      return c;
+    }
+    return c;
+  }
+
+  private resolveExecutionOutcome(
+    verification: VerificationResult | null,
+    readFailed: boolean,
+    outcomeUnknown: boolean,
+    before: CfRecord[],
+    after: CfRecord[],
+  ): { status: ChangeStatus; error: string | null } {
+    if (verification?.verified && verification.unrelatedUnchanged) {
+      return { status: 'VERIFIED', error: null };
+    }
+    if (readFailed || !verification) {
+      return {
+        status: 'VERIFICATION_PENDING',
+        error:
+          'The change was sent, but Cloudflare could not be re-read to confirm it.',
+      };
+    }
+    if (
+      outcomeUnknown &&
+      verifyApplied([], before, after).unrelatedUnchanged
+    ) {
+      // The write errored ambiguously and Cloudflare shows no difference at
+      // all: nothing was applied.
+      return {
+        status: 'FAILED',
+        error:
+          'Cloudflare did not confirm the change and nothing was modified.',
+      };
+    }
+    return {
+      status: 'VERIFICATION_PENDING',
+      error:
+        verification.problems.join(' ').slice(0, 500) ||
+        'The result could not be confirmed. Check the record in Cloudflare.',
+    };
+  }
+
   /**
    * Claims the per-domain lock, performs the writes, re-reads Cloudflare to
    * verify and records the outcome. Shared by apply and rollback.
@@ -1299,31 +1392,10 @@ export class CloudflareService {
     const written: Array<PlanOp & { recordId?: string | null }> = [];
     let outcomeUnknown = false;
     try {
-      for (const c of plan.changes) {
-        if (c.op === 'create') {
-          const created = await this.api.createRecord(token, zone.id, {
-            type: c.type,
-            name: c.name,
-            content: c.after,
-            ...(c.priority === undefined ? {} : { priority: c.priority }),
-          });
-          written.push({ ...c, recordId: created?.id ?? null });
-        } else if (c.op === 'update') {
-          await this.api.updateRecordContent(
-            token,
-            zone.id,
-            c.recordId,
-            c.after,
-            c.type,
-          );
-          written.push(c);
-        } else if (c.op === 'delete') {
-          await this.api.deleteRecord(token, zone.id, c.recordId);
-          written.push(c);
-        } else {
-          written.push(c);
-        }
-      }
+      await plan.changes.reduce<Promise<void>>(async (prev, c) => {
+        await prev;
+        written.push(await this.applyPlanOp(token, zone.id, c));
+      }, Promise.resolve());
     } catch (e) {
       const ambiguous =
         e instanceof CloudflareApiError &&
@@ -1370,65 +1442,56 @@ export class CloudflareService {
       };
     }
 
-    let status: ChangeStatus;
-    let error: string | null = null;
-    if (verification?.verified && verification.unrelatedUnchanged) {
-      status = 'VERIFIED';
-    } else if (readFailed || !verification) {
-      status = 'VERIFICATION_PENDING';
-      error =
-        'The change was sent, but Cloudflare could not be re-read to confirm it.';
-    } else if (
-      outcomeUnknown &&
-      verifyApplied([], before, after).unrelatedUnchanged
-    ) {
-      // The write errored ambiguously and Cloudflare shows no difference at
-      // all: nothing was applied.
-      status = 'FAILED';
-      error = 'Cloudflare did not confirm the change and nothing was modified.';
-    } else {
-      status = 'VERIFICATION_PENDING';
-      error =
-        verification.problems.join(' ').slice(0, 500) ||
-        'The result could not be confirmed. Check the record in Cloudflare.';
-    }
-    return this.finish(
-      change.id,
-      actor.userId,
-      domain.id,
-      a.workspaceId,
+    const { status, error } = this.resolveExecutionOutcome(
+      verification,
+      readFailed,
+      outcomeUnknown,
+      before,
+      after,
+    );
+    return this.finish({
+      changeId: change.id,
+      userId: actor.userId,
+      domainId: domain.id,
+      workspaceId: a.workspaceId,
       status,
       error,
       verification,
-      written.length > 0 ? written : plan.changes,
-      a.label,
-      a.service,
-    );
+      changes: written.length > 0 ? written : plan.changes,
+      action: a.label,
+      service: a.service,
+    });
   }
 
   /** Best-effort look at what public DNS serves now; never throws. */
   private async publicDns(changes: PlanOp[]) {
     const served = new Map<string, string[]>();
-    for (const c of changes) {
-      if (c.op === 'noop' || c.op === 'delete') continue;
-      try {
-        if (c.type === 'TXT') {
-          const rows = await this.resolver.resolveTxt(c.name, 3000);
-          served.set(
-            `${c.type} ${c.name}`,
-            rows.map((chunks) => chunks.join('')),
-          );
-        } else if (c.type === 'CNAME') {
-          served.set(
-            `${c.type} ${c.name}`,
-            await this.resolver.resolveCname(c.name, 3000),
-          );
+    const activeChanges = changes.filter(
+      (c) => c.op !== 'noop' && c.op !== 'delete',
+    );
+    await Promise.all(
+      activeChanges.map(async (c) => {
+        try {
+          if (c.type === 'TXT') {
+            const rows = await this.resolver.resolveTxt(c.name, 3000);
+            served.set(
+              `${c.type} ${c.name}`,
+              rows.map((chunks) => chunks.join('')),
+            );
+          } else if (c.type === 'CNAME') {
+            served.set(
+              `${c.type} ${c.name}`,
+              await this.resolver.resolveCname(c.name, 3000),
+            );
+          }
+        } catch (e) {
+          // NXDOMAIN / no data right after a change means "not served yet".
+          if (e instanceof DnsLookupError) {
+            served.set(`${c.type} ${c.name}`, []);
+          }
         }
-      } catch (e) {
-        // NXDOMAIN / no data right after a change means "not served yet".
-        if (e instanceof DnsLookupError) served.set(`${c.type} ${c.name}`, []);
-      }
-    }
+      }),
+    );
     return comparePublicDns(changes, served);
   }
 
@@ -1470,9 +1533,9 @@ export class CloudflareService {
           completed_at: new Date(),
         },
       });
-      for (const s of stale) {
-        await this.scheduleVerification(s.id, workspaceId, domainId);
-      }
+      await Promise.all(
+        stale.map((s) => this.scheduleVerification(s.id, workspaceId, domainId)),
+      );
     }
     const serviceJobId = await openServiceJobIdForDomain(this.prisma, domainId);
     try {
@@ -1539,54 +1602,61 @@ export class CloudflareService {
     throw mapped ?? e;
   }
 
-  private async finish(
-    changeId: string,
-    userId: string,
-    domainId: string,
-    workspaceId: string,
-    status: ChangeStatus,
-    error: string | null,
-    verification: VerificationResult | null,
-    changes: PlanOp[],
-    action: string,
-    service: string | null,
-  ) {
+  private async finish(p: {
+    changeId: string;
+    userId: string;
+    domainId: string;
+    workspaceId: string;
+    status: ChangeStatus;
+    error: string | null;
+    verification: VerificationResult | null;
+    changes: PlanOp[];
+    action: string;
+    service: string | null;
+  }) {
     const row = await this.prisma.cloudflare_dns_changes.update({
-      where: { id: changeId },
+      where: { id: p.changeId },
       data: {
-        status,
-        error,
-        changes: changes,
-        verification: verification
-          ? (verification as unknown as Prisma.InputJsonValue)
+        status: p.status,
+        error: p.error,
+        changes: p.changes,
+        verification: p.verification
+          ? (p.verification as unknown as Prisma.InputJsonValue)
           : Prisma.JsonNull,
-        verified_at: status === 'VERIFIED' ? new Date() : null,
+        verified_at: p.status === 'VERIFIED' ? new Date() : null,
         completed_at: new Date(),
       },
     });
     await this.audit(
-      userId,
-      action === ROLLBACK_ACTION
+      p.userId,
+      p.action === ROLLBACK_ACTION
         ? 'cloudflare.dns_fix_rolled_back'
         : 'cloudflare.dns_fix_applied',
-      domainId,
-      { domainId, changeId, action, service, status, changes },
+      p.domainId,
+      {
+        domainId: p.domainId,
+        changeId: p.changeId,
+        action: p.action,
+        service: p.service,
+        status: p.status,
+        changes: p.changes,
+      },
     );
-    if (status === 'VERIFICATION_PENDING') {
-      await this.scheduleVerification(changeId, workspaceId, domainId);
+    if (p.status === 'VERIFICATION_PENDING') {
+      await this.scheduleVerification(p.changeId, p.workspaceId, p.domainId);
     }
-    if (status === 'FAILED') {
+    if (p.status === 'FAILED') {
       throw new BadGatewayException(
-        error ?? 'Cloudflare did not apply the change.',
+        p.error ?? 'Cloudflare did not apply the change.',
       );
     }
     return {
       id: row.id,
-      status,
-      applied: changes.filter((c) => c.op !== 'noop').length,
-      changes,
-      verification,
-      note: error,
+      status: p.status,
+      applied: p.changes.filter((c) => c.op !== 'noop').length,
+      changes: p.changes,
+      verification: p.verification,
+      note: p.error,
     };
   }
 
@@ -1633,14 +1703,14 @@ export class CloudflareService {
     const change = await this.prisma.cloudflare_dns_changes.findUnique({
       where: { id: changeId },
     });
-    if (!change || change.status !== 'VERIFICATION_PENDING') return 'SKIPPED';
+    if (change?.status !== 'VERIFICATION_PENDING') return 'SKIPPED';
     const giveUp = (reason: string) => this.markUnverified(change, reason);
     const ops = readOps(change.changes);
     if (!ops) return giveUp('The recorded change could not be read.');
     const binding = await this.prisma.cloudflare_domain_zones.findUnique({
       where: { domain_id: change.domain_id },
     });
-    if (!binding || binding.zone_id !== change.zone_id) {
+    if (binding?.zone_id !== change.zone_id) {
       return giveUp(
         'The Cloudflare zone for this domain was changed or removed.',
       );
@@ -1648,7 +1718,7 @@ export class CloudflareService {
     const conn = await this.prisma.cloudflare_connections.findUnique({
       where: { id: binding.connection_id },
     });
-    if (!conn || conn.status !== 'ACTIVE') {
+    if (conn?.status !== 'ACTIVE') {
       return giveUp('The Cloudflare connection for this domain was removed.');
     }
     let problems: string[];
@@ -1847,52 +1917,61 @@ export class CloudflareService {
       const c = checks.find((x) => x.check_type === t);
       return c ? c.status === 'FAIL' || c.status === 'WARN' : false;
     };
-    const hosted = await this.prisma.hosted_dns_records.findMany({
-      where: { domain_id: domainId, disabled_at: null },
-      select: { kind: true },
-    });
+    const hostedEnabled =
+      this.config.get<boolean>('HOSTED_DNS_ENABLED', false) === true;
+    const hosted = hostedEnabled
+      ? await this.prisma.hosted_dns_records.findMany({
+          where: { domain_id: domainId, disabled_at: null },
+          select: { kind: true },
+        })
+      : [];
     const hasHosted = (k: 'SPF' | 'DMARC') => hosted.some((h) => h.kind === k);
+    const fixes = [
+      {
+        action: 'SPF_ADD_SERVICE' as const,
+        title: 'Add a sending service to your SPF record',
+        description:
+          'Adds one include to your existing SPF record in place. Other records are not touched.',
+        needsService: true,
+        recommended: weak('SPF'),
+        available: true,
+        unavailableReason: null as string | null,
+      },
+      ...(hostedEnabled
+        ? [
+            {
+              action: 'SPF_USE_HOSTED' as const,
+              title: 'Point SPF at your hosted record',
+              description:
+                'Replaces your SPF record with a redirect to the record we host, so it is managed for you.',
+              needsService: false,
+              recommended: false,
+              available: hasHosted('SPF'),
+              unavailableReason: hasHosted('SPF')
+                ? null
+                : 'Create the hosted SPF record for this domain first.',
+            },
+            {
+              action: 'DMARC_USE_HOSTED' as const,
+              title: 'Point DMARC at your hosted record',
+              description:
+                'Adds a CNAME at _dmarc to the record we host. Existing DMARC TXT records are never deleted for you.',
+              needsService: false,
+              recommended: weak('DMARC'),
+              available: hasHosted('DMARC'),
+              unavailableReason: hasHosted('DMARC')
+                ? null
+                : 'Create the hosted DMARC record for this domain first.',
+            },
+          ]
+        : []),
+    ];
     return {
       services: Object.entries(SPF_SERVICES).map(([key, s]) => ({
         key,
         label: s.label,
       })),
-      fixes: [
-        {
-          action: 'SPF_ADD_SERVICE' as const,
-          title: 'Add a sending service to your SPF record',
-          description:
-            'Adds one include to your existing SPF record in place. Other records are not touched.',
-          needsService: true,
-          recommended: weak('SPF'),
-          available: true,
-          unavailableReason: null as string | null,
-        },
-        {
-          action: 'SPF_USE_HOSTED' as const,
-          title: 'Point SPF at your hosted record',
-          description:
-            'Replaces your SPF record with a redirect to the record we host, so it is managed for you.',
-          needsService: false,
-          recommended: false,
-          available: hasHosted('SPF'),
-          unavailableReason: hasHosted('SPF')
-            ? null
-            : 'Create the hosted SPF record for this domain first.',
-        },
-        {
-          action: 'DMARC_USE_HOSTED' as const,
-          title: 'Point DMARC at your hosted record',
-          description:
-            'Adds a CNAME at _dmarc to the record we host. Existing DMARC TXT records are never deleted for you.',
-          needsService: false,
-          recommended: weak('DMARC'),
-          available: hasHosted('DMARC'),
-          unavailableReason: hasHosted('DMARC')
-            ? null
-            : 'Create the hosted DMARC record for this domain first.',
-        },
-      ],
+      fixes,
     };
   }
 

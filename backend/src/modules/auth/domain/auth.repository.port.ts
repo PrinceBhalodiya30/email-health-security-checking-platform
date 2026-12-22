@@ -72,6 +72,7 @@ export interface AuthAuditInput {
 
 export interface AuthRepositoryPort {
   findUserIdByEmail(email: string): Promise<string | null>;
+  isUserSuspendedByEmail?(email: string): Promise<boolean>;
   findUserProfileById(userId: string): Promise<AuthenticatedUserProfileRecord>;
   createMagicLinkToken(input: CreateMagicLinkTokenInput): Promise<void>;
   consumeMagicLinkAndCreateSession(

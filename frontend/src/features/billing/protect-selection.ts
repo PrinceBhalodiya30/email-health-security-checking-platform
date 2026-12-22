@@ -1,10 +1,10 @@
 /**
  * Domain selection for the Protect purchase flow.
  *
- * The backend checkout only accepts a quantity, so the chosen domains cannot be stored server-side
- * before payment. We keep the choice in this browser tab (sessionStorage, per workspace) across the
- * Stripe redirect, and only use it AFTER the backend has confirmed the subscription, to offer a
- * one-click "activate these domains". It is a convenience, never proof of payment or protection.
+ * The selected domain IDs are sent to the backend checkout (stored in Stripe subscription metadata)
+ * and also kept in this browser tab (sessionStorage, per workspace) as an immediate fallback across
+ * the Stripe redirect. Either way, they are only used AFTER the backend confirms the subscription,
+ * to offer a one-click "activate these domains". It is a convenience, never proof of payment or protection.
  */
 
 const keyFor = (workspaceId: string) => `sendora:protect-selection:${workspaceId}`;

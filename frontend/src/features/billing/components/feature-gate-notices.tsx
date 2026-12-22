@@ -36,3 +36,19 @@ export function DmarcProtectNotice({
     />
   );
 }
+
+export function LookalikeProtectNotice({
+  className,
+}: Readonly<{ className?: string }>) {
+  const { activeWorkspace } = useActiveWorkspace();
+  const { data } = useEntitlements(activeWorkspace?.id);
+  if (!data || data.lookalikeMonitoring) return null;
+  return (
+    <ProtectRequiredNotice
+      className={className}
+      workspaceId={activeWorkspace?.id}
+      feature="Look-alike domain monitoring"
+      benefit="Protect checks for newly registered look-alike and impersonation domains and alerts you when active threats appear."
+    />
+  );
+}

@@ -34,6 +34,7 @@ toSchedulePayload
 } from "@/features/protection/components/monitoring-schedule-editor";
 import { ScanComparisonDrawer } from "@/features/scanner/components/scan-comparison-drawer";
 import { useCreateUserScanMutation } from "@/features/scanner/hooks/use-public-scan";
+import { LookalikeProtectNotice } from "@/features/billing/components/feature-gate-notices";
 import { useEntitlements } from "@/features/billing/use-billing";
 import { useActiveWorkspace } from "@/features/workspaces/use-active-workspace";
 import { apiRequest } from "@/lib/api/client";
@@ -578,10 +579,10 @@ function DomainDetailContent({
           (domainQuery.error ? (
             "Domain Unavailable"
           ) : (
-            <span role="status">
+            <output>
               <span className="sr-only">Loading domain…</span>
               <Skeleton className="h-8 w-56" />
-            </span>
+            </output>
           ))
         }
         mono
@@ -738,21 +739,25 @@ function DomainDetailContent({
           aria-labelledby="domain-tab-history"
           className="space-y-6"
         >
-          <LookalikeWatchCard
-            items={lookalikesQuery.data?.items ?? []}
-            canEdit={canEdit}
-            isLoading={lookalikesQuery.isLoading}
-            error={lookalikesQuery.error}
-            isFetching={lookalikesQuery.isFetching}
-            page={lookalikesPage}
-            limit={lookalikesQuery.data?.limit ?? 10}
-            total={lookalikesQuery.data?.total ?? 0}
-            isUpdating={lookalikeStatusMutation.isPending}
-            onPageChange={setLookalikesPage}
-            onStatusChange={(lookalikeId, status) =>
-              lookalikeStatusMutation.mutate({ lookalikeId, status })
-            }
-          />
+          {entitlements && !entitlements.lookalikeMonitoring && !monitoringQuery.data?.enabled ? (
+            <LookalikeProtectNotice />
+          ) : (
+            <LookalikeWatchCard
+              items={lookalikesQuery.data?.items ?? []}
+              canEdit={canEdit}
+              isLoading={lookalikesQuery.isLoading}
+              error={lookalikesQuery.error}
+              isFetching={lookalikesQuery.isFetching}
+              page={lookalikesPage}
+              limit={lookalikesQuery.data?.limit ?? 10}
+              total={lookalikesQuery.data?.total ?? 0}
+              isUpdating={lookalikeStatusMutation.isPending}
+              onPageChange={setLookalikesPage}
+              onStatusChange={(lookalikeId, status) =>
+                lookalikeStatusMutation.mutate({ lookalikeId, status })
+              }
+            />
+          )}
 
           <MonitoringHistoryCard
             history={history}
