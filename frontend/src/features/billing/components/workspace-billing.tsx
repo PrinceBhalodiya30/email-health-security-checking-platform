@@ -317,6 +317,7 @@ export function ProtectConfirmedCard({
   const features: Array<[boolean, string]> = [
     [e.scheduledMonitoring, "Scheduled monitoring of your protected domains"],
     [e.continuousDmarc, "Automatic fake-email monitoring (DMARC reports)"],
+    [e.scheduledMonitoring, "Real email testing (live header & authentication checks)"],
     [e.lookalikeMonitoring, "Look-alike website alerts"],
     [e.automatedAlerts, "Security alerts and score history"],
   ];

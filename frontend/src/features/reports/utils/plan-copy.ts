@@ -26,6 +26,7 @@ export function protectPoints(maxDomains: number): string[] {
   return [
     'Scheduled monitoring of the domains you choose.',
     'Automatic fake-email (DMARC) monitoring.',
+    'Real email testing for live SPF, DKIM, DMARC and TLS checks.',
     'Look-alike website, blocklist and domain expiry alerts.',
     'Security alerts and score history reports.',
     Number.isFinite(maxDomains)

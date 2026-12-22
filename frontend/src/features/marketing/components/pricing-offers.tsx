@@ -84,6 +84,7 @@ function buildOffers(
       features: [
         "Scheduled monitoring",
         "Automatic fake-email (DMARC) monitoring",
+        "Real email testing (live SPF, DKIM, DMARC & TLS checks)",
         "Ongoing look-alike website alerts",
         "Blocklist and domain expiry alerts",
         "Security alerts",
