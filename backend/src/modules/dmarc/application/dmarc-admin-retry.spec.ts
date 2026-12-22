@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- jest asymmetric matchers are typed any */
+import { createDmarcServices } from './dmarc-services.factory';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
@@ -6,7 +7,6 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 function build(row: unknown, claimCount = 1) {
   const prisma = {
@@ -20,16 +20,17 @@ function build(row: unknown, claimCount = 1) {
     remove: jest.fn(),
   };
   const queue = { add: jest.fn(), getJob: jest.fn().mockResolvedValue(oldJob) };
-  const service = new DmarcService(
-    prisma as unknown as PrismaService,
-    new DmarcReportParserService(),
-    queue as unknown as Queue,
-    {} as StoragePort,
-    {} as DnsResolver,
-    {
+  const services = createDmarcServices({
+    prisma: prisma as unknown as PrismaService,
+    parser: new DmarcReportParserService(),
+    queue: queue as unknown as Queue,
+    storage: {} as StoragePort,
+    dns: {} as DnsResolver,
+    config: {
       get: jest.fn((_k: string, d?: unknown) => d),
     } as unknown as ConfigService,
-  );
+  });
+  const service = services.service;
   return { service, prisma, queue, oldJob };
 }
 

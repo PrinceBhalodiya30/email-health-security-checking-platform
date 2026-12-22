@@ -1,3 +1,4 @@
+import { createDmarcServices } from './dmarc-services.factory';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import {
@@ -8,7 +9,6 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { DMARC_REPORT_JOBS } from '../../../infrastructure/queue/queue.constants';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 const XML = (
   reportId: string,
@@ -97,14 +97,15 @@ function setup(
       k === 'DMARC_REPROCESS_BATCH_SIZE' && opts.batch ? opts.batch : d,
     ),
   } as unknown as ConfigService;
-  const service = new DmarcService(
-    prisma,
-    new DmarcReportParserService(),
-    queue,
-    storage,
-    dns,
-    config,
-  );
+  const services = createDmarcServices({
+    prisma: prisma,
+    parser: new DmarcReportParserService(),
+    queue: queue,
+    storage: storage,
+    dns: dns,
+    config: config,
+  });
+  const service = services.service;
   const p = prisma as unknown as Record<string, Record<string, jest.Mock>>;
   return { service, p, queue: queue as unknown as Record<string, jest.Mock> };
 }

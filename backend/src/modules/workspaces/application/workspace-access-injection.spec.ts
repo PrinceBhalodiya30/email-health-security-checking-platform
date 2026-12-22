@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { DmarcService } from '../../dmarc/application/dmarc.service';
+import { DmarcAccessService } from '../../dmarc/application/dmarc-access.service';
 import { DomainVerificationService } from '../../domains/application/domain-verification.service';
 import { DomainsService } from '../../domains/application/domains.service';
 import { MonitoringService } from '../../monitoring/application/monitoring.service';
@@ -15,7 +15,7 @@ import { WorkspaceAccessService } from './workspace-access.service';
  */
 describe('WorkspaceAccessService is a required dependency', () => {
   const services: Array<[string, new (...args: never[]) => unknown]> = [
-    ['DmarcService', DmarcService],
+    ['DmarcAccessService', DmarcAccessService],
     ['DomainVerificationService', DomainVerificationService],
     ['DomainsService', DomainsService],
     ['MonitoringService', MonitoringService],

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { EntitlementsService } from '../modules/billing/application/entitlements.service';
-import { DmarcService } from '../modules/dmarc/application/dmarc.service';
+import { DmarcAccessService } from '../modules/dmarc/application/dmarc-access.service';
 import { DomainVerificationService } from '../modules/domains/application/domain-verification.service';
 import { DomainsService } from '../modules/domains/application/domains.service';
 import { LookalikeMonitorService } from '../modules/monitoring/application/lookalike-monitor.service';
@@ -17,7 +17,7 @@ import { WorkspaceAccessService } from '../modules/workspaces/application/worksp
  */
 describe('Protect gate dependencies are required at runtime', () => {
   const classes = [
-    DmarcService,
+    DmarcAccessService,
     DomainVerificationService,
     DomainsService,
     LookalikeMonitorService,

@@ -1,3 +1,4 @@
+import { createDmarcServices } from './dmarc-services.factory';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface';
@@ -6,7 +7,6 @@ import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { WorkspaceAlertsService } from '../../notifications/application/workspace-alerts.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 type Rec = {
   provider_hint: string | null;
@@ -56,21 +56,24 @@ function build(opts: {
       findMany: jest.fn().mockResolvedValue(opts.records),
     },
     dmarc_senders: {
-      findMany: jest.fn().mockImplementation(({ where }) =>
-        Promise.resolve(
-          opts.sender
-            ? [
-                {
-                  provider_key: where.provider_key.in[0] as string,
-                  passing_messages: opts.sender.passing_messages,
-                  dmarc_sender_decisions: opts.sender.status
-                    ? { status: opts.sender.status }
-                    : null,
-                },
-              ]
-            : [],
+      findMany: jest
+        .fn()
+        .mockImplementation(
+          ({ where }: { where: { provider_key: { in: string[] } } }) =>
+            Promise.resolve(
+              opts.sender
+                ? [
+                    {
+                      provider_key: where.provider_key.in[0],
+                      passing_messages: opts.sender.passing_messages,
+                      dmarc_sender_decisions: opts.sender.status
+                        ? { status: opts.sender.status }
+                        : null,
+                    },
+                  ]
+                : [],
+            ),
         ),
-      ),
     },
   };
   const alerts = { notifyAdmins: jest.fn().mockResolvedValue(undefined) };
@@ -80,23 +83,18 @@ function build(opts: {
       .fn()
       .mockResolvedValue({ allowed: opts.entitled ?? true }),
   };
-  const service = new DmarcService(
-    prisma as unknown as PrismaService,
-    new DmarcReportParserService(),
-    {} as unknown as Queue,
-    {} as unknown as StoragePort,
-    {} as unknown as DnsResolver,
-    { get: (_k: string, d: unknown) => d } as unknown as ConfigService,
-    undefined,
-    entitlements as unknown as EntitlementsService,
-    alerts as unknown as WorkspaceAlertsService,
-  );
+  const services = createDmarcServices({
+    prisma: prisma as unknown as PrismaService,
+    parser: new DmarcReportParserService(),
+    queue: {} as unknown as Queue,
+    storage: {} as unknown as StoragePort,
+    dns: {} as unknown as DnsResolver,
+    config: { get: (_k: string, d: unknown) => d } as unknown as ConfigService,
+    entitlements: entitlements as unknown as EntitlementsService,
+    workspaceAlerts: alerts as unknown as WorkspaceAlertsService,
+  });
   const run = () =>
-    (
-      service as unknown as {
-        raiseSenderAlerts: (d: string, n: string, i: string) => Promise<void>;
-      }
-    ).raiseSenderAlerts('dom-1', 'seller.example', 'imp-1');
+    services.alerts.raiseSenderAlerts('dom-1', 'seller.example', 'imp-1');
   return { run, alerts, prisma };
 }
 
@@ -113,9 +111,9 @@ describe('DMARC sender-level alerts', () => {
     });
     await t.run();
     expect(types(t.alerts)).toEqual(['SENDER_FAILING']);
-    const input = t.alerts.notifyAdmins.mock.calls[0][0] as {
-      dedupeSeed: string;
-    };
+    const input = (
+      t.alerts.notifyAdmins.mock.calls[0] as [{ dedupeSeed: string }]
+    )[0];
     expect(input.dedupeSeed).toContain('SENDER_FAILING:dom-1:');
     expect(input.dedupeSeed).toContain('2026-12-17T00:00:00.000Z');
   });
@@ -134,8 +132,8 @@ describe('DMARC sender-level alerts', () => {
     });
     await a.run();
     await b.run();
-    expect(a.alerts.notifyAdmins.mock.calls[0][0]).toEqual(
-      b.alerts.notifyAdmins.mock.calls[0][0],
+    expect(a.alerts.notifyAdmins.mock.calls[0]).toEqual(
+      b.alerts.notifyAdmins.mock.calls[0],
     );
   });
 

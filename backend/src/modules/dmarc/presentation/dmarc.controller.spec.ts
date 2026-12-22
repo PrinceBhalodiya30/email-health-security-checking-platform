@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
+import type { Server } from 'node:http';
 import request from 'supertest';
 import { AuthService } from '../../auth/application/auth.service';
 import {
@@ -18,6 +19,7 @@ import { DmarcController } from './dmarc.controller';
 
 describe('DmarcController authorization and routing', () => {
   let app: INestApplication;
+  const server = () => app.getHttpServer() as Server;
   const auth = { authenticateAccessToken: jest.fn() };
   const service = {
     getAnalytics: jest.fn(),
@@ -79,16 +81,14 @@ describe('DmarcController authorization and routing', () => {
   const reads = ['analytics', 'senders', 'readiness', 'setup'];
   it.each(reads)('returns 401 for unauthenticated GET /%s', async (path) => {
     auth.authenticateAccessToken.mockResolvedValue(null);
-    const res = await request(app.getHttpServer()).get(
-      `/domains/${id}/dmarc/${path}`,
-    );
+    const res = await request(server()).get(`/domains/${id}/dmarc/${path}`);
     expect(res.status).toBe(401);
     expect(service.getAnalytics).not.toHaveBeenCalled();
   });
 
   it('returns 401 for an unauthenticated sender decision', async () => {
     auth.authenticateAccessToken.mockResolvedValue(null);
-    const res = await request(app.getHttpServer())
+    const res = await request(server())
       .patch(`/domains/${id}/dmarc/senders/${id}/status`)
       .send({ status: 'BLOCKED' });
     expect(res.status).toBe(401);
@@ -98,7 +98,7 @@ describe('DmarcController authorization and routing', () => {
     signedIn();
     service.getAnalytics.mockResolvedValue({ points: [] });
     const res = await authed(
-      request(app.getHttpServer()).get(`/domains/${id}/dmarc/analytics?days=7`),
+      request(server()).get(`/domains/${id}/dmarc/analytics?days=7`),
     );
     expect(res.status).toBe(200);
     expect(service.getAnalytics).toHaveBeenCalledWith(id, 'user-1', 7);
@@ -109,18 +109,14 @@ describe('DmarcController authorization and routing', () => {
     expect(
       (
         await authed(
-          request(app.getHttpServer()).get(
-            `/domains/${id}/dmarc/analytics?days=abc`,
-          ),
+          request(server()).get(`/domains/${id}/dmarc/analytics?days=abc`),
         )
       ).status,
     ).toBe(400);
     expect(
       (
         await authed(
-          request(app.getHttpServer()).get(
-            '/domains/not-a-uuid/dmarc/analytics',
-          ),
+          request(server()).get('/domains/not-a-uuid/dmarc/analytics'),
         )
       ).status,
     ).toBe(400);
@@ -132,7 +128,7 @@ describe('DmarcController authorization and routing', () => {
       new NotFoundException('Managed domain not found.'),
     );
     const res = await authed(
-      request(app.getHttpServer()).get(`/domains/${id}/dmarc/analytics`),
+      request(server()).get(`/domains/${id}/dmarc/analytics`),
     );
     expect(res.status).toBe(404);
   });
@@ -140,13 +136,13 @@ describe('DmarcController authorization and routing', () => {
   it('rejects an unknown sender decision status and unknown body fields', async () => {
     signedIn();
     const bad = await authed(
-      request(app.getHttpServer())
+      request(server())
         .patch(`/domains/${id}/dmarc/senders/${id}/status`)
         .send({ status: 'HACKED' }),
     );
     expect(bad.status).toBe(400);
     const extra = await authed(
-      request(app.getHttpServer())
+      request(server())
         .patch(`/domains/${id}/dmarc/senders/${id}/status`)
         .send({ status: 'BLOCKED', userId: 'x' }),
     );
@@ -156,7 +152,7 @@ describe('DmarcController authorization and routing', () => {
 
   it('requires the CSRF token on state-changing sender decisions', async () => {
     signedIn();
-    const res = await request(app.getHttpServer())
+    const res = await request(server())
       .patch(`/domains/${id}/dmarc/senders/${id}/status`)
       .set('Cookie', [`${ACCESS_COOKIE_NAME}=valid_token_12345678901234567890`])
       .send({ status: 'BLOCKED' });

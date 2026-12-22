@@ -8,6 +8,12 @@ import { simpleParser } from 'mailparser';
 import * as yauzl from 'yauzl';
 import { registrableDomain } from '../../../common/domain/registrable-domain';
 import { SENDER_PLATFORMS } from '../../scanner/domain/sender-platforms';
+import type {
+  ParsedDmarcRecord,
+  ParsedDmarcReport,
+} from '../domain/parsed-dmarc-report';
+
+export type { ParsedDmarcRecord, ParsedDmarcReport };
 
 const MAX_RAW_BYTES = 10 * 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES = 25 * 1024 * 1024;
@@ -50,40 +56,6 @@ function countRecordTags(xml: string): number {
     idx = xml.indexOf('<record', idx + 7);
   }
   return count;
-}
-
-export interface ParsedDmarcRecord {
-  sourceIp: string;
-  messageCount: number;
-  disposition: 'NONE' | 'QUARANTINE' | 'REJECT';
-  spfDomain: string | null;
-  spfResult: 'PASS' | 'FAIL' | 'NEUTRAL' | 'TEMPERROR' | 'PERMERROR' | 'NONE';
-  /** Receiver verdict (policy_evaluated.spf); authoritative for dmarcPass. */
-  spfAligned: boolean;
-  /** Alignment computed locally from header_from vs SPF domain using aspf. Not persisted. */
-  spfAlignedLocal: boolean;
-  dkimDomains: string[];
-  dkimResult: 'PASS' | 'FAIL' | 'NEUTRAL' | 'TEMPERROR' | 'PERMERROR' | 'NONE';
-  /** Receiver verdict (policy_evaluated.dkim); authoritative for dmarcPass. */
-  dkimAligned: boolean;
-  /** Alignment computed locally from header_from vs DKIM d= domains using adkim. Not persisted. */
-  dkimAlignedLocal: boolean;
-  dmarcPass: boolean;
-  envelopeFrom: string | null;
-  headerFrom: string;
-  providerHint: string | null;
-  reverseDns: null;
-}
-
-export interface ParsedDmarcReport {
-  orgName: string;
-  reportId: string;
-  beginDate: Date;
-  endDate: Date;
-  publishedPolicy: Record<string, unknown>;
-  headerFromDomain: string;
-  records: ParsedDmarcRecord[];
-  xmlSha256: string;
 }
 
 export class UnsafeDmarcReportError extends Error {

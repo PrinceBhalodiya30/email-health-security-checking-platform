@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method -- jest mock doubles asserted by reference */
+import { createDmarcServices } from './dmarc-services.factory';
 import { Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
@@ -6,7 +7,6 @@ import { DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface'
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 const FILE = {
   originalname: 'report.xml',
@@ -66,17 +66,17 @@ function build(opts: {
     ),
   } as unknown as ConfigService;
   const queue = { add: jest.fn().mockResolvedValue({}) } as unknown as Queue;
-  const service = new DmarcService(
-    prisma,
-    {} as DmarcReportParserService,
-    queue,
-    storage,
-    {} as DnsResolver,
-    config,
-    undefined,
-    entitlements,
-  );
-  return { service, prisma, storage, queue, entitlements };
+  const services = createDmarcServices({
+    prisma: prisma,
+    parser: {} as DmarcReportParserService,
+    queue: queue,
+    storage: storage,
+    dns: {} as DnsResolver,
+    config: config,
+    entitlements: entitlements,
+  });
+  const service = services.service;
+  return { service, services, prisma, storage, queue, entitlements };
 }
 
 describe('DMARC entitlements', () => {
@@ -116,39 +116,20 @@ describe('DMARC entitlements', () => {
     expect(entitlements.getWorkspaceIdForDomain).not.toHaveBeenCalled();
   });
 
-  type Internal = {
-    uploadReportInternal: (
-      d: string,
-      u: string,
-      f: typeof FILE,
-      s: 'MANUAL_UPLOAD' | 'INBOUND_EMAIL',
-    ) => Promise<unknown>;
-  };
-
   it('Free workspaces can still upload reports manually (no entitlement needed)', async () => {
-    const { service, prisma, entitlements } = build({
+    const { services, prisma, entitlements } = build({
       entitled: false,
       recentManual: 0,
     });
-    await (service as unknown as Internal).uploadReportInternal(
-      'dom-1',
-      'u1',
-      FILE,
-      'MANUAL_UPLOAD',
-    );
+    await services.ingest.ingestReport('dom-1', 'u1', FILE, 'MANUAL_UPLOAD');
     expect(prisma.dmarc_report_imports.create).toHaveBeenCalled();
     expect(entitlements.canProcessContinuousDmarc).not.toHaveBeenCalled();
   });
 
   it('manual uploads are limited per domain per day (configurable) with 429', async () => {
-    const { service, prisma } = build({ entitled: false, recentManual: 3 });
+    const { services, prisma } = build({ entitled: false, recentManual: 3 });
     await expect(
-      (service as unknown as Internal).uploadReportInternal(
-        'dom-1',
-        'u1',
-        FILE,
-        'MANUAL_UPLOAD',
-      ),
+      services.ingest.ingestReport('dom-1', 'u1', FILE, 'MANUAL_UPLOAD'),
     ).rejects.toMatchObject({
       status: 429,
       response: expect.objectContaining({

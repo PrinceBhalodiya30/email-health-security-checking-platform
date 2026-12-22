@@ -27,7 +27,9 @@ export class DmarcInboundRateLimitGuard implements CanActivate {
     const res = http.getResponse<Response>();
     const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     // Group by route template so :domainId values cannot mint fresh buckets.
-    const route = String(req.route?.path ?? req.path).replace(/:\w+/g, ':id');
+    const routePath =
+      (req.route as { path?: string } | undefined)?.path ?? req.path;
+    const route = String(routePath).replace(/:\w+/g, ':id');
     const result = await this.rateLimit.consume(
       `dmarc-inbound:${route}:${ip}`,
       DMARC_INBOUND_LIMIT,

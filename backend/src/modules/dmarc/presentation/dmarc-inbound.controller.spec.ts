@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import express from 'express';
+import type { Server } from 'node:http';
 import request from 'supertest';
 import { RateLimitService } from '../../../infrastructure/rate-limit/rate-limit.service';
 import { DmarcService } from '../application/dmarc.service';
@@ -11,6 +12,7 @@ const basic = (secret: string) =>
 
 describe('DmarcInboundController (BE-03)', () => {
   let app: INestApplication;
+  const server = () => app.getHttpServer() as Server;
   const service = {
     uploadPostmarkInbound: jest.fn().mockResolvedValue({ importId: 'i1' }),
     uploadInboundEmail: jest.fn().mockResolvedValue({ importId: 'i2' }),
@@ -56,7 +58,7 @@ describe('DmarcInboundController (BE-03)', () => {
   });
 
   const post = (body: unknown, auth = basic('s3cret')) =>
-    request(app.getHttpServer())
+    request(server())
       .post('/dmarc-inbound/postmark')
       .set('Authorization', auth)
       .send(body as object);
@@ -79,7 +81,12 @@ describe('DmarcInboundController (BE-03)', () => {
       ],
     });
     expect(res.status).toBe(200);
-    const payload = service.uploadPostmarkInbound.mock.calls[0][1];
+    const payload = (
+      service.uploadPostmarkInbound.mock.calls[0] as [
+        string,
+        { Attachments: Array<Record<string, unknown>> },
+      ]
+    )[1];
     expect(payload).not.toHaveProperty('From');
     expect(payload.Attachments[0]).toEqual({
       Name: 'r.xml.gz',
@@ -127,7 +134,7 @@ describe('DmarcInboundController (BE-03)', () => {
   );
 
   it('returns 401 without or with malformed credentials', async () => {
-    const none = await request(app.getHttpServer())
+    const none = await request(server())
       .post('/dmarc-inbound/postmark')
       .send({});
     expect(none.status).toBe(401);
@@ -138,7 +145,9 @@ describe('DmarcInboundController (BE-03)', () => {
 
   it('passes the Basic-auth password to the service as the secret', async () => {
     await post({ OriginalRecipient: 'a@b.c' }, basic('pa:ss'));
-    expect(service.uploadPostmarkInbound.mock.calls[0][0]).toBe('pa:ss');
+    expect((service.uploadPostmarkInbound.mock.calls[0] as [string])[0]).toBe(
+      'pa:ss',
+    );
   });
 
   describe('rate limiting on every shared-secret inbound endpoint', () => {
@@ -175,7 +184,7 @@ describe('DmarcInboundController (BE-03)', () => {
       async (path, decorate) => {
         limited();
         const res = await decorate(
-          request(app.getHttpServer()).post(`/dmarc-inbound/${path}`),
+          request(server()).post(`/dmarc-inbound/${path}`),
         );
         expect(res.status).toBe(429);
         expect(res.headers['retry-after']).toBe('42');
@@ -186,18 +195,18 @@ describe('DmarcInboundController (BE-03)', () => {
     );
 
     it('buckets by route template, not by :domainId value', async () => {
-      await request(app.getHttpServer())
+      await request(server())
         .post(`/dmarc-inbound/${D}`)
         .set('x-domainpulse-inbound-secret', 's')
         .attach('file', Buffer.from('x'), 'r.xml');
-      const key = rateLimit.consume.mock.calls[0][0] as string;
+      const key = (rateLimit.consume.mock.calls[0] as [string])[0];
       expect(key).toContain(':id');
       expect(key).not.toContain(D);
     });
   });
 
   it('still validates the other inbound endpoints (missing secret -> 400)', async () => {
-    const res = await request(app.getHttpServer())
+    const res = await request(server())
       .post('/dmarc-inbound/email')
       .attach('file', Buffer.from('x'), 'm.eml');
     expect(res.status).toBe(400);

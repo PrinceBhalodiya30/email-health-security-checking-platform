@@ -1,3 +1,5 @@
+import { recordMatchesDomain } from '../domain/dmarc-upload';
+import { createDmarcServices } from './dmarc-services.factory';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
@@ -9,7 +11,6 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { WorkspaceAccessService } from '../../workspaces/application/workspace-access.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 /** Regression tests for the DMARC 3.3-3.7 audit. */
 function setup(txt: string[][] | 'missing' = 'missing') {
@@ -46,14 +47,15 @@ function setup(txt: string[][] | 'missing' = 'missing') {
       key === 'DMARC_INBOUND_DOMAIN' ? 'reports.example.net' : fb,
     ),
   } as unknown as ConfigService;
-  const service = new DmarcService(
-    prisma,
-    new DmarcReportParserService(),
-    { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
-    {} as StoragePort,
-    dns,
-    config,
-  );
+  const services = createDmarcServices({
+    prisma: prisma,
+    parser: new DmarcReportParserService(),
+    queue: { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
+    storage: {} as StoragePort,
+    dns: dns,
+    config: config,
+  });
+  const service = services.service;
   return { service, prisma, resolveTxt };
 }
 
@@ -295,13 +297,7 @@ describe('DMARC setup helper validation (3.7)', () => {
 });
 
 describe('DMARC domain matching (3.2)', () => {
-  const matches = (header: string, managed: string) =>
-    (
-      service as unknown as {
-        recordMatchesDomain(a: string, b: string): boolean;
-      }
-    ).recordMatchesDomain(header, managed);
-  const { service } = setup();
+  const matches = recordMatchesDomain;
 
   it('accepts exact, subdomain and parent-of-managed matches on real domains', () => {
     expect(matches('seller.example', 'seller.example')).toBe(true);
@@ -356,15 +352,16 @@ describe('DMARC setup helper for a read-only role', () => {
         key === 'DMARC_INBOUND_DOMAIN' ? 'reports.example.net' : fb,
       ),
     } as unknown as ConfigService;
-    const service = new DmarcService(
-      prisma,
-      new DmarcReportParserService(),
-      { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
-      {} as StoragePort,
-      dns,
-      config,
-      access,
-    );
+    const services = createDmarcServices({
+      prisma: prisma,
+      parser: new DmarcReportParserService(),
+      queue: { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
+      storage: {} as StoragePort,
+      dns: dns,
+      config: config,
+      workspaceAccess: access,
+    });
+    const service = services.service;
     return { service, upsert, update, create };
   }
 

@@ -1,3 +1,4 @@
+import { createDmarcServices } from './dmarc-services.factory';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,7 +12,6 @@ import {
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 /** Jest asymmetric matchers are typed `any`; keep them `unknown` when nested. */
 const asMatcher = (matcher: unknown): unknown => matcher;
@@ -105,18 +105,18 @@ function makeMocks() {
     getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
     canProcessContinuousDmarc: jest.fn().mockResolvedValue({ allowed: true }),
   } as unknown as EntitlementsService;
-  const service = new DmarcService(
-    prisma,
-    parser,
-    queue,
-    storage,
-    dns,
-    config,
-    undefined,
-    entitlements,
-  );
+  const services = createDmarcServices({
+    prisma: prisma,
+    parser: parser,
+    queue: queue,
+    storage: storage,
+    dns: dns,
+    config: config,
+    entitlements: entitlements,
+  });
+  const service = services.service;
 
-  return { service, prisma, queue, storage, dns, config };
+  return { service, services, prisma, queue, storage, dns, config };
 }
 
 function rec(
@@ -539,7 +539,7 @@ describe('DmarcService', () => {
 
 describe('DmarcService sender aggregation atomicity', () => {
   it('takes a per-domain advisory lock inside one transaction before reading and writing', async () => {
-    const { service, prisma } = makeMocks();
+    const { services, prisma } = makeMocks();
     const p = mp(prisma);
     const order: string[] = [];
     (prisma.$executeRaw as unknown as jest.Mock).mockImplementation(() => {
@@ -555,11 +555,7 @@ describe('DmarcService sender aggregation atomicity', () => {
       return Promise.resolve({ count: 0 });
     });
 
-    await (
-      service as unknown as {
-        aggregateSenders(domainId: string): Promise<void>;
-      }
-    ).aggregateSenders('dom-1');
+    await services.senders.aggregateSenders('dom-1');
 
     expect(p.$transaction).toHaveBeenCalledTimes(1);
     expect(order).toEqual(['lock', 'read', 'delete']);

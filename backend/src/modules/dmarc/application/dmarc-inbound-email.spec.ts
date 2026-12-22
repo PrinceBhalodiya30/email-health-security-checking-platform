@@ -1,3 +1,4 @@
+import { createDmarcServices } from './dmarc-services.factory';
 import {
   BadRequestException,
   NotFoundException,
@@ -10,7 +11,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService, UploadedReportFile } from './dmarc.service';
+import { UploadedReportFile } from './dmarc.service';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const gen = require('../../../../scripts/generate-dmarc-eml.js') as {
@@ -62,20 +63,20 @@ function setup(opts: { address?: boolean; existing?: boolean } = {}) {
           : fallback,
     ),
   };
-  const service = new DmarcService(
-    prisma as unknown as PrismaService,
-    new DmarcReportParserService(),
-    queue as unknown as Queue,
-    storage as unknown as StoragePort,
-    {} as DnsResolver,
-    config as unknown as ConfigService,
-    undefined,
+  const services = createDmarcServices({
+    prisma: prisma as unknown as PrismaService,
+    parser: new DmarcReportParserService(),
+    queue: queue as unknown as Queue,
+    storage: storage as unknown as StoragePort,
+    dns: {} as DnsResolver,
+    config: config as unknown as ConfigService,
     // Continuous (inbound) processing is Protect-only; this suite exercises an entitled workspace.
-    {
+    entitlements: {
       getWorkspaceIdForDomain: jest.fn().mockResolvedValue('ws-1'),
       canProcessContinuousDmarc: jest.fn().mockResolvedValue({ allowed: true }),
     } as unknown as EntitlementsService,
-  );
+  });
+  const service = services.service;
   return { service, prisma, queue, storage };
 }
 

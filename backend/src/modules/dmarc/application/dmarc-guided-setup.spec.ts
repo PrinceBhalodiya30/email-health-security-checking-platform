@@ -1,3 +1,4 @@
+import { createDmarcServices } from './dmarc-services.factory';
 import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
@@ -8,7 +9,6 @@ import {
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 const ADDR = 'dmarc-abc@reports.example.net';
 
@@ -71,14 +71,15 @@ function setup(opts: {
       key === 'DMARC_INBOUND_DOMAIN' ? 'reports.example.net' : fb,
     ),
   } as unknown as ConfigService;
-  const service = new DmarcService(
-    prisma,
-    new DmarcReportParserService(),
-    { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
-    {} as StoragePort,
-    { resolveTxt } as unknown as DnsResolver,
-    config,
-  );
+  const services = createDmarcServices({
+    prisma: prisma,
+    parser: new DmarcReportParserService(),
+    queue: { add: jest.fn(), getJob: jest.fn() } as unknown as Queue,
+    storage: {} as StoragePort,
+    dns: { resolveTxt } as unknown as DnsResolver,
+    config: config,
+  });
+  const service = services.service;
   return { service, imports };
 }
 

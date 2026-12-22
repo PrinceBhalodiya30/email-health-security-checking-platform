@@ -1,3 +1,4 @@
+import { createDmarcServices } from './dmarc-services.factory';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { DnsResolver } from '../../../infrastructure/dns/dns-resolver.interface';
@@ -6,7 +7,6 @@ import { StoragePort } from '../../../infrastructure/storage/storage.port';
 import { EntitlementsService } from '../../billing/application/entitlements.service';
 import { WorkspaceAlertsService } from '../../notifications/application/workspace-alerts.service';
 import { DmarcReportParserService } from './dmarc-report-parser.service';
-import { DmarcService } from './dmarc.service';
 
 const rec = {
   provider_hint: 'Klaviyo',
@@ -78,29 +78,23 @@ function build(
       .fn()
       .mockResolvedValue({ allowed: opts.entitled ?? true }),
   };
-  const service = new DmarcService(
-    prisma as unknown as PrismaService,
-    new DmarcReportParserService(),
-    {} as unknown as Queue,
-    {} as unknown as StoragePort,
-    {
+  const services = createDmarcServices({
+    prisma: prisma as unknown as PrismaService,
+    parser: new DmarcReportParserService(),
+    queue: {} as unknown as Queue,
+    storage: {} as unknown as StoragePort,
+    dns: {
       resolveTxt: jest.fn().mockResolvedValue([['v=DMARC1; p=none']]),
       resolvePtr: jest.fn().mockResolvedValue([]),
     } as unknown as DnsResolver,
-    { get: (_k: string, d: unknown) => d } as unknown as ConfigService,
-    undefined,
-    entitlements as unknown as EntitlementsService,
-    alerts as unknown as WorkspaceAlertsService,
-  );
+    config: { get: (_k: string, d: unknown) => d } as unknown as ConfigService,
+    entitlements: entitlements as unknown as EntitlementsService,
+    workspaceAlerts: alerts as unknown as WorkspaceAlertsService,
+  });
   const run = (persist: boolean) =>
-    (
-      service as unknown as {
-        recalculateReadiness: (
-          id: string,
-          o: { persistSnapshot: boolean },
-        ) => Promise<{ status: string }>;
-      }
-    ).recalculateReadiness('dom-1', { persistSnapshot: persist });
+    services.readiness.recalculateReadiness('dom-1', {
+      persistSnapshot: persist,
+    });
   return { run, alerts, prisma };
 }
 
